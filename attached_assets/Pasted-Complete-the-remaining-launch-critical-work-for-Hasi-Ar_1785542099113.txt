@@ -1,0 +1,411 @@
+Complete the remaining launch-critical work for Hasi Aruba.
+
+First inspect the existing application and reuse everything already built. Do not rebuild working pages or replace the current authentication, database, provider, customer, admin, quotation, or tracking systems.
+
+Implement the work below in order. Continue through all items without stopping after planning.
+
+PRIORITY 1 — CUSTOMER STATUS EMAILS
+
+Add automatic bilingual English and Spanish emails for important customer updates.
+
+Send emails when:
+
+- Request is successfully submitted
+- Request is under review
+- Providers have been contacted
+- Provider options are available
+- A provider has been selected
+- An inspection is scheduled
+- Work is marked completed
+- Customer completion confirmation is required
+- A review can be submitted
+- An issue or dispute status changes
+
+Each email should include:
+
+- Customer name
+- Request number
+- Current status
+- Short explanation
+- Secure tracking link
+- Relevant action button when required
+
+Use Resend when configured.
+
+When Resend is not configured:
+
+- Save emails in the existing development email outbox
+- Do not crash
+- Allow admins to preview the complete email
+
+Do not send unnecessary emails for every minor internal admin action.
+
+PRIORITY 2 — PROVIDER PASSWORD RESET
+
+Build a secure forgot-password and reset-password flow for email-and-password providers.
+
+Include:
+
+- “Forgot password?” on provider login
+- Email entry page
+- Secure single-use reset token
+- Token expiration
+- New password and confirmation
+- Success confirmation
+- English and Spanish messages
+
+Security requirements:
+
+- Do not reveal whether an email exists
+- Rate-limit reset requests
+- Store reset tokens securely
+- Invalidate the token after use
+- Invalidate old sessions when the password changes
+- Record password-reset activity in the audit log
+
+Use Resend or the development email outbox.
+
+PRIORITY 3 — PROVIDER PROFILE EDITING
+
+Complete the provider profile page.
+
+Approved and awaiting-review providers should be able to update:
+
+- Public display name
+- WhatsApp number
+- Preferred language
+- Short description
+- Services offered
+- Areas served
+- Minimum call-out price
+- Can quote from photos
+- Inspection preference
+- Profile photo or logo
+- Work photos
+- Availability
+
+Keep the page simple, mobile-friendly, and bilingual.
+
+Requirements:
+
+- Profile photo is optional
+- Work photos are optional
+- Allow up to five work photos initially
+- Validate file type and size
+- Store files securely
+- Private provider documents must never appear publicly
+- Changes to services or areas should save correctly
+- Admin-controlled verification badges cannot be edited by providers
+- Provider approval status cannot be changed by providers
+
+PRIORITY 4 — MY REQUESTS AND LOST-LINK RECOVERY
+
+Customers do not need accounts.
+
+Add two simple recovery methods.
+
+A. Same-device My Requests
+
+After a successful request submission, save:
+
+- Request number
+- Secure status token
+- Submission date
+
+Store them in localStorage under:
+
+hasi_requests
+
+Requirements:
+
+- Newest first
+- Maximum 10 entries
+- Create a separate /my-requests page
+- Do not place a large panel above the request form
+- Add a small “Track an existing request” link
+- Show request number, submission date, current status, and Track Status button
+- Fetch the current status from the server
+
+B. Cross-device Find My Request
+
+Create /find-request with:
+
+- Email address
+- Request number
+- Send Tracking Link button
+
+For security:
+
+- Do not return the status token directly
+- Do not reveal whether a request exists
+- When the details match, email the existing secure tracking link
+- Show the same generic response whether or not a match exists
+- Rate-limit attempts
+
+Add “Lost your tracking link?” to:
+
+- Request success screen
+- Status page
+- Confirmation emails
+
+PRIORITY 5 — GOOGLE PROVIDER LOGIN
+
+Add “Continue with Google” for providers.
+
+Customers must still submit and track requests without creating accounts.
+
+Keep existing email-and-password login.
+
+PROVIDER LOGIN PAGE
+
+Show:
+
+- Continue with Google
+- Divider saying “or”
+- Email
+- Password
+- Forgot password
+- Log in
+
+PROVIDER REGISTRATION PAGE
+
+Show:
+
+- Continue with Google
+- Divider saying “or”
+- Email-and-password registration
+
+Support English and Spanish.
+
+NEW GOOGLE PROVIDERS
+
+When a new provider signs in with Google:
+
+1. Verify Google authentication securely on the backend.
+2. Use the verified Google name and email.
+3. Create the Hasi user identity.
+4. Redirect to the existing provider application.
+5. Require completion of:
+   - WhatsApp
+   - Description
+   - Services
+   - Areas
+   - Minimum call-out price
+   - Quote-from-photos preference
+   - Inspection preference
+   - Optional photos
+   - Provider terms
+6. Save status as “Awaiting review.”
+7. Do not allow job invitations until admin approval.
+
+Google login must never automatically approve a provider.
+
+EXISTING PROVIDERS
+
+Do not silently merge or duplicate accounts based only on matching email.
+
+When the Google email already belongs to a Hasi account:
+
+- Explain that an existing account was found
+- Ask the provider to log in using the existing method
+- Allow Google to be connected securely from Account Settings
+
+After linking, the provider can use Google or email/password.
+
+All existing jobs, quotes, reviews, invoices, balances, statements, and profile data must remain on the original Hasi account.
+
+ACCOUNT SETTINGS
+
+Show:
+
+- Email/password enabled
+- Google connected or not connected
+- Connect Google
+- Disconnect Google
+
+Do not allow Google to be disconnected when it is the provider’s only login method unless a password is created first.
+
+GOOGLE SECURITY
+
+- Verify Google responses on the backend
+- Validate issuer, audience, expiration, and OAuth state
+- Use PKCE where appropriate
+- Request only:
+  - openid
+  - email
+  - profile
+- Store Google’s stable account ID
+- Do not expose the client secret
+- Never assign admin or staff access based on Google email
+- Log account creation, linking, unlinking, and failed linking attempts
+- Rate-limit authentication endpoints
+
+Use environment variables:
+
+GOOGLE_CLIENT_ID
+GOOGLE_CLIENT_SECRET
+GOOGLE_REDIRECT_URI
+HASI_PUBLIC_URL
+
+For development, support the current public HTTPS Replit deployment URL.
+
+Do not hardcode the Replit URL.
+
+Use a consistent callback path such as:
+
+/api/auth/google/callback
+
+Later the production URL will be:
+
+https://hasiaruba.com
+
+If Google credentials are missing:
+
+- Keep email/password login working
+- Hide or disable the Google button cleanly
+- Show a clear development configuration message
+
+PRIORITY 6 — ADMIN REQUEST SEARCH AND FILTERS
+
+Improve the admin requests page.
+
+Add:
+
+- Search by request number
+- Search by customer name
+- Search by email
+- Search by WhatsApp
+- Filter by status
+- Filter by service
+- Filter by area
+- Filter by date
+- Filter by urgent requests
+- Clear filters button
+
+Keep it fast and mobile-friendly.
+
+PRIORITY 7 — DISPLAY NAMES INSTEAD OF RAW IDS
+
+Replace raw provider IDs with readable provider names anywhere administrators currently see IDs.
+
+This includes:
+
+- Reviews
+- Statements
+- Jobs
+- Quotations
+- Fee entries
+- Invoices
+- Audit-related summaries where appropriate
+
+Keep the internal ID available in the detail view when useful, but do not use it as the main label.
+
+PRIORITY 8 — AREA MANAGEMENT
+
+Complete the admin area-management page.
+
+Admins must be able to:
+
+- Create an area
+- Edit the name
+- Add English and Spanish labels
+- Reorder areas
+- Deactivate an area
+- Reactivate an area
+
+Do not permanently delete areas already connected to requests or providers.
+
+Deactivated areas should:
+
+- Remain visible on historical records
+- Stop appearing in new customer and provider forms
+
+PRIORITY 9 — FORMAL END-TO-END TESTING
+
+Test the complete Hasi Aruba flow in English and Spanish:
+
+1. Customer submits a request without an account
+2. Confirmation email is sent or saved to outbox
+3. Secure tracking page opens
+4. Admin reviews request
+5. Admin invites an approved provider
+6. Provider receives and opens invite
+7. Provider submits a quotation
+8. Hasi fee is calculated correctly
+9. Admin approves the response
+10. Customer receives the comparison link
+11. Customer chooses a provider
+12. Job is created
+13. Contact details are revealed only after selection
+14. Provider updates the job
+15. Provider marks work completed
+16. Customer confirms completion
+17. Hasi fee appears in provider balance
+18. Customer receives review invitation
+19. Verified review can be submitted
+20. Provider password reset works
+21. My Requests works on the same device
+22. Lost-link recovery email works
+23. Google registration and login work when configured
+24. Mobile layouts work
+25. Invalid secure tokens are rejected
+26. Suspended or unapproved providers cannot receive work
+
+CUSTOMER REQUEST FORM
+
+Keep the existing customer form simple.
+
+Required:
+
+- Service
+- General area
+- Brief description
+- First name
+- WhatsApp
+- Email
+
+Optional:
+
+- Photos
+- Preferred date
+- Budget
+
+Do not add more required fields or customer account creation.
+
+EXTERNAL CONFIGURATION
+
+Document exactly where to add:
+
+PASSWORD_SALT
+RESEND_API_KEY
+RESEND_FROM_EMAIL
+HASI_SUPPORT_EMAIL
+HASI_PUBLIC_URL
+GOOGLE_CLIENT_ID
+GOOGLE_CLIENT_SECRET
+GOOGLE_REDIRECT_URI
+
+Never hardcode secrets or commit them to GitHub.
+
+The app must still run in development when Resend or Google credentials are missing.
+
+FINAL REPORT
+
+After completing all work, provide:
+
+- Features completed
+- Files changed
+- Database migrations added
+- Tests passed
+- Tests failed
+- Required Replit secrets
+- Exact Google authorized origin
+- Exact Google redirect URI
+- Resend setup still required
+- Remaining manual operations
+- Remaining launch blockers
+- Final recommendation: ready for controlled beta or not ready
+
+Do not add unrelated features.
+
+Do not stop after creating plans or visual shells. Implement, test, and finish the real database-backed workflows.
