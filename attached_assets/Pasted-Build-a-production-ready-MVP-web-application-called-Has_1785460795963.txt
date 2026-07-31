@@ -1,0 +1,1068 @@
+Build a production-ready MVP web application called “Hasi Aruba”.
+
+Hasi Aruba is a bilingual English/Spanish service marketplace for Aruba. Customers submit work requests, Hasi reviews them, matching providers receive secure links to quote or request an inspection, the customer compares options, chooses a provider, confirms completion, and leaves a verified review.
+
+The application must be mobile-first, professional, simple to use, and structured so more automation can be added later.
+
+IMPORTANT DEVELOPMENT RULES
+
+1. Use a modern full-stack TypeScript architecture suitable for Replit.
+2. Use PostgreSQL through Supabase for production data.
+3. Use Supabase Storage for photos, videos, logos, documents, and generated invoices.
+4. Use Supabase authentication for providers and administrators.
+5. Customers should not need an account.
+6. Use secure tokenized links for customer request pages and provider response links.
+7. Use Resend for transactional emails.
+8. If Supabase or Resend credentials are not yet available, create working development adapters and a mock email outbox so the app can still be tested.
+9. Store all keys in environment variables. Never hardcode secrets.
+10. Prepare the project for a private GitHub repository.
+11. Include database migrations, seed scripts, a README, environment-variable instructions, and deployment instructions.
+12. Production data must begin empty. Demo data may exist only in development mode.
+13. Do not display fake ratings, fake completed-job numbers, or fake reviews.
+14. Build in clear phases and test each important workflow.
+15. Do not implement online customer payments or automated WhatsApp API messaging yet.
+
+BRAND
+
+Brand name:
+Hasi Aruba
+
+Primary domain placeholder:
+HasiAruba.com
+
+English slogan:
+Request. Compare. Choose.
+
+Spanish slogan:
+Solicita. Compara. Elige.
+
+Visual style:
+- Premium and trustworthy
+- Aruba-inspired
+- Dark blue, turquoise, white, and warm yellow accents
+- Clean typography
+- Spacious layout
+- Rounded modern interface
+- Mobile-first
+- No crowded handyman-flyer appearance
+
+Create a simple temporary Hasi Aruba logo that can later be replaced.
+
+LANGUAGES
+
+Launch in:
+- English
+- Spanish
+
+Requirements:
+- Language selector in the header
+- Remember the selected language
+- All public pages, dashboards, emails, statuses, forms, validation messages, invoice labels, and system messages must support both languages
+- Use structured translation dictionaries
+- Make the architecture ready to add Papiamento later without rebuilding the application
+- Provider and customer language preferences must be stored
+
+USER ROLES
+
+1. Customer
+- No account required
+- Submits work request
+- Receives secure request-status link
+- Views provider options
+- Chooses a provider
+- Confirms completion
+- Reports an issue
+- Leaves verified review
+
+2. Provider
+- Creates an account
+- Completes provider profile
+- Receives matching requests
+- Submits quotations
+- Requests inspections
+- Declines requests
+- Tracks jobs
+- Marks jobs completed
+- Enters final job price
+- Creates optional invoices
+- Views pending Hasi balance
+- Views monthly statements
+- Manages profile, reviews, services, and availability
+
+3. Administrator
+- Full control
+- Approves providers
+- Reviews customer requests
+- Selects which providers receive each request
+- Reviews submitted quotations
+- Creates client comparison pages
+- Handles disputes
+- Confirms jobs manually when necessary
+- Moderates reviews
+- Manages WhatsApp delivery requests
+- Manages provider balances and monthly statements
+- Configures pricing, categories, areas, and launch offers
+- Views audit logs
+
+4. Staff administrator
+- Add a permission system so another person can later handle customer support, WhatsApp delivery, provider approvals, or billing without receiving full owner access
+
+PUBLIC WEBSITE
+
+Create these pages:
+
+1. Landing page
+2. Request a Service
+3. How It Works
+4. Services
+5. Provider Directory
+6. Provider Profile
+7. Apply as a Provider
+8. About Hasi Aruba
+9. Contact
+10. Privacy Policy placeholder
+11. Terms and Conditions placeholder
+12. Customer secure request-status page
+13. Customer secure provider-comparison page
+14. Customer completion-confirmation page
+15. Customer verified-review page
+
+LANDING PAGE CONTENT
+
+The landing page should clearly communicate:
+
+“One request. Multiple local options. You choose.”
+
+Include:
+- Main headline
+- English and Spanish localized text
+- Request Service call-to-action
+- Apply as Provider call-to-action
+- Three-step explanation
+- Service categories
+- Trust section
+- Explanation that requesting is free
+- Explanation that clients are contacted through Hasi Aruba
+- Real reviews section that remains empty until real reviews exist
+- Honest launch message such as:
+  “Hasi Aruba is launching with a selected group of local service providers. Every request is personally reviewed.”
+
+LAUNCH SERVICE CATEGORIES
+
+Create these initial categories, but allow administrators to add, edit, disable, and reorder categories:
+
+- Handyman
+- Cleaning
+- Air Conditioning
+- Plumbing
+- Painting
+- Trash Removal
+- Landscaping
+- Moving and Delivery
+
+Each category can have subcategories.
+
+CUSTOMER REQUEST FORM
+
+Customers should submit without creating an account.
+
+Collect:
+
+- Preferred language
+- Full name
+- WhatsApp number
+- Email
+- Service category
+- Service subcategory
+- General area in Aruba
+- Short title
+- Detailed description
+- Preferred date
+- Flexible date yes/no
+- Urgent yes/no
+- Whether somebody is available to provide access
+- Photos
+- Optional videos
+- Optional budget
+- Option to indicate whether an inspection is acceptable
+- Agreement to privacy and contact terms
+
+Do not publicly expose the exact address.
+
+After submission:
+
+1. Generate a human-friendly request number such as HA-1042.
+2. Generate a secure random customer access token.
+3. Display a success page.
+4. Send confirmation email in the customer’s selected language.
+5. Add the request to the admin dashboard with status “New”.
+6. Show the customer a secure status page.
+7. Include a button that opens the official Hasi WhatsApp with a prepared message containing the request number.
+8. Do not require WhatsApp automation in the MVP.
+
+Suggested customer statuses:
+
+- Request received
+- Under review
+- Providers contacted
+- Responses received
+- Options available
+- Provider selected
+- Inspection scheduled
+- Work in progress
+- Completion awaiting confirmation
+- Completed
+- Issue reported
+- Cancelled
+
+PROVIDER REGISTRATION
+
+Provider profile fields:
+
+- Person or company
+- Legal/business name
+- Public display name
+- Logo or profile photo
+- Description
+- WhatsApp
+- Email
+- Address or service base
+- Areas served
+- Service categories and subcategories
+- Languages
+- Availability
+- Emergency availability
+- Minimum call-out price
+- Quotes from photos yes/no
+- Inspection required depending on job yes/no
+- Free inspection, paid inspection, or deducted-if-hired options
+- Inspection fee
+- Work photos
+- References
+- Certifications
+- Optional business-registration document
+- Optional identification document
+- Terms acceptance
+
+Provider verification badges must be individually controlled by the administrator:
+
+- Email verified
+- Phone verified
+- Identity verified
+- Business registration verified
+- Certification verified
+- Hasi Preferred Provider
+
+Never display a verification badge unless the administrator enabled it.
+
+Provider statuses:
+
+- Application incomplete
+- Awaiting review
+- Approved
+- Suspended
+- Rejected
+
+PROVIDER MATCHING
+
+When a customer submits a request:
+
+1. The system suggests matching providers based on:
+   - Active status
+   - Category
+   - Subcategory
+   - Area served
+   - Language
+   - Availability preferences
+2. The administrator reviews the suggestions.
+3. The administrator selects which providers receive the request.
+4. The selected providers receive an email with a unique secure response link.
+5. The client’s phone number, email, and exact address remain hidden until the client selects that provider.
+
+Do not automatically email every provider during the MVP. Administrator approval is required before sending.
+
+SECURE PROVIDER RESPONSE PAGE
+
+The provider opens a secure request link without needing to sign in again when the token is valid.
+
+Show:
+
+- Request number
+- Category
+- General area
+- Description
+- Photos and permitted videos
+- Preferred date
+- Urgency
+- Inspection preference
+- Clarification notes from admin
+- Expiration time for response
+
+Provider choices:
+
+1. Submit quotation
+2. Request inspection
+3. Decline
+4. Ask Hasi for clarification
+
+QUOTATION FORM
+
+Quotation fields:
+
+- Quote title
+- Line items
+- Quantity
+- Unit price
+- Labour
+- Materials
+- Additional costs
+- Discount
+- Total client price
+- What is included
+- What is excluded
+- Earliest availability
+- Estimated duration
+- Payment terms
+- Deposit requirement
+- Warranty
+- Quote expiration date
+- Provider notes
+
+The provider must be able to save a draft and preview before submitting.
+
+HASI FEE CALCULATOR
+
+Use this configurable pricing structure:
+
+- Final job price up to AWG 149: AWG 10
+- AWG 150–299: AWG 15
+- AWG 300–999: 10%
+- AWG 1,000–2,499: 7.5%
+- AWG 2,500 and above: 5%
+
+The maximum fee for AWG 2,500+ must be configurable in the admin settings. Do not permanently hardcode a final cap.
+
+Provider quotation screen must show:
+
+- Price charged to client
+- Estimated Hasi fee
+- Estimated provider earnings
+- Founding-provider discount, when applicable
+- Estimated amount due to Hasi
+
+Example layout:
+
+Client price: AWG ___
+Estimated Hasi fee: AWG ___
+Provider receives: AWG ___
+
+Do not use a default AWG 50 example in public provider marketing.
+
+Provide two price-entry modes:
+
+Mode A:
+“I want to charge the client”
+- Provider enters client price
+- Hasi calculates fee and provider earnings
+
+Mode B:
+“I want to receive”
+- Provider enters desired net earnings
+- System calculates the suggested client price needed to achieve that net amount under the pricing tiers
+- Correctly handle tier boundaries
+- Use a reliable calculation method and round currency to two decimals
+
+Provider must confirm:
+
+“I understand that the final Hasi fee is based on the final client-confirmed job price.”
+
+FOUNDING PROVIDER OFFER
+
+Make this configurable.
+
+Default launch offer:
+- First two completed and client-confirmed jobs have no Hasi commission
+- Normal fee still appears
+- Launch discount removes the fee
+- Provider sees exactly what the normal future fee would have been
+
+Example:
+
+Normal Hasi fee: AWG 15
+Founding Provider discount: -AWG 15
+Amount due to Hasi: AWG 0
+
+INSPECTION FLOW
+
+Provider can select:
+
+- Free inspection
+- Paid inspection
+- Inspection fee deducted if hired
+
+Provider proposes up to three appointment options.
+
+Customer chooses an appointment from the secure comparison page.
+
+After inspection, provider can submit a final quotation linked to that inspection.
+
+CLIENT COMPARISON PAGE
+
+The administrator reviews provider responses before making them visible.
+
+Customer receives one secure comparison page showing:
+
+- Provider name
+- Provider photo/logo
+- Verification badges
+- Verified rating
+- Number of verified Hasi reviews
+- New provider label when there are no reviews
+- Availability
+- Price
+- Inspection requirement
+- Inspection fee
+- What is included
+- What is excluded
+- Warranty
+- Provider profile link
+- Work photos
+- Choose Provider button
+
+Do not expose provider contact information until the customer selects that provider.
+
+The administrator should have a “Copy WhatsApp message” button that creates a clean localized message containing:
+
+- Request number
+- Number of options available
+- Secure comparison link
+- Hasi support message
+
+The administrator manually sends this through the Hasi WhatsApp during the MVP.
+
+PROVIDER SELECTION
+
+When the customer chooses a provider:
+
+1. Save selection timestamp.
+2. Mark other responses as not selected.
+3. Reveal client contact details and service address to the selected provider.
+4. Reveal provider contact details to the customer.
+5. Notify provider by email.
+6. Notify customer by email.
+7. Update the job status.
+8. Create an audit-log entry.
+
+Allow the administrator to reverse a selection with a required reason.
+
+HASI MANAGED SERVICE
+
+Prepare the data model for a future “Hasi Managed Service” option.
+
+For the MVP:
+- Administrator may create a managed-service option manually.
+- The administrator enters:
+  - Customer-facing price
+  - Worker/subcontractor cost
+  - Hasi gross margin
+  - Included work
+  - Materials policy
+- The client sees:
+  “Hasi Managed Service — coordinated directly by Hasi Aruba.”
+- Keep this feature disabled by default through an admin setting.
+- Do not mix managed-service pricing with normal provider commission calculations.
+
+JOBS AND COMPLETION
+
+After provider selection, create a job record.
+
+Provider can update:
+
+- Inspection scheduled
+- Appointment confirmed
+- On the way
+- Work started
+- Work completed
+- Additional work requested
+- Customer unavailable
+- Cancelled
+
+When marking completed, provider enters:
+
+- Completion date
+- Final job price
+- Explanation of price changes
+- Final line items
+- Before photos
+- After photos
+- Completion notes
+- Warranty information
+
+The system calculates the final Hasi fee from the final price.
+
+Do not add the fee to the provider’s payable balance yet.
+
+CLIENT COMPLETION CONFIRMATION
+
+Send the customer a secure email link asking:
+
+- Was the work completed?
+- Was the final price correct?
+- Confirm final price
+- Report a problem
+
+Options:
+
+1. Confirm completed
+2. Report issue
+3. Job not completed
+
+Only after the customer confirms:
+
+- Mark job completed and confirmed
+- Add the Hasi fee to the provider’s pending balance
+- Apply founding-provider discount if eligible
+- Create verified-review invitation
+- Create audit-log entry
+
+Allow admin manual confirmation only with a required reason and audit log.
+
+VERIFIED REVIEWS
+
+Only customers linked to a completed and confirmed Hasi job may review.
+
+Review fields:
+
+- Overall rating
+- Quality
+- Communication
+- Punctuality
+- Price accuracy
+- Written review
+- Optional photos
+- Permission to publish first name
+- Permission to publish work photos
+
+Display:
+
+- Verified Hasi Job badge
+- Service category
+- General area
+- Month and year
+- Provider response, if added
+
+Provider may publicly respond once.
+
+Administrator can hide abusive or inappropriate reviews, but every moderation action must be logged.
+
+INVOICE OPTIONS
+
+After the job is completed, the provider chooses:
+
+1. Generate invoice with Hasi Aruba
+2. I will provide my own invoice
+3. No invoice through Hasi
+
+Option 1 costs AWG 1 per generated invoice.
+
+The AWG 1 fee must be configurable.
+
+No charge applies while editing or previewing.
+
+INVOICE EDITOR
+
+When provider selects Hasi invoice:
+
+Prefill information from:
+- Provider profile
+- Customer information
+- Accepted quotation
+- Final job details
+- Final price
+- Completion date
+- Provider payment information
+- Next invoice number
+
+The provider can edit everything before generation:
+
+- Customer name
+- Customer address
+- Customer email
+- Customer WhatsApp
+- Invoice date
+- Due date
+- Service date
+- Invoice number
+- Description
+- Line items
+- Labour
+- Materials
+- Quantity
+- Unit prices
+- Discounts
+- Deposits paid
+- Remaining balance
+- Payment instructions
+- Bank information
+- Warranty
+- Notes
+- Invoice language
+
+Interface requirements:
+- Very simple editing form
+- Live professional preview
+- Save Draft
+- Preview Invoice
+- Generate Invoice — AWG 1
+
+Only charge AWG 1 after final generation.
+
+INVOICE PDF
+
+Create a professional PDF showing:
+
+- Provider logo
+- Provider company information
+- Invoice number
+- Invoice date
+- Due date
+- Client information
+- Job reference
+- Itemized services
+- Subtotal
+- Discounts
+- Deposit
+- Total
+- Balance due
+- Payment details
+- Warranty and notes
+- Footer:
+  “Issued by [Provider Name]”
+  “Generated through Hasi Aruba”
+
+Hasi Aruba must not be shown as the issuer unless the invoice is specifically for a Hasi Managed Service.
+
+Invoice numbering must be separate for each provider.
+
+Generated invoices must remain stored.
+
+INVOICE DELIVERY OPTIONS
+
+After generation, allow:
+
+1. Email client
+2. Request Hasi Aruba WhatsApp delivery
+3. Download PDF
+
+There is only one AWG 1 charge for the invoice. Email, WhatsApp delivery request, and download must not create extra fees.
+
+Email client:
+- Send invoice PDF or secure invoice link through Resend
+- Record sent, delivered, opened, or failed status when available
+
+Request Hasi WhatsApp delivery:
+- Create an item in an administrator WhatsApp delivery queue
+- Show client name, WhatsApp number, provider, invoice number, total, due date, invoice link, language, and message template
+- Provide a “Copy message” button
+- Administrator manually sends it from the official Hasi WhatsApp
+- Administrator marks it Sent or Failed
+- Record timestamp and administrator
+
+Download:
+- Download the professional PDF
+
+INVOICE CORRECTIONS
+
+Before generation:
+- Unlimited free editing
+
+After generation:
+- Allow correction of non-financial details without charging another AWG 1
+- Retain revision history
+- Financial changes must create a corrected invoice version while retaining the original record
+- Clearly label cancelled or replaced invoices
+- Never reuse invoice numbers
+
+PROVIDER BALANCES
+
+A Hasi fee becomes payable only when:
+
+- Client selected the provider
+- Job was completed
+- Client confirmed completion
+
+Provider dashboard shows:
+
+- Pending Hasi balance
+- Unbilled fees
+- Next statement date
+- Completed jobs included
+- Invoice-generation charges
+- Discounts
+- Credits
+- Previous statements
+- Payments
+- Overdue amount
+
+MONTHLY STATEMENTS
+
+Billing rule:
+
+- Jobs confirmed through the 26th are included in the statement generated on the 27th
+- Jobs confirmed on or after the 27th move to the next statement
+- Make dates configurable in admin settings
+
+At MVP launch:
+- Administrator manually presses “Generate Monthly Statements”
+- Generate one statement per provider
+- Include each job, final price, applicable fee, founding discount, invoice fees, adjustments, and total due
+- Send statement by email
+- Provider can download PDF
+- Provider can upload payment proof
+- Administrator verifies payment and marks statement Paid
+
+Statuses:
+- Draft
+- Issued
+- Payment submitted
+- Paid
+- Overdue
+- Disputed
+- Cancelled
+
+If overdue:
+- Administrator can pause new job opportunities
+- Do not delete provider profile or reviews
+- Reactivate when payment is confirmed
+
+ADMIN DASHBOARD
+
+Create these sections:
+
+1. Overview
+2. Customer Requests
+3. Provider Matching
+4. Provider Applications
+5. Providers
+6. Quotations
+7. Inspections
+8. Jobs
+9. Completion Confirmations
+10. Disputes
+11. Reviews
+12. Hasi Invoices
+13. WhatsApp Delivery Queue
+14. Provider Balances
+15. Monthly Statements
+16. Categories
+17. Aruba Areas
+18. Pricing Settings
+19. Founding Provider Settings
+20. Email Templates
+21. Admin and Staff Accounts
+22. Audit Logs
+23. Platform Settings
+
+Dashboard overview metrics:
+
+- New requests
+- Requests awaiting review
+- Provider responses
+- Options awaiting client
+- Active jobs
+- Completion confirmations pending
+- Disputes
+- WhatsApp deliveries pending
+- Pending provider balance
+- Overdue statements
+- Completed jobs
+- Verified reviews
+
+PROVIDER DASHBOARD
+
+Sections:
+
+- Overview
+- New Requests
+- Submitted Responses
+- Inspections
+- Accepted Jobs
+- Completed Jobs
+- Invoice Drafts
+- Generated Invoices
+- Reviews
+- Profile
+- Services and Areas
+- Availability
+- Balance
+- Statements
+- Payment Proof
+- Account Settings
+
+Provider metrics:
+
+- Requests received
+- Response rate
+- Jobs selected
+- Completed jobs
+- Average rating
+- Average response time
+- Pending balance
+- Next statement date
+
+CUSTOMER AND PROVIDER PRIVACY
+
+- Do not expose customer contact information before provider selection
+- Do not expose exact property address before provider selection
+- Provider secure links must expire
+- Customer secure links must use strong random tokens
+- Store uploaded private documents securely
+- Verification documents must never be public
+- Validate all uploads
+- Add file size and file type restrictions
+- Add rate limiting
+- Add spam protection
+- Add server-side validation
+- Add audit logging for sensitive actions
+- Add role-based permissions
+- Add secure session handling
+- Never place Supabase service-role keys in client-side code
+
+EMAILS THROUGH RESEND
+
+Create bilingual templates for:
+
+Customer:
+- Request received
+- Options available
+- Provider selected
+- Inspection scheduled
+- Completion confirmation
+- Review invitation
+- Invoice email
+
+Provider:
+- Application received
+- Provider approved
+- New matching request
+- Clarification request
+- Provider selected
+- Inspection selected
+- Completion reminder
+- Monthly statement
+- Payment reminder
+
+Admin:
+- New customer request
+- New provider application
+- Provider response received
+- Customer reported issue
+- WhatsApp delivery requested
+- Payment proof uploaded
+
+Use environment variables:
+
+SUPABASE_URL
+SUPABASE_ANON_KEY
+SUPABASE_SERVICE_ROLE_KEY
+RESEND_API_KEY
+RESEND_FROM_EMAIL
+HASI_SUPPORT_EMAIL
+HASI_WHATSAPP_NUMBER
+HASI_PUBLIC_URL
+ADMIN_INITIAL_EMAIL
+
+If RESEND_API_KEY is missing:
+- Store development emails in a local email-outbox database table
+- Show them in a development-only admin screen
+- Do not crash
+
+DATABASE ENTITIES
+
+Design normalized PostgreSQL tables for at least:
+
+- users
+- roles
+- staff_permissions
+- provider_profiles
+- provider_services
+- provider_areas
+- provider_documents
+- provider_work_photos
+- provider_verifications
+- service_categories
+- service_subcategories
+- aruba_areas
+- customer_requests
+- request_media
+- request_provider_invites
+- provider_responses
+- quotations
+- quotation_items
+- inspections
+- jobs
+- job_status_history
+- job_media
+- completion_confirmations
+- disputes
+- reviews
+- review_responses
+- invoices
+- invoice_items
+- invoice_revisions
+- invoice_delivery_requests
+- provider_fee_entries
+- provider_balances
+- monthly_statements
+- statement_items
+- payment_proofs
+- platform_settings
+- pricing_tiers
+- email_outbox
+- audit_logs
+- secure_tokens
+
+Use UUID primary keys internally.
+
+Use separate human-friendly identifiers:
+
+- Requests: HA-1042
+- Jobs: JOB-1042
+- Hasi invoices: provider-specific invoice numbers
+- Provider statements: HS-2026-0001
+
+PRICING ENGINE
+
+Build the pricing calculation as a reusable tested server-side module.
+
+Requirements:
+
+- Calculate fees from client price
+- Calculate provider net earnings
+- Calculate suggested client price from desired provider earnings
+- Apply founding-provider discounts
+- Apply configurable fee cap
+- Support future custom provider pricing
+- Save the pricing rule used for every accepted job so historical fees do not change when admin edits future pricing
+- Include automated tests for boundary values:
+  - AWG 149
+  - AWG 150
+  - AWG 299
+  - AWG 300
+  - AWG 999
+  - AWG 1,000
+  - AWG 2,499
+  - AWG 2,500
+
+DESIGN REQUIREMENTS
+
+- Mobile-first
+- Works well from 320px width upward
+- Professional desktop dashboards
+- Accessible labels and keyboard navigation
+- Clear empty states
+- Loading states
+- Error states
+- Success confirmations
+- Avoid excessive animation
+- No fake testimonials
+- No fake provider statistics
+- Use real data only
+- Use AWG as the default currency
+- Support future USD currency but do not enable it yet
+
+MVP MANUAL VS AUTOMATIC OPERATIONS
+
+Automatic:
+- Request submission
+- Request number generation
+- Email confirmations
+- Provider matching suggestions
+- Secure provider response forms
+- Fee calculations
+- Comparison-page generation
+- Selection recording
+- Completion confirmation links
+- Verified-review collection
+- Invoice PDF generation
+- Balance calculations
+- Statement preparation
+
+Manual at launch:
+- Customer WhatsApp contact
+- Selecting providers to notify
+- Reviewing quotations
+- Sending comparison links through WhatsApp
+- Sending invoices through Hasi WhatsApp
+- Handling disputes
+- Generating monthly statements
+- Verifying payments
+
+Do not integrate the WhatsApp Business API yet.
+
+TESTING
+
+Add:
+
+- Unit tests for pricing
+- Unit tests for status transitions
+- Unit tests for secure-token validation
+- Integration tests for request submission
+- Integration tests for provider response
+- Integration tests for client provider selection
+- Integration tests for completion and fee creation
+- Integration tests for invoice generation
+- Basic end-to-end tests for English and Spanish flows
+
+FIRST DEVELOPMENT MILESTONE
+
+Before building every advanced feature, complete and test this first usable vertical workflow:
+
+1. English/Spanish landing page
+2. Customer submits request with photos
+3. Admin sees request
+4. Admin selects a provider
+5. Provider receives a development email/secure link
+6. Provider submits quotation
+7. Fee calculation is displayed
+8. Admin approves quotation
+9. Customer comparison page becomes available
+10. Customer selects provider
+11. Provider marks job completed
+12. Customer confirms completion
+13. Verified review is created
+14. Hasi fee appears in provider pending balance
+
+After that workflow works, build:
+
+15. Provider registration and profiles
+16. Inspections
+17. Invoice generation
+18. Email delivery
+19. Manual WhatsApp delivery queue
+20. Monthly statements and payment proof
+21. Staff permissions
+22. Additional polish and testing
+
+DELIVERABLES
+
+At completion provide:
+
+- Working Replit application
+- Database schema and migrations
+- Responsive English/Spanish interface
+- Admin login
+- Provider login
+- Customer no-account workflow
+- Development seed instructions
+- Environment-variable template
+- README
+- GitHub setup instructions
+- Supabase setup instructions
+- Resend setup instructions
+- Deployment instructions
+- List of unfinished or intentionally manual functions
+- Test credentials for development only
+- Clear instructions for replacing the temporary logo and contact placeholders
+
+Begin by creating a concise implementation plan and project structure, then immediately implement the first development milestone. Do not stop after only creating mockups. Build the real database-backed workflow.
