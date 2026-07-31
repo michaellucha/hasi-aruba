@@ -1,5 +1,5 @@
 import { Router } from "express";
-import { db, customerRequestsTable, providerProfilesTable, providerServicesTable, providerAreasTable, requestProviderInvitesTable, providerResponsesTable, jobsTable, reviewsTable, monthlyStatementsTable, statementItemsTable, providerFeeEntriesTable, auditLogsTable, requestStatusHistoryTable, jobStatusHistoryTable, serviceCategoriesTable, arubaAreasTable, platformSettingsTable } from "@workspace/db";
+import { db, customerRequestsTable, providerProfilesTable, providerServicesTable, providerAreasTable, requestProviderInvitesTable, providerResponsesTable, jobsTable, reviewsTable, monthlyStatementsTable, statementItemsTable, providerFeeEntriesTable, auditLogsTable, requestStatusHistoryTable, jobStatusHistoryTable, serviceCategoriesTable, arubaAreasTable, platformSettingsTable, requestMediaTable } from "@workspace/db";
 import { eq, and, desc, count, sum, sql, gte, lte, like, or } from "drizzle-orm";
 import { requireAuth, type AuthenticatedRequest } from "../lib/auth";
 import { generateId, generateSecureToken } from "../lib/tokens";
@@ -63,10 +63,13 @@ router.get("/requests", async (req, res) => {
 router.get("/requests/:id", async (req, res) => {
   const [request] = await db.select().from(customerRequestsTable).where(eq(customerRequestsTable.id, req.params.id)).limit(1);
   if (!request) { res.status(404).json({ error: "Request not found" }); return; }
-  const invites = await db.select().from(requestProviderInvitesTable).where(eq(requestProviderInvitesTable.requestId, request.id));
-  const responses = await db.select().from(providerResponsesTable).where(eq(providerResponsesTable.requestId, request.id));
-  const history = await db.select().from(requestStatusHistoryTable).where(eq(requestStatusHistoryTable.requestId, request.id)).orderBy(requestStatusHistoryTable.createdAt);
-  res.json({ ...request, invites, responses, statusHistory: history });
+  const [invites, responses, history, media] = await Promise.all([
+    db.select().from(requestProviderInvitesTable).where(eq(requestProviderInvitesTable.requestId, request.id)),
+    db.select().from(providerResponsesTable).where(eq(providerResponsesTable.requestId, request.id)),
+    db.select().from(requestStatusHistoryTable).where(eq(requestStatusHistoryTable.requestId, request.id)).orderBy(requestStatusHistoryTable.createdAt),
+    db.select({ url: requestMediaTable.url, mediaType: requestMediaTable.mediaType, createdAt: requestMediaTable.createdAt }).from(requestMediaTable).where(eq(requestMediaTable.requestId, request.id)).orderBy(requestMediaTable.createdAt),
+  ]);
+  res.json({ ...request, invites, responses, statusHistory: history, media });
 });
 
 // PATCH /api/admin/requests/:id/status

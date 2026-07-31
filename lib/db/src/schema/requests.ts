@@ -60,6 +60,17 @@ export const requestStatusHistoryTable = pgTable("request_status_history", {
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 });
 
+// Tracks server-issued presigned upload URLs; prevents forged/replayed media paths
+export const mediaUploadTokensTable = pgTable("media_upload_tokens", {
+  id: text("id").primaryKey(),
+  objectPath: text("object_path").notNull().unique(),
+  contentType: text("content_type").notNull(),
+  sizeBytes: integer("size_bytes").notNull(),
+  expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+  usedAt: timestamp("used_at", { withTimezone: true }),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
 export const requestSequenceTable = pgTable("request_sequence", {
   id: text("id").primaryKey().default("singleton"),
   lastNumber: integer("last_number").notNull().default(1000),

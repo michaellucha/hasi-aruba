@@ -1,4 +1,5 @@
 - [Orval + Zod integer fix](orval-zod-integer.md) — use type: number in OpenAPI (not integer) to avoid Orval generating z.int() for Zod v3
+- [Orval codegen types conflict](orval-codegen-types-conflict.md) — remove `schemas` from orval zod config; types/ dir creates duplicate-export TS errors with api.ts
 - [Orval params collision pattern](orval-params-collision.md) — endpoints with BOTH path params AND query params generate duplicate *Params name in api.ts + types/; remove the query param to fix
 - [DB build requirement](db-build.md) — after adding schema files, run `cd lib/db && npx tsc -p tsconfig.json` to regenerate dist/ before api-server typecheck works
 - [Hasi Aruba credentials and seed](hasi-aruba-setup.md) — admin login, password scheme, seed-on-startup pattern

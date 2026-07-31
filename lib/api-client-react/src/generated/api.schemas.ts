@@ -256,7 +256,8 @@ export interface ServiceRequestInput {
   inspectionAccepted?: boolean;
   /** @nullable */
   budgetAwg?: number | null;
-  mediaUrls?: string[];
+  /** Server-issued upload token IDs from POST /api/storage/uploads/request-url. Each token is validated, claimed atomically, and linked as a media row. */
+  uploadTokenIds?: string[];
   agreeToTerms: boolean;
 }
 
@@ -862,6 +863,26 @@ export interface PlatformSettingsUpdate {
   foundingProviderFreeJobs?: number;
   managedServiceEnabled?: boolean;
   feeCap2500?: number;
+}
+
+export interface RequestUploadUrlBody {
+  name: string;
+  size: number;
+  contentType: string;
+}
+
+export type RequestUploadUrlResponseMetadata = {
+  name?: string;
+  size?: number;
+  contentType?: string;
+};
+
+export interface RequestUploadUrlResponse {
+  uploadURL: string;
+  objectPath: string;
+  /** Server-issued token; submit in uploadTokenIds on request creation to validate and claim this upload. */
+  uploadTokenId: string;
+  metadata?: RequestUploadUrlResponseMetadata;
 }
 
 export interface EmailOutboxEntry {

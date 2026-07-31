@@ -1,0 +1,195 @@
+import { Readable } from 'stream';
+import { RequestUploadUrlBody, RequestUploadUrlResponse } from '@workspace/api-zod';
+import { Router, type IRouter, type Request, type Response } from 'express';
+import { eq, and } from 'drizzle-orm';
+import {
+  ObjectNotFoundError,
+  ObjectStorageService,
+} from '../lib/objectStorage';
+import { requireAuth, type AuthenticatedRequest } from '../lib/auth';
+import { db, requestMediaTable, requestProviderInvitesTable, mediaUploadTokensTable } from '@workspace/db';
+import { generateId } from '../lib/tokens';
+
+const router: IRouter = Router();
+const objectStorageService = new ObjectStorageService();
+
+const ALLOWED_IMAGE_TYPES = new Set([
+  'image/jpeg', 'image/jpg', 'image/png',
+  'image/webp', 'image/gif', 'image/heic', 'image/heif',
+]);
+const MAX_FILE_SIZE_BYTES = 10 * 1024 * 1024; // 10 MB
+
+/**
+ * POST /storage/uploads/request-url
+ *
+ * Public endpoint — issues a presigned GCS PUT URL for a single customer photo.
+ * Enforces image-only MIME types and 10 MB limit on the declared metadata.
+ * Each call inserts a server-side `media_upload_tokens` record so the request-
+ * submission endpoint can verify that submitted paths were truly minted here.
+ */
+router.post('/storage/uploads/request-url', async (req: Request, res: Response) => {
+  const parsed = RequestUploadUrlBody.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: 'Missing or invalid required fields' });
+    return;
+  }
+
+  const { name, size, contentType } = parsed.data;
+
+  // Enforce image-only uploads
+  const mimeBase = contentType.split(';')[0].trim().toLowerCase();
+  if (!ALLOWED_IMAGE_TYPES.has(mimeBase)) {
+    res.status(400).json({ error: 'Only image files are accepted (JPEG, PNG, WebP, GIF, HEIC)' });
+    return;
+  }
+
+  // Enforce 10 MB per-file limit
+  if (size > MAX_FILE_SIZE_BYTES) {
+    res.status(400).json({ error: `File too large. Maximum size is ${MAX_FILE_SIZE_BYTES / 1024 / 1024} MB.` });
+    return;
+  }
+
+  try {
+    const uploadURL = await objectStorageService.getObjectEntityUploadURL();
+    const objectPath = objectStorageService.normalizeObjectEntityPath(uploadURL);
+
+    // Record the token server-side; expires in 2 hours
+    const tokenId = generateId();
+    const expiresAt = new Date(Date.now() + 2 * 60 * 60 * 1000);
+    await db.insert(mediaUploadTokensTable).values({
+      id: tokenId,
+      objectPath,
+      contentType: mimeBase,
+      sizeBytes: size,
+      expiresAt,
+    });
+
+    res.json(
+      RequestUploadUrlResponse.parse({
+        uploadURL,
+        objectPath,
+        uploadTokenId: tokenId,
+        metadata: { name, size, contentType },
+      }),
+    );
+  } catch (error) {
+    req.log.error({ err: error }, 'Error generating upload URL');
+    res.status(500).json({ error: 'Failed to generate upload URL' });
+  }
+});
+
+/**
+ * GET /storage/public-objects/*
+ *
+ * Unconditionally public — serves assets from PUBLIC_OBJECT_SEARCH_PATHS.
+ */
+router.get('/storage/public-objects/*filePath', async (req: Request, res: Response) => {
+  try {
+    const raw = req.params.filePath;
+    const filePath = Array.isArray(raw) ? raw.join('/') : raw;
+    const file = await objectStorageService.searchPublicObject(filePath);
+    if (!file) {
+      res.status(404).json({ error: 'File not found' });
+      return;
+    }
+    const response = await objectStorageService.downloadObject(file);
+    res.status(response.status);
+    response.headers.forEach((value, key) => res.setHeader(key, value));
+    if (response.body) {
+      const nodeStream = Readable.fromWeb(response.body as ReadableStream<Uint8Array>);
+      nodeStream.pipe(res);
+    } else {
+      res.end();
+    }
+  } catch (error) {
+    req.log.error({ err: error }, 'Error serving public object');
+    res.status(500).json({ error: 'Failed to serve public object' });
+  }
+});
+
+/**
+ * GET /storage/objects/*
+ *
+ * Serves uploaded customer request photos with object-level authorization:
+ * - Admin/staff: access any request photo
+ * - Provider: access only photos from requests they have an active invite for
+ * - Anyone else: 403
+ */
+router.get('/storage/objects/*path', requireAuth(), async (req: Request, res: Response) => {
+  try {
+    const raw = req.params.path;
+    const wildcardPath = Array.isArray(raw) ? raw.join('/') : raw;
+    const objectPath = `/objects/${wildcardPath}`;
+
+    // Object-level authorization: look up which request owns this path
+    const [mediaRow] = await db
+      .select({ requestId: requestMediaTable.requestId })
+      .from(requestMediaTable)
+      .where(eq(requestMediaTable.url, objectPath))
+      .limit(1);
+
+    const authReq = req as AuthenticatedRequest;
+    const { role, providerId } = authReq.auth;
+
+    if (!mediaRow) {
+      // Object exists in storage but not linked to any request — deny
+      res.status(403).json({ error: 'Forbidden' });
+      return;
+    }
+
+    if (role === 'admin' || role === 'staff') {
+      // Admins and staff can view all request photos
+    } else if (role === 'provider' && providerId) {
+      // Provider must have a non-declined, non-expired active invite for this request
+      const now = new Date();
+      const [invite] = await db
+        .select({
+          id: requestProviderInvitesTable.id,
+          status: requestProviderInvitesTable.status,
+          expiresAt: requestProviderInvitesTable.expiresAt,
+        })
+        .from(requestProviderInvitesTable)
+        .where(
+          and(
+            eq(requestProviderInvitesTable.requestId, mediaRow.requestId),
+            eq(requestProviderInvitesTable.providerId, providerId),
+          ),
+        )
+        .limit(1);
+      // Deny if no invite, invite is declined, or invite has expired
+      if (
+        !invite ||
+        invite.status === 'declined' ||
+        (invite.expiresAt !== null && invite.expiresAt < now)
+      ) {
+        res.status(403).json({ error: 'Forbidden' });
+        return;
+      }
+    } else {
+      res.status(403).json({ error: 'Forbidden' });
+      return;
+    }
+
+    const objectFile = await objectStorageService.getObjectEntityFile(objectPath);
+    const response = await objectStorageService.downloadObject(objectFile);
+
+    res.status(response.status);
+    response.headers.forEach((value, key) => res.setHeader(key, value));
+    if (response.body) {
+      const nodeStream = Readable.fromWeb(response.body as ReadableStream<Uint8Array>);
+      nodeStream.pipe(res);
+    } else {
+      res.end();
+    }
+  } catch (error) {
+    if (error instanceof ObjectNotFoundError) {
+      req.log.warn({ err: error }, 'Object not found');
+      res.status(404).json({ error: 'Object not found' });
+      return;
+    }
+    req.log.error({ err: error }, 'Error serving object');
+    res.status(500).json({ error: 'Failed to serve object' });
+  }
+});
+
+export default router;

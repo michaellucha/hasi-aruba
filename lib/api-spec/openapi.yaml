@@ -34,8 +34,50 @@ tags:
     description: Platform settings and pricing
   - name: auth
     description: Authentication
+  - name: storage
+    description: Object storage upload
 
 paths:
+  # ─── STORAGE ────────────────────────────────────────────────
+  /storage/uploads/request-url:
+    post:
+      operationId: requestUploadUrl
+      tags: [storage]
+      summary: Request a presigned upload URL
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RequestUploadUrlBody"
+      responses:
+        "200":
+          description: Presigned upload URL and object path
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RequestUploadUrlResponse"
+
+  /storage/objects/{objectPath}:
+    get:
+      operationId: getStorageObject
+      tags: [storage]
+      summary: Serve an uploaded object
+      parameters:
+        - in: path
+          name: objectPath
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Object content
+          content:
+            application/octet-stream:
+              schema:
+                type: string
+                format: binary
+
   /healthz:
     get:
       operationId: healthCheck
@@ -1821,8 +1863,9 @@ components:
           type: boolean
         budgetAwg:
           type: ["number", "null"]
-        mediaUrls:
+        uploadTokenIds:
           type: array
+          description: Server-issued upload token IDs from POST /api/storage/uploads/request-url. Each token is validated, claimed atomically, and linked as a media row.
           items:
             type: string
         agreeToTerms:
@@ -2799,6 +2842,38 @@ components:
           type: boolean
         feeCap2500:
           type: number
+
+    RequestUploadUrlBody:
+      type: object
+      required: [name, size, contentType]
+      properties:
+        name:
+          type: string
+        size:
+          type: number
+        contentType:
+          type: string
+
+    RequestUploadUrlResponse:
+      type: object
+      required: [uploadURL, objectPath, uploadTokenId]
+      properties:
+        uploadURL:
+          type: string
+        objectPath:
+          type: string
+        uploadTokenId:
+          type: string
+          description: Server-issued token; submit in uploadTokenIds on request creation to validate and claim this upload.
+        metadata:
+          type: object
+          properties:
+            name:
+              type: string
+            size:
+              type: number
+            contentType:
+              type: string
 
     EmailOutboxEntry:
       type: object

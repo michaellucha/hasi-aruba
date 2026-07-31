@@ -9,6 +9,37 @@ import * as zod from 'zod';
 
 
 /**
+ * @summary Request a presigned upload URL
+ */
+export const RequestUploadUrlBody = zod.object({
+  "name": zod.string(),
+  "size": zod.number(),
+  "contentType": zod.string()
+})
+
+export const RequestUploadUrlResponse = zod.object({
+  "uploadURL": zod.string(),
+  "objectPath": zod.string(),
+  "uploadTokenId": zod.string().describe('Server-issued token; submit in uploadTokenIds on request creation to validate and claim this upload.'),
+  "metadata": zod.object({
+  "name": zod.string().optional(),
+  "size": zod.number().optional(),
+  "contentType": zod.string().optional()
+}).optional()
+})
+
+
+/**
+ * @summary Serve an uploaded object
+ */
+export const GetStorageObjectParams = zod.object({
+  "objectPath": zod.coerce.string()
+})
+
+export const GetStorageObjectResponse = zod.unknown()
+
+
+/**
  * @summary Health check
  */
 export const HealthCheckResponse = zod.object({
@@ -1150,7 +1181,7 @@ export const SubmitRequestBody = zod.object({
   "hasAccess": zod.boolean().optional(),
   "inspectionAccepted": zod.boolean().optional(),
   "budgetAwg": zod.number().nullish(),
-  "mediaUrls": zod.array(zod.string()).optional(),
+  "uploadTokenIds": zod.array(zod.string()).optional().describe('Server-issued upload token IDs from POST \/api\/storage\/uploads\/request-url. Each token is validated, claimed atomically, and linked as a media row.'),
   "agreeToTerms": zod.boolean()
 })
 

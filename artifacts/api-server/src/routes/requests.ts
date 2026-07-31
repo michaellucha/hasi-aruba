@@ -1,5 +1,5 @@
 import { Router } from "express";
-import { db, customerRequestsTable, requestStatusHistoryTable, requestSequenceTable, requestProviderInvitesTable, providerResponsesTable, providerProfilesTable, jobsTable, completionConfirmationsTable, reviewsTable, platformSettingsTable } from "@workspace/db";
+import { db, customerRequestsTable, requestStatusHistoryTable, requestSequenceTable, requestProviderInvitesTable, providerResponsesTable, providerProfilesTable, jobsTable, completionConfirmationsTable, reviewsTable, platformSettingsTable, requestMediaTable, mediaUploadTokensTable } from "@workspace/db";
 import { eq, and, sql } from "drizzle-orm";
 import { generateId, generateSecureToken, formatRequestNumber } from "../lib/tokens";
 import { logAudit } from "../lib/audit";
@@ -47,6 +47,7 @@ router.post("/", async (req, res) => {
     preferredDate?: string; isFlexibleDate?: boolean; isUrgent?: boolean;
     hasAccess?: boolean; inspectionAccepted?: boolean;
     budgetAwg?: number; preferredLanguage?: string; address?: string;
+    uploadTokenIds?: string[]; // server-issued tokens from POST /api/storage/uploads/request-url
   };
 
   if (!body.fullName || !body.email || !body.whatsapp || !body.categoryId || !body.areaId || !body.title || !body.description) {
@@ -86,6 +87,47 @@ router.post("/", async (req, res) => {
     id: generateId(), requestId, status: "received", changedBy: "system",
     notes: "Request submitted by customer",
   });
+
+  // Save uploaded photos — validate each upload token was server-issued, unexpired, and unused
+  if (body.uploadTokenIds && body.uploadTokenIds.length > 0) {
+    const tokenIds = body.uploadTokenIds.slice(0, 5); // hard cap: 5 photos
+    const now = new Date();
+    const claimedPaths: string[] = [];
+    for (const tokenId of tokenIds) {
+      // Fetch the token to get objectPath before attempting claim
+      const [token] = await db.select()
+        .from(mediaUploadTokensTable)
+        .where(eq(mediaUploadTokensTable.id, tokenId))
+        .limit(1);
+      if (!token || token.expiresAt < now) continue;
+
+      // Atomic claim: only update if usedAt IS NULL (prevents concurrent replay)
+      const claimed = await db.update(mediaUploadTokensTable)
+        .set({ usedAt: now })
+        .where(
+          and(
+            eq(mediaUploadTokensTable.id, tokenId),
+            sql`${mediaUploadTokensTable.usedAt} IS NULL`,
+            sql`${mediaUploadTokensTable.expiresAt} > NOW()`,
+          )
+        )
+        .returning({ objectPath: mediaUploadTokensTable.objectPath });
+
+      if (claimed.length > 0) {
+        claimedPaths.push(claimed[0].objectPath);
+      }
+    }
+    if (claimedPaths.length > 0) {
+      await db.insert(requestMediaTable).values(
+        claimedPaths.map((url) => ({
+          id: generateId(),
+          requestId,
+          url,
+          mediaType: "photo",
+        }))
+      );
+    }
+  }
 
   const { hasiWhatsapp, publicUrl } = await getSettings();
   const statusUrl = `${publicUrl}/status/${statusToken}`;
