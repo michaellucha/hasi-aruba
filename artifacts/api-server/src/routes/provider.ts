@@ -1,6 +1,6 @@
 import { Router } from "express";
-import { db, providerProfilesTable, providerServicesTable, providerAreasTable, requestProviderInvitesTable, providerResponsesTable, customerRequestsTable, jobsTable, jobStatusHistoryTable, reviewsTable, invoicesTable, invoiceSequenceTable, monthlyStatementsTable, statementItemsTable, providerFeeEntriesTable, requestStatusHistoryTable, platformSettingsTable } from "@workspace/db";
-import { eq, and, desc, sql, avg, count, sum } from "drizzle-orm";
+import { db, providerProfilesTable, providerServicesTable, providerAreasTable, requestProviderInvitesTable, providerResponsesTable, customerRequestsTable, jobsTable, jobStatusHistoryTable, reviewsTable, invoicesTable, invoiceSequenceTable, monthlyStatementsTable, statementItemsTable, providerFeeEntriesTable, requestStatusHistoryTable, platformSettingsTable, serviceCategoriesTable, arubaAreasTable, requestMediaTable } from "@workspace/db";
+import { eq, and, desc, sql, avg, count, sum, isNull, gt, or } from "drizzle-orm";
 import { requireAuth, type AuthenticatedRequest } from "../lib/auth";
 import { generateId, generateSecureToken } from "../lib/tokens";
 import { calculatePricingBreakdown } from "../lib/pricing";
@@ -82,27 +82,75 @@ router.patch("/me/profile", async (req, res) => {
   res.json(updated);
 });
 
-// GET /api/provider/invites
+// GET /api/provider/invites — enriched with request context
 router.get("/invites", async (req, res) => {
   const pid = providerId(req);
   const invites = await db.select().from(requestProviderInvitesTable)
     .where(eq(requestProviderInvitesTable.providerId, pid))
     .orderBy(desc(requestProviderInvitesTable.sentAt));
-  res.json(invites);
+
+  const enriched = await Promise.all(invites.map(async (inv) => {
+    const [req2] = await db.select({
+      requestNumber: customerRequestsTable.requestNumber,
+      title: customerRequestsTable.title,
+      description: customerRequestsTable.description,
+      categoryId: customerRequestsTable.categoryId,
+      areaId: customerRequestsTable.areaId,
+    }).from(customerRequestsTable).where(eq(customerRequestsTable.id, inv.requestId)).limit(1);
+
+    const [catRow] = req2?.categoryId
+      ? await db.select({ name: serviceCategoriesTable.name }).from(serviceCategoriesTable).where(eq(serviceCategoriesTable.id, req2.categoryId)).limit(1)
+      : [null];
+    const [areaRow] = req2?.areaId
+      ? await db.select({ name: arubaAreasTable.name }).from(arubaAreasTable).where(eq(arubaAreasTable.id, req2.areaId)).limit(1)
+      : [null];
+
+    return {
+      ...inv,
+      requestNumber: req2?.requestNumber ?? null,
+      title: req2?.title ?? null,
+      categoryName: catRow?.name ?? null,
+      areaName: areaRow?.name ?? null,
+      description: req2?.description ?? null,
+    };
+  }));
+
+  res.json(enriched);
 });
 
-// GET /api/provider/invites/:token
+// GET /api/provider/invites/:token — enriched with category/area names and photos
 router.get("/invites/:token", async (req, res) => {
   const pid = providerId(req);
-  const [invite] = await db.select().from(requestProviderInvitesTable).where(eq(requestProviderInvitesTable.inviteToken, req.params.token)).limit(1);
+  const [invite] = await db.select().from(requestProviderInvitesTable)
+    .where(eq(requestProviderInvitesTable.inviteToken, req.params.token)).limit(1);
   if (!invite || invite.providerId !== pid) { res.status(404).json({ error: "Invite not found" }); return; }
-  const [request] = await db.select().from(customerRequestsTable).where(eq(customerRequestsTable.id, invite.requestId)).limit(1);
-  res.json({ ...invite, request: request ? {
-    requestNumber: request.requestNumber, title: request.title, description: request.description,
-    categoryId: request.categoryId, areaId: request.areaId, preferredDate: request.preferredDate,
-    isFlexibleDate: request.isFlexibleDate, isUrgent: request.isUrgent, hasAccess: request.hasAccess,
-    inspectionAccepted: request.inspectionAccepted, budgetAwg: request.budgetAwg,
-  } : null });
+
+  const [request] = await db.select().from(customerRequestsTable)
+    .where(eq(customerRequestsTable.id, invite.requestId)).limit(1);
+
+  const [categoryRows, areaRows, photos] = await Promise.all([
+    request?.categoryId
+      ? db.select({ name: serviceCategoriesTable.name }).from(serviceCategoriesTable).where(eq(serviceCategoriesTable.id, request.categoryId)).limit(1)
+      : Promise.resolve([]),
+    request?.areaId
+      ? db.select({ name: arubaAreasTable.name }).from(arubaAreasTable).where(eq(arubaAreasTable.id, request.areaId)).limit(1)
+      : Promise.resolve([]),
+    db.select({ id: requestMediaTable.id, url: requestMediaTable.url, mediaType: requestMediaTable.mediaType })
+      .from(requestMediaTable).where(eq(requestMediaTable.requestId, invite.requestId)),
+  ]);
+
+  res.json({
+    ...invite,
+    categoryName: categoryRows[0]?.name ?? null,
+    areaName: areaRows[0]?.name ?? null,
+    photos,
+    request: request ? {
+      requestNumber: request.requestNumber, title: request.title, description: request.description,
+      categoryId: request.categoryId, areaId: request.areaId, preferredDate: request.preferredDate,
+      isFlexibleDate: request.isFlexibleDate, isUrgent: request.isUrgent, hasAccess: request.hasAccess,
+      inspectionAccepted: request.inspectionAccepted, budgetAwg: request.budgetAwg,
+    } : null,
+  });
 });
 
 // POST /api/provider/invites/:token/respond
@@ -110,46 +158,175 @@ router.post("/invites/:token/respond", async (req, res) => {
   const pid = providerId(req);
   const [invite] = await db.select().from(requestProviderInvitesTable).where(eq(requestProviderInvitesTable.inviteToken, req.params.token)).limit(1);
   if (!invite || invite.providerId !== pid) { res.status(404).json({ error: "Invite not found" }); return; }
-  if (invite.status !== "pending") { res.status(400).json({ error: "Invite already responded" }); return; }
 
-  const body = req.body as { responseType: "quote" | "inspection" | "decline" | "clarification"; [key: string]: unknown };
+  const body = req.body as Record<string, unknown>;
 
-  const responseId = generateId();
-  await db.insert(providerResponsesTable).values({
-    id: responseId,
-    requestId: invite.requestId,
-    providerId: pid,
-    inviteId: invite.id,
-    responseType: body.responseType,
-    status: "submitted",
-    quoteTitle: (body.quoteTitle as string) ?? null,
-    lineItemsJson: body.lineItemsJson ? JSON.stringify(body.lineItemsJson) : "[]",
-    totalClientPrice: body.totalClientPrice as number ?? null,
-    whatsIncluded: body.whatsIncluded as string ?? null,
-    whatsExcluded: body.whatsExcluded as string ?? null,
-    earliestAvailability: body.earliestAvailability as string ?? null,
-    estimatedDuration: body.estimatedDuration as string ?? null,
-    paymentTerms: body.paymentTerms as string ?? null,
-    depositRequired: body.depositRequired as number ?? null,
-    warrantyInfo: body.warrantyInfo as string ?? null,
-    quoteExpiresAt: body.quoteExpiresAt as string ?? null,
-    providerNotes: body.providerNotes as string ?? null,
-    inspectionType: body.inspectionType as string ?? null,
-    inspectionFee: body.inspectionFee as number ?? null,
-    clarificationMessage: body.clarificationMessage as string ?? null,
-    declineReason: body.declineReason as string ?? null,
-  });
+  // ─── Discriminated validation ──────────────────────────────────────────────
+  const VALID_TYPES = ["quote", "inspection", "decline", "clarification"] as const;
+  type ValidType = typeof VALID_TYPES[number];
+  const responseType = body.responseType as ValidType;
 
-  await db.update(requestProviderInvitesTable).set({ status: "responded" }).where(eq(requestProviderInvitesTable.id, invite.id));
+  if (!VALID_TYPES.includes(responseType)) {
+    res.status(400).json({ error: "Invalid responseType", allowed: VALID_TYPES }); return;
+  }
 
-  res.status(201).json({ responseId, message: "Response submitted" });
+  const toStr = (v: unknown): string | null => typeof v === "string" && v.trim() ? v.trim() : null;
+
+  // Strict monetary parser — rejects negative/malformed; null/undefined/empty → null (optional)
+  const strictNum = (v: unknown, field: string): number | null => {
+    if (v === null || v === undefined || v === "") return null;
+    const n = Number(v);
+    if (!isFinite(n) || n < 0) throw Object.assign(new Error(`${field} must be a non-negative number`), { httpStatus: 400 });
+    return n;
+  };
+
+  const VALID_LINE_TYPES = ["labour", "materials", "additional", "discount"] as const;
+
+  // Validates and recomputes each line item server-side; amountAwg is derived from qty × unitPrice,
+  // not trusted from the client. Returns the validated items and the authoritative quote total.
+  const validateAndComputeLineItems = (
+    items: unknown,
+  ): { lineItems: Array<{ type: string; description: string; qty: number; unitPrice: number; amountAwg: number }>; total: number } => {
+    if (!Array.isArray(items) || items.length === 0) return { lineItems: [], total: 0 };
+    const lineItems = items.map((item, i) => {
+      if (typeof item !== "object" || !item) throw Object.assign(new Error(`lineItemsJson[${i}]: invalid format`), { httpStatus: 400 });
+      const li = item as Record<string, unknown>;
+      const desc = toStr(li.description);
+      if (!desc) throw Object.assign(new Error(`lineItemsJson[${i}]: description is required`), { httpStatus: 400 });
+      const lineType = typeof li.type === "string" ? li.type : "additional";
+      if (!VALID_LINE_TYPES.includes(lineType as typeof VALID_LINE_TYPES[number])) {
+        throw Object.assign(new Error(`lineItemsJson[${i}]: type must be one of: ${VALID_LINE_TYPES.join(", ")}`), { httpStatus: 400 });
+      }
+      const qty = Number(li.qty);
+      if (!isFinite(qty) || qty <= 0) throw Object.assign(new Error(`lineItemsJson[${i}]: qty must be a positive number`), { httpStatus: 400 });
+      const unitPrice = Number(li.unitPrice);
+      if (!isFinite(unitPrice) || unitPrice < 0) throw Object.assign(new Error(`lineItemsJson[${i}]: unitPrice must be a non-negative number`), { httpStatus: 400 });
+      // Compute amount server-side; client-supplied amountAwg is ignored
+      const amountAwg = lineType === "discount" ? -(qty * unitPrice) : qty * unitPrice;
+      return { type: lineType, description: desc, qty, unitPrice, amountAwg };
+    });
+    const total = lineItems.reduce((s, li) => s + li.amountAwg, 0);
+    return { lineItems, total };
+  };
+
+  try {
+    if (responseType === "quote") {
+      if (!toStr(body.quoteTitle)) { res.status(400).json({ error: "quoteTitle is required for quote responses" }); return; }
+      if (!toStr(body.earliestAvailability)) { res.status(400).json({ error: "earliestAvailability is required for quote responses" }); return; }
+      strictNum(body.depositRequired, "depositRequired");
+      if (!Array.isArray(body.lineItemsJson) || body.lineItemsJson.length === 0) {
+        res.status(400).json({ error: "Quote responses must include at least one line item" }); return;
+      }
+      const { total: computedTotal } = validateAndComputeLineItems(body.lineItemsJson);
+      if (computedTotal <= 0) {
+        throw Object.assign(new Error("Computed quote total must be positive (discounts cannot reduce the total to zero or below)"), { httpStatus: 400 });
+      }
+    } else if (responseType === "inspection") {
+      if (!toStr(body.clarificationMessage)) { res.status(400).json({ error: "clarificationMessage is required" }); return; }
+      const validInspTypes = ["free", "paid", "deducted"];
+      if (body.inspectionType && !validInspTypes.includes(body.inspectionType as string)) {
+        res.status(400).json({ error: "inspectionType must be one of: free, paid, deducted" }); return;
+      }
+      strictNum(body.inspectionFee, "inspectionFee");
+    } else if (responseType === "clarification") {
+      if (!toStr(body.clarificationMessage)) { res.status(400).json({ error: "clarificationMessage is required" }); return; }
+    } else if (responseType === "decline") {
+      if (!toStr(body.declineReason)) { res.status(400).json({ error: "declineReason is required" }); return; }
+    }
+  } catch (e: unknown) {
+    const err = e as { httpStatus?: number; message?: string };
+    res.status(err.httpStatus ?? 400).json({ error: err.message ?? "Validation error" }); return;
+  }
+
+  // ─── Transaction: expiry-qualified claim + response insert ─────────────────
+  // The WHERE predicate includes the expiry check so the transition is atomic
+  // even if the invite expires between our read and the update.
+  try {
+    const responseId = generateId();
+    await db.transaction(async (tx) => {
+      const claimed = await tx.update(requestProviderInvitesTable)
+        .set({ status: "responded" })
+        .where(and(
+          eq(requestProviderInvitesTable.id, invite.id),
+          eq(requestProviderInvitesTable.status, "pending"),
+          or(isNull(requestProviderInvitesTable.expiresAt), gt(requestProviderInvitesTable.expiresAt, new Date())),
+        ))
+        .returning({ id: requestProviderInvitesTable.id });
+
+      if (claimed.length === 0) {
+        // Distinguish expired vs already-responded for a useful error
+        const [check] = await tx.select({ status: requestProviderInvitesTable.status, expiresAt: requestProviderInvitesTable.expiresAt })
+          .from(requestProviderInvitesTable).where(eq(requestProviderInvitesTable.id, invite.id)).limit(1);
+        const expired = check?.expiresAt && new Date(check.expiresAt) < new Date();
+        throw Object.assign(new Error(expired ? "EXPIRED" : "CONFLICT"), { httpStatus: expired ? 410 : 409 });
+      }
+
+      const { lineItems: validLineItems, total: computedTotal } = validateAndComputeLineItems(body.lineItemsJson);
+      await tx.insert(providerResponsesTable).values({
+        id: responseId,
+        requestId: invite.requestId,
+        providerId: pid,
+        inviteId: invite.id,
+        responseType,
+        status: "submitted",
+        quoteTitle: toStr(body.quoteTitle),
+        lineItemsJson: validLineItems.length > 0 ? JSON.stringify(validLineItems) : "[]",
+        // totalClientPrice always derived server-side from validated computed line amounts
+        totalClientPrice: computedTotal > 0 ? computedTotal : null,
+        whatsIncluded: toStr(body.whatsIncluded),
+        whatsExcluded: toStr(body.whatsExcluded),
+        earliestAvailability: toStr(body.earliestAvailability),
+        estimatedDuration: toStr(body.estimatedDuration),
+        paymentTerms: toStr(body.paymentTerms),
+        depositRequired: strictNum(body.depositRequired, "depositRequired"),
+        warrantyInfo: toStr(body.warrantyInfo),
+        quoteExpiresAt: toStr(body.quoteExpiresAt),
+        providerNotes: toStr(body.providerNotes),
+        inspectionType: toStr(body.inspectionType),
+        inspectionFee: strictNum(body.inspectionFee, "inspectionFee"),
+        clarificationMessage: toStr(body.clarificationMessage),
+        declineReason: toStr(body.declineReason),
+      });
+    });
+    res.status(201).json({ responseId, message: "Response submitted" });
+  } catch (e: unknown) {
+    const err = e as { httpStatus?: number; message?: string };
+    if (err.httpStatus === 410) { res.status(410).json({ error: "This invite has expired" }); return; }
+    if (err.httpStatus === 409) { res.status(409).json({ error: "Invite already responded — concurrent submission rejected" }); return; }
+    throw e;
+  }
 });
 
-// GET /api/provider/responses
+// GET /api/provider/responses — enriched with request context
 router.get("/responses", async (req, res) => {
   const pid = providerId(req);
-  const responses = await db.select().from(providerResponsesTable).where(eq(providerResponsesTable.providerId, pid)).orderBy(desc(providerResponsesTable.createdAt));
-  res.json(responses);
+  const responses = await db.select().from(providerResponsesTable)
+    .where(eq(providerResponsesTable.providerId, pid))
+    .orderBy(desc(providerResponsesTable.createdAt));
+
+  const enriched = await Promise.all(responses.map(async (r) => {
+    const [req2] = await db.select({
+      requestNumber: customerRequestsTable.requestNumber,
+      categoryId: customerRequestsTable.categoryId,
+      areaId: customerRequestsTable.areaId,
+    }).from(customerRequestsTable).where(eq(customerRequestsTable.id, r.requestId)).limit(1);
+
+    const [catRow] = req2?.categoryId
+      ? await db.select({ name: serviceCategoriesTable.name }).from(serviceCategoriesTable).where(eq(serviceCategoriesTable.id, req2.categoryId)).limit(1)
+      : [null];
+    const [areaRow] = req2?.areaId
+      ? await db.select({ name: arubaAreasTable.name }).from(arubaAreasTable).where(eq(arubaAreasTable.id, req2.areaId)).limit(1)
+      : [null];
+
+    return {
+      ...r,
+      requestNumber: req2?.requestNumber ?? null,
+      categoryName: catRow?.name ?? null,
+      areaName: areaRow?.name ?? null,
+    };
+  }));
+
+  res.json(enriched);
 });
 
 // GET /api/provider/jobs

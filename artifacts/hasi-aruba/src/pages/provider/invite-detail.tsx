@@ -1,0 +1,885 @@
+import { useState, useEffect, useCallback } from 'react';
+import { useParams, Link } from 'wouter';
+import { ProviderLayout } from '@/components/provider-layout';
+import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { Button } from '@/components/ui/button';
+import { Badge } from '@/components/ui/badge';
+import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
+import { Textarea } from '@/components/ui/textarea';
+import { useAuth } from '@/contexts/auth-context';
+import { useI18n } from '@/contexts/i18n-context';
+import { useToast } from '@/hooks/use-toast';
+import {
+  AlertCircle, ArrowLeft, Calendar, CheckCircle2, Clock,
+  DollarSign, Loader2, MapPin, Plus, Trash2, X, ImageIcon,
+} from 'lucide-react';
+
+// ─── Types ────────────────────────────────────────────────────────────────────
+
+type LineItemType = 'labour' | 'materials' | 'additional' | 'discount';
+interface LineItem { type: LineItemType; description: string; qty: string; unitPrice: string }
+
+interface InviteMedia { id: string; url: string; mediaType: string }
+
+interface InviteDetail {
+  id: string;
+  inviteToken: string;
+  status: string;
+  expiresAt: string | null;
+  sentAt: string | null;
+  requestId: string;
+  categoryName: string | null;
+  areaName: string | null;
+  photos: InviteMedia[];
+  request: {
+    requestNumber: string;
+    title: string;
+    description: string;
+    categoryId: string;
+    areaId: string;
+    preferredDate?: string | null;
+    isFlexibleDate?: boolean;
+    isUrgent?: boolean;
+    hasAccess?: boolean;
+    inspectionAccepted?: boolean;
+    budgetAwg?: number | null;
+  } | null;
+}
+
+type ResponseType = 'quote' | 'inspection' | 'clarification' | 'decline';
+
+// ─── Authenticated media component (handles photos + videos) ──────────────────
+
+function AuthMedia({ url, mediaType, token }: { url: string; mediaType: string; token: string }) {
+  const [src, setSrc] = useState<string | null>(null);
+  const [enlarged, setEnlarged] = useState(false);
+  const isVideo = mediaType === 'video';
+
+  useEffect(() => {
+    if (url.startsWith('http')) { setSrc(url); return; }
+    // Strip leading /objects/ prefix so the storage proxy doesn't double-nest it
+    const proxyPath = url.replace(/^\/objects\//, '');
+    fetch(`/api/storage/objects/${proxyPath}`, {
+      headers: { Authorization: `Bearer ${token}` },
+    })
+      .then(r => r.blob())
+      .then(b => setSrc(URL.createObjectURL(b)))
+      .catch(() => {});
+  }, [url, token]);
+
+  if (!src) {
+    return (
+      <div className="aspect-square rounded-lg bg-muted flex items-center justify-center">
+        <ImageIcon className="h-6 w-6 text-muted-foreground" />
+      </div>
+    );
+  }
+
+  return (
+    <>
+      <button
+        onClick={() => setEnlarged(true)}
+        className="aspect-square rounded-lg overflow-hidden hover:opacity-90 transition-opacity cursor-zoom-in relative"
+      >
+        {isVideo ? (
+          <>
+            <video src={src} className="w-full h-full object-cover" muted preload="metadata" />
+            <div className="absolute inset-0 flex items-center justify-center bg-black/20">
+              <div className="bg-black/60 rounded-full p-2">
+                <svg className="h-5 w-5 text-white" fill="currentColor" viewBox="0 0 24 24">
+                  <path d="M8 5v14l11-7z" />
+                </svg>
+              </div>
+            </div>
+          </>
+        ) : (
+          <img src={src} alt="" className="w-full h-full object-cover" />
+        )}
+      </button>
+      {enlarged && (
+        <div
+          className="fixed inset-0 z-50 bg-black/80 flex items-center justify-center p-4"
+          onClick={() => setEnlarged(false)}
+        >
+          <button
+            className="absolute top-4 right-4 text-white bg-black/40 rounded-full p-1"
+            onClick={() => setEnlarged(false)}
+          >
+            <X className="h-6 w-6" />
+          </button>
+          {isVideo ? (
+            <video
+              src={src}
+              controls
+              autoPlay
+              className="max-h-[90vh] max-w-full rounded-lg"
+              onClick={e => e.stopPropagation()}
+            />
+          ) : (
+            <img
+              src={src}
+              alt=""
+              className="max-h-[90vh] max-w-full object-contain rounded-lg"
+              onClick={e => e.stopPropagation()}
+            />
+          )}
+        </div>
+      )}
+    </>
+  );
+}
+
+// ─── Quote form ───────────────────────────────────────────────────────────────
+
+const LINE_TYPES: LineItemType[] = ['labour', 'materials', 'additional', 'discount'];
+
+function QuoteForm({
+  inspectionAccepted,
+  onSubmit,
+  loading,
+}: {
+  inspectionAccepted: boolean | undefined;
+  onSubmit: (data: Record<string, unknown>) => void;
+  loading: boolean;
+}) {
+  const { t } = useI18n();
+  const [quoteTitle, setQuoteTitle] = useState('');
+  const [lineItems, setLineItems] = useState<LineItem[]>([
+    { type: 'labour', description: '', qty: '1', unitPrice: '' },
+  ]);
+  const [whatsIncluded, setWhatsIncluded] = useState('');
+  const [whatsExcluded, setWhatsExcluded] = useState('');
+  const [duration, setDuration] = useState('');
+  const [availability, setAvailability] = useState('');
+  const [paymentTerms, setPaymentTerms] = useState('');
+  const [deposit, setDeposit] = useState('');
+  const [warranty, setWarranty] = useState('');
+  const [expiresAt, setExpiresAt] = useState('');
+  const [notes, setNotes] = useState('');
+
+  const lineTotal = (li: LineItem) => {
+    const qty = Number(li.qty) || 0;
+    const unit = Number(li.unitPrice) || 0;
+    const raw = qty * unit;
+    return li.type === 'discount' ? -Math.abs(raw) : raw;
+  };
+  const grandTotal = lineItems.reduce((s, li) => s + lineTotal(li), 0);
+
+  const setLineItemField = (idx: number, field: keyof LineItem, value: string) => {
+    setLineItems(items => items.map((li, i) => i === idx ? { ...li, [field]: value } : li));
+  };
+  const addLine = (type: LineItemType = 'labour') =>
+    setLineItems(items => [...items, { type, description: '', qty: '1', unitPrice: '' }]);
+  const removeLine = (idx: number) => setLineItems(items => items.filter((_, i) => i !== idx));
+
+  const handleSubmit = () => {
+    if (!quoteTitle.trim() || !availability.trim()) return;
+    const validItems = lineItems.filter(li => li.description.trim() && li.unitPrice !== '');
+    onSubmit({
+      responseType: 'quote',
+      quoteTitle: quoteTitle.trim(),
+      lineItemsJson: validItems.map(li => ({
+        type: li.type,
+        description: li.description.trim(),
+        qty: Number(li.qty) || 1,
+        unitPrice: Math.abs(Number(li.unitPrice)),
+        amountAwg: lineTotal(li),
+      })),
+      totalClientPrice: grandTotal > 0 ? grandTotal : null,
+      whatsIncluded: whatsIncluded.trim() || null,
+      whatsExcluded: whatsExcluded.trim() || null,
+      estimatedDuration: duration.trim() || null,
+      earliestAvailability: availability.trim(),
+      paymentTerms: paymentTerms.trim() || null,
+      depositRequired: deposit ? Math.abs(Number(deposit)) : null,
+      warrantyInfo: warranty.trim() || null,
+      quoteExpiresAt: expiresAt || null,
+      providerNotes: notes.trim() || null,
+    });
+  };
+
+  const TYPE_COLORS: Record<LineItemType, string> = {
+    labour: 'bg-blue-50 text-blue-700 border-blue-200',
+    materials: 'bg-green-50 text-green-700 border-green-200',
+    additional: 'bg-amber-50 text-amber-700 border-amber-200',
+    discount: 'bg-red-50 text-red-700 border-red-200',
+  };
+
+  return (
+    <div className="space-y-5">
+      {inspectionAccepted === false && (
+        <div className="flex items-start gap-2 p-3 rounded-lg bg-amber-50 border border-amber-200 text-sm text-amber-800">
+          <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" />
+          <span>{t('invite.inspectionNo')}</span>
+        </div>
+      )}
+
+      {/* Quote title */}
+      <div>
+        <Label htmlFor="quoteTitle">{t('invite.field.quoteTitle')} *</Label>
+        <Input
+          id="quoteTitle"
+          className="mt-1"
+          placeholder={t('invite.field.quoteTitle.placeholder')}
+          value={quoteTitle}
+          onChange={e => setQuoteTitle(e.target.value)}
+        />
+      </div>
+
+      {/* Line items */}
+      <div>
+        <Label>{t('invite.field.lineItems')}</Label>
+        <div className="mt-2 space-y-2">
+          {lineItems.map((li, idx) => (
+            <div key={idx} className="grid grid-cols-[100px_1fr_56px_80px_auto] gap-1.5 items-center">
+              {/* Type selector */}
+              <select
+                value={li.type}
+                onChange={e => setLineItemField(idx, 'type', e.target.value)}
+                className={`h-9 rounded-md border text-xs font-medium px-2 cursor-pointer ${TYPE_COLORS[li.type]}`}
+              >
+                {LINE_TYPES.map(type => (
+                  <option key={type} value={type}>{t(`invite.field.lineItem.type.${type}`)}</option>
+                ))}
+              </select>
+              <Input
+                placeholder={t('invite.field.lineItem.description')}
+                value={li.description}
+                onChange={e => setLineItemField(idx, 'description', e.target.value)}
+              />
+              <Input
+                type="number"
+                min="1"
+                placeholder={t('invite.field.lineItem.qty')}
+                value={li.qty}
+                onChange={e => setLineItemField(idx, 'qty', e.target.value)}
+                className="text-center"
+              />
+              <Input
+                type="number"
+                min="0"
+                step="0.01"
+                placeholder={t('invite.field.lineItem.unitPrice')}
+                value={li.unitPrice}
+                onChange={e => setLineItemField(idx, 'unitPrice', e.target.value)}
+              />
+              <Button
+                variant="ghost"
+                size="icon"
+                className="h-9 w-9 shrink-0"
+                onClick={() => removeLine(idx)}
+                disabled={lineItems.length === 1}
+              >
+                <Trash2 className="h-4 w-4 text-muted-foreground" />
+              </Button>
+            </div>
+          ))}
+        </div>
+
+        {/* Add line buttons */}
+        <div className="flex flex-wrap gap-1.5 mt-2">
+          {LINE_TYPES.map(type => (
+            <Button key={type} variant="outline" size="sm" className="gap-1 text-xs h-8" onClick={() => addLine(type)}>
+              <Plus className="h-3 w-3" /> {t(`invite.field.lineItem.type.${type}`)}
+            </Button>
+          ))}
+        </div>
+
+        {/* Running total */}
+        {grandTotal !== 0 && (
+          <div className={`mt-3 p-3 rounded-lg flex justify-between items-center text-sm font-semibold ${
+            grandTotal <= 0 ? 'bg-red-50 border border-red-200' : 'bg-muted/50'
+          }`}>
+            <span className={grandTotal <= 0 ? 'text-red-700' : ''}>{t('invite.field.total')}</span>
+            <span className={grandTotal <= 0 ? 'text-red-700' : ''}>AWG {grandTotal.toFixed(2)}</span>
+          </div>
+        )}
+        {grandTotal <= 0 && lineItems.some(li => li.unitPrice !== '') && (
+          <p className="mt-1 text-xs text-destructive">{t('invite.field.totalNegativeWarning')}</p>
+        )}
+      </div>
+
+      {/* Scope */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+        <div>
+          <Label htmlFor="whatsIncluded">{t('invite.field.whatsIncluded')}</Label>
+          <Textarea
+            id="whatsIncluded"
+            className="mt-1"
+            rows={3}
+            placeholder={t('invite.field.whatsIncluded.placeholder')}
+            value={whatsIncluded}
+            onChange={e => setWhatsIncluded(e.target.value)}
+          />
+        </div>
+        <div>
+          <Label htmlFor="whatsExcluded">{t('invite.field.whatsExcluded')}</Label>
+          <Textarea
+            id="whatsExcluded"
+            className="mt-1"
+            rows={3}
+            placeholder={t('invite.field.whatsExcluded.placeholder')}
+            value={whatsExcluded}
+            onChange={e => setWhatsExcluded(e.target.value)}
+          />
+        </div>
+      </div>
+
+      {/* Scheduling */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+        <div>
+          <Label htmlFor="duration">{t('invite.field.estimatedDuration')}</Label>
+          <Input
+            id="duration"
+            className="mt-1"
+            placeholder={t('invite.field.estimatedDuration.placeholder')}
+            value={duration}
+            onChange={e => setDuration(e.target.value)}
+          />
+        </div>
+        <div>
+          <Label htmlFor="availability">{t('invite.field.availability')} *</Label>
+          <Input
+            id="availability"
+            className="mt-1"
+            placeholder={t('invite.field.availability.placeholder')}
+            value={availability}
+            onChange={e => setAvailability(e.target.value)}
+          />
+        </div>
+      </div>
+
+      {/* Payment */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+        <div>
+          <Label htmlFor="paymentTerms">{t('invite.field.paymentTerms')}</Label>
+          <Input
+            id="paymentTerms"
+            className="mt-1"
+            placeholder={t('invite.field.paymentTerms.placeholder')}
+            value={paymentTerms}
+            onChange={e => setPaymentTerms(e.target.value)}
+          />
+        </div>
+        <div>
+          <Label htmlFor="deposit">{t('invite.field.depositRequired')}</Label>
+          <Input
+            id="deposit"
+            className="mt-1"
+            type="number"
+            min="0"
+            step="0.01"
+            placeholder="0"
+            value={deposit}
+            onChange={e => setDeposit(e.target.value)}
+          />
+        </div>
+      </div>
+
+      {/* Warranty & expiry */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+        <div>
+          <Label htmlFor="warranty">{t('invite.field.warrantyInfo')}</Label>
+          <Input
+            id="warranty"
+            className="mt-1"
+            placeholder={t('invite.field.warrantyInfo.placeholder')}
+            value={warranty}
+            onChange={e => setWarranty(e.target.value)}
+          />
+        </div>
+        <div>
+          <Label htmlFor="expiresAt">{t('invite.field.quoteExpiresAt')}</Label>
+          <Input
+            id="expiresAt"
+            className="mt-1"
+            type="date"
+            value={expiresAt}
+            onChange={e => setExpiresAt(e.target.value)}
+          />
+        </div>
+      </div>
+
+      {/* Notes */}
+      <div>
+        <Label htmlFor="notes">{t('invite.field.notes')}</Label>
+        <Textarea
+          id="notes"
+          className="mt-1"
+          rows={3}
+          placeholder={t('invite.field.notes.placeholder')}
+          value={notes}
+          onChange={e => setNotes(e.target.value)}
+        />
+      </div>
+
+      <Button
+        className="w-full"
+        onClick={handleSubmit}
+        disabled={loading || !quoteTitle.trim() || !availability.trim() || (lineItems.some(li => li.unitPrice !== '') && grandTotal <= 0)}
+      >
+        {loading ? <Loader2 className="h-4 w-4 animate-spin mr-2" /> : null}
+        {t('invite.submit.quote')}
+      </Button>
+    </div>
+  );
+}
+
+// ─── Inspection form ──────────────────────────────────────────────────────────
+
+function InspectionForm({ onSubmit, loading }: { onSubmit: (data: Record<string, unknown>) => void; loading: boolean }) {
+  const { t } = useI18n();
+  const [explanation, setExplanation] = useState('');
+  const [inspectionType, setInspectionType] = useState<'free' | 'paid' | 'deducted'>('free');
+  const [fee, setFee] = useState('');
+  const [availability, setAvailability] = useState('');
+
+  const handleSubmit = () => {
+    if (!explanation.trim()) return;
+    onSubmit({
+      responseType: 'inspection',
+      clarificationMessage: explanation.trim(),
+      inspectionType,
+      inspectionFee: fee ? Number(fee) : null,
+      earliestAvailability: availability.trim() || null,
+    });
+  };
+
+  return (
+    <div className="space-y-5">
+      <div>
+        <Label htmlFor="explanation">{t('invite.field.inspectionExplanation')} *</Label>
+        <Textarea
+          id="explanation"
+          className="mt-1"
+          rows={4}
+          placeholder={t('invite.field.inspectionExplanation.placeholder')}
+          value={explanation}
+          onChange={e => setExplanation(e.target.value)}
+        />
+      </div>
+
+      <div>
+        <Label>{t('invite.field.inspectionFeeModel')}</Label>
+        <div className="mt-2 flex flex-col sm:flex-row gap-2">
+          {(['free', 'paid', 'deducted'] as const).map(type => (
+            <label key={type} className={`flex-1 flex items-center gap-2 p-3 rounded-lg border cursor-pointer text-sm font-medium transition-all ${
+              inspectionType === type ? 'border-primary bg-primary/5 text-primary' : 'hover:border-muted-foreground/40'
+            }`}>
+              <input type="radio" className="accent-primary" checked={inspectionType === type} onChange={() => setInspectionType(type)} />
+              {t(`invite.field.inspectionFeeModel.${type}`)}
+            </label>
+          ))}
+        </div>
+      </div>
+
+      <div>
+        <Label htmlFor="fee">{t('invite.field.inspectionFee')}</Label>
+        <Input
+          id="fee"
+          className="mt-1"
+          type="number"
+          min="0"
+          placeholder="0"
+          value={fee}
+          onChange={e => setFee(e.target.value)}
+        />
+      </div>
+
+      <div>
+        <Label htmlFor="inspAvail">{t('invite.field.inspectionAvailability')}</Label>
+        <Input
+          id="inspAvail"
+          className="mt-1"
+          placeholder={t('invite.field.availability.placeholder')}
+          value={availability}
+          onChange={e => setAvailability(e.target.value)}
+        />
+      </div>
+
+      <Button
+        className="w-full"
+        onClick={handleSubmit}
+        disabled={loading || !explanation.trim()}
+      >
+        {loading ? <Loader2 className="h-4 w-4 animate-spin mr-2" /> : null}
+        {t('invite.submit.inspection')}
+      </Button>
+    </div>
+  );
+}
+
+// ─── Clarification form ───────────────────────────────────────────────────────
+
+function ClarificationForm({ onSubmit, loading }: { onSubmit: (data: Record<string, unknown>) => void; loading: boolean }) {
+  const { t } = useI18n();
+  const [question, setQuestion] = useState('');
+
+  const handleSubmit = () => {
+    if (!question.trim()) return;
+    onSubmit({ responseType: 'clarification', clarificationMessage: question.trim() });
+  };
+
+  return (
+    <div className="space-y-5">
+      <div className="flex items-start gap-2 p-3 rounded-lg bg-blue-50 border border-blue-200 text-sm text-blue-800">
+        <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" />
+        <span>{t('invite.field.clarificationNote')}</span>
+      </div>
+      <div>
+        <Label htmlFor="question">{t('invite.field.clarificationQuestion')} *</Label>
+        <Textarea
+          id="question"
+          className="mt-1"
+          rows={4}
+          placeholder={t('invite.field.clarificationQuestion.placeholder')}
+          value={question}
+          onChange={e => setQuestion(e.target.value)}
+        />
+      </div>
+      <Button
+        className="w-full"
+        onClick={handleSubmit}
+        disabled={loading || !question.trim()}
+      >
+        {loading ? <Loader2 className="h-4 w-4 animate-spin mr-2" /> : null}
+        {t('invite.submit.clarification')}
+      </Button>
+    </div>
+  );
+}
+
+// ─── Decline form ─────────────────────────────────────────────────────────────
+
+const DECLINE_REASONS = [
+  'distance', 'expertise', 'booked', 'price', 'other',
+] as const;
+
+function DeclineForm({ onSubmit, loading }: { onSubmit: (data: Record<string, unknown>) => void; loading: boolean }) {
+  const { t } = useI18n();
+  const [reason, setReason] = useState<string>('');
+  const [note, setNote] = useState('');
+
+  const handleSubmit = () => {
+    if (!reason) return;
+    onSubmit({
+      responseType: 'decline',
+      declineReason: reason,
+      providerNotes: note.trim() || null,
+    });
+  };
+
+  return (
+    <div className="space-y-5">
+      <div>
+        <Label>{t('invite.field.declineReason')} *</Label>
+        <div className="mt-2 space-y-2">
+          {DECLINE_REASONS.map(r => (
+            <label key={r} className={`flex items-center gap-3 p-3 rounded-lg border cursor-pointer text-sm transition-all ${
+              reason === r ? 'border-primary bg-primary/5' : 'hover:border-muted-foreground/40'
+            }`}>
+              <input
+                type="radio"
+                className="accent-primary"
+                checked={reason === r}
+                onChange={() => setReason(r)}
+              />
+              {t(`invite.field.declineReason.${r}`)}
+            </label>
+          ))}
+        </div>
+      </div>
+      <div>
+        <Label htmlFor="declineNote">{t('invite.field.declineNote')}</Label>
+        <Textarea
+          id="declineNote"
+          className="mt-1"
+          rows={3}
+          value={note}
+          onChange={e => setNote(e.target.value)}
+        />
+      </div>
+      <Button
+        variant="destructive"
+        className="w-full"
+        onClick={handleSubmit}
+        disabled={loading || !reason}
+      >
+        {loading ? <Loader2 className="h-4 w-4 animate-spin mr-2" /> : null}
+        {t('invite.submit.decline')}
+      </Button>
+    </div>
+  );
+}
+
+// ─── Main page ────────────────────────────────────────────────────────────────
+
+export default function ProviderInviteDetailPage() {
+  const { token } = useParams<{ token: string }>();
+  const { token: authToken } = useAuth();
+  const { t } = useI18n();
+  const { toast } = useToast();
+
+  const [invite, setInvite] = useState<InviteDetail | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [responseType, setResponseType] = useState<ResponseType>('quote');
+  const [submitting, setSubmitting] = useState(false);
+  const [submitted, setSubmitted] = useState(false);
+
+  const fetchInvite = useCallback(async () => {
+    if (!token || !authToken) return;
+    try {
+      const r = await fetch(`/api/provider/invites/${token}`, {
+        headers: { Authorization: `Bearer ${authToken}` },
+      });
+      if (!r.ok) throw new Error(r.status === 404 ? 'Invite not found or does not belong to your account.' : 'Failed to load invite.');
+      setInvite(await r.json());
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Unknown error');
+    } finally {
+      setLoading(false);
+    }
+  }, [token, authToken]);
+
+  useEffect(() => { fetchInvite(); }, [fetchInvite]);
+
+  const handleSubmit = async (data: Record<string, unknown>) => {
+    if (!authToken || !token) return;
+    setSubmitting(true);
+    try {
+      const r = await fetch(`/api/provider/invites/${token}/respond`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${authToken}` },
+        body: JSON.stringify(data),
+      });
+      if (!r.ok) {
+        const body = await r.json().catch(() => ({}));
+        throw new Error(body.error ?? 'Failed to submit response');
+      }
+      setSubmitted(true);
+      toast({ title: t('invite.success') });
+      fetchInvite();
+    } catch (e) {
+      toast({ title: e instanceof Error ? e.message : 'Failed to submit', variant: 'destructive' });
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  if (loading) {
+    return (
+      <ProviderLayout>
+        <div className="flex items-center justify-center py-24">
+          <Loader2 className="h-8 w-8 animate-spin text-muted-foreground" />
+        </div>
+      </ProviderLayout>
+    );
+  }
+
+  if (error || !invite) {
+    return (
+      <ProviderLayout>
+        <div className="max-w-2xl mx-auto">
+          <Link href="/provider/invites" className="inline-flex items-center gap-1.5 text-sm text-muted-foreground hover:text-foreground mb-6">
+            <ArrowLeft className="h-4 w-4" /> {t('invite.backToInvites')}
+          </Link>
+          <Card className="border-destructive/40">
+            <CardContent className="p-6 flex items-start gap-3">
+              <AlertCircle className="h-5 w-5 text-destructive shrink-0 mt-0.5" />
+              <p className="text-sm text-destructive">{error ?? 'Invite not found'}</p>
+            </CardContent>
+          </Card>
+        </div>
+      </ProviderLayout>
+    );
+  }
+
+  const req = invite.request;
+  const expired = invite.expiresAt ? new Date(invite.expiresAt) < new Date() : false;
+  const responded = invite.status === 'responded' || submitted;
+
+  const TABS: { key: ResponseType; label: string }[] = [
+    { key: 'quote', label: t('invite.response.quote') },
+    { key: 'inspection', label: t('invite.response.inspection') },
+    { key: 'clarification', label: t('invite.response.clarification') },
+    { key: 'decline', label: t('invite.response.decline') },
+  ];
+
+  return (
+    <ProviderLayout>
+      <div className="max-w-2xl mx-auto space-y-6 pb-12">
+        {/* Back link */}
+        <Link href="/provider/invites" className="inline-flex items-center gap-1.5 text-sm text-muted-foreground hover:text-foreground">
+          <ArrowLeft className="h-4 w-4" /> {t('invite.backToInvites')}
+        </Link>
+
+        {/* Header */}
+        <div className="flex items-start justify-between gap-3 flex-wrap">
+          <div>
+            <p className="font-mono text-sm text-muted-foreground mb-1">{req?.requestNumber}</p>
+            <h1 className="font-display text-2xl font-bold">{req?.title ?? t('invite.title')}</h1>
+          </div>
+          <div className="flex items-center gap-2 flex-wrap">
+            {req?.isUrgent && (
+              <Badge className="bg-red-100 text-red-700 border-red-200 hover:bg-red-100">
+                <AlertCircle className="h-3 w-3 mr-1" /> {t('invite.urgentBadge')}
+              </Badge>
+            )}
+            {expired && !responded ? (
+              <Badge variant="secondary" className="bg-red-50 text-red-700 border-red-200">{t('invite.statusExpiredBadge')}</Badge>
+            ) : responded ? (
+              <Badge variant="secondary" className="bg-green-50 text-green-700 border-green-200">
+                <CheckCircle2 className="h-3 w-3 mr-1" /> {t('invite.responded')}
+              </Badge>
+            ) : (
+              <Badge variant="secondary" className="bg-primary/10 text-primary border-primary/20">{t('invite.pending')}</Badge>
+            )}
+          </div>
+        </div>
+
+        {/* Job overview */}
+        <Card>
+          <CardHeader className="pb-3">
+            <CardTitle className="text-base">{t('invite.jobDetails')}</CardTitle>
+          </CardHeader>
+          <CardContent className="space-y-4">
+            {req?.description && (
+              <p className="text-sm text-muted-foreground leading-relaxed">{req.description}</p>
+            )}
+
+            <div className="grid grid-cols-2 gap-3 text-sm">
+              {(invite.categoryName || invite.areaName) && (
+                <div className="flex items-start gap-2">
+                  <MapPin className="h-4 w-4 text-muted-foreground mt-0.5 shrink-0" />
+                  <span>{[invite.categoryName, invite.areaName].filter(Boolean).join(' · ')}</span>
+                </div>
+              )}
+              {req?.preferredDate && (
+                <div className="flex items-start gap-2">
+                  <Calendar className="h-4 w-4 text-muted-foreground mt-0.5 shrink-0" />
+                  <span>{req.preferredDate}{req.isFlexibleDate ? ' (flexible)' : ''}</span>
+                </div>
+              )}
+              <div className="flex items-start gap-2">
+                <DollarSign className="h-4 w-4 text-muted-foreground mt-0.5 shrink-0" />
+                <span>
+                  {req?.budgetAwg
+                    ? `AWG ${req.budgetAwg} ${t('invite.budget').toLowerCase()}`
+                    : t('invite.budgetNone')}
+                </span>
+              </div>
+              <div className="flex items-start gap-2">
+                <CheckCircle2 className="h-4 w-4 text-muted-foreground mt-0.5 shrink-0" />
+                <span>
+                  {t('invite.inspection')}: {req?.inspectionAccepted ? '✓' : '✗'}
+                </span>
+              </div>
+              {req?.hasAccess !== undefined && (
+                <div className="flex items-start gap-2">
+                  <CheckCircle2 className="h-4 w-4 text-muted-foreground mt-0.5 shrink-0" />
+                  <span>{t('invite.access')}: {req.hasAccess ? '✓' : '✗'}</span>
+                </div>
+              )}
+              {invite.expiresAt && !expired && (
+                <div className="flex items-start gap-2">
+                  <Clock className="h-4 w-4 text-muted-foreground mt-0.5 shrink-0" />
+                  <span>{t('invite.deadline')} {new Date(invite.expiresAt).toLocaleDateString()}</span>
+                </div>
+              )}
+            </div>
+
+            {/* Customer contact notice */}
+            <div className="pt-2 border-t text-sm text-muted-foreground italic">
+              {t('invite.noContact')}
+            </div>
+          </CardContent>
+        </Card>
+
+        {/* Photos */}
+        {invite.photos.length > 0 ? (
+          <Card>
+            <CardHeader className="pb-3">
+              <CardTitle className="text-base">{t('invite.media')}</CardTitle>
+            </CardHeader>
+            <CardContent>
+              <div className="grid grid-cols-3 sm:grid-cols-4 gap-2">
+                {invite.photos.map(photo => (
+                  <AuthMedia key={photo.id} url={photo.url} mediaType={photo.mediaType} token={authToken!} />
+                ))}
+              </div>
+            </CardContent>
+          </Card>
+        ) : null}
+
+        {/* Response section */}
+        {expired && !responded ? (
+          <Card className="border-red-200">
+            <CardContent className="p-6 flex items-start gap-3">
+              <AlertCircle className="h-5 w-5 text-destructive shrink-0 mt-0.5" />
+              <p className="text-sm text-destructive">{t('invite.expired')}</p>
+            </CardContent>
+          </Card>
+        ) : responded ? (
+          <Card className="border-green-200 bg-green-50/30">
+            <CardContent className="p-6 flex items-start gap-3">
+              <CheckCircle2 className="h-5 w-5 text-green-600 shrink-0 mt-0.5" />
+              <div>
+                <p className="font-medium text-green-800 text-sm">{t('invite.responded')}</p>
+                <p className="text-sm text-green-700 mt-0.5">{t('invite.respondedDesc')}</p>
+              </div>
+            </CardContent>
+          </Card>
+        ) : (
+          <Card>
+            <CardHeader className="pb-3">
+              <CardTitle className="text-base">{t('invite.responseType')}</CardTitle>
+            </CardHeader>
+            <CardContent className="space-y-5">
+              {/* Tab selector */}
+              <div className="flex flex-wrap gap-2">
+                {TABS.map(tab => (
+                  <button
+                    key={tab.key}
+                    onClick={() => setResponseType(tab.key)}
+                    className={`px-3 py-1.5 rounded-full text-sm font-medium border transition-all ${
+                      responseType === tab.key
+                        ? tab.key === 'decline'
+                          ? 'bg-destructive text-white border-destructive'
+                          : 'bg-primary text-white border-primary'
+                        : tab.key === 'decline'
+                          ? 'text-destructive border-destructive/40 hover:bg-destructive/10'
+                          : 'hover:border-primary/40 hover:text-primary'
+                    }`}
+                  >
+                    {tab.label}
+                  </button>
+                ))}
+              </div>
+
+              <div className="border-t pt-5">
+                {responseType === 'quote' && (
+                  <QuoteForm
+                    inspectionAccepted={req?.inspectionAccepted}
+                    onSubmit={handleSubmit}
+                    loading={submitting}
+                  />
+                )}
+                {responseType === 'inspection' && (
+                  <InspectionForm onSubmit={handleSubmit} loading={submitting} />
+                )}
+                {responseType === 'clarification' && (
+                  <ClarificationForm onSubmit={handleSubmit} loading={submitting} />
+                )}
+                {responseType === 'decline' && (
+                  <DeclineForm onSubmit={handleSubmit} loading={submitting} />
+                )}
+              </div>
+            </CardContent>
+          </Card>
+        )}
+      </div>
+    </ProviderLayout>
+  );
+}

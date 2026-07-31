@@ -25,6 +25,7 @@ import ProviderLoginPage from '@/pages/provider/login';
 import ProviderRegisterPage from '@/pages/provider/register';
 import ProviderDashboardPage from '@/pages/provider/dashboard';
 import ProviderInvitesPage from '@/pages/provider/invites';
+import ProviderInviteDetailPage from '@/pages/provider/invite-detail';
 import ProviderResponsesPage from '@/pages/provider/responses';
 import ProviderJobsPage from '@/pages/provider/jobs';
 import ProviderInvoicesPage from '@/pages/provider/invoices';
@@ -80,7 +81,7 @@ function Router() {
       </Route>
       <Route path="/provider/invites/:token">
         <ProtectedRoute requiredRole="provider" redirectTo="/provider/login">
-          <ProviderInvitesPage />
+          <ProviderInviteDetailPage />
         </ProtectedRoute>
       </Route>
       <Route path="/provider/invites">
