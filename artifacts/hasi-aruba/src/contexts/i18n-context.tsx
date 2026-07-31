@@ -1,0 +1,289 @@
+import React, { createContext, useContext, useState, useEffect, ReactNode } from 'react';
+
+export type Language = 'en' | 'es';
+
+interface I18nContextValue {
+  lang: Language;
+  setLang: (lang: Language) => void;
+  t: (key: string) => string;
+}
+
+const I18nContext = createContext<I18nContextValue | undefined>(undefined);
+
+const translations: Record<Language, Record<string, string>> = {
+  en: {
+    // Header
+    'nav.home': 'Home',
+    'nav.services': 'Services',
+    'nav.providers': 'Providers',
+    'nav.howItWorks': 'How It Works',
+    'nav.apply': 'Apply as Provider',
+    'nav.about': 'About',
+    'nav.contact': 'Contact',
+    'cta.requestService': 'Request a Service',
+    'cta.applyProvider': 'Apply as Provider',
+
+    // Landing page
+    'landing.hero.title': 'Request. Compare. Choose.',
+    'landing.hero.subtitle': 'One request. Multiple professional quotes. You decide.',
+    'landing.hero.cta': 'Get Started',
+    'landing.step1.title': 'Describe Your Need',
+    'landing.step1.text': 'Tell us what service you need, where, and when.',
+    'landing.step2.title': 'Receive Quotes',
+    'landing.step2.text': 'We connect you with qualified providers who compete for your business.',
+    'landing.step3.title': 'Choose & Schedule',
+    'landing.step3.text': 'Compare, select the best fit, and get started.',
+    'landing.trust.title': 'Launching with Selected Providers',
+    'landing.trust.text': 'We\'re starting with a curated group of verified professionals. New providers are carefully reviewed before joining.',
+    'landing.reviews.title': 'Real Reviews',
+    'landing.reviews.empty': 'Our first projects are underway. Reviews will appear here soon.',
+
+    // Request form
+    'request.title': 'Request a Service',
+    'request.step1': 'Contact Information',
+    'request.step2': 'Service Details',
+    'request.step3': 'Additional Details',
+    'request.step4': 'Photos & Budget',
+    'request.fullName': 'Full Name',
+    'request.whatsapp': 'WhatsApp Number',
+    'request.email': 'Email Address',
+    'request.category': 'Service Category',
+    'request.subcategory': 'Subcategory (Optional)',
+    'request.area': 'Service Area',
+    'request.title.label': 'Brief Title',
+    'request.description': 'Detailed Description',
+    'request.preferredDate': 'Preferred Date',
+    'request.flexibleDate': 'I\'m flexible on dates',
+    'request.urgent': 'This is urgent',
+    'request.hasAccess': 'I can provide access if needed',
+    'request.inspectionAccepted': 'I accept an inspection visit may be needed',
+    'request.budget': 'Budget (AWG, optional)',
+    'request.photos': 'Photos (optional)',
+    'request.agreeTerms': 'I agree to the Terms & Conditions',
+    'request.submit': 'Submit Request',
+    'request.success.title': 'Request Submitted',
+    'request.success.number': 'Your request number',
+    'request.success.text': 'We\'re reviewing your request and will connect you with providers shortly.',
+    'request.success.whatsapp': 'Contact us on WhatsApp',
+    'request.success.trackStatus': 'Track Status',
+
+    // Status labels
+    'status.request_received': 'Request Received',
+    'status.under_review': 'Under Review',
+    'status.providers_contacted': 'Providers Contacted',
+    'status.responses_received': 'Responses Received',
+    'status.options_available': 'Options Available',
+    'status.provider_selected': 'Provider Selected',
+    'status.inspection_scheduled': 'Inspection Scheduled',
+    'status.work_in_progress': 'Work in Progress',
+    'status.completion_awaiting_confirmation': 'Completion Awaiting Confirmation',
+    'status.completed': 'Completed',
+    'status.issue_reported': 'Issue Reported',
+    'status.cancelled': 'Cancelled',
+
+    // Comparison page
+    'comparison.title': 'Compare Your Options',
+    'comparison.selectProvider': 'Choose This Provider',
+    'comparison.viewProfile': 'View Profile',
+    'comparison.inspectionRequired': 'Inspection Required',
+    'comparison.whatsIncluded': 'What\'s Included',
+    'comparison.whatsExcluded': 'What\'s Not Included',
+    'comparison.warranty': 'Warranty',
+    'comparison.availability': 'Earliest Availability',
+    'comparison.newProvider': 'New Provider',
+    'comparison.reviews': 'reviews',
+
+    // Common
+    'common.loading': 'Loading...',
+    'common.error': 'Something went wrong',
+    'common.retry': 'Try Again',
+    'common.cancel': 'Cancel',
+    'common.save': 'Save',
+    'common.delete': 'Delete',
+    'common.edit': 'Edit',
+    'common.close': 'Close',
+    'common.next': 'Next',
+    'common.back': 'Back',
+    'common.submit': 'Submit',
+    'common.viewDetails': 'View Details',
+    'common.noResults': 'No results found',
+
+    // Provider portal
+    'provider.dashboard': 'Dashboard',
+    'provider.invites': 'Invites',
+    'provider.responses': 'Responses',
+    'provider.jobs': 'Jobs',
+    'provider.invoices': 'Invoices',
+    'provider.balance': 'Balance',
+    'provider.statements': 'Statements',
+    'provider.reviews': 'Reviews',
+    'provider.profile': 'Profile',
+
+    // Admin portal
+    'admin.dashboard': 'Dashboard',
+    'admin.requests': 'Requests',
+    'admin.providers': 'Providers',
+    'admin.jobs': 'Jobs',
+    'admin.reviews': 'Reviews',
+    'admin.statements': 'Statements',
+    'admin.whatsapp': 'WhatsApp Queue',
+    'admin.audit': 'Audit Logs',
+    'admin.settings': 'Settings',
+    'admin.pricing': 'Pricing',
+    'admin.categories': 'Categories',
+    'admin.areas': 'Areas',
+    'admin.emails': 'Email Outbox',
+  },
+  es: {
+    // Header
+    'nav.home': 'Inicio',
+    'nav.services': 'Servicios',
+    'nav.providers': 'Proveedores',
+    'nav.howItWorks': 'Cómo Funciona',
+    'nav.apply': 'Aplicar como Proveedor',
+    'nav.about': 'Nosotros',
+    'nav.contact': 'Contacto',
+    'cta.requestService': 'Solicitar Servicio',
+    'cta.applyProvider': 'Aplicar como Proveedor',
+
+    // Landing page
+    'landing.hero.title': 'Solicita. Compara. Elige.',
+    'landing.hero.subtitle': 'Una solicitud. Múltiples cotizaciones profesionales. Tú decides.',
+    'landing.hero.cta': 'Comenzar',
+    'landing.step1.title': 'Describe tu Necesidad',
+    'landing.step1.text': 'Cuéntanos qué servicio necesitas, dónde y cuándo.',
+    'landing.step2.title': 'Recibe Cotizaciones',
+    'landing.step2.text': 'Te conectamos con proveedores calificados que compiten por tu negocio.',
+    'landing.step3.title': 'Elige y Agenda',
+    'landing.step3.text': 'Compara, selecciona la mejor opción y comienza.',
+    'landing.trust.title': 'Lanzando con Proveedores Seleccionados',
+    'landing.trust.text': 'Estamos comenzando con un grupo curado de profesionales verificados. Los nuevos proveedores son revisados cuidadosamente antes de unirse.',
+    'landing.reviews.title': 'Reseñas Reales',
+    'landing.reviews.empty': 'Nuestros primeros proyectos están en marcha. Las reseñas aparecerán aquí pronto.',
+
+    // Request form
+    'request.title': 'Solicitar un Servicio',
+    'request.step1': 'Información de Contacto',
+    'request.step2': 'Detalles del Servicio',
+    'request.step3': 'Detalles Adicionales',
+    'request.step4': 'Fotos y Presupuesto',
+    'request.fullName': 'Nombre Completo',
+    'request.whatsapp': 'Número de WhatsApp',
+    'request.email': 'Correo Electrónico',
+    'request.category': 'Categoría de Servicio',
+    'request.subcategory': 'Subcategoría (Opcional)',
+    'request.area': 'Área de Servicio',
+    'request.title.label': 'Título Breve',
+    'request.description': 'Descripción Detallada',
+    'request.preferredDate': 'Fecha Preferida',
+    'request.flexibleDate': 'Soy flexible con las fechas',
+    'request.urgent': 'Esto es urgente',
+    'request.hasAccess': 'Puedo proporcionar acceso si es necesario',
+    'request.inspectionAccepted': 'Acepto que puede ser necesaria una visita de inspección',
+    'request.budget': 'Presupuesto (AWG, opcional)',
+    'request.photos': 'Fotos (opcional)',
+    'request.agreeTerms': 'Acepto los Términos y Condiciones',
+    'request.submit': 'Enviar Solicitud',
+    'request.success.title': 'Solicitud Enviada',
+    'request.success.number': 'Tu número de solicitud',
+    'request.success.text': 'Estamos revisando tu solicitud y te conectaremos con proveedores en breve.',
+    'request.success.whatsapp': 'Contáctanos en WhatsApp',
+    'request.success.trackStatus': 'Seguir Estado',
+
+    // Status labels
+    'status.request_received': 'Solicitud Recibida',
+    'status.under_review': 'En Revisión',
+    'status.providers_contacted': 'Proveedores Contactados',
+    'status.responses_received': 'Respuestas Recibidas',
+    'status.options_available': 'Opciones Disponibles',
+    'status.provider_selected': 'Proveedor Seleccionado',
+    'status.inspection_scheduled': 'Inspección Programada',
+    'status.work_in_progress': 'Trabajo en Progreso',
+    'status.completion_awaiting_confirmation': 'Confirmación Pendiente',
+    'status.completed': 'Completado',
+    'status.issue_reported': 'Problema Reportado',
+    'status.cancelled': 'Cancelado',
+
+    // Comparison page
+    'comparison.title': 'Compara tus Opciones',
+    'comparison.selectProvider': 'Elegir este Proveedor',
+    'comparison.viewProfile': 'Ver Perfil',
+    'comparison.inspectionRequired': 'Inspección Requerida',
+    'comparison.whatsIncluded': 'Qué Incluye',
+    'comparison.whatsExcluded': 'Qué No Incluye',
+    'comparison.warranty': 'Garantía',
+    'comparison.availability': 'Disponibilidad Más Temprana',
+    'comparison.newProvider': 'Nuevo Proveedor',
+    'comparison.reviews': 'reseñas',
+
+    // Common
+    'common.loading': 'Cargando...',
+    'common.error': 'Algo salió mal',
+    'common.retry': 'Intentar de Nuevo',
+    'common.cancel': 'Cancelar',
+    'common.save': 'Guardar',
+    'common.delete': 'Eliminar',
+    'common.edit': 'Editar',
+    'common.close': 'Cerrar',
+    'common.next': 'Siguiente',
+    'common.back': 'Atrás',
+    'common.submit': 'Enviar',
+    'common.viewDetails': 'Ver Detalles',
+    'common.noResults': 'No se encontraron resultados',
+
+    // Provider portal
+    'provider.dashboard': 'Panel',
+    'provider.invites': 'Invitaciones',
+    'provider.responses': 'Respuestas',
+    'provider.jobs': 'Trabajos',
+    'provider.invoices': 'Facturas',
+    'provider.balance': 'Balance',
+    'provider.statements': 'Estados de Cuenta',
+    'provider.reviews': 'Reseñas',
+    'provider.profile': 'Perfil',
+
+    // Admin portal
+    'admin.dashboard': 'Panel',
+    'admin.requests': 'Solicitudes',
+    'admin.providers': 'Proveedores',
+    'admin.jobs': 'Trabajos',
+    'admin.reviews': 'Reseñas',
+    'admin.statements': 'Estados de Cuenta',
+    'admin.whatsapp': 'Cola de WhatsApp',
+    'admin.audit': 'Registros de Auditoría',
+    'admin.settings': 'Configuración',
+    'admin.pricing': 'Precios',
+    'admin.categories': 'Categorías',
+    'admin.areas': 'Áreas',
+    'admin.emails': 'Bandeja de Correo',
+  },
+};
+
+export function I18nProvider({ children }: { children: ReactNode }) {
+  const [lang, setLangState] = useState<Language>(() => {
+    const stored = localStorage.getItem('hasi-lang');
+    return (stored === 'es' ? 'es' : 'en') as Language;
+  });
+
+  useEffect(() => {
+    localStorage.setItem('hasi-lang', lang);
+  }, [lang]);
+
+  const t = (key: string): string => {
+    return translations[lang][key] || key;
+  };
+
+  return (
+    <I18nContext.Provider value={{ lang, setLang: setLangState, t }}>
+      {children}
+    </I18nContext.Provider>
+  );
+}
+
+export function useI18n() {
+  const context = useContext(I18nContext);
+  if (!context) {
+    throw new Error('useI18n must be used within I18nProvider');
+  }
+  return context;
+}

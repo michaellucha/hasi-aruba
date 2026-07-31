@@ -1,0 +1,27 @@
+kind = "web"
+previewPath = "/"
+title = "Hasi Aruba"
+version = "1.0.0"
+id = "artifacts/hasi-aruba"
+router = "path"
+
+[[services]]
+name = "web"
+paths = [ "/" ]
+localPort = 19856
+
+[services.development]
+run = "pnpm --filter @workspace/hasi-aruba run dev"
+
+[services.production]
+build = [ "pnpm", "--filter", "@workspace/hasi-aruba", "run", "build" ]
+serve = "static"
+publicDir = "artifacts/hasi-aruba/dist/public"
+
+[[services.production.rewrites]]
+from = "/*"
+to = "/index.html"
+
+[services.env]
+PORT = "19856"
+BASE_PATH = "/"

@@ -1,0 +1,76 @@
+import React, { createContext, useContext, useState, useEffect, ReactNode } from 'react';
+import { useLocation } from 'wouter';
+
+interface AuthContextValue {
+  token: string | null;
+  role: string | null;
+  login: (token: string, role: string) => void;
+  logout: () => void;
+  isAuthenticated: boolean;
+}
+
+const AuthContext = createContext<AuthContextValue | undefined>(undefined);
+
+export function AuthProvider({ children }: { children: ReactNode }) {
+  const [token, setToken] = useState<string | null>(() => localStorage.getItem('hasi-token'));
+  const [role, setRole] = useState<string | null>(() => localStorage.getItem('hasi-role'));
+
+  const login = (newToken: string, newRole: string) => {
+    localStorage.setItem('hasi-token', newToken);
+    localStorage.setItem('hasi-role', newRole);
+    setToken(newToken);
+    setRole(newRole);
+  };
+
+  const logout = () => {
+    localStorage.removeItem('hasi-token');
+    localStorage.removeItem('hasi-role');
+    setToken(null);
+    setRole(null);
+  };
+
+  return (
+    <AuthContext.Provider
+      value={{
+        token,
+        role,
+        login,
+        logout,
+        isAuthenticated: !!token,
+      }}
+    >
+      {children}
+    </AuthContext.Provider>
+  );
+}
+
+export function useAuth() {
+  const context = useContext(AuthContext);
+  if (!context) {
+    throw new Error('useAuth must be used within AuthProvider');
+  }
+  return context;
+}
+
+interface ProtectedRouteProps {
+  children: ReactNode;
+  requiredRole?: string;
+  redirectTo?: string;
+}
+
+export function ProtectedRoute({ children, requiredRole, redirectTo = '/' }: ProtectedRouteProps) {
+  const { isAuthenticated, role } = useAuth();
+  const [, setLocation] = useLocation();
+
+  useEffect(() => {
+    if (!isAuthenticated || (requiredRole && role !== requiredRole)) {
+      setLocation(redirectTo);
+    }
+  }, [isAuthenticated, role, requiredRole, redirectTo, setLocation]);
+
+  if (!isAuthenticated || (requiredRole && role !== requiredRole)) {
+    return null;
+  }
+
+  return <>{children}</>;
+}

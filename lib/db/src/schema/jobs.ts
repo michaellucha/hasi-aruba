@@ -1,0 +1,77 @@
+import { pgTable, text, boolean, timestamp, real } from "drizzle-orm/pg-core";
+import { createInsertSchema } from "drizzle-zod";
+import { z } from "zod/v4";
+import { customerRequestsTable } from "./requests";
+import { providerProfilesTable } from "./providers";
+import { providerResponsesTable } from "./invites";
+
+export const jobsTable = pgTable("jobs", {
+  id: text("id").primaryKey(),
+  jobNumber: text("job_number").notNull().unique(), // JOB-1042
+  requestId: text("request_id").notNull().references(() => customerRequestsTable.id),
+  providerId: text("provider_id").notNull().references(() => providerProfilesTable.id),
+  responseId: text("response_id").references(() => providerResponsesTable.id),
+  status: text("status").notNull().default("selected"),
+  finalPrice: real("final_price"),
+  priceChangeExplanation: text("price_change_explanation"),
+  completionDate: text("completion_date"),
+  completionNotes: text("completion_notes"),
+  warrantyInfo: text("warranty_info"),
+  hasiFee: real("hasi_fee"),
+  providerEarnings: real("provider_earnings"),
+  foundingDiscount: real("founding_discount"),
+  feeConfirmed: boolean("fee_confirmed").notNull().default(false),
+  selectionReversedReason: text("selection_reversed_reason"),
+  completedAt: timestamp("completed_at", { withTimezone: true }),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow().$onUpdate(() => new Date()),
+});
+
+export const jobStatusHistoryTable = pgTable("job_status_history", {
+  id: text("id").primaryKey(),
+  jobId: text("job_id").notNull().references(() => jobsTable.id),
+  status: text("status").notNull(),
+  notes: text("notes"),
+  changedBy: text("changed_by"),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+export const jobMediaTable = pgTable("job_media", {
+  id: text("id").primaryKey(),
+  jobId: text("job_id").notNull().references(() => jobsTable.id),
+  url: text("url").notNull(),
+  mediaType: text("media_type").notNull(), // 'before' | 'after'
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+export const completionConfirmationsTable = pgTable("completion_confirmations", {
+  id: text("id").primaryKey(),
+  jobId: text("job_id").notNull().references(() => jobsTable.id),
+  outcome: text("outcome"), // 'confirmed' | 'issue' | 'not_completed'
+  issueDescription: text("issue_description"),
+  confirmedFinalPrice: real("confirmed_final_price"),
+  confirmedAt: timestamp("confirmed_at", { withTimezone: true }),
+  isManualConfirmation: boolean("is_manual_confirmation").notNull().default(false),
+  manualConfirmReason: text("manual_confirm_reason"),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+export const disputesTable = pgTable("disputes", {
+  id: text("id").primaryKey(),
+  jobId: text("job_id").notNull().references(() => jobsTable.id),
+  description: text("description").notNull(),
+  status: text("status").notNull().default("open"), // 'open' | 'resolved' | 'closed'
+  resolutionNotes: text("resolution_notes"),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow().$onUpdate(() => new Date()),
+});
+
+export const jobSequenceTable = pgTable("job_sequence", {
+  id: text("id").primaryKey().default("singleton"),
+  lastNumber: text("last_number").notNull().default("1000"),
+});
+
+export const insertJobSchema = createInsertSchema(jobsTable).omit({ createdAt: true, updatedAt: true });
+export type Job = typeof jobsTable.$inferSelect;
+export type InsertJob = z.infer<typeof insertJobSchema>;
+export type CompletionConfirmation = typeof completionConfirmationsTable.$inferSelect;

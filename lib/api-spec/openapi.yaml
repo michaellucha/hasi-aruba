@@ -3,20 +3,44 @@ info:
   # Do not change the title, if the title changes, the import paths will be broken
   title: Api
   version: 0.1.0
-  description: API specification
+  description: Hasi Aruba API specification
 servers:
   - url: /api
     description: Base API path
 tags:
   - name: health
     description: Health operations
+  - name: categories
+    description: Service categories and subcategories
+  - name: areas
+    description: Aruba service areas
+  - name: providers
+    description: Provider profiles and public directory
+  - name: requests
+    description: Customer service requests
+  - name: responses
+    description: Provider responses and quotations
+  - name: inspections
+    description: Inspection requests and scheduling
+  - name: jobs
+    description: Jobs and completion
+  - name: reviews
+    description: Verified reviews
+  - name: invoices
+    description: Provider invoices
+  - name: admin
+    description: Admin operations
+  - name: settings
+    description: Platform settings and pricing
+  - name: auth
+    description: Authentication
+
 paths:
   /healthz:
     get:
       operationId: healthCheck
       tags: [health]
       summary: Health check
-      description: Returns server health status
       responses:
         "200":
           description: Healthy
@@ -24,6 +48,1347 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/HealthStatus"
+
+  # ─── CATEGORIES ────────────────────────────────────────────────
+  /categories:
+    get:
+      operationId: listCategories
+      tags: [categories]
+      summary: List active service categories with subcategories
+      responses:
+        "200":
+          description: List of categories
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/Category"
+
+  /admin/categories:
+    get:
+      operationId: adminListCategories
+      tags: [admin, categories]
+      summary: Admin list all categories
+      responses:
+        "200":
+          description: List of categories
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/Category"
+    post:
+      operationId: createCategory
+      tags: [admin, categories]
+      summary: Create a service category
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CategoryInput"
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Category"
+
+  /admin/categories/{id}:
+    patch:
+      operationId: updateCategory
+      tags: [admin, categories]
+      summary: Update a category
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CategoryInput"
+      responses:
+        "200":
+          description: Updated
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Category"
+
+  # ─── AREAS ─────────────────────────────────────────────────────
+  /areas:
+    get:
+      operationId: listAreas
+      tags: [areas]
+      summary: List Aruba service areas
+      responses:
+        "200":
+          description: List of areas
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/Area"
+
+  /admin/areas:
+    get:
+      operationId: adminListAreas
+      tags: [admin, areas]
+      summary: Admin list all areas
+      responses:
+        "200":
+          description: List of areas
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/Area"
+    post:
+      operationId: createArea
+      tags: [admin, areas]
+      summary: Create an area
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AreaInput"
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Area"
+
+  # ─── PUBLIC PROVIDERS ──────────────────────────────────────────
+  /providers:
+    get:
+      operationId: listProviders
+      tags: [providers]
+      summary: List approved providers (public directory)
+      parameters:
+        - name: categoryId
+          in: query
+          schema:
+            type: string
+        - name: areaId
+          in: query
+          schema:
+            type: string
+        - name: page
+          in: query
+          schema:
+            type: number
+            default: 1
+        - name: limit
+          in: query
+          schema:
+            type: number
+            default: 20
+      responses:
+        "200":
+          description: Paginated provider list
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ProviderListResponse"
+
+  /providers/{id}:
+    get:
+      operationId: getProvider
+      tags: [providers]
+      summary: Get public provider profile
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Provider profile
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ProviderProfile"
+        "404":
+          description: Not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /providers/apply:
+    post:
+      operationId: applyAsProvider
+      tags: [providers]
+      summary: Submit provider application
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ProviderApplicationInput"
+      responses:
+        "201":
+          description: Application submitted
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ProviderProfile"
+
+  # ─── PROVIDER DASHBOARD ────────────────────────────────────────
+  /provider/me:
+    get:
+      operationId: getMyProviderProfile
+      tags: [providers]
+      summary: Get authenticated provider profile
+      responses:
+        "200":
+          description: Provider profile
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ProviderProfile"
+
+  /provider/me/profile:
+    patch:
+      operationId: updateMyProviderProfile
+      tags: [providers]
+      summary: Update authenticated provider profile
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ProviderProfileUpdate"
+      responses:
+        "200":
+          description: Updated
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ProviderProfile"
+
+  /provider/dashboard/overview:
+    get:
+      operationId: getProviderDashboardOverview
+      tags: [providers]
+      summary: Provider dashboard overview metrics
+      responses:
+        "200":
+          description: Overview metrics
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ProviderOverview"
+
+  /provider/invites:
+    get:
+      operationId: listProviderInvites
+      tags: [providers, responses]
+      summary: List pending request invites for authenticated provider
+      responses:
+        "200":
+          description: List of invites
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/ProviderInvite"
+
+  /provider/invites/{token}:
+    get:
+      operationId: getInviteByToken
+      tags: [providers, responses]
+      summary: Get request invite detail by secure token (no auth required when token valid)
+      parameters:
+        - name: token
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Invite detail
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ProviderInvite"
+        "404":
+          description: Not found or expired
+
+  /provider/invites/{token}/respond:
+    post:
+      operationId: respondToInvite
+      tags: [providers, responses]
+      summary: Submit a response to a request invite (quote/inspection/decline/clarification)
+      parameters:
+        - name: token
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ProviderResponseInput"
+      responses:
+        "201":
+          description: Response submitted
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ProviderResponse"
+
+  /provider/responses:
+    get:
+      operationId: listMyResponses
+      tags: [providers, responses]
+      summary: List provider's submitted responses
+      responses:
+        "200":
+          description: List
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/ProviderResponse"
+
+  /provider/jobs:
+    get:
+      operationId: listMyJobs
+      tags: [providers]
+      summary: List provider's accepted jobs
+      parameters:
+        - name: status
+          in: query
+          schema:
+            type: string
+      responses:
+        "200":
+          description: List of jobs
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/Job"
+
+  /provider/jobs/{id}:
+    get:
+      operationId: getMyJob
+      tags: [providers]
+      summary: Get a job by ID
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Job
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Job"
+
+  /provider/jobs/{id}/status:
+    patch:
+      operationId: updateJobStatus
+      tags: [providers]
+      summary: Update job status
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/JobStatusUpdate"
+      responses:
+        "200":
+          description: Updated job
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Job"
+
+  /provider/jobs/{id}/complete:
+    post:
+      operationId: markJobComplete
+      tags: [providers]
+      summary: Provider marks job complete and submits final details
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/JobCompletionInput"
+      responses:
+        "200":
+          description: Updated job
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Job"
+
+  /provider/balance:
+    get:
+      operationId: getMyBalance
+      tags: [providers]
+      summary: Get provider balance and fee summary
+      responses:
+        "200":
+          description: Balance
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ProviderBalance"
+
+  /provider/statements:
+    get:
+      operationId: listMyStatements
+      tags: [providers]
+      summary: List provider monthly statements
+      responses:
+        "200":
+          description: Statements
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/Statement"
+
+  /provider/reviews:
+    get:
+      operationId: listMyReviews
+      tags: [providers, reviews]
+      summary: List reviews for authenticated provider
+      responses:
+        "200":
+          description: Reviews
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/Review"
+
+  /provider/reviews/{id}/respond:
+    post:
+      operationId: respondToReview
+      tags: [providers, reviews]
+      summary: Provider submits public response to a review
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ReviewResponseInput"
+      responses:
+        "201":
+          description: Response submitted
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Review"
+
+  /provider/invoices:
+    get:
+      operationId: listMyInvoices
+      tags: [providers, invoices]
+      summary: List provider invoices
+      responses:
+        "200":
+          description: Invoices
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/Invoice"
+    post:
+      operationId: createInvoice
+      tags: [providers, invoices]
+      summary: Create a new invoice draft
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/InvoiceInput"
+      responses:
+        "201":
+          description: Created invoice
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Invoice"
+
+  /provider/invoices/{id}:
+    get:
+      operationId: getMyInvoice
+      tags: [providers, invoices]
+      summary: Get invoice by ID
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Invoice
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Invoice"
+    patch:
+      operationId: updateInvoice
+      tags: [providers, invoices]
+      summary: Update invoice draft
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/InvoiceUpdate"
+      responses:
+        "200":
+          description: Updated invoice
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Invoice"
+
+  /provider/invoices/{id}/generate:
+    post:
+      operationId: generateInvoice
+      tags: [providers, invoices]
+      summary: Finalize and generate invoice PDF (charges AWG 1)
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Generated invoice with PDF URL
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Invoice"
+
+  # ─── PRICING ───────────────────────────────────────────────────
+  /pricing/calculate:
+    post:
+      operationId: calculatePricing
+      tags: [settings]
+      summary: Calculate Hasi fee and provider earnings
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PricingInput"
+      responses:
+        "200":
+          description: Pricing breakdown
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PricingResult"
+
+  # ─── CUSTOMER REQUESTS ─────────────────────────────────────────
+  /requests:
+    post:
+      operationId: submitRequest
+      tags: [requests]
+      summary: Customer submits a service request (no account required)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ServiceRequestInput"
+      responses:
+        "201":
+          description: Request submitted
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ServiceRequestSubmitResponse"
+
+  /requests/status/{token}:
+    get:
+      operationId: getRequestStatus
+      tags: [requests]
+      summary: Get request status by secure customer token
+      parameters:
+        - name: token
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Request status
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CustomerRequestStatus"
+        "404":
+          description: Not found
+
+  /requests/comparison/{token}:
+    get:
+      operationId: getComparisonPage
+      tags: [requests]
+      summary: Get provider comparison page by secure customer token
+      parameters:
+        - name: token
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Comparison page data
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ComparisonPage"
+        "404":
+          description: Not found
+
+  /requests/comparison/{token}/select:
+    post:
+      operationId: selectProvider
+      tags: [requests]
+      summary: Customer selects a provider
+      parameters:
+        - name: token
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ProviderSelectionInput"
+      responses:
+        "200":
+          description: Selection recorded
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ComparisonPage"
+
+  /requests/confirm/{token}:
+    get:
+      operationId: getCompletionConfirmation
+      tags: [requests]
+      summary: Get completion confirmation page by secure token
+      parameters:
+        - name: token
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Confirmation page data
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CompletionConfirmation"
+    post:
+      operationId: submitCompletionConfirmation
+      tags: [requests]
+      summary: Customer submits completion confirmation
+      parameters:
+        - name: token
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CompletionConfirmationInput"
+      responses:
+        "200":
+          description: Confirmation submitted
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CompletionConfirmation"
+
+  /requests/review/{token}:
+    get:
+      operationId: getReviewPage
+      tags: [requests, reviews]
+      summary: Get review submission page by secure token
+      parameters:
+        - name: token
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Review page data
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ReviewPage"
+    post:
+      operationId: submitReview
+      tags: [requests, reviews]
+      summary: Customer submits a verified review
+      parameters:
+        - name: token
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ReviewInput"
+      responses:
+        "201":
+          description: Review submitted
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Review"
+
+  # ─── PUBLIC REVIEWS ────────────────────────────────────────────
+  /providers/{id}/reviews:
+    get:
+      operationId: listProviderReviews
+      tags: [providers, reviews]
+      summary: Get public reviews for a provider
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Reviews
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ReviewListResponse"
+
+  # ─── ADMIN ─────────────────────────────────────────────────────
+  /admin/overview:
+    get:
+      operationId: getAdminOverview
+      tags: [admin]
+      summary: Admin dashboard overview metrics
+      responses:
+        "200":
+          description: Metrics
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AdminOverview"
+
+  /admin/requests:
+    get:
+      operationId: adminListRequests
+      tags: [admin, requests]
+      summary: Admin list all customer requests
+      parameters:
+        - name: status
+          in: query
+          schema:
+            type: string
+        - name: page
+          in: query
+          schema:
+            type: number
+            default: 1
+        - name: limit
+          in: query
+          schema:
+            type: number
+            default: 20
+      responses:
+        "200":
+          description: Paginated requests
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AdminRequestListResponse"
+
+  /admin/requests/{id}:
+    get:
+      operationId: adminGetRequest
+      tags: [admin, requests]
+      summary: Admin get request detail
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Request detail
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AdminRequestDetail"
+
+  /admin/requests/{id}/status:
+    patch:
+      operationId: adminUpdateRequestStatus
+      tags: [admin, requests]
+      summary: Admin update request status and notes
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AdminRequestStatusUpdate"
+      responses:
+        "200":
+          description: Updated
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AdminRequestDetail"
+
+  /admin/requests/{id}/match:
+    get:
+      operationId: getMatchingSuggestions
+      tags: [admin, requests]
+      summary: Get suggested provider matches for a request
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Matched providers
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/MatchSuggestion"
+
+  /admin/requests/{id}/invite:
+    post:
+      operationId: inviteProviders
+      tags: [admin, requests]
+      summary: Admin invites selected providers to respond to a request
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ProviderInviteInput"
+      responses:
+        "200":
+          description: Invites sent
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AdminRequestDetail"
+
+  /admin/requests/{id}/comparison:
+    post:
+      operationId: publishComparison
+      tags: [admin, requests]
+      summary: Admin publishes approved responses to comparison page
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PublishComparisonInput"
+      responses:
+        "200":
+          description: Comparison published
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AdminRequestDetail"
+
+  /admin/providers:
+    get:
+      operationId: adminListProviders
+      tags: [admin, providers]
+      summary: Admin list all providers
+      parameters:
+        - name: status
+          in: query
+          schema:
+            type: string
+        - name: page
+          in: query
+          schema:
+            type: number
+            default: 1
+      responses:
+        "200":
+          description: Providers
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AdminProviderListResponse"
+
+  /admin/providers/{id}:
+    get:
+      operationId: adminGetProvider
+      tags: [admin, providers]
+      summary: Admin get provider detail
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Provider detail
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AdminProviderDetail"
+
+  /admin/providers/{id}/status:
+    patch:
+      operationId: adminUpdateProviderStatus
+      tags: [admin, providers]
+      summary: Admin approve/suspend/reject a provider
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AdminProviderStatusUpdate"
+      responses:
+        "200":
+          description: Updated
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AdminProviderDetail"
+
+  /admin/providers/{id}/badges:
+    patch:
+      operationId: adminUpdateProviderBadges
+      tags: [admin, providers]
+      summary: Admin toggle verification badges for a provider
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ProviderBadgeUpdate"
+      responses:
+        "200":
+          description: Updated badges
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AdminProviderDetail"
+
+  /admin/jobs:
+    get:
+      operationId: adminListJobs
+      tags: [admin]
+      summary: Admin list all jobs
+      parameters:
+        - name: status
+          in: query
+          schema:
+            type: string
+        - name: page
+          in: query
+          schema:
+            type: number
+            default: 1
+      responses:
+        "200":
+          description: Jobs
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/Job"
+
+  /admin/jobs/{id}/confirm:
+    post:
+      operationId: adminConfirmJob
+      tags: [admin]
+      summary: Admin manually confirms job completion
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AdminJobConfirmInput"
+      responses:
+        "200":
+          description: Confirmed job
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Job"
+
+  /admin/reviews:
+    get:
+      operationId: adminListReviews
+      tags: [admin, reviews]
+      summary: Admin list all reviews
+      parameters:
+        - name: page
+          in: query
+          schema:
+            type: number
+            default: 1
+      responses:
+        "200":
+          description: Reviews
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/Review"
+
+  /admin/reviews/{id}/moderate:
+    patch:
+      operationId: adminModerateReview
+      tags: [admin, reviews]
+      summary: Admin hide or restore a review
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ReviewModerationInput"
+      responses:
+        "200":
+          description: Moderated review
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Review"
+
+  /admin/statements/generate:
+    post:
+      operationId: generateStatements
+      tags: [admin]
+      summary: Admin manually generates monthly statements for all providers
+      responses:
+        "200":
+          description: Generation result
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/StatementGenerationResult"
+
+  /admin/statements:
+    get:
+      operationId: adminListStatements
+      tags: [admin]
+      summary: Admin list all statements
+      parameters:
+        - name: status
+          in: query
+          schema:
+            type: string
+        - name: page
+          in: query
+          schema:
+            type: number
+            default: 1
+      responses:
+        "200":
+          description: Statements
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/Statement"
+
+  /admin/statements/{id}/paid:
+    patch:
+      operationId: markStatementPaid
+      tags: [admin]
+      summary: Admin marks a statement as paid after verifying payment proof
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/StatementPaidInput"
+      responses:
+        "200":
+          description: Updated statement
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Statement"
+
+  /admin/whatsapp-queue:
+    get:
+      operationId: listWhatsappQueue
+      tags: [admin]
+      summary: List pending WhatsApp manual delivery items
+      responses:
+        "200":
+          description: Queue items
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/WhatsappQueueItem"
+
+  /admin/whatsapp-queue/{id}/mark-sent:
+    patch:
+      operationId: markWhatsappSent
+      tags: [admin]
+      summary: Admin marks a WhatsApp queue item as sent or failed
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/WhatsappMarkSentInput"
+      responses:
+        "200":
+          description: Updated item
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/WhatsappQueueItem"
+
+  /admin/audit-logs:
+    get:
+      operationId: listAuditLogs
+      tags: [admin]
+      summary: List audit log entries
+      parameters:
+        - name: page
+          in: query
+          schema:
+            type: number
+            default: 1
+        - name: limit
+          in: query
+          schema:
+            type: number
+            default: 50
+        - name: actor
+          in: query
+          schema:
+            type: string
+        - name: action
+          in: query
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Audit logs
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AuditLogListResponse"
+
+  /admin/settings:
+    get:
+      operationId: getPlatformSettings
+      tags: [admin, settings]
+      summary: Get platform settings
+      responses:
+        "200":
+          description: Settings
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PlatformSettings"
+    patch:
+      operationId: updatePlatformSettings
+      tags: [admin, settings]
+      summary: Update platform settings
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PlatformSettingsUpdate"
+      responses:
+        "200":
+          description: Updated settings
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PlatformSettings"
+
+  /admin/pricing-tiers:
+    get:
+      operationId: getPricingTiers
+      tags: [admin, settings]
+      summary: Get configurable pricing tiers
+      responses:
+        "200":
+          description: Pricing tiers
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/PricingTier"
+    put:
+      operationId: updatePricingTiers
+      tags: [admin, settings]
+      summary: Replace pricing tiers
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PricingTiersInput"
+      responses:
+        "200":
+          description: Updated tiers
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/PricingTier"
+
+  /admin/dev/email-outbox:
+    get:
+      operationId: listEmailOutbox
+      tags: [admin]
+      summary: Dev only — list queued emails when Resend is not configured
+      responses:
+        "200":
+          description: Email outbox entries
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/EmailOutboxEntry"
+
 components:
   schemas:
     HealthStatus:
@@ -34,3 +1399,1420 @@ components:
       required:
         - status
 
+    ErrorResponse:
+      type: object
+      properties:
+        error:
+          type: string
+      required:
+        - error
+
+    # ─── CATEGORIES ──────────────────────────────────────────────
+    Category:
+      type: object
+      required: [id, name, nameEs, slug, isActive, sortOrder]
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+        nameEs:
+          type: string
+        slug:
+          type: string
+        isActive:
+          type: boolean
+        sortOrder:
+          type: number
+        subcategories:
+          type: array
+          items:
+            $ref: "#/components/schemas/Subcategory"
+
+    Subcategory:
+      type: object
+      required: [id, categoryId, name, nameEs, isActive]
+      properties:
+        id:
+          type: string
+        categoryId:
+          type: string
+        name:
+          type: string
+        nameEs:
+          type: string
+        isActive:
+          type: boolean
+
+    CategoryInput:
+      type: object
+      required: [name, nameEs, slug]
+      properties:
+        name:
+          type: string
+        nameEs:
+          type: string
+        slug:
+          type: string
+        isActive:
+          type: boolean
+        sortOrder:
+          type: number
+
+    # ─── AREAS ───────────────────────────────────────────────────
+    Area:
+      type: object
+      required: [id, name, nameEs, isActive]
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+        nameEs:
+          type: string
+        isActive:
+          type: boolean
+
+    AreaInput:
+      type: object
+      required: [name, nameEs]
+      properties:
+        name:
+          type: string
+        nameEs:
+          type: string
+        isActive:
+          type: boolean
+
+    # ─── PROVIDER ─────────────────────────────────────────────────
+    VerificationBadges:
+      type: object
+      properties:
+        emailVerified:
+          type: boolean
+        phoneVerified:
+          type: boolean
+        identityVerified:
+          type: boolean
+        businessRegVerified:
+          type: boolean
+        certificationVerified:
+          type: boolean
+        hasiPreferred:
+          type: boolean
+
+    ProviderProfile:
+      type: object
+      required: [id, displayName, status, createdAt]
+      properties:
+        id:
+          type: string
+        userId:
+          type: ["string", "null"]
+        isCompany:
+          type: boolean
+        legalName:
+          type: ["string", "null"]
+        displayName:
+          type: string
+        bio:
+          type: ["string", "null"]
+        logoUrl:
+          type: ["string", "null"]
+        whatsapp:
+          type: ["string", "null"]
+        email:
+          type: ["string", "null"]
+        areasServed:
+          type: array
+          items:
+            $ref: "#/components/schemas/Area"
+        categoriesServed:
+          type: array
+          items:
+            $ref: "#/components/schemas/Category"
+        languages:
+          type: array
+          items:
+            type: string
+        status:
+          type: string
+        badges:
+          $ref: "#/components/schemas/VerificationBadges"
+        averageRating:
+          type: ["number", "null"]
+        reviewCount:
+          type: number
+        minimumCallout:
+          type: ["number", "null"]
+        inspectionPolicy:
+          type: ["string", "null"]
+        inspectionFee:
+          type: ["number", "null"]
+        quotesFromPhotos:
+          type: boolean
+        isFoundingProvider:
+          type: boolean
+        foundingJobsRemaining:
+          type: number
+        createdAt:
+          type: string
+
+    ProviderListResponse:
+      type: object
+      required: [data, total, page, limit]
+      properties:
+        data:
+          type: array
+          items:
+            $ref: "#/components/schemas/ProviderProfile"
+        total:
+          type: number
+        page:
+          type: number
+        limit:
+          type: number
+
+    ProviderApplicationInput:
+      type: object
+      required: [displayName, email, whatsapp, categoryIds, areaIds]
+      properties:
+        isCompany:
+          type: boolean
+        legalName:
+          type: string
+        displayName:
+          type: string
+        bio:
+          type: string
+        email:
+          type: string
+        whatsapp:
+          type: string
+        languages:
+          type: array
+          items:
+            type: string
+        categoryIds:
+          type: array
+          items:
+            type: string
+        areaIds:
+          type: array
+          items:
+            type: string
+        minimumCallout:
+          type: number
+        inspectionPolicy:
+          type: string
+        inspectionFee:
+          type: number
+        quotesFromPhotos:
+          type: boolean
+        preferredLanguage:
+          type: string
+
+    ProviderProfileUpdate:
+      type: object
+      properties:
+        displayName:
+          type: string
+        bio:
+          type: string
+        whatsapp:
+          type: string
+        languages:
+          type: array
+          items:
+            type: string
+        categoryIds:
+          type: array
+          items:
+            type: string
+        areaIds:
+          type: array
+          items:
+            type: string
+        minimumCallout:
+          type: number
+        inspectionPolicy:
+          type: string
+        inspectionFee:
+          type: number
+        quotesFromPhotos:
+          type: boolean
+
+    ProviderOverview:
+      type: object
+      required: [requestsReceived, responseRate, jobsSelected, completedJobs, pendingBalanceAwg, newInvites]
+      properties:
+        requestsReceived:
+          type: number
+        responseRate:
+          type: number
+        jobsSelected:
+          type: number
+        completedJobs:
+          type: number
+        averageRating:
+          type: ["number", "null"]
+        pendingBalanceAwg:
+          type: number
+        nextStatementDate:
+          type: ["string", "null"]
+        newInvites:
+          type: number
+
+    # ─── REQUESTS / INVITES ───────────────────────────────────────
+    ProviderInvite:
+      type: object
+      required: [id, requestNumber, categoryName, areaName, description, status, expiresAt]
+      properties:
+        id:
+          type: string
+        requestNumber:
+          type: string
+        categoryName:
+          type: string
+        areaName:
+          type: string
+        description:
+          type: string
+        preferredDate:
+          type: ["string", "null"]
+        isFlexibleDate:
+          type: boolean
+        isUrgent:
+          type: boolean
+        inspectionAccepted:
+          type: boolean
+        clarificationNotes:
+          type: ["string", "null"]
+        status:
+          type: string
+        expiresAt:
+          type: string
+        mediaUrls:
+          type: array
+          items:
+            type: string
+
+    ProviderResponseInput:
+      type: object
+      required: [responseType]
+      properties:
+        responseType:
+          type: string
+          enum: [quote, inspection, decline, clarification]
+        quoteTitle:
+          type: ["string", "null"]
+        lineItems:
+          type: array
+          items:
+            $ref: "#/components/schemas/QuoteLineItem"
+        totalClientPrice:
+          type: ["number", "null"]
+        whatsIncluded:
+          type: ["string", "null"]
+        whatsExcluded:
+          type: ["string", "null"]
+        earliestAvailability:
+          type: ["string", "null"]
+        estimatedDuration:
+          type: ["string", "null"]
+        paymentTerms:
+          type: ["string", "null"]
+        depositRequired:
+          type: ["number", "null"]
+        warrantyInfo:
+          type: ["string", "null"]
+        quoteExpiresAt:
+          type: ["string", "null"]
+        providerNotes:
+          type: ["string", "null"]
+        inspectionType:
+          type: ["string", "null"]
+        inspectionFee:
+          type: ["number", "null"]
+        appointmentOptions:
+          type: array
+          items:
+            type: string
+        clarificationMessage:
+          type: ["string", "null"]
+        declineReason:
+          type: ["string", "null"]
+
+    QuoteLineItem:
+      type: object
+      required: [description, quantity, unitPrice]
+      properties:
+        description:
+          type: string
+        quantity:
+          type: number
+        unitPrice:
+          type: number
+        lineType:
+          type: string
+
+    ProviderResponse:
+      type: object
+      required: [id, requestId, providerId, responseType, status, createdAt]
+      properties:
+        id:
+          type: string
+        requestId:
+          type: string
+        requestNumber:
+          type: string
+        providerId:
+          type: string
+        providerName:
+          type: string
+        responseType:
+          type: string
+        status:
+          type: string
+        totalClientPrice:
+          type: ["number", "null"]
+        estimatedHasiFee:
+          type: ["number", "null"]
+        estimatedProviderEarnings:
+          type: ["number", "null"]
+        createdAt:
+          type: string
+
+    # ─── SERVICE REQUEST ──────────────────────────────────────────
+    ServiceRequestInput:
+      type: object
+      required: [fullName, whatsapp, email, categoryId, areaId, title, description, agreeToTerms]
+      properties:
+        preferredLanguage:
+          type: string
+          default: en
+        fullName:
+          type: string
+        whatsapp:
+          type: string
+        email:
+          type: string
+        categoryId:
+          type: string
+        subcategoryId:
+          type: ["string", "null"]
+        areaId:
+          type: string
+        address:
+          type: ["string", "null"]
+        title:
+          type: string
+        description:
+          type: string
+        preferredDate:
+          type: ["string", "null"]
+        isFlexibleDate:
+          type: boolean
+        isUrgent:
+          type: boolean
+        hasAccess:
+          type: boolean
+        inspectionAccepted:
+          type: boolean
+        budgetAwg:
+          type: ["number", "null"]
+        mediaUrls:
+          type: array
+          items:
+            type: string
+        agreeToTerms:
+          type: boolean
+
+    ServiceRequestSubmitResponse:
+      type: object
+      required: [requestNumber, statusToken, message]
+      properties:
+        requestNumber:
+          type: string
+        statusToken:
+          type: string
+        statusUrl:
+          type: string
+        message:
+          type: string
+
+    CustomerRequestStatus:
+      type: object
+      required: [requestNumber, status, statusLabel, createdAt]
+      properties:
+        requestNumber:
+          type: string
+        status:
+          type: string
+        statusLabel:
+          type: string
+        statusLabelEs:
+          type: string
+        categoryName:
+          type: string
+        areaName:
+          type: string
+        title:
+          type: string
+        createdAt:
+          type: string
+        statusHistory:
+          type: array
+          items:
+            $ref: "#/components/schemas/StatusHistoryEntry"
+        hasiWhatsapp:
+          type: string
+        whatsappMessage:
+          type: string
+
+    StatusHistoryEntry:
+      type: object
+      required: [status, statusLabel, createdAt]
+      properties:
+        status:
+          type: string
+        statusLabel:
+          type: string
+        createdAt:
+          type: string
+
+    # ─── COMPARISON PAGE ──────────────────────────────────────────
+    ComparisonPage:
+      type: object
+      required: [requestNumber, options, isPublished]
+      properties:
+        requestNumber:
+          type: string
+        title:
+          type: string
+        isPublished:
+          type: boolean
+        selectedProviderId:
+          type: ["string", "null"]
+        options:
+          type: array
+          items:
+            $ref: "#/components/schemas/ComparisonOption"
+        selectedProvider:
+          $ref: "#/components/schemas/SelectedProviderInfo"
+
+    ComparisonOption:
+      type: object
+      required: [responseId, providerId, providerName]
+      properties:
+        responseId:
+          type: string
+        providerId:
+          type: string
+        providerName:
+          type: string
+        providerLogoUrl:
+          type: ["string", "null"]
+        badges:
+          $ref: "#/components/schemas/VerificationBadges"
+        averageRating:
+          type: ["number", "null"]
+        reviewCount:
+          type: number
+        isNewProvider:
+          type: boolean
+        totalClientPrice:
+          type: ["number", "null"]
+        inspectionType:
+          type: ["string", "null"]
+        inspectionFee:
+          type: ["number", "null"]
+        whatsIncluded:
+          type: ["string", "null"]
+        whatsExcluded:
+          type: ["string", "null"]
+        warrantyInfo:
+          type: ["string", "null"]
+        earliestAvailability:
+          type: ["string", "null"]
+        providerProfileUrl:
+          type: string
+        workPhotoUrls:
+          type: array
+          items:
+            type: string
+
+    SelectedProviderInfo:
+      type: object
+      properties:
+        providerName:
+          type: string
+        providerWhatsapp:
+          type: string
+        providerEmail:
+          type: string
+
+    ProviderSelectionInput:
+      type: object
+      required: [responseId]
+      properties:
+        responseId:
+          type: string
+
+    # ─── COMPLETION ───────────────────────────────────────────────
+    CompletionConfirmation:
+      type: object
+      required: [jobId, requestNumber, providerName, finalPrice, status]
+      properties:
+        jobId:
+          type: string
+        requestNumber:
+          type: string
+        providerName:
+          type: string
+        finalPrice:
+          type: number
+        status:
+          type: string
+        confirmedAt:
+          type: ["string", "null"]
+
+    CompletionConfirmationInput:
+      type: object
+      required: [outcome]
+      properties:
+        outcome:
+          type: string
+          enum: [confirmed, issue, not_completed]
+        issueDescription:
+          type: ["string", "null"]
+        confirmedFinalPrice:
+          type: ["number", "null"]
+
+    # ─── REVIEWS ─────────────────────────────────────────────────
+    Review:
+      type: object
+      required: [id, providerId, overallRating, createdAt, isVerified]
+      properties:
+        id:
+          type: string
+        providerId:
+          type: string
+        jobId:
+          type: string
+        overallRating:
+          type: number
+        qualityRating:
+          type: ["number", "null"]
+        communicationRating:
+          type: ["number", "null"]
+        punctualityRating:
+          type: ["number", "null"]
+        priceAccuracyRating:
+          type: ["number", "null"]
+        reviewText:
+          type: ["string", "null"]
+        reviewerFirstName:
+          type: ["string", "null"]
+        categoryName:
+          type: ["string", "null"]
+        areaName:
+          type: ["string", "null"]
+        monthYear:
+          type: string
+        isVerified:
+          type: boolean
+        isHidden:
+          type: boolean
+        providerResponse:
+          type: ["string", "null"]
+        createdAt:
+          type: string
+
+    ReviewInput:
+      type: object
+      required: [overallRating]
+      properties:
+        overallRating:
+          type: number
+        qualityRating:
+          type: number
+        communicationRating:
+          type: number
+        punctualityRating:
+          type: number
+        priceAccuracyRating:
+          type: number
+        reviewText:
+          type: string
+        allowFirstName:
+          type: boolean
+        allowWorkPhotos:
+          type: boolean
+
+    ReviewPage:
+      type: object
+      required: [jobId, providerName, canReview]
+      properties:
+        jobId:
+          type: string
+        providerName:
+          type: string
+        categoryName:
+          type: string
+        canReview:
+          type: boolean
+        alreadyReviewed:
+          type: boolean
+
+    ReviewListResponse:
+      type: object
+      required: [data, total, averageRating]
+      properties:
+        data:
+          type: array
+          items:
+            $ref: "#/components/schemas/Review"
+        total:
+          type: number
+        averageRating:
+          type: ["number", "null"]
+
+    ReviewResponseInput:
+      type: object
+      required: [responseText]
+      properties:
+        responseText:
+          type: string
+
+    ReviewModerationInput:
+      type: object
+      required: [action, reason]
+      properties:
+        action:
+          type: string
+          enum: [hide, restore]
+        reason:
+          type: string
+
+    # ─── JOBS ─────────────────────────────────────────────────────
+    Job:
+      type: object
+      required: [id, jobNumber, requestId, providerId, status, createdAt]
+      properties:
+        id:
+          type: string
+        jobNumber:
+          type: string
+        requestId:
+          type: string
+        requestNumber:
+          type: string
+        providerId:
+          type: string
+        providerName:
+          type: string
+        customerName:
+          type: ["string", "null"]
+        categoryName:
+          type: string
+        areaName:
+          type: string
+        status:
+          type: string
+        finalPrice:
+          type: ["number", "null"]
+        hasiFee:
+          type: ["number", "null"]
+        providerEarnings:
+          type: ["number", "null"]
+        foundingDiscount:
+          type: ["number", "null"]
+        createdAt:
+          type: string
+        completedAt:
+          type: ["string", "null"]
+        statusHistory:
+          type: array
+          items:
+            $ref: "#/components/schemas/StatusHistoryEntry"
+
+    JobStatusUpdate:
+      type: object
+      required: [status]
+      properties:
+        status:
+          type: string
+        notes:
+          type: ["string", "null"]
+
+    JobCompletionInput:
+      type: object
+      required: [finalPrice, completionDate]
+      properties:
+        finalPrice:
+          type: number
+        completionDate:
+          type: string
+        priceChangeExplanation:
+          type: ["string", "null"]
+        completionNotes:
+          type: ["string", "null"]
+        warrantyInfo:
+          type: ["string", "null"]
+
+    AdminJobConfirmInput:
+      type: object
+      required: [reason, finalPrice]
+      properties:
+        reason:
+          type: string
+        finalPrice:
+          type: number
+
+    # ─── PRICING ─────────────────────────────────────────────────
+    PricingInput:
+      type: object
+      required: [mode]
+      properties:
+        mode:
+          type: string
+          enum: [from_client_price, from_desired_net]
+        clientPrice:
+          type: ["number", "null"]
+        desiredNet:
+          type: ["number", "null"]
+        providerId:
+          type: ["string", "null"]
+
+    PricingResult:
+      type: object
+      required: [clientPrice, hasiFee, providerEarnings, amountDueToHasi]
+      properties:
+        clientPrice:
+          type: number
+        hasiFee:
+          type: number
+        providerEarnings:
+          type: number
+        foundingDiscount:
+          type: number
+        amountDueToHasi:
+          type: number
+        isFoundingProvider:
+          type: boolean
+        foundingJobsRemaining:
+          type: number
+        tierLabel:
+          type: string
+
+    PricingTier:
+      type: object
+      required: [id, minAwg, feeType, feeValue, sortOrder]
+      properties:
+        id:
+          type: string
+        minAwg:
+          type: number
+        maxAwg:
+          type: ["number", "null"]
+        feeType:
+          type: string
+          enum: [flat, percentage]
+        feeValue:
+          type: number
+        sortOrder:
+          type: number
+
+    PricingTiersInput:
+      type: object
+      required: [tiers]
+      properties:
+        tiers:
+          type: array
+          items:
+            $ref: "#/components/schemas/PricingTier"
+
+    # ─── INVOICES ─────────────────────────────────────────────────
+    InvoiceItem:
+      type: object
+      required: [description, quantity, unitPrice]
+      properties:
+        id:
+          type: string
+        description:
+          type: string
+        quantity:
+          type: number
+        unitPrice:
+          type: number
+        lineType:
+          type: string
+        total:
+          type: number
+
+    Invoice:
+      type: object
+      required: [id, providerId, status, invoiceNumber, createdAt]
+      properties:
+        id:
+          type: string
+        providerId:
+          type: string
+        jobId:
+          type: ["string", "null"]
+        invoiceNumber:
+          type: string
+        status:
+          type: string
+        language:
+          type: string
+        invoiceDate:
+          type: ["string", "null"]
+        dueDate:
+          type: ["string", "null"]
+        customerName:
+          type: ["string", "null"]
+        customerEmail:
+          type: ["string", "null"]
+        customerWhatsapp:
+          type: ["string", "null"]
+        description:
+          type: ["string", "null"]
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/InvoiceItem"
+        subtotal:
+          type: number
+        discountAmount:
+          type: number
+        depositPaid:
+          type: number
+        totalAmount:
+          type: number
+        balanceDue:
+          type: number
+        paymentInstructions:
+          type: ["string", "null"]
+        warrantyInfo:
+          type: ["string", "null"]
+        notes:
+          type: ["string", "null"]
+        pdfUrl:
+          type: ["string", "null"]
+        generationFeeCharged:
+          type: boolean
+        createdAt:
+          type: string
+
+    InvoiceInput:
+      type: object
+      required: [jobId]
+      properties:
+        jobId:
+          type: string
+        language:
+          type: string
+        customerName:
+          type: string
+        customerEmail:
+          type: string
+        customerWhatsapp:
+          type: string
+        description:
+          type: string
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/InvoiceItem"
+        discountAmount:
+          type: number
+        depositPaid:
+          type: number
+        paymentInstructions:
+          type: string
+        warrantyInfo:
+          type: string
+        notes:
+          type: string
+
+    InvoiceUpdate:
+      type: object
+      properties:
+        language:
+          type: string
+        invoiceDate:
+          type: string
+        dueDate:
+          type: string
+        customerName:
+          type: string
+        customerEmail:
+          type: string
+        customerWhatsapp:
+          type: string
+        description:
+          type: string
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/InvoiceItem"
+        discountAmount:
+          type: number
+        depositPaid:
+          type: number
+        paymentInstructions:
+          type: string
+        warrantyInfo:
+          type: string
+        notes:
+          type: string
+
+    # ─── BALANCES & STATEMENTS ────────────────────────────────────
+    ProviderBalance:
+      type: object
+      required: [providerId, pendingBalanceAwg, unbilledFeesAwg]
+      properties:
+        providerId:
+          type: string
+        pendingBalanceAwg:
+          type: number
+        unbilledFeesAwg:
+          type: number
+        nextStatementDate:
+          type: ["string", "null"]
+        completedJobsCount:
+          type: number
+        invoiceFeeCharges:
+          type: number
+        discounts:
+          type: number
+        credits:
+          type: number
+        overdueAmountAwg:
+          type: number
+
+    Statement:
+      type: object
+      required: [id, statementNumber, providerId, periodStart, periodEnd, totalDueAwg, status, createdAt]
+      properties:
+        id:
+          type: string
+        statementNumber:
+          type: string
+        providerId:
+          type: string
+        providerName:
+          type: string
+        periodStart:
+          type: string
+        periodEnd:
+          type: string
+        totalDueAwg:
+          type: number
+        status:
+          type: string
+        pdfUrl:
+          type: ["string", "null"]
+        paidAt:
+          type: ["string", "null"]
+        createdAt:
+          type: string
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/StatementItem"
+
+    StatementItem:
+      type: object
+      required: [jobId, jobNumber, finalPrice, hasiFee, amountDue]
+      properties:
+        jobId:
+          type: string
+        jobNumber:
+          type: string
+        finalPrice:
+          type: number
+        hasiFee:
+          type: number
+        foundingDiscount:
+          type: number
+        amountDue:
+          type: number
+        description:
+          type: string
+
+    StatementGenerationResult:
+      type: object
+      required: [statementsGenerated, providersIncluded]
+      properties:
+        statementsGenerated:
+          type: number
+        providersIncluded:
+          type: number
+
+    StatementPaidInput:
+      type: object
+      required: [notes]
+      properties:
+        notes:
+          type: string
+
+    # ─── ADMIN ────────────────────────────────────────────────────
+    AdminOverview:
+      type: object
+      required: [newRequests, requestsAwaitingReview, providerResponses, optionsAwaitingClient, activeJobs, confirmationsPending, disputes, whatsappPending, pendingProviderBalanceAwg, overdueStatements, completedJobs, verifiedReviews]
+      properties:
+        newRequests:
+          type: number
+        requestsAwaitingReview:
+          type: number
+        providerResponses:
+          type: number
+        optionsAwaitingClient:
+          type: number
+        activeJobs:
+          type: number
+        confirmationsPending:
+          type: number
+        disputes:
+          type: number
+        whatsappPending:
+          type: number
+        pendingProviderBalanceAwg:
+          type: number
+        overdueStatements:
+          type: number
+        completedJobs:
+          type: number
+        verifiedReviews:
+          type: number
+
+    AdminRequestDetail:
+      type: object
+      required: [id, requestNumber, status, fullName, categoryName, areaName, description, createdAt]
+      properties:
+        id:
+          type: string
+        requestNumber:
+          type: string
+        status:
+          type: string
+        preferredLanguage:
+          type: string
+        fullName:
+          type: string
+        whatsapp:
+          type: string
+        email:
+          type: string
+        categoryName:
+          type: string
+        subcategoryName:
+          type: ["string", "null"]
+        areaName:
+          type: string
+        title:
+          type: string
+        description:
+          type: string
+        preferredDate:
+          type: ["string", "null"]
+        isFlexibleDate:
+          type: boolean
+        isUrgent:
+          type: boolean
+        hasAccess:
+          type: boolean
+        inspectionAccepted:
+          type: boolean
+        budgetAwg:
+          type: ["number", "null"]
+        mediaUrls:
+          type: array
+          items:
+            type: string
+        clarificationNotes:
+          type: ["string", "null"]
+        statusToken:
+          type: string
+        comparisonToken:
+          type: ["string", "null"]
+        invites:
+          type: array
+          items:
+            $ref: "#/components/schemas/ProviderInvite"
+        responses:
+          type: array
+          items:
+            $ref: "#/components/schemas/ProviderResponse"
+        createdAt:
+          type: string
+        statusHistory:
+          type: array
+          items:
+            $ref: "#/components/schemas/StatusHistoryEntry"
+
+    AdminRequestListResponse:
+      type: object
+      required: [data, total, page, limit]
+      properties:
+        data:
+          type: array
+          items:
+            $ref: "#/components/schemas/AdminRequestDetail"
+        total:
+          type: number
+        page:
+          type: number
+        limit:
+          type: number
+
+    AdminRequestStatusUpdate:
+      type: object
+      required: [status]
+      properties:
+        status:
+          type: string
+        clarificationNotes:
+          type: ["string", "null"]
+
+    MatchSuggestion:
+      type: object
+      required: [provider, matchScore, matchReasons]
+      properties:
+        provider:
+          $ref: "#/components/schemas/ProviderProfile"
+        matchScore:
+          type: number
+        matchReasons:
+          type: array
+          items:
+            type: string
+
+    ProviderInviteInput:
+      type: object
+      required: [providerIds]
+      properties:
+        providerIds:
+          type: array
+          items:
+            type: string
+        clarificationNotes:
+          type: ["string", "null"]
+
+    PublishComparisonInput:
+      type: object
+      required: [responseIds]
+      properties:
+        responseIds:
+          type: array
+          items:
+            type: string
+
+    AdminProviderDetail:
+      type: object
+      required: [id, displayName, status, createdAt]
+      properties:
+        id:
+          type: string
+        displayName:
+          type: string
+        email:
+          type: ["string", "null"]
+        whatsapp:
+          type: ["string", "null"]
+        status:
+          type: string
+        badges:
+          $ref: "#/components/schemas/VerificationBadges"
+        isFoundingProvider:
+          type: boolean
+        foundingJobsRemaining:
+          type: number
+        reviewCount:
+          type: number
+        completedJobsCount:
+          type: number
+        pendingBalanceAwg:
+          type: number
+        isPaused:
+          type: boolean
+        createdAt:
+          type: string
+
+    AdminProviderListResponse:
+      type: object
+      required: [data, total, page]
+      properties:
+        data:
+          type: array
+          items:
+            $ref: "#/components/schemas/AdminProviderDetail"
+        total:
+          type: number
+        page:
+          type: number
+
+    AdminProviderStatusUpdate:
+      type: object
+      required: [status]
+      properties:
+        status:
+          type: string
+          enum: [approved, suspended, rejected]
+        reason:
+          type: ["string", "null"]
+
+    ProviderBadgeUpdate:
+      type: object
+      properties:
+        emailVerified:
+          type: boolean
+        phoneVerified:
+          type: boolean
+        identityVerified:
+          type: boolean
+        businessRegVerified:
+          type: boolean
+        certificationVerified:
+          type: boolean
+        hasiPreferred:
+          type: boolean
+
+    WhatsappQueueItem:
+      type: object
+      required: [id, type, status, createdAt]
+      properties:
+        id:
+          type: string
+        type:
+          type: string
+        status:
+          type: string
+        clientName:
+          type: string
+        clientWhatsapp:
+          type: string
+        providerName:
+          type: ["string", "null"]
+        reference:
+          type: string
+        totalAmountAwg:
+          type: ["number", "null"]
+        dueDate:
+          type: ["string", "null"]
+        language:
+          type: string
+        messageTemplate:
+          type: string
+        sentAt:
+          type: ["string", "null"]
+        sentBy:
+          type: ["string", "null"]
+        createdAt:
+          type: string
+
+    WhatsappMarkSentInput:
+      type: object
+      required: [outcome]
+      properties:
+        outcome:
+          type: string
+          enum: [sent, failed]
+        notes:
+          type: ["string", "null"]
+
+    AuditLogEntry:
+      type: object
+      required: [id, actor, action, entityType, createdAt]
+      properties:
+        id:
+          type: string
+        actor:
+          type: string
+        actorRole:
+          type: string
+        action:
+          type: string
+        entityType:
+          type: string
+        entityId:
+          type: ["string", "null"]
+        description:
+          type: string
+        createdAt:
+          type: string
+
+    AuditLogListResponse:
+      type: object
+      required: [data, total, page]
+      properties:
+        data:
+          type: array
+          items:
+            $ref: "#/components/schemas/AuditLogEntry"
+        total:
+          type: number
+        page:
+          type: number
+
+    PlatformSettings:
+      type: object
+      properties:
+        hasiWhatsappNumber:
+          type: string
+        hasiSupportEmail:
+          type: string
+        hasiPublicUrl:
+          type: string
+        billingCutoffDay:
+          type: number
+        invoiceGenerationFeeAwg:
+          type: number
+        foundingProviderEnabled:
+          type: boolean
+        foundingProviderFreeJobs:
+          type: number
+        managedServiceEnabled:
+          type: boolean
+        feeCap2500:
+          type: number
+
+    PlatformSettingsUpdate:
+      type: object
+      properties:
+        hasiWhatsappNumber:
+          type: string
+        hasiSupportEmail:
+          type: string
+        billingCutoffDay:
+          type: number
+        invoiceGenerationFeeAwg:
+          type: number
+        foundingProviderEnabled:
+          type: boolean
+        foundingProviderFreeJobs:
+          type: number
+        managedServiceEnabled:
+          type: boolean
+        feeCap2500:
+          type: number
+
+    EmailOutboxEntry:
+      type: object
+      required: [id, to, subject, status, createdAt]
+      properties:
+        id:
+          type: string
+        to:
+          type: string
+        subject:
+          type: string
+        htmlBody:
+          type: string
+        status:
+          type: string
+        createdAt:
+          type: string

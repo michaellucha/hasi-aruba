@@ -1,0 +1,55 @@
+import { pgTable, text, boolean, timestamp, real, integer } from "drizzle-orm/pg-core";
+import { createInsertSchema } from "drizzle-zod";
+import { z } from "zod/v4";
+
+export const platformSettingsTable = pgTable("platform_settings", {
+  id: text("id").primaryKey().default("singleton"),
+  hasiWhatsappNumber: text("hasi_whatsapp_number").notNull().default("+2975000000"),
+  hasiSupportEmail: text("hasi_support_email").notNull().default("support@hasiaruba.com"),
+  hasiPublicUrl: text("hasi_public_url").notNull().default("https://hasiaruba.com"),
+  billingCutoffDay: integer("billing_cutoff_day").notNull().default(26),
+  invoiceGenerationFeeAwg: real("invoice_generation_fee_awg").notNull().default(1.0),
+  foundingProviderEnabled: boolean("founding_provider_enabled").notNull().default(true),
+  foundingProviderFreeJobs: integer("founding_provider_free_jobs").notNull().default(2),
+  managedServiceEnabled: boolean("managed_service_enabled").notNull().default(false),
+  feeCap2500: real("fee_cap_2500").notNull().default(500.0),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow().$onUpdate(() => new Date()),
+});
+
+export const pricingTiersTable = pgTable("pricing_tiers", {
+  id: text("id").primaryKey(),
+  minAwg: real("min_awg").notNull(),
+  maxAwg: real("max_awg"),
+  feeType: text("fee_type").notNull(), // 'flat' | 'percentage'
+  feeValue: real("fee_value").notNull(),
+  sortOrder: integer("sort_order").notNull().default(0),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+export const emailOutboxTable = pgTable("email_outbox", {
+  id: text("id").primaryKey(),
+  to: text("to").notNull(),
+  subject: text("subject").notNull(),
+  htmlBody: text("html_body").notNull(),
+  status: text("status").notNull().default("queued"),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+export const auditLogsTable = pgTable("audit_logs", {
+  id: text("id").primaryKey(),
+  actor: text("actor").notNull(),
+  actorRole: text("actor_role").notNull().default("system"),
+  action: text("action").notNull(),
+  entityType: text("entity_type").notNull(),
+  entityId: text("entity_id"),
+  description: text("description").notNull(),
+  metadata: text("metadata"), // JSON string
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+export const insertPricingTierSchema = createInsertSchema(pricingTiersTable).omit({ createdAt: true });
+export type InsertPricingTier = z.infer<typeof insertPricingTierSchema>;
+export type PricingTier = typeof pricingTiersTable.$inferSelect;
+export type PlatformSettings = typeof platformSettingsTable.$inferSelect;
+export type AuditLog = typeof auditLogsTable.$inferSelect;
+export type EmailOutbox = typeof emailOutboxTable.$inferSelect;

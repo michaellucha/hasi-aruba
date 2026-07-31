@@ -1,0 +1,183 @@
+import { Router } from "express";
+import { db, providerProfilesTable, providerServicesTable, providerAreasTable, reviewsTable, serviceCategoriesTable, arubaAreasTable } from "@workspace/db";
+import { eq, and, avg, count, sql } from "drizzle-orm";
+import { requireAuth, type AuthenticatedRequest } from "../lib/auth";
+import { generateId } from "../lib/tokens";
+import { logAudit } from "../lib/audit";
+
+const router = Router();
+
+async function getProviderPublic(providerId: string) {
+  const [profile] = await db.select().from(providerProfilesTable).where(eq(providerProfilesTable.id, providerId)).limit(1);
+  if (!profile) return null;
+  if (profile.status !== "active" && profile.status !== "active_paused") return null;
+
+  const services = await db.select({ categoryId: providerServicesTable.categoryId })
+    .from(providerServicesTable).where(eq(providerServicesTable.providerId, providerId));
+  const areas = await db.select({ areaId: providerAreasTable.areaId })
+    .from(providerAreasTable).where(eq(providerAreasTable.providerId, providerId));
+  const [stats] = await db.select({ avg: avg(reviewsTable.overallRating), count: count() })
+    .from(reviewsTable).where(and(eq(reviewsTable.providerId, providerId), eq(reviewsTable.isHidden, false)));
+
+  return {
+    id: profile.id,
+    displayName: profile.displayName,
+    bio: profile.bio,
+    logoUrl: profile.logoUrl,
+    isCompany: profile.isCompany,
+    languages: profile.languages,
+    status: profile.status,
+    isPaused: profile.isPaused,
+    isFoundingProvider: profile.isFoundingProvider,
+    foundingJobsRemaining: Math.max(0, 2 - profile.foundingJobsUsed),
+    badges: {
+      emailVerified: profile.badgeEmailVerified,
+      phoneVerified: profile.badgePhoneVerified,
+      identityVerified: profile.badgeIdentityVerified,
+      businessRegVerified: profile.badgeBusinessRegVerified,
+      certificationVerified: profile.badgeCertificationVerified,
+      hasiPreferred: profile.badgeHasiPreferred,
+    },
+    averageRating: stats?.avg ? parseFloat(Number(stats.avg).toFixed(2)) : null,
+    reviewCount: stats?.count ?? 0,
+    categoriesServed: services.map(s => s.categoryId),
+    areasServed: areas.map(a => a.areaId),
+    inspectionPolicy: profile.inspectionPolicy,
+    quotesFromPhotos: profile.quotesFromPhotos,
+  };
+}
+
+// GET /api/providers — public directory
+router.get("/", async (req, res) => {
+  const { categoryId, areaId, page = "1", limit = "20" } = req.query as {
+    categoryId?: string; areaId?: string; page?: string; limit?: string;
+  };
+  const pageNum = Math.max(1, parseInt(page));
+  const limitNum = Math.min(50, Math.max(1, parseInt(limit)));
+  const offset = (pageNum - 1) * limitNum;
+
+  let providerIds: string[];
+  if (categoryId) {
+    const rows = await db.select({ pid: providerServicesTable.providerId })
+      .from(providerServicesTable).where(eq(providerServicesTable.categoryId, categoryId));
+    providerIds = rows.map(r => r.pid);
+    if (providerIds.length === 0) { res.json({ providers: [], total: 0, page: pageNum, limit: limitNum }); return; }
+  }
+
+  if (areaId) {
+    const rows = await db.select({ pid: providerAreasTable.providerId })
+      .from(providerAreasTable).where(eq(providerAreasTable.areaId, areaId));
+    const areaProviderIds = rows.map(r => r.pid);
+    providerIds = providerIds! ? providerIds.filter(id => areaProviderIds.includes(id)) : areaProviderIds;
+    if (providerIds.length === 0) { res.json({ providers: [], total: 0, page: pageNum, limit: limitNum }); return; }
+  }
+
+  const activeProfiles = await db.select().from(providerProfilesTable)
+    .where(eq(providerProfilesTable.status, "active"))
+    .limit(limitNum).offset(offset);
+
+  const [totalCount] = await db.select({ count: count() }).from(providerProfilesTable)
+    .where(eq(providerProfilesTable.status, "active"));
+
+  const providers = await Promise.all(activeProfiles.map(p => getProviderPublic(p.id)));
+  res.json({ providers: providers.filter(Boolean), total: totalCount.count, page: pageNum, limit: limitNum });
+});
+
+// GET /api/providers/:id — public profile
+router.get("/:id", async (req, res) => {
+  const provider = await getProviderPublic(req.params.id);
+  if (!provider) { res.status(404).json({ error: "Provider not found" }); return; }
+  res.json(provider);
+});
+
+// GET /api/providers/:id/reviews
+router.get("/:id/reviews", async (req, res) => {
+  const reviews = await db.select().from(reviewsTable)
+    .where(and(eq(reviewsTable.providerId, req.params.id), eq(reviewsTable.isHidden, false)))
+    .orderBy(sql`${reviewsTable.createdAt} DESC`)
+    .limit(20);
+  const [stats] = await db.select({ avg: avg(reviewsTable.overallRating), count: count() })
+    .from(reviewsTable).where(and(eq(reviewsTable.providerId, req.params.id), eq(reviewsTable.isHidden, false)));
+
+  res.json({
+    reviews: reviews.map(r => ({
+      id: r.id,
+      overallRating: r.overallRating,
+      qualityRating: r.qualityRating,
+      communicationRating: r.communicationRating,
+      punctualityRating: r.punctualityRating,
+      priceAccuracyRating: r.priceAccuracyRating,
+      reviewText: r.reviewText,
+      reviewerFirstName: r.allowFirstName ? r.reviewerFirstName : null,
+      isVerified: r.isVerified,
+      providerResponse: r.providerResponse,
+      providerResponseAt: r.providerResponseAt,
+      createdAt: r.createdAt,
+    })),
+    averageRating: stats?.avg ? parseFloat(Number(stats.avg).toFixed(2)) : null,
+    totalCount: stats?.count ?? 0,
+  });
+});
+
+// POST /api/providers/apply
+router.post("/apply", async (req, res) => {
+  const body = req.body as {
+    email: string; password?: string; displayName: string; bio?: string;
+    whatsapp?: string; isCompany?: boolean; legalName?: string;
+    categoriesServed?: string[]; areasServed?: string[];
+  };
+
+  if (!body.email || !body.displayName) {
+    res.status(400).json({ error: "Email and display name required" });
+    return;
+  }
+
+  const { providerAccountsTable } = await import("@workspace/db");
+  const { createHash } = await import("crypto");
+  const existing = await db.select().from(providerAccountsTable).where(eq(providerAccountsTable.email, body.email.toLowerCase())).limit(1);
+  if (existing.length > 0) {
+    res.status(409).json({ error: "Email already registered" });
+    return;
+  }
+
+  const salt = process.env.PASSWORD_SALT ?? "hasi-aruba-salt";
+  const passwordHash = body.password
+    ? createHash("sha256").update(`${salt}:${body.password}`).digest("hex")
+    : createHash("sha256").update(`${salt}:${generateId()}`).digest("hex");
+
+  const accountId = generateId();
+  const profileId = generateId();
+
+  await db.insert(providerAccountsTable).values({
+    id: accountId,
+    email: body.email.toLowerCase(),
+    passwordHash,
+  });
+
+  await db.insert(providerProfilesTable).values({
+    id: profileId,
+    accountId,
+    displayName: body.displayName,
+    bio: body.bio,
+    whatsapp: body.whatsapp,
+    isCompany: body.isCompany ?? false,
+    legalName: body.legalName,
+    status: "application_submitted",
+  });
+
+  if (body.categoriesServed?.length) {
+    await db.insert(providerServicesTable).values(
+      body.categoriesServed.map(categoryId => ({ id: generateId(), providerId: profileId, categoryId }))
+    );
+  }
+  if (body.areasServed?.length) {
+    await db.insert(providerAreasTable).values(
+      body.areasServed.map(areaId => ({ id: generateId(), providerId: profileId, areaId }))
+    );
+  }
+
+  await logAudit({ actor: body.email, action: "provider_apply", entityType: "provider", entityId: profileId, description: `New provider application: ${body.displayName}` });
+  res.status(201).json({ message: "Application submitted", providerId: profileId });
+});
+
+export default router;

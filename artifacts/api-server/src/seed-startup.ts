@@ -1,0 +1,98 @@
+/**
+ * Startup seed — runs on every server boot, idempotent.
+ * Only inserts if tables are empty.
+ */
+import { db, serviceCategoriesTable, arubaAreasTable, adminAccountsTable, platformSettingsTable, pricingTiersTable } from "@workspace/db";
+import { eq } from "drizzle-orm";
+import { createHash } from "crypto";
+import { logger } from "./lib/logger";
+
+const SALT = process.env.PASSWORD_SALT ?? "hasi-aruba-salt";
+
+function hashPassword(plain: string): string {
+  return createHash("sha256").update(`${SALT}:${plain}`).digest("hex");
+}
+
+const CATEGORIES = [
+  { id: "cat-001", name: "Plumbing", nameEs: "Plomería", slug: "plumbing", sortOrder: 1 },
+  { id: "cat-002", name: "Electrical", nameEs: "Electricidad", slug: "electrical", sortOrder: 2 },
+  { id: "cat-003", name: "Air Conditioning & Refrigeration", nameEs: "Aire Acondicionado y Refrigeración", slug: "ac-refrigeration", sortOrder: 3 },
+  { id: "cat-004", name: "Painting", nameEs: "Pintura", slug: "painting", sortOrder: 4 },
+  { id: "cat-005", name: "Tiling & Flooring", nameEs: "Azulejos y Pisos", slug: "tiling-flooring", sortOrder: 5 },
+  { id: "cat-006", name: "Carpentry & Woodwork", nameEs: "Carpintería", slug: "carpentry", sortOrder: 6 },
+  { id: "cat-007", name: "Masonry & Construction", nameEs: "Albañilería y Construcción", slug: "masonry", sortOrder: 7 },
+  { id: "cat-008", name: "Landscaping & Gardening", nameEs: "Jardinería y Paisajismo", slug: "landscaping", sortOrder: 8 },
+  { id: "cat-009", name: "Pool Maintenance", nameEs: "Mantenimiento de Piscinas", slug: "pool-maintenance", sortOrder: 9 },
+  { id: "cat-010", name: "Cleaning Services", nameEs: "Servicios de Limpieza", slug: "cleaning", sortOrder: 10 },
+  { id: "cat-011", name: "Moving & Hauling", nameEs: "Mudanzas y Transporte", slug: "moving", sortOrder: 11 },
+  { id: "cat-012", name: "Appliance Repair", nameEs: "Reparación de Electrodomésticos", slug: "appliance-repair", sortOrder: 12 },
+  { id: "cat-013", name: "IT & Electronics", nameEs: "Tecnología y Electrónica", slug: "it-electronics", sortOrder: 13 },
+  { id: "cat-014", name: "Security Systems", nameEs: "Sistemas de Seguridad", slug: "security", sortOrder: 14 },
+  { id: "cat-015", name: "Roofing & Waterproofing", nameEs: "Techos e Impermeabilización", slug: "roofing", sortOrder: 15 },
+  { id: "cat-016", name: "Pest Control", nameEs: "Control de Plagas", slug: "pest-control", sortOrder: 16 },
+  { id: "cat-017", name: "Vehicle Repair & Services", nameEs: "Reparación de Vehículos", slug: "vehicle-repair", sortOrder: 17 },
+  { id: "cat-018", name: "Healthcare & Wellness", nameEs: "Salud y Bienestar", slug: "healthcare", sortOrder: 18 },
+  { id: "cat-019", name: "Beauty & Personal Care", nameEs: "Belleza y Cuidado Personal", slug: "beauty", sortOrder: 19 },
+  { id: "cat-020", name: "Photography & Video", nameEs: "Fotografía y Video", slug: "photography", sortOrder: 20 },
+  { id: "cat-021", name: "Event Services", nameEs: "Servicios para Eventos", slug: "events", sortOrder: 21 },
+  { id: "cat-099", name: "Other", nameEs: "Otro", slug: "other", sortOrder: 99 },
+];
+
+const AREAS = [
+  { id: "area-001", name: "Oranjestad", nameEs: "Oranjestad" },
+  { id: "area-002", name: "Noord", nameEs: "Noord" },
+  { id: "area-003", name: "Eagle Beach / Manchebo", nameEs: "Eagle Beach / Manchebo" },
+  { id: "area-004", name: "Palm Beach", nameEs: "Palm Beach" },
+  { id: "area-005", name: "Santa Cruz", nameEs: "Santa Cruz" },
+  { id: "area-006", name: "Savaneta", nameEs: "Savaneta" },
+  { id: "area-007", name: "San Nicolas", nameEs: "San Nicolas" },
+  { id: "area-008", name: "Paradera", nameEs: "Paradera" },
+  { id: "area-009", name: "Tanki Leendert", nameEs: "Tanki Leendert" },
+  { id: "area-010", name: "Bubali", nameEs: "Bubali" },
+  { id: "area-011", name: "Piedra Plat", nameEs: "Piedra Plat" },
+  { id: "area-012", name: "Anywhere in Aruba", nameEs: "Cualquier lugar en Aruba" },
+];
+
+export async function runSeed(): Promise<void> {
+  const existingCats = await db.select({ id: serviceCategoriesTable.id }).from(serviceCategoriesTable).limit(1);
+  if (existingCats.length === 0) {
+    await db.insert(serviceCategoriesTable).values(CATEGORIES);
+    logger.info(`Seeded ${CATEGORIES.length} categories`);
+  }
+
+  const existingAreas = await db.select({ id: arubaAreasTable.id }).from(arubaAreasTable).limit(1);
+  if (existingAreas.length === 0) {
+    await db.insert(arubaAreasTable).values(AREAS);
+    logger.info(`Seeded ${AREAS.length} areas`);
+  }
+
+  const existingAdmin = await db.select({ id: adminAccountsTable.id }).from(adminAccountsTable).where(eq(adminAccountsTable.email, "admin@hasiaruba.com")).limit(1);
+  if (existingAdmin.length === 0) {
+    await db.insert(adminAccountsTable).values({
+      id: "admin-001",
+      email: "admin@hasiaruba.com",
+      passwordHash: hashPassword("admin123"),
+      name: "Hasi Admin",
+      role: "admin",
+    });
+    logger.info("Created admin account: admin@hasiaruba.com / admin123");
+  }
+
+  const existingSettings = await db.select({ id: platformSettingsTable.id }).from(platformSettingsTable).where(eq(platformSettingsTable.id, "singleton")).limit(1);
+  if (existingSettings.length === 0) {
+    await db.insert(platformSettingsTable).values({ id: "singleton" });
+    logger.info("Created platform settings");
+  }
+
+  const existingTiers = await db.select({ id: pricingTiersTable.id }).from(pricingTiersTable).limit(1);
+  if (existingTiers.length === 0) {
+    await db.insert(pricingTiersTable).values([
+      { id: "tier-1", minAwg: 0, maxAwg: 149.99, feeType: "flat", feeValue: 10, sortOrder: 1 },
+      { id: "tier-2", minAwg: 150, maxAwg: 299.99, feeType: "flat", feeValue: 15, sortOrder: 2 },
+      { id: "tier-3", minAwg: 300, maxAwg: 999.99, feeType: "percentage", feeValue: 10, sortOrder: 3 },
+      { id: "tier-4", minAwg: 1000, maxAwg: 2499.99, feeType: "percentage", feeValue: 7.5, sortOrder: 4 },
+      { id: "tier-5", minAwg: 2500, maxAwg: null, feeType: "percentage", feeValue: 5, sortOrder: 5 },
+    ]);
+    logger.info("Seeded 5 pricing tiers");
+  }
+}

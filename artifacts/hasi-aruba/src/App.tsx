@@ -1,0 +1,173 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { Toaster } from '@/components/ui/toaster';
+import { TooltipProvider } from '@/components/ui/tooltip';
+import { I18nProvider } from '@/contexts/i18n-context';
+import { AuthProvider, ProtectedRoute } from '@/contexts/auth-context';
+import { Route, Switch, Router as WouterRouter } from 'wouter';
+
+// Public pages
+import LandingPage from '@/pages/landing';
+import RequestPage from '@/pages/request';
+import StatusPage from '@/pages/status';
+import ComparisonPage from '@/pages/comparison';
+import HowItWorksPage from '@/pages/how-it-works';
+import ServicesPage from '@/pages/services';
+import ProvidersPage from '@/pages/providers';
+import ProviderProfilePage from '@/pages/provider-profile';
+import ApplyPage from '@/pages/apply';
+import AboutPage from '@/pages/about';
+import ContactPage from '@/pages/contact';
+import TermsPage from '@/pages/terms';
+import PrivacyPage from '@/pages/privacy';
+
+// Provider portal
+import ProviderLoginPage from '@/pages/provider/login';
+import ProviderRegisterPage from '@/pages/provider/register';
+import ProviderDashboardPage from '@/pages/provider/dashboard';
+import ProviderInvitesPage from '@/pages/provider/invites';
+import ProviderResponsesPage from '@/pages/provider/responses';
+import ProviderJobsPage from '@/pages/provider/jobs';
+import ProviderInvoicesPage from '@/pages/provider/invoices';
+import ProviderBalancePage from '@/pages/provider/balance';
+import ProviderStatementsPage from '@/pages/provider/statements';
+import ProviderReviewsPage from '@/pages/provider/reviews';
+import ProviderMyProfilePage from '@/pages/provider/profile';
+
+// Admin portal
+import AdminLoginPage from '@/pages/admin/login';
+import AdminDashboardPage from '@/pages/admin/dashboard';
+import AdminRequestsPage from '@/pages/admin/requests';
+import AdminProvidersPage from '@/pages/admin/providers';
+import AdminJobsPage from '@/pages/admin/jobs';
+import AdminSettingsPage from '@/pages/admin/settings';
+
+import NotFound from '@/pages/not-found';
+
+const queryClient = new QueryClient({
+  defaultOptions: {
+    queries: {
+      refetchOnWindowFocus: false,
+      retry: 1,
+    },
+  },
+});
+
+function Router() {
+  return (
+    <Switch>
+      {/* Public routes */}
+      <Route path="/" component={LandingPage} />
+      <Route path="/request" component={RequestPage} />
+      <Route path="/status/:token" component={StatusPage} />
+      <Route path="/comparison/:token" component={ComparisonPage} />
+      <Route path="/how-it-works" component={HowItWorksPage} />
+      <Route path="/services" component={ServicesPage} />
+      <Route path="/providers" component={ProvidersPage} />
+      <Route path="/providers/:id" component={ProviderProfilePage} />
+      <Route path="/apply" component={ApplyPage} />
+      <Route path="/about" component={AboutPage} />
+      <Route path="/contact" component={ContactPage} />
+      <Route path="/terms" component={TermsPage} />
+      <Route path="/privacy" component={PrivacyPage} />
+
+      {/* Provider portal */}
+      <Route path="/provider/login" component={ProviderLoginPage} />
+      <Route path="/provider/register" component={ProviderRegisterPage} />
+      <Route path="/provider/dashboard">
+        <ProtectedRoute requiredRole="provider" redirectTo="/provider/login">
+          <ProviderDashboardPage />
+        </ProtectedRoute>
+      </Route>
+      <Route path="/provider/invites">
+        <ProtectedRoute requiredRole="provider" redirectTo="/provider/login">
+          <ProviderInvitesPage />
+        </ProtectedRoute>
+      </Route>
+      <Route path="/provider/responses">
+        <ProtectedRoute requiredRole="provider" redirectTo="/provider/login">
+          <ProviderResponsesPage />
+        </ProtectedRoute>
+      </Route>
+      <Route path="/provider/jobs">
+        <ProtectedRoute requiredRole="provider" redirectTo="/provider/login">
+          <ProviderJobsPage />
+        </ProtectedRoute>
+      </Route>
+      <Route path="/provider/invoices">
+        <ProtectedRoute requiredRole="provider" redirectTo="/provider/login">
+          <ProviderInvoicesPage />
+        </ProtectedRoute>
+      </Route>
+      <Route path="/provider/balance">
+        <ProtectedRoute requiredRole="provider" redirectTo="/provider/login">
+          <ProviderBalancePage />
+        </ProtectedRoute>
+      </Route>
+      <Route path="/provider/statements">
+        <ProtectedRoute requiredRole="provider" redirectTo="/provider/login">
+          <ProviderStatementsPage />
+        </ProtectedRoute>
+      </Route>
+      <Route path="/provider/reviews">
+        <ProtectedRoute requiredRole="provider" redirectTo="/provider/login">
+          <ProviderReviewsPage />
+        </ProtectedRoute>
+      </Route>
+      <Route path="/provider/profile">
+        <ProtectedRoute requiredRole="provider" redirectTo="/provider/login">
+          <ProviderMyProfilePage />
+        </ProtectedRoute>
+      </Route>
+
+      {/* Admin portal */}
+      <Route path="/admin/login" component={AdminLoginPage} />
+      <Route path="/admin">
+        <ProtectedRoute requiredRole="admin" redirectTo="/admin/login">
+          <AdminDashboardPage />
+        </ProtectedRoute>
+      </Route>
+      <Route path="/admin/requests">
+        <ProtectedRoute requiredRole="admin" redirectTo="/admin/login">
+          <AdminRequestsPage />
+        </ProtectedRoute>
+      </Route>
+      <Route path="/admin/providers">
+        <ProtectedRoute requiredRole="admin" redirectTo="/admin/login">
+          <AdminProvidersPage />
+        </ProtectedRoute>
+      </Route>
+      <Route path="/admin/jobs">
+        <ProtectedRoute requiredRole="admin" redirectTo="/admin/login">
+          <AdminJobsPage />
+        </ProtectedRoute>
+      </Route>
+      <Route path="/admin/settings">
+        <ProtectedRoute requiredRole="admin" redirectTo="/admin/login">
+          <AdminSettingsPage />
+        </ProtectedRoute>
+      </Route>
+
+      {/* 404 */}
+      <Route component={NotFound} />
+    </Switch>
+  );
+}
+
+function App() {
+  return (
+    <QueryClientProvider client={queryClient}>
+      <I18nProvider>
+        <AuthProvider>
+          <TooltipProvider>
+            <WouterRouter base={import.meta.env.BASE_URL.replace(/\/$/, '')}>
+              <Router />
+            </WouterRouter>
+            <Toaster />
+          </TooltipProvider>
+        </AuthProvider>
+      </I18nProvider>
+    </QueryClientProvider>
+  );
+}
+
+export default App;
