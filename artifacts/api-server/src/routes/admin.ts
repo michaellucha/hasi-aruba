@@ -1,6 +1,6 @@
 import { Router } from "express";
-import { db, customerRequestsTable, providerProfilesTable, providerServicesTable, providerAreasTable, requestProviderInvitesTable, providerResponsesTable, jobsTable, reviewsTable, monthlyStatementsTable, statementItemsTable, providerFeeEntriesTable, auditLogsTable, requestStatusHistoryTable, jobStatusHistoryTable, serviceCategoriesTable, arubaAreasTable, platformSettingsTable, requestMediaTable } from "@workspace/db";
-import { eq, and, desc, count, sum, sql, gte, lte, like, or } from "drizzle-orm";
+import { db, customerRequestsTable, providerAccountsTable, providerProfilesTable, providerServicesTable, providerAreasTable, requestProviderInvitesTable, providerResponsesTable, jobsTable, reviewsTable, monthlyStatementsTable, statementItemsTable, providerFeeEntriesTable, auditLogsTable, requestStatusHistoryTable, jobStatusHistoryTable, serviceCategoriesTable, arubaAreasTable, platformSettingsTable, requestMediaTable } from "@workspace/db";
+import { eq, and, desc, count, sum, sql, gte, lte, like, or, inArray } from "drizzle-orm";
 import { requireAuth, type AuthenticatedRequest } from "../lib/auth";
 import { generateId, generateSecureToken } from "../lib/tokens";
 import { sendEmail, providerInviteEmail } from "../lib/email";
@@ -55,21 +55,52 @@ router.get("/requests", async (req, res) => {
   let baseQuery = db.select().from(customerRequestsTable);
   if (status) baseQuery = baseQuery.where(eq(customerRequestsTable.status, status)) as typeof baseQuery;
   const requests = await baseQuery.orderBy(desc(customerRequestsTable.createdAt)).limit(limitNum).offset(offset);
-  const [total] = await db.select({ count: count() }).from(customerRequestsTable);
-  res.json({ requests, total: total.count, page: pageNum, limit: limitNum });
+  let countQuery = db.select({ count: count() }).from(customerRequestsTable);
+  if (status) countQuery = countQuery.where(eq(customerRequestsTable.status, status)) as typeof countQuery;
+  const [totalRow] = await countQuery;
+
+  // Enrich with category and area names
+  const catIds = [...new Set(requests.map(r => r.categoryId).filter(Boolean))];
+  const areaIds = [...new Set(requests.map(r => r.areaId).filter(Boolean))];
+  const [cats, areas] = await Promise.all([
+    catIds.length > 0 ? db.select({ id: serviceCategoriesTable.id, name: serviceCategoriesTable.name }).from(serviceCategoriesTable).where(inArray(serviceCategoriesTable.id, catIds)) : [],
+    areaIds.length > 0 ? db.select({ id: arubaAreasTable.id, name: arubaAreasTable.name }).from(arubaAreasTable).where(inArray(arubaAreasTable.id, areaIds)) : [],
+  ]);
+  const catMap = Object.fromEntries(cats.map(c => [c.id, c.name]));
+  const areaMap = Object.fromEntries(areas.map(a => [a.id, a.name]));
+  const enriched = requests.map(r => ({ ...r, categoryName: catMap[r.categoryId] ?? null, areaName: areaMap[r.areaId] ?? null }));
+
+  res.json({ requests: enriched, total: totalRow.count, page: pageNum, limit: limitNum });
 });
 
 // GET /api/admin/requests/:id
 router.get("/requests/:id", async (req, res) => {
   const [request] = await db.select().from(customerRequestsTable).where(eq(customerRequestsTable.id, req.params.id)).limit(1);
   if (!request) { res.status(404).json({ error: "Request not found" }); return; }
-  const [invites, responses, history, media] = await Promise.all([
+  const [invites, responses, history, media, catRow, areaRow] = await Promise.all([
     db.select().from(requestProviderInvitesTable).where(eq(requestProviderInvitesTable.requestId, request.id)),
     db.select().from(providerResponsesTable).where(eq(providerResponsesTable.requestId, request.id)),
     db.select().from(requestStatusHistoryTable).where(eq(requestStatusHistoryTable.requestId, request.id)).orderBy(requestStatusHistoryTable.createdAt),
     db.select({ url: requestMediaTable.url, mediaType: requestMediaTable.mediaType, createdAt: requestMediaTable.createdAt }).from(requestMediaTable).where(eq(requestMediaTable.requestId, request.id)).orderBy(requestMediaTable.createdAt),
+    db.select({ name: serviceCategoriesTable.name }).from(serviceCategoriesTable).where(eq(serviceCategoriesTable.id, request.categoryId)).limit(1),
+    db.select({ name: arubaAreasTable.name }).from(arubaAreasTable).where(eq(arubaAreasTable.id, request.areaId)).limit(1),
   ]);
-  res.json({ ...request, invites, responses, statusHistory: history, media });
+
+  // Enrich invites with provider display names
+  const enrichedInvites = await Promise.all(invites.map(async inv => {
+    const [p] = await db.select({ displayName: providerProfilesTable.displayName }).from(providerProfilesTable).where(eq(providerProfilesTable.id, inv.providerId)).limit(1);
+    return { ...inv, providerName: p?.displayName ?? null };
+  }));
+
+  res.json({
+    ...request,
+    categoryName: catRow[0]?.name ?? null,
+    areaName: areaRow[0]?.name ?? null,
+    invites: enrichedInvites,
+    responses,
+    statusHistory: history,
+    media,
+  });
 });
 
 // PATCH /api/admin/requests/:id/status
@@ -88,16 +119,48 @@ router.get("/requests/:id/match-suggestions", async (req, res) => {
   const [request] = await db.select().from(customerRequestsTable).where(eq(customerRequestsTable.id, req.params.id)).limit(1);
   if (!request) { res.status(404).json({ error: "Not found" }); return; }
 
-  // Find providers who serve this category and area
-  const catProviders = await db.select({ pid: providerServicesTable.providerId }).from(providerServicesTable).where(eq(providerServicesTable.categoryId, request.categoryId));
-  const areaProviders = await db.select({ pid: providerAreasTable.providerId }).from(providerAreasTable).where(eq(providerAreasTable.areaId, request.areaId));
+  // Find providers who serve this category AND this area
+  const [catProviders, areaProviders] = await Promise.all([
+    db.select({ pid: providerServicesTable.providerId }).from(providerServicesTable).where(eq(providerServicesTable.categoryId, request.categoryId)),
+    db.select({ pid: providerAreasTable.providerId }).from(providerAreasTable).where(eq(providerAreasTable.areaId, request.areaId)),
+  ]);
   const catIds = new Set(catProviders.map(r => r.pid));
   const areaIds = new Set(areaProviders.map(r => r.pid));
   const matchIds = [...catIds].filter(id => areaIds.has(id));
 
   const suggestions = await Promise.all(matchIds.slice(0, 10).map(async (pid) => {
-    const [p] = await db.select().from(providerProfilesTable).where(and(eq(providerProfilesTable.id, pid), eq(providerProfilesTable.status, "active"))).limit(1);
-    return p ? { id: p.id, displayName: p.displayName, status: p.status, isFoundingProvider: p.isFoundingProvider } : null;
+    const [p] = await db.select().from(providerProfilesTable)
+      .where(and(eq(providerProfilesTable.id, pid), eq(providerProfilesTable.status, "active")))
+      .limit(1);
+    if (!p) return null;
+
+    // Fetch rating, completed jobs, and areas served in parallel
+    const [ratingRow, jobRow, providerAreas] = await Promise.all([
+      db.select({ avg: sql<string>`AVG(${reviewsTable.overallRating})`, cnt: count() }).from(reviewsTable)
+        .where(and(eq(reviewsTable.providerId, pid), eq(reviewsTable.isHidden, false))),
+      db.select({ cnt: count() }).from(jobsTable)
+        .where(and(eq(jobsTable.providerId, pid), eq(jobsTable.status, "completed"))),
+      db.select({ areaId: providerAreasTable.areaId }).from(providerAreasTable)
+        .where(eq(providerAreasTable.providerId, pid)),
+    ]);
+
+    // Resolve area names
+    const areaNames = await Promise.all(
+      providerAreas.map(async a => {
+        const [ar] = await db.select({ name: arubaAreasTable.name }).from(arubaAreasTable)
+          .where(eq(arubaAreasTable.id, a.areaId)).limit(1);
+        return ar?.name ?? null;
+      })
+    );
+
+    return {
+      id: p.id,
+      displayName: p.displayName,
+      isFoundingProvider: p.isFoundingProvider,
+      averageRating: ratingRow[0]?.avg ? parseFloat(Number(ratingRow[0].avg).toFixed(1)) : null,
+      completedJobs: jobRow[0]?.cnt ?? 0,
+      areasServed: areaNames.filter((n): n is string => n !== null),
+    };
   }));
 
   res.json(suggestions.filter(Boolean));
@@ -115,29 +178,82 @@ router.post("/requests/:id/invite", async (req, res) => {
   const [settings] = await db.select().from(platformSettingsTable).where(eq(platformSettingsTable.id, "singleton")).limit(1).catch(() => [null]);
   const publicUrl = (settings as any)?.hasiPublicUrl ?? "https://hasiaruba.com";
 
-  const results: Array<{ providerId: string; status: string; inviteToken?: string }> = [];
+  const results: Array<{ providerId: string; status: string; inviteToken?: string; emailSent?: boolean; emailError?: string }> = [];
 
   for (const pid of providerIds) {
     const existing = await db.select().from(requestProviderInvitesTable).where(and(eq(requestProviderInvitesTable.requestId, request.id), eq(requestProviderInvitesTable.providerId, pid))).limit(1);
     if (existing.length > 0) { results.push({ providerId: pid, status: "already_invited" }); continue; }
 
     const inviteToken = generateSecureToken();
+    const inviteId = generateId();
     const expiresAt = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000);
-    await db.insert(requestProviderInvitesTable).values({ id: generateId(), requestId: request.id, providerId: pid, inviteToken, expiresAt, sentAt: new Date() });
+    await db.insert(requestProviderInvitesTable).values({ id: inviteId, requestId: request.id, providerId: pid, inviteToken, expiresAt, sentAt: new Date() });
 
-    const [provider] = await db.select().from(providerProfilesTable).where(eq(providerProfilesTable.id, pid)).limit(1);
-    if (provider?.email) {
-      const responseUrl = `${publicUrl}/provider/invites/${inviteToken}`;
-      const html = providerInviteEmail("en", request.requestNumber, category?.name ?? "", area?.name ?? "", responseUrl);
-      await sendEmail({ to: provider.email, subject: `New request — ${request.requestNumber}`, html });
+    // Email is on providerAccountsTable; profile only stores display data
+    let emailSent = false;
+    let emailError: string | undefined;
+    const [provider] = await db.select({ displayName: providerProfilesTable.displayName, accountId: providerProfilesTable.accountId })
+      .from(providerProfilesTable).where(eq(providerProfilesTable.id, pid)).limit(1);
+    if (provider?.accountId) {
+      const [acct] = await db.select({ email: providerAccountsTable.email, preferredLanguage: providerAccountsTable.preferredLanguage })
+        .from(providerAccountsTable).where(eq(providerAccountsTable.id, provider.accountId)).limit(1);
+      if (acct?.email) {
+        const lang = (acct.preferredLanguage === "es" ? "es" : "en") as "en" | "es";
+        const responseUrl = `${publicUrl}/provider/invites/${inviteToken}`;
+        const html = providerInviteEmail(lang, request.requestNumber, category?.name ?? "", area?.name ?? "", responseUrl);
+        try {
+          await sendEmail({ to: acct.email, subject: lang === "es" ? `Nueva solicitud — ${request.requestNumber}` : `New request — ${request.requestNumber}`, html });
+          emailSent = true;
+        } catch (err) {
+          emailError = err instanceof Error ? err.message : "Unknown error";
+        }
+      } else {
+        emailError = "No email address on file";
+      }
+    } else {
+      emailError = "Provider account not found";
     }
 
-    results.push({ providerId: pid, status: "invited", inviteToken });
+    results.push({ providerId: pid, status: "invited", inviteToken, emailSent, emailError: emailSent ? undefined : emailError });
   }
 
   await db.update(customerRequestsTable).set({ status: "providers_contacted" }).where(eq(customerRequestsTable.id, request.id));
   await logAudit({ actor: actorEmail(req), actorRole: "admin", action: "invite_providers", entityType: "request", entityId: request.id, description: `Invited ${providerIds.length} providers` });
   res.json({ results });
+});
+
+// POST /api/admin/requests/:id/invites/:inviteId/resend — resend email for an existing invite
+router.post("/requests/:id/invites/:inviteId/resend", async (req, res) => {
+  const [invite] = await db.select().from(requestProviderInvitesTable)
+    .where(and(eq(requestProviderInvitesTable.id, req.params.inviteId), eq(requestProviderInvitesTable.requestId, req.params.id)))
+    .limit(1);
+  if (!invite) { res.status(404).json({ error: "Invite not found" }); return; }
+
+  const [request] = await db.select().from(customerRequestsTable).where(eq(customerRequestsTable.id, req.params.id)).limit(1);
+  const [category] = await db.select().from(serviceCategoriesTable).where(eq(serviceCategoriesTable.id, request?.categoryId ?? "")).limit(1).catch(() => [null]);
+  const [area] = await db.select().from(arubaAreasTable).where(eq(arubaAreasTable.id, request?.areaId ?? "")).limit(1).catch(() => [null]);
+  const [settings] = await db.select().from(platformSettingsTable).where(eq(platformSettingsTable.id, "singleton")).limit(1).catch(() => [null]);
+  const publicUrl = (settings as any)?.hasiPublicUrl ?? "https://hasiaruba.com";
+
+  const [provider] = await db.select({ accountId: providerProfilesTable.accountId }).from(providerProfilesTable)
+    .where(eq(providerProfilesTable.id, invite.providerId)).limit(1);
+  if (!provider?.accountId) { res.status(400).json({ error: "Provider account not found" }); return; }
+
+  const [acct] = await db.select({ email: providerAccountsTable.email, preferredLanguage: providerAccountsTable.preferredLanguage })
+    .from(providerAccountsTable).where(eq(providerAccountsTable.id, provider.accountId)).limit(1);
+  if (!acct?.email) { res.status(400).json({ error: "Provider has no email address" }); return; }
+
+  const lang = (acct.preferredLanguage === "es" ? "es" : "en") as "en" | "es";
+  const responseUrl = `${publicUrl}/provider/invites/${invite.inviteToken}`;
+  const html = providerInviteEmail(lang, request?.requestNumber ?? "", category?.name ?? "", area?.name ?? "", responseUrl);
+  try {
+    await sendEmail({ to: acct.email, subject: lang === "es" ? `Nueva solicitud — ${request?.requestNumber}` : `New request — ${request?.requestNumber}`, html });
+    await db.update(requestProviderInvitesTable).set({ sentAt: new Date() }).where(eq(requestProviderInvitesTable.id, invite.id));
+    await logAudit({ actor: actorEmail(req), actorRole: "admin", action: "resend_invite", entityType: "invite", entityId: invite.id, description: `Resent invite to provider ${invite.providerId}` });
+    res.json({ emailSent: true });
+  } catch (err) {
+    res.status(502).json({ error: "Email delivery failed", detail: err instanceof Error ? err.message : String(err) });
+  }
 });
 
 // POST /api/admin/requests/:id/comparison — approve responses and publish comparison page

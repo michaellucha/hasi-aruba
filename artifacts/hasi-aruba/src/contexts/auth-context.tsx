@@ -60,13 +60,18 @@ interface ProtectedRouteProps {
 
 export function ProtectedRoute({ children, requiredRole, redirectTo = '/' }: ProtectedRouteProps) {
   const { isAuthenticated, role } = useAuth();
-  const [, setLocation] = useLocation();
+  const [location, setLocation] = useLocation();
 
   useEffect(() => {
     if (!isAuthenticated || (requiredRole && role !== requiredRole)) {
-      setLocation(redirectTo);
+      // Preserve the current path so login can return the user here
+      const currentPath = window.location.pathname + window.location.search;
+      const loginUrl = currentPath && currentPath !== '/' && currentPath !== redirectTo
+        ? `${redirectTo}?redirect=${encodeURIComponent(currentPath)}`
+        : redirectTo;
+      setLocation(loginUrl);
     }
-  }, [isAuthenticated, role, requiredRole, redirectTo, setLocation]);
+  }, [isAuthenticated, role, requiredRole, redirectTo, setLocation, location]);
 
   if (!isAuthenticated || (requiredRole && role !== requiredRole)) {
     return null;

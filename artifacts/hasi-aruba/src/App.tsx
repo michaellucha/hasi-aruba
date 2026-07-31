@@ -78,6 +78,11 @@ function Router() {
           <ProviderDashboardPage />
         </ProtectedRoute>
       </Route>
+      <Route path="/provider/invites/:token">
+        <ProtectedRoute requiredRole="provider" redirectTo="/provider/login">
+          <ProviderInvitesPage />
+        </ProtectedRoute>
+      </Route>
       <Route path="/provider/invites">
         <ProtectedRoute requiredRole="provider" redirectTo="/provider/login">
           <ProviderInvitesPage />

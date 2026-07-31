@@ -1,6 +1,7 @@
 import { AdminLayout } from '@/components/admin-layout';
 import { useGetAdminOverview } from '@workspace/api-client-react';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { Link } from 'wouter';
 import {
   FileText,
   FileCheck,
@@ -21,18 +22,18 @@ export default function AdminDashboardPage() {
 
   const metrics = overview
     ? [
-        { label: 'New Requests', value: overview.newRequests, icon: FileText, color: 'text-accent' },
-        { label: 'Awaiting Review', value: overview.requestsAwaitingReview, icon: FileCheck, color: 'text-primary' },
-        { label: 'Provider Responses', value: overview.providerResponses, icon: MessageSquare, color: 'text-secondary' },
-        { label: 'Options Awaiting Client', value: overview.optionsAwaitingClient, icon: Users, color: 'text-chart-1' },
-        { label: 'Active Jobs', value: overview.activeJobs, icon: Briefcase, color: 'text-chart-2' },
-        { label: 'Confirmations Pending', value: overview.confirmationsPending, icon: Clock, color: 'text-muted-foreground' },
-        { label: 'Disputes', value: overview.disputes, icon: AlertTriangle, color: 'text-destructive' },
-        { label: 'WhatsApp Pending', value: overview.whatsappPending, icon: MessagesSquare, color: 'text-accent' },
-        { label: 'Pending Provider Balance', value: `AWG ${overview.pendingProviderBalanceAwg.toFixed(0)}`, icon: DollarSign, color: 'text-destructive' },
-        { label: 'Overdue Statements', value: overview.overdueStatements, icon: AlertCircle, color: 'text-destructive' },
-        { label: 'Completed Jobs', value: overview.completedJobs, icon: CheckCircle2, color: 'text-chart-5' },
-        { label: 'Verified Reviews', value: overview.verifiedReviews, icon: Star, color: 'text-accent' },
+        { label: 'New Requests',             value: overview.newRequests,                                      icon: FileText,      color: 'text-accent',            href: '/admin/requests?status=received' },
+        { label: 'Awaiting Review',           value: overview.requestsAwaitingReview,                           icon: FileCheck,     color: 'text-primary',           href: '/admin/requests?status=under_review' },
+        { label: 'Provider Responses',        value: overview.providerResponses,                                icon: MessageSquare, color: 'text-secondary',         href: '/admin/requests?status=responses_received' },
+        { label: 'Options Awaiting Client',   value: overview.optionsAwaitingClient,                           icon: Users,         color: 'text-chart-1',           href: '/admin/requests?status=options_available' },
+        { label: 'Active Jobs',               value: overview.activeJobs,                                       icon: Briefcase,     color: 'text-chart-2',           href: null },
+        { label: 'Confirmations Pending',     value: overview.confirmationsPending,                             icon: Clock,         color: 'text-muted-foreground',  href: null },
+        { label: 'Disputes',                  value: overview.disputes,                                         icon: AlertTriangle, color: 'text-destructive',       href: null },
+        { label: 'WhatsApp Pending',          value: overview.whatsappPending,                                  icon: MessagesSquare,color: 'text-accent',            href: null },
+        { label: 'Pending Provider Balance',  value: `AWG ${overview.pendingProviderBalanceAwg.toFixed(0)}`,   icon: DollarSign,   color: 'text-destructive',       href: null },
+        { label: 'Overdue Statements',        value: overview.overdueStatements,                                icon: AlertCircle,   color: 'text-destructive',       href: null },
+        { label: 'Completed Jobs',            value: overview.completedJobs,                                    icon: CheckCircle2,  color: 'text-chart-5',           href: null },
+        { label: 'Verified Reviews',          value: overview.verifiedReviews,                                  icon: Star,          color: 'text-accent',            href: null },
       ]
     : [];
 
@@ -59,8 +60,8 @@ export default function AdminDashboardPage() {
           <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-4">
             {metrics.map((metric) => {
               const Icon = metric.icon;
-              return (
-                <Card key={metric.label}>
+              const card = (
+                <Card key={metric.label} className={metric.href ? 'hover:shadow-md hover:border-primary/30 transition-all cursor-pointer' : ''}>
                   <CardHeader className="flex flex-row items-center justify-between pb-2">
                     <CardTitle className="text-sm font-medium text-muted-foreground">
                       {metric.label}
@@ -72,6 +73,9 @@ export default function AdminDashboardPage() {
                   </CardContent>
                 </Card>
               );
+              return metric.href ? (
+                <Link key={metric.label} href={metric.href}>{card}</Link>
+              ) : card;
             })}
           </div>
         )}

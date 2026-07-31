@@ -10,6 +10,8 @@ import { useToast } from '@/hooks/use-toast';
 export default function ProviderLoginPage() {
   const [, setLocation] = useLocation();
   const { login } = useAuth();
+  // Read the ?redirect= param so invite links work after login
+  const redirectAfterLogin = new URLSearchParams(window.location.search).get('redirect') ?? '/provider/dashboard';
   const { toast } = useToast();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -30,7 +32,7 @@ export default function ProviderLoginPage() {
       if (response.ok) {
         const data = await response.json();
         login(data.token, data.role || 'provider');
-        setLocation('/provider/dashboard');
+        setLocation(redirectAfterLogin);
       } else {
         toast({
           title: 'Login Failed',
