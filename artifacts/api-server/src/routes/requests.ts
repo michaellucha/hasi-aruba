@@ -1,6 +1,15 @@
 import { Router } from "express";
 import { db, customerRequestsTable, requestStatusHistoryTable, requestSequenceTable, requestProviderInvitesTable, providerResponsesTable, providerProfilesTable, jobsTable, completionConfirmationsTable, reviewsTable, platformSettingsTable, requestMediaTable, mediaUploadTokensTable } from "@workspace/db";
 import { eq, and, sql } from "drizzle-orm";
+import { ObjectStorageService, ObjectNotFoundError } from "../lib/objectStorage";
+
+const objectStorageService = new ObjectStorageService();
+
+const ALLOWED_IMAGE_CONTENT_TYPES = new Set([
+  'image/jpeg', 'image/jpg', 'image/png',
+  'image/webp', 'image/gif', 'image/heic', 'image/heif',
+]);
+const MAX_FILE_SIZE_BYTES = 10 * 1024 * 1024;
 import { generateId, generateSecureToken, formatRequestNumber } from "../lib/tokens";
 import { logAudit } from "../lib/audit";
 import { sendEmail, customerRequestConfirmation, completionConfirmationEmail, reviewInvitationEmail } from "../lib/email";
@@ -100,6 +109,21 @@ router.post("/", async (req, res) => {
         .where(eq(mediaUploadTokensTable.id, tokenId))
         .limit(1);
       if (!token || token.expiresAt < now) continue;
+
+      // Verify actual GCS object metadata before claiming — enforces image-only
+      // and size constraints on the stored object, not just the declared values.
+      let actualContentType: string;
+      let actualSize: number;
+      try {
+        const meta = await objectStorageService.getObjectEntityMetadata(token.objectPath);
+        actualContentType = meta.contentType.split(';')[0].trim().toLowerCase();
+        actualSize = meta.size;
+      } catch (err) {
+        if (err instanceof ObjectNotFoundError) continue; // not yet uploaded — skip
+        throw err;
+      }
+      if (!ALLOWED_IMAGE_CONTENT_TYPES.has(actualContentType)) continue;
+      if (actualSize > MAX_FILE_SIZE_BYTES) continue;
 
       // Atomic claim: only update if usedAt IS NULL (prevents concurrent replay)
       const claimed = await db.update(mediaUploadTokensTable)

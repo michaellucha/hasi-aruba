@@ -11,10 +11,15 @@ import * as zod from 'zod';
 /**
  * @summary Request a presigned upload URL
  */
+
+
+
+
+
 export const RequestUploadUrlBody = zod.object({
-  "name": zod.string(),
-  "size": zod.number(),
-  "contentType": zod.string()
+  "name": zod.string().min(1),
+  "size": zod.number().min(1).describe('File size in bytes; must be a positive finite number.'),
+  "contentType": zod.string().min(1)
 })
 
 export const RequestUploadUrlResponse = zod.object({
@@ -1493,7 +1498,11 @@ export const AdminListRequestsResponse = zod.object({
   "hasAccess": zod.boolean().optional(),
   "inspectionAccepted": zod.boolean().optional(),
   "budgetAwg": zod.number().nullish(),
-  "mediaUrls": zod.array(zod.string()).optional(),
+  "media": zod.array(zod.object({
+  "url": zod.string(),
+  "mediaType": zod.string(),
+  "createdAt": zod.string().optional()
+})).optional().describe('Uploaded request photos, served via authenticated \/api\/storage\/objects\/\* endpoint.'),
   "clarificationNotes": zod.string().nullish(),
   "statusToken": zod.string().optional(),
   "comparisonToken": zod.string().nullish(),
@@ -1564,7 +1573,11 @@ export const AdminGetRequestResponse = zod.object({
   "hasAccess": zod.boolean().optional(),
   "inspectionAccepted": zod.boolean().optional(),
   "budgetAwg": zod.number().nullish(),
-  "mediaUrls": zod.array(zod.string()).optional(),
+  "media": zod.array(zod.object({
+  "url": zod.string(),
+  "mediaType": zod.string(),
+  "createdAt": zod.string().optional()
+})).optional().describe('Uploaded request photos, served via authenticated \/api\/storage\/objects\/\* endpoint.'),
   "clarificationNotes": zod.string().nullish(),
   "statusToken": zod.string().optional(),
   "comparisonToken": zod.string().nullish(),
@@ -1636,7 +1649,11 @@ export const AdminUpdateRequestStatusResponse = zod.object({
   "hasAccess": zod.boolean().optional(),
   "inspectionAccepted": zod.boolean().optional(),
   "budgetAwg": zod.number().nullish(),
-  "mediaUrls": zod.array(zod.string()).optional(),
+  "media": zod.array(zod.object({
+  "url": zod.string(),
+  "mediaType": zod.string(),
+  "createdAt": zod.string().optional()
+})).optional().describe('Uploaded request photos, served via authenticated \/api\/storage\/objects\/\* endpoint.'),
   "clarificationNotes": zod.string().nullish(),
   "statusToken": zod.string().optional(),
   "comparisonToken": zod.string().nullish(),
@@ -1773,7 +1790,11 @@ export const InviteProvidersResponse = zod.object({
   "hasAccess": zod.boolean().optional(),
   "inspectionAccepted": zod.boolean().optional(),
   "budgetAwg": zod.number().nullish(),
-  "mediaUrls": zod.array(zod.string()).optional(),
+  "media": zod.array(zod.object({
+  "url": zod.string(),
+  "mediaType": zod.string(),
+  "createdAt": zod.string().optional()
+})).optional().describe('Uploaded request photos, served via authenticated \/api\/storage\/objects\/\* endpoint.'),
   "clarificationNotes": zod.string().nullish(),
   "statusToken": zod.string().optional(),
   "comparisonToken": zod.string().nullish(),
@@ -1844,7 +1865,11 @@ export const PublishComparisonResponse = zod.object({
   "hasAccess": zod.boolean().optional(),
   "inspectionAccepted": zod.boolean().optional(),
   "budgetAwg": zod.number().nullish(),
-  "mediaUrls": zod.array(zod.string()).optional(),
+  "media": zod.array(zod.object({
+  "url": zod.string(),
+  "mediaType": zod.string(),
+  "createdAt": zod.string().optional()
+})).optional().describe('Uploaded request photos, served via authenticated \/api\/storage\/objects\/\* endpoint.'),
   "clarificationNotes": zod.string().nullish(),
   "statusToken": zod.string().optional(),
   "comparisonToken": zod.string().nullish(),

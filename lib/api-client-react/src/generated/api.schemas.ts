@@ -677,6 +677,12 @@ export interface AdminOverview {
   verifiedReviews: number;
 }
 
+export type AdminRequestDetailMediaItem = {
+  url: string;
+  mediaType: string;
+  createdAt?: string;
+};
+
 export interface AdminRequestDetail {
   id: string;
   requestNumber: string;
@@ -699,7 +705,8 @@ export interface AdminRequestDetail {
   inspectionAccepted?: boolean;
   /** @nullable */
   budgetAwg?: number | null;
-  mediaUrls?: string[];
+  /** Uploaded request photos, served via authenticated /api/storage/objects/* endpoint. */
+  media?: AdminRequestDetailMediaItem[];
   /** @nullable */
   clarificationNotes?: string | null;
   statusToken?: string;
@@ -866,8 +873,14 @@ export interface PlatformSettingsUpdate {
 }
 
 export interface RequestUploadUrlBody {
+  /** @minLength 1 */
   name: string;
+  /**
+     * File size in bytes; must be a positive finite number.
+     * @minimum 1
+     */
   size: number;
+  /** @minLength 1 */
   contentType: string;
 }
 

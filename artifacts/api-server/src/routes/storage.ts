@@ -7,7 +7,7 @@ import {
   ObjectStorageService,
 } from '../lib/objectStorage';
 import { requireAuth, type AuthenticatedRequest } from '../lib/auth';
-import { db, requestMediaTable, requestProviderInvitesTable, mediaUploadTokensTable } from '@workspace/db';
+import { db, requestMediaTable, requestProviderInvitesTable, providerResponsesTable, mediaUploadTokensTable } from '@workspace/db';
 import { generateId } from '../lib/tokens';
 
 const router: IRouter = Router();
@@ -35,6 +35,12 @@ router.post('/storage/uploads/request-url', async (req: Request, res: Response) 
   }
 
   const { name, size, contentType } = parsed.data;
+
+  // Enforce positive finite size
+  if (!Number.isFinite(size) || size <= 0) {
+    res.status(400).json({ error: 'size must be a positive number.' });
+    return;
+  }
 
   // Enforce image-only uploads
   const mimeBase = contentType.split(';')[0].trim().toLowerCase();
@@ -156,14 +162,36 @@ router.get('/storage/objects/*path', requireAuth(), async (req: Request, res: Re
           ),
         )
         .limit(1);
-      // Deny if no invite, invite is declined, or invite has expired
+
+      // Deny if no invite, explicitly declined invite, or expired invite
       if (
         !invite ||
         invite.status === 'declined' ||
+        invite.status === 'expired' ||
         (invite.expiresAt !== null && invite.expiresAt < now)
       ) {
         res.status(403).json({ error: 'Forbidden' });
         return;
+      }
+
+      // Deny if the provider's response was a decline (invites move to 'responded'
+      // for all response types, so we must check the response record itself)
+      if (invite.status === 'responded') {
+        const [declineResponse] = await db
+          .select({ id: providerResponsesTable.id })
+          .from(providerResponsesTable)
+          .where(
+            and(
+              eq(providerResponsesTable.requestId, mediaRow.requestId),
+              eq(providerResponsesTable.providerId, providerId),
+              eq(providerResponsesTable.responseType, 'decline'),
+            ),
+          )
+          .limit(1);
+        if (declineResponse) {
+          res.status(403).json({ error: 'Forbidden' });
+          return;
+        }
       }
     } else {
       res.status(403).json({ error: 'Forbidden' });

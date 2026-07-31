@@ -2572,10 +2572,19 @@ components:
           type: boolean
         budgetAwg:
           type: ["number", "null"]
-        mediaUrls:
+        media:
           type: array
+          description: Uploaded request photos, served via authenticated /api/storage/objects/* endpoint.
           items:
-            type: string
+            type: object
+            required: [url, mediaType]
+            properties:
+              url:
+                type: string
+              mediaType:
+                type: string
+              createdAt:
+                type: string
         clarificationNotes:
           type: ["string", "null"]
         statusToken:
@@ -2849,10 +2858,14 @@ components:
       properties:
         name:
           type: string
+          minLength: 1
         size:
           type: number
+          minimum: 1
+          description: File size in bytes; must be a positive finite number.
         contentType:
           type: string
+          minLength: 1
 
     RequestUploadUrlResponse:
       type: object

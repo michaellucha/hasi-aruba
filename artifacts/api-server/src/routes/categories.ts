@@ -1,5 +1,5 @@
 import { Router } from "express";
-import { db, serviceCategoriesTable, serviceSubcategoriesTable } from "@workspace/db";
+import { db, pool, serviceCategoriesTable, serviceSubcategoriesTable } from "@workspace/db";
 import { eq, asc } from "drizzle-orm";
 import { requireAuth } from "../lib/auth";
 import { generateId } from "../lib/tokens";
@@ -33,19 +33,22 @@ router.post("/admin", requireAuth("admin"), async (req, res) => {
 
 // PATCH /api/admin/categories/:id
 router.patch("/admin/:id", requireAuth("admin"), async (req, res) => {
-  const { id } = req.params;
+  const id = req.params['id'] as string;
   const { name, nameEs, slug, isActive, sortOrder } = req.body as {
     name?: string; nameEs?: string; slug?: string; isActive?: boolean; sortOrder?: number;
   };
-  // Build typed partial update, cast to avoid drizzle spread-union limitation
-  const setValues: { name?: string; nameEs?: string; slug?: string; isActive?: boolean; sortOrder?: number } = {};
-  if (name !== undefined) setValues.name = name;
-  if (nameEs !== undefined) setValues.nameEs = nameEs;
-  if (slug !== undefined) setValues.slug = slug;
-  if (isActive !== undefined) setValues.isActive = isActive;
-  if (sortOrder !== undefined) setValues.sortOrder = sortOrder;
+  // Build raw SQL partial update — Drizzle's .set() overloads reject conditional spreads
+  const cols: string[] = [];
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  await (db.update(serviceCategoriesTable) as any).set(setValues).where(eq(serviceCategoriesTable.id, id));
+  const vals: any[] = [];
+  if (name !== undefined)      { vals.push(name);      cols.push(`name = $${vals.length}`); }
+  if (nameEs !== undefined)    { vals.push(nameEs);    cols.push(`name_es = $${vals.length}`); }
+  if (slug !== undefined)      { vals.push(slug);      cols.push(`slug = $${vals.length}`); }
+  if (isActive !== undefined)  { vals.push(isActive);  cols.push(`is_active = $${vals.length}`); }
+  if (sortOrder !== undefined) { vals.push(sortOrder); cols.push(`sort_order = $${vals.length}`); }
+  if (cols.length === 0) { res.status(400).json({ error: "No fields to update" }); return; }
+  vals.push(id);
+  await pool.query(`UPDATE service_categories SET ${cols.join(', ')} WHERE id = $${vals.length}`, vals);
   const [updated] = await db.select().from(serviceCategoriesTable).where(eq(serviceCategoriesTable.id, id)).limit(1);
   if (!updated) { res.status(404).json({ error: "Category not found" }); return; }
   res.json(updated);

@@ -133,6 +133,14 @@ export class ObjectStorageService {
     });
   }
 
+  async getObjectEntityMetadata(objectPath: string): Promise<{ contentType: string; size: number }> {
+    const objectFile = await this.getObjectEntityFile(objectPath);
+    const [metadata] = await objectFile.getMetadata();
+    const contentType = (metadata.contentType as string | undefined) ?? 'application/octet-stream';
+    const size = typeof metadata.size === 'string' ? parseInt(metadata.size, 10) : (metadata.size as number) ?? 0;
+    return { contentType, size };
+  }
+
   async getObjectEntityFile(objectPath: string): Promise<File> {
     if (!objectPath.startsWith('/objects/')) {
       throw new ObjectNotFoundError();
