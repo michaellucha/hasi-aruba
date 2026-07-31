@@ -76,21 +76,77 @@ router.get("/tiers", async (_req, res) => {
   res.json(tiers);
 });
 
-// Admin: update pricing tiers (replace all)
+// Admin: update pricing tiers (replace all) — atomic, validated
 router.put("/tiers", requireAuth("admin"), async (req, res) => {
-  const { tiers } = req.body as { tiers: Array<{ minAwg: number; maxAwg?: number; feeType: string; feeValue: number; sortOrder: number }> };
-  if (!Array.isArray(tiers)) { res.status(400).json({ error: "tiers array required" }); return; }
+  const { tiers } = req.body as { tiers: Array<{ minAwg: number; maxAwg?: number | null; feeType: string; feeValue: number; sortOrder: number }> };
+  if (!Array.isArray(tiers) || tiers.length === 0) {
+    res.status(400).json({ error: "tiers array must be non-empty" }); return;
+  }
 
-  await db.delete(pricingTiersTable);
-  const rows = tiers.map(t => ({
+  // Validate each tier
+  for (let i = 0; i < tiers.length; i++) {
+    const t = tiers[i];
+    if (!["flat", "percentage"].includes(t.feeType)) {
+      res.status(400).json({ error: `Tier ${i + 1}: feeType must be 'flat' or 'percentage'` }); return;
+    }
+    if (!isFinite(t.feeValue) || t.feeValue < 0) {
+      res.status(400).json({ error: `Tier ${i + 1}: feeValue must be a non-negative number` }); return;
+    }
+    if (!isFinite(t.minAwg) || t.minAwg < 0) {
+      res.status(400).json({ error: `Tier ${i + 1}: minAwg must be a non-negative number` }); return;
+    }
+    if (t.maxAwg != null) {
+      if (!isFinite(t.maxAwg) || t.maxAwg <= t.minAwg) {
+        res.status(400).json({ error: `Tier ${i + 1}: maxAwg must be greater than minAwg` }); return;
+      }
+    }
+    if (t.feeType === "percentage" && t.feeValue > 100) {
+      res.status(400).json({ error: `Tier ${i + 1}: percentage feeValue cannot exceed 100` }); return;
+    }
+  }
+
+  // Sort by minAwg to validate ranges
+  const sorted = [...tiers].sort((a, b) => a.minAwg - b.minAwg);
+
+  // Exactly one terminal tier (no maxAwg)
+  const openEnded = sorted.filter(t => t.maxAwg == null);
+  if (openEnded.length !== 1) {
+    res.status(400).json({ error: "Exactly one tier must have no upper bound (the top tier)" }); return;
+  }
+  // Terminal tier must be last
+  if (sorted[sorted.length - 1].maxAwg != null) {
+    res.status(400).json({ error: "The open-ended tier must have the highest minAwg" }); return;
+  }
+
+  // Check for gaps or overlaps between consecutive tiers
+  for (let i = 0; i < sorted.length - 1; i++) {
+    const curr = sorted[i];
+    const next = sorted[i + 1];
+    if (curr.maxAwg == null) {
+      res.status(400).json({ error: "Only the last tier can have no upper bound" }); return;
+    }
+    if (Math.abs(curr.maxAwg - next.minAwg) > 0.001) {
+      res.status(400).json({
+        error: `Gap or overlap between tiers: tier ending at ${curr.maxAwg} and tier starting at ${next.minAwg}`,
+      }); return;
+    }
+  }
+
+  // Atomic replace: delete then insert inside a transaction
+  const rows = tiers.map((t, i) => ({
     id: generateId(),
     minAwg: t.minAwg,
     maxAwg: t.maxAwg ?? null,
     feeType: t.feeType,
     feeValue: t.feeValue,
-    sortOrder: t.sortOrder,
+    sortOrder: t.sortOrder ?? i,
   }));
-  const inserted = await db.insert(pricingTiersTable).values(rows).returning();
+
+  const inserted = await db.transaction(async (tx) => {
+    await tx.delete(pricingTiersTable);
+    return tx.insert(pricingTiersTable).values(rows).returning();
+  });
+
   res.json(inserted);
 });
 

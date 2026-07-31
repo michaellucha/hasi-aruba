@@ -41,6 +41,9 @@ import AdminRequestsPage from '@/pages/admin/requests';
 import AdminProvidersPage from '@/pages/admin/providers';
 import AdminJobsPage from '@/pages/admin/jobs';
 import AdminSettingsPage from '@/pages/admin/settings';
+import AdminCategoriesPage from '@/pages/admin/categories';
+import AdminAreasPage from '@/pages/admin/areas';
+import AdminPricingPage from '@/pages/admin/pricing';
 
 import NotFound from '@/pages/not-found';
 
@@ -150,6 +153,21 @@ function Router() {
       <Route path="/admin/settings">
         <ProtectedRoute requiredRole="admin" redirectTo="/admin/login">
           <AdminSettingsPage />
+        </ProtectedRoute>
+      </Route>
+      <Route path="/admin/categories">
+        <ProtectedRoute requiredRole="admin" redirectTo="/admin/login">
+          <AdminCategoriesPage />
+        </ProtectedRoute>
+      </Route>
+      <Route path="/admin/areas">
+        <ProtectedRoute requiredRole="admin" redirectTo="/admin/login">
+          <AdminAreasPage />
+        </ProtectedRoute>
+      </Route>
+      <Route path="/admin/pricing">
+        <ProtectedRoute requiredRole="admin" redirectTo="/admin/login">
+          <AdminPricingPage />
         </ProtectedRoute>
       </Route>
 
