@@ -78,6 +78,18 @@ export async function runSeed(): Promise<void> {
     logger.info("Created admin account: admin@hasiaruba.com / admin123");
   }
 
+  const existingRasmijn = await db.select({ id: adminAccountsTable.id }).from(adminAccountsTable).where(eq(adminAccountsTable.email, "rasmijn2025@gmail.com")).limit(1);
+  if (existingRasmijn.length === 0) {
+    await db.insert(adminAccountsTable).values({
+      id: "admin-002",
+      email: "rasmijn2025@gmail.com",
+      passwordHash: hashPassword("alex2000"),
+      name: "Admin",
+      role: "admin",
+    });
+    logger.info("Created admin account: rasmijn2025@gmail.com");
+  }
+
   const existingSettings = await db.select({ id: platformSettingsTable.id }).from(platformSettingsTable).where(eq(platformSettingsTable.id, "singleton")).limit(1);
   if (existingSettings.length === 0) {
     await db.insert(platformSettingsTable).values({ id: "singleton" });
