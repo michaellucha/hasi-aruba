@@ -203,6 +203,19 @@ export default function RequestPage() {
   const selectedCategoryId = form.watch('categoryId');
   const selectedCategory = categories?.find((c) => c.id === selectedCategoryId);
 
+  // Fields that must be valid before advancing to the next step
+  const stepFields: Record<number, Array<keyof RequestFormData>> = {
+    1: ['fullName', 'whatsapp', 'email'],
+    2: ['categoryId', 'areaId', 'title', 'description'],
+    3: [], // all optional
+  };
+
+  const handleNext = async () => {
+    const fields = stepFields[step] ?? [];
+    const valid = fields.length === 0 || await form.trigger(fields);
+    if (valid) setStep(step + 1);
+  };
+
   const onSubmit = async (data: RequestFormData) => {
     // Only include photos with server-issued upload tokens
     const uploadTokenIds = photos
@@ -667,7 +680,7 @@ export default function RequestPage() {
                 {step < totalSteps ? (
                   <Button
                     type="button"
-                    onClick={() => setStep(step + 1)}
+                    onClick={handleNext}
                     className="ml-auto gap-2"
                   >
                     {t('common.next')}
