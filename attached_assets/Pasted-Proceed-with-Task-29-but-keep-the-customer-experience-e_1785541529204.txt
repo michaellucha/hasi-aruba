@@ -1,0 +1,57 @@
+Proceed with Task #29, but keep the customer experience extremely simple.
+
+MY REQUESTS
+
+- Save the request number, status token, and submission date to localStorage after successful submission.
+- Store a maximum of 10 requests, newest first.
+- Create a separate /my-requests page.
+- Do not place a large My Requests panel above the customer request form.
+- Add only a small “Track an existing request” link near the request form and in the website navigation.
+- Each saved request should show:
+  - Request number
+  - Submission date
+  - Current status
+  - Track Status button
+- Load the current status from the API rather than relying on an old locally stored status.
+- Handle removed, invalid, or expired requests gracefully.
+
+FIND MY REQUEST
+
+Create a simple /find-request page with:
+
+- Email address
+- Request number
+- “Send Tracking Link” button
+
+For security, do not return the statusToken in the API response and do not redirect directly based only on email plus request number.
+
+When the details match:
+
+- Send the existing secure tracking link to the customer’s email through Resend or the development email outbox.
+- Show:
+  “If the information matches a request, we’ve sent the tracking link to your email.”
+
+When the details do not match, show the same generic message so the page does not reveal whether a request or email exists.
+
+Add rate limiting to prevent repeated lookup attempts.
+
+LINKS
+
+Add “Lost your tracking link?” to:
+
+- The request-success page
+- The status page
+- Relevant confirmation emails
+
+Keep the request submission form unchanged and simple. Do not add another step, account creation, security questions, or unnecessary fields.
+
+Test:
+
+1. Request is saved to localStorage after submission.
+2. My Requests works on the same device.
+3. Current status is fetched correctly.
+4. Cross-device recovery sends the tracking email.
+5. Invalid details do not reveal whether a request exists.
+6. Lookup attempts are rate-limited.
+7. English and Spanish versions both work.
+8. Mobile layout remains clean.
