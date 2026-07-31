@@ -175,6 +175,45 @@ export function completionConfirmationEmail(lang: "en" | "es", requestNumber: st
   return buildEmail(lang, subject, content);
 }
 
+export function quotesReadyEmail(lang: "en" | "es", customerName: string, requestNumber: string, comparisonUrl: string): string {
+  const en = `
+    <h2>Your Quotes Are Ready — ${requestNumber}</h2>
+    <p>Hi ${customerName},</p>
+    <p>Great news! We've collected quotes from qualified providers for your service request <strong>${requestNumber}</strong>.</p>
+    <p>Compare your options and choose the provider that best fits your needs:</p>
+    <p><a href="${comparisonUrl}" class="btn">Compare Quotes &amp; Choose</a></p>
+    <p>Your comparison link: <a href="${comparisonUrl}">${comparisonUrl}</a></p>
+    <p>This link is unique to your request. Take your time reviewing the options.</p>`;
+  const es = `
+    <h2>Tus Cotizaciones Están Listas — ${requestNumber}</h2>
+    <p>Hola ${customerName},</p>
+    <p>¡Buenas noticias! Hemos recopilado cotizaciones de proveedores calificados para tu solicitud <strong>${requestNumber}</strong>.</p>
+    <p>Compara tus opciones y selecciona el proveedor que mejor se adapte a tus necesidades:</p>
+    <p><a href="${comparisonUrl}" class="btn">Comparar Cotizaciones y Elegir</a></p>
+    <p>Tu enlace: <a href="${comparisonUrl}">${comparisonUrl}</a></p>`;
+  const content = lang === "es" ? es : en;
+  const subject = lang === "es" ? `Tus cotizaciones están listas — ${requestNumber}` : `Your quotes are ready — ${requestNumber}`;
+  return buildEmail(lang, subject, content);
+}
+
+export function customerSelectionConfirmationEmail(lang: "en" | "es", customerName: string, requestNumber: string, providerName: string): string {
+  const en = `
+    <h2>Provider Selected — ${requestNumber}</h2>
+    <p>Hi ${customerName},</p>
+    <p>You've selected <strong>${providerName}</strong> for your service request <strong>${requestNumber}</strong>.</p>
+    <p>The provider will contact you on WhatsApp within 24 hours to confirm the appointment.</p>
+    <p>Thank you for using Hasi Aruba!</p>`;
+  const es = `
+    <h2>Proveedor Seleccionado — ${requestNumber}</h2>
+    <p>Hola ${customerName},</p>
+    <p>Has seleccionado a <strong>${providerName}</strong> para tu solicitud <strong>${requestNumber}</strong>.</p>
+    <p>El proveedor te contactará por WhatsApp en las próximas 24 horas para confirmar la cita.</p>
+    <p>¡Gracias por usar Hasi Aruba!</p>`;
+  const content = lang === "es" ? es : en;
+  const subject = lang === "es" ? `Proveedor seleccionado — ${requestNumber}` : `Provider confirmed — ${requestNumber}`;
+  return buildEmail(lang, subject, content);
+}
+
 // ─── Provider application emails ──────────────────────────────────────────
 
 export function providerApplicationConfirmation(lang: "en" | "es", displayName: string): string {

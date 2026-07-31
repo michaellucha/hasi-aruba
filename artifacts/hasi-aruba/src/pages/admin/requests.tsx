@@ -26,7 +26,7 @@ import { useToast } from '@/hooks/use-toast';
 import {
   Loader2, FileText, ChevronRight, AlertCircle,
   Clock, CheckCircle2, Image as ImageIcon, X, Star,
-  Send, Users, MessageSquare, Settings2,
+  Send, Users, MessageSquare, Settings2, FileCheck,
 } from 'lucide-react';
 
 // ─── Types ────────────────────────────────────────────────────────────────────
@@ -86,11 +86,50 @@ interface RequestSummary {
   createdAt: string;
 }
 
+interface LineItem {
+  type: string;
+  description: string;
+  qty: number;
+  unitPrice: number;
+  amountAwg: number;
+}
+
+interface ResponseEntry {
+  id: string;
+  providerId: string;
+  providerName: string | null;
+  responseType: 'quote' | 'inspection' | 'clarification' | 'decline';
+  status: 'submitted' | 'approved' | 'selected' | 'not_selected' | 'withdrawn';
+  // Quote fields
+  quoteTitle: string | null;
+  lineItemsJson: string | null;
+  totalClientPrice: number | null;
+  whatsIncluded: string | null;
+  whatsExcluded: string | null;
+  warrantyInfo: string | null;
+  earliestAvailability: string | null;
+  estimatedDuration: string | null;
+  paymentTerms: string | null;
+  depositRequired: number | null;
+  quoteExpiresAt: string | null;
+  providerNotes: string | null;
+  // Inspection fields
+  inspectionType: string | null;
+  inspectionFee: number | null;
+  inspectionNotes: string | null;
+  // Clarification
+  clarificationMessage: string | null;
+  // Decline
+  declineReason: string | null;
+  createdAt: string;
+}
+
 interface RequestDetail extends RequestSummary {
   invites: InviteEntry[];
-  responses: unknown[];
+  responses: ResponseEntry[];
   statusHistory: StatusHistoryEntry[];
   media: MediaItem[];
+  comparisonToken: string | null;
 }
 
 // ─── Status config ─────────────────────────────────────────────────────────
@@ -473,6 +512,265 @@ function InvitedProviders({
   );
 }
 
+// ─── Provider Responses Panel ────────────────────────────────────────────────
+
+const RESPONSE_TYPE_META: Record<string, { label: string; color: string }> = {
+  quote:         { label: 'Quote',               color: 'bg-green-100 text-green-800 border-green-200' },
+  inspection:    { label: 'Inspection Required', color: 'bg-amber-100 text-amber-800 border-amber-200' },
+  clarification: { label: 'Needs Clarification', color: 'bg-orange-100 text-orange-800 border-orange-200' },
+  decline:       { label: 'Declined',            color: 'bg-red-100 text-red-800 border-red-200' },
+};
+
+function ResponsesPanel({
+  request,
+  token,
+  onPublished,
+}: {
+  request: RequestDetail;
+  token: string;
+  onPublished: () => void;
+}) {
+  const { toast } = useToast();
+  const responses = request.responses ?? [];
+  const [included, setIncluded] = useState<Set<string>>(() => {
+    // Pre-check already-approved responses
+    return new Set(responses.filter(r => r.status === 'approved' || r.status === 'selected').map(r => r.id));
+  });
+  const [publishing, setPublishing] = useState(false);
+  const [publishedUrl, setPublishedUrl] = useState<string | null>(null);
+  const [copied, setCopied] = useState(false);
+
+  if (responses.length === 0) {
+    const pendingInvites = (request.invites ?? []).filter(i => i.status === 'pending').length;
+    return (
+      <div className="text-sm text-muted-foreground py-3">
+        <MessageSquare className="h-8 w-8 mx-auto mb-2 opacity-40" />
+        <p className="text-center">Waiting for provider responses.</p>
+        {pendingInvites > 0 && (
+          <p className="text-center text-xs mt-1">{pendingInvites} invite{pendingInvites !== 1 ? 's' : ''} pending.</p>
+        )}
+      </div>
+    );
+  }
+
+  const quoteIds = responses.filter(r => r.responseType === 'quote').map(r => r.id);
+  const checkedQuoteCount = quoteIds.filter(id => included.has(id)).length;
+
+  // After provider selection, publishing is locked — show read-only view
+  const POST_SELECTION_STATUSES = ['provider_selected', 'inspection_scheduled', 'work_in_progress', 'completion_pending', 'completed', 'issue_reported', 'cancelled'];
+  const isLocked = POST_SELECTION_STATUSES.includes(request.status);
+
+  const toggle = (id: string) => {
+    setIncluded(prev => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
+
+  const publish = async () => {
+    if (checkedQuoteCount === 0) return;
+    setPublishing(true);
+    try {
+      const res = await fetch(`/api/admin/requests/${request.id}/comparison`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify({ responseIds: [...included] }),
+      });
+      if (!res.ok) throw new Error('Failed to publish');
+      const data = await res.json();
+      setPublishedUrl(data.comparisonUrl);
+      toast({ title: 'Comparison page sent to customer' });
+      onPublished();
+    } catch {
+      toast({ title: 'Failed to publish', variant: 'destructive' });
+    } finally {
+      setPublishing(false);
+    }
+  };
+
+  const copyUrl = () => {
+    if (!publishedUrl) return;
+    navigator.clipboard.writeText(publishedUrl);
+    setCopied(true);
+    setTimeout(() => setCopied(false), 2000);
+  };
+
+  return (
+    <div className="space-y-3">
+      <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wide flex items-center gap-1.5">
+        <MessageSquare className="h-3.5 w-3.5" /> Provider Responses ({responses.length})
+      </p>
+
+      <div className="space-y-3">
+        {responses.map(resp => {
+          const meta = RESPONSE_TYPE_META[resp.responseType] ?? { label: resp.responseType, color: 'bg-gray-100 text-gray-700 border-gray-200' };
+          const isQuote = resp.responseType === 'quote';
+          const canInclude = isQuote;
+          const isIncluded = included.has(resp.id);
+
+          let lineItems: Array<{ type: string; description: string; qty: number; unitPrice: number; amountAwg: number }> = [];
+          if (resp.lineItemsJson) {
+            try { lineItems = JSON.parse(resp.lineItemsJson); } catch { /* ignore */ }
+          }
+
+          return (
+            <div key={resp.id} className={`border rounded-lg overflow-hidden ${isIncluded && isQuote ? 'border-primary/40 bg-primary/5' : ''}`}>
+              {/* Response header */}
+              <div className="flex items-center gap-2 px-3 py-2 border-b bg-muted/30 flex-wrap">
+                {canInclude && (
+                  <input
+                    type="checkbox"
+                    className="mt-0.5"
+                    checked={isIncluded}
+                    onChange={() => toggle(resp.id)}
+                    title="Include in customer comparison"
+                  />
+                )}
+                <span className="font-medium text-sm flex-1 min-w-0 truncate">
+                  {resp.providerName ?? resp.providerId}
+                </span>
+                <span className={`text-[10px] px-1.5 py-0.5 rounded-full border font-medium ${meta.color}`}>
+                  {meta.label}
+                </span>
+                {resp.status === 'approved' && (
+                  <span className="text-[10px] px-1.5 py-0.5 rounded-full border font-medium bg-teal-100 text-teal-800 border-teal-200">
+                    Included
+                  </span>
+                )}
+                {resp.status === 'selected' && (
+                  <span className="text-[10px] px-1.5 py-0.5 rounded-full border font-medium bg-green-100 text-green-800 border-green-200">
+                    Selected ✓
+                  </span>
+                )}
+              </div>
+
+              {/* Response body */}
+              <div className="px-3 py-2.5 space-y-2 text-sm">
+                {/* Quote details */}
+                {isQuote && (
+                  <>
+                    {resp.quoteTitle && (
+                      <p className="font-semibold">{resp.quoteTitle}</p>
+                    )}
+                    {resp.totalClientPrice != null && (
+                      <p className="font-display text-xl font-bold">AWG {resp.totalClientPrice.toFixed(2)}</p>
+                    )}
+                    {lineItems.length > 0 && (
+                      <div className="text-xs space-y-0.5">
+                        {lineItems.map((li, i) => (
+                          <div key={i} className="flex justify-between gap-2">
+                            <span className={`text-muted-foreground ${li.type === 'discount' ? 'text-green-700' : ''}`}>
+                              {li.description}{li.qty !== 1 && ` ×${li.qty}`}
+                            </span>
+                            <span className={`font-mono ${li.type === 'discount' ? 'text-green-700' : ''}`}>
+                              {li.amountAwg < 0 ? '−' : ''}AWG {Math.abs(li.amountAwg).toFixed(2)}
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                    {resp.earliestAvailability && (
+                      <p className="text-xs text-muted-foreground">Available: {resp.earliestAvailability}</p>
+                    )}
+                    {resp.whatsIncluded && (
+                      <p className="text-xs text-muted-foreground">Includes: {resp.whatsIncluded}</p>
+                    )}
+                    {resp.providerNotes && (
+                      <p className="text-xs text-muted-foreground italic">"{resp.providerNotes}"</p>
+                    )}
+                  </>
+                )}
+
+                {/* Inspection details */}
+                {resp.responseType === 'inspection' && (
+                  <>
+                    {resp.inspectionType && (
+                      <p><span className="text-muted-foreground">Type:</span> {resp.inspectionType}</p>
+                    )}
+                    {resp.inspectionFee != null && (
+                      <p><span className="text-muted-foreground">Fee:</span> AWG {resp.inspectionFee.toFixed(2)}</p>
+                    )}
+                    {resp.inspectionNotes && (
+                      <p className="text-xs text-muted-foreground">{resp.inspectionNotes}</p>
+                    )}
+                  </>
+                )}
+
+                {/* Clarification details */}
+                {resp.responseType === 'clarification' && resp.clarificationMessage && (
+                  <p className="text-muted-foreground italic">"{resp.clarificationMessage}"</p>
+                )}
+
+                {/* Decline details */}
+                {resp.responseType === 'decline' && resp.declineReason && (
+                  <p className="text-xs text-muted-foreground">Reason: {resp.declineReason}</p>
+                )}
+              </div>
+            </div>
+          );
+        })}
+      </div>
+
+      {/* Locked state: provider already selected */}
+      {isLocked && (
+        <div className="text-xs text-muted-foreground p-2 bg-muted/40 rounded border flex items-center gap-1.5">
+          <CheckCircle2 className="h-3.5 w-3.5 text-secondary shrink-0" />
+          Provider selected — comparison is locked.
+        </div>
+      )}
+
+      {/* Send to customer */}
+      {!publishedUrl && !isLocked && (
+        <div className="space-y-1.5">
+          {checkedQuoteCount === 0 && (
+            <p className="text-xs text-muted-foreground">Check at least one quote to send to the customer.</p>
+          )}
+          <Button
+            onClick={publish}
+            disabled={publishing || checkedQuoteCount === 0}
+            className="w-full gap-2"
+            size="sm"
+          >
+            {publishing ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />}
+            {publishing ? 'Sending…' : `Send ${checkedQuoteCount} Quote${checkedQuoteCount !== 1 ? 's' : ''} to Customer`}
+          </Button>
+        </div>
+      )}
+
+      {/* Published URL */}
+      {publishedUrl && !isLocked && (
+        <div className="space-y-1.5">
+          <p className="text-xs font-semibold text-secondary flex items-center gap-1.5">
+            <CheckCircle2 className="h-3.5 w-3.5" /> Sent to customer!
+          </p>
+          <div className="flex gap-1.5">
+            <input
+              readOnly
+              value={publishedUrl}
+              className="flex-1 text-xs px-2 py-1.5 border rounded bg-muted truncate font-mono"
+            />
+            <Button size="sm" variant="outline" onClick={copyUrl} className="text-xs shrink-0">
+              {copied ? 'Copied!' : 'Copy'}
+            </Button>
+          </div>
+          <Button
+            onClick={publish}
+            disabled={publishing || checkedQuoteCount === 0}
+            variant="outline"
+            className="w-full gap-1.5 text-xs"
+            size="sm"
+          >
+            {publishing ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Send className="h-3.5 w-3.5" />}
+            Resend with updated selection
+          </Button>
+        </div>
+      )}
+    </div>
+  );
+}
+
 // ─── Notes & Status Update ───────────────────────────────────────────────────
 
 function NotesAndStatus({
@@ -715,6 +1013,32 @@ function RequestDetailPanel({
                       token={token}
                       onResent={refresh}
                     />
+                  </section>
+                </>
+              )}
+
+              {/* ── Provider Responses ────────────────────────────────────── */}
+              {d.responses && d.responses.length > 0 && (
+                <>
+                  <div className="border-t" />
+                  <section>
+                    <ResponsesPanel request={d} token={token} onPublished={refresh} />
+                  </section>
+                </>
+              )}
+
+              {/* Responses section header when providers contacted but no responses yet */}
+              {(!d.responses || d.responses.length === 0) &&
+                ['providers_contacted', 'responses_received', 'options_available', 'provider_selected'].includes(d.status) && (
+                <>
+                  <div className="border-t" />
+                  <section>
+                    <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wide mb-2 flex items-center gap-1.5">
+                      <FileCheck className="h-3.5 w-3.5" /> Provider Responses
+                    </p>
+                    <p className="text-sm text-muted-foreground">
+                      Waiting for provider responses. {(d.invites ?? []).filter(i => i.status === 'pending').length} invite(s) pending.
+                    </p>
                   </section>
                 </>
               )}

@@ -1,11 +1,11 @@
-import { useParams } from 'wouter';
+import { useParams, Link } from 'wouter';
 import { useI18n } from '@/contexts/i18n-context';
 import { useGetRequestStatus } from '@workspace/api-client-react';
 import { Header } from '@/components/header';
 import { Footer } from '@/components/footer';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
-import { CheckCircle2, Circle, Clock, MessageCircle } from 'lucide-react';
+import { CheckCircle2, Circle, Clock, MessageCircle, ArrowRight, User } from 'lucide-react';
 import { format } from 'date-fns';
 
 export default function StatusPage() {
@@ -87,6 +87,66 @@ export default function StatusPage() {
               </Card>
             )}
           </div>
+
+          {/* Selected provider callout */}
+          {status.selectedProviderName && (
+            <Card className="border-secondary border-2 bg-secondary/5 mb-8">
+              <CardContent className="p-5">
+                <div className="flex items-center gap-3">
+                  <CheckCircle2 className="h-6 w-6 text-secondary shrink-0" />
+                  <div>
+                    <div className="font-semibold">
+                      {lang === 'es' ? 'Proveedor seleccionado' : 'Provider selected'}:{' '}
+                      {status.selectedProviderName}
+                    </div>
+                    <div className="text-sm text-muted-foreground mt-0.5">
+                      {lang === 'es'
+                        ? 'El proveedor te contactará por WhatsApp en las próximas 24 horas.'
+                        : 'Your provider will contact you on WhatsApp within 24 hours.'}
+                    </div>
+                  </div>
+                </div>
+              </CardContent>
+            </Card>
+          )}
+
+          {/* Compare quotes CTA */}
+          {status.comparisonAvailable && status.comparisonToken && !status.selectedProviderName && (
+            <Card className="mb-8 border-primary/30 bg-primary/5">
+              <CardContent className="p-5">
+                <div className="flex items-center justify-between gap-4 flex-wrap">
+                  <div>
+                    <div className="font-semibold">
+                      {lang === 'es' ? 'Tus cotizaciones están listas' : 'Your quotes are ready'}
+                    </div>
+                    <div className="text-sm text-muted-foreground mt-0.5">
+                      {lang === 'es'
+                        ? 'Compara las opciones y elige tu proveedor.'
+                        : 'Compare your options and choose a provider.'}
+                    </div>
+                  </div>
+                  <Link href={`/comparison/${status.comparisonToken}`}>
+                    <Button className="gap-2 shrink-0">
+                      {lang === 'es' ? 'Comparar Cotizaciones' : 'Compare Quotes'}
+                      <ArrowRight className="h-4 w-4" />
+                    </Button>
+                  </Link>
+                </div>
+              </CardContent>
+            </Card>
+          )}
+
+          {/* View comparison (post-selection) */}
+          {status.comparisonAvailable && status.comparisonToken && status.selectedProviderName && (
+            <div className="mb-8">
+              <Link href={`/comparison/${status.comparisonToken}`}>
+                <Button variant="outline" size="sm" className="gap-1.5">
+                  <User className="h-4 w-4" />
+                  {lang === 'es' ? 'Ver cotizaciones' : 'View quotes'}
+                </Button>
+              </Link>
+            </div>
+          )}
 
           <Card>
             <CardHeader>

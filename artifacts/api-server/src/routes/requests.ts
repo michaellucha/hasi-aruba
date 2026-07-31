@@ -1,6 +1,6 @@
 import { Router } from "express";
 import { db, customerRequestsTable, requestStatusHistoryTable, requestSequenceTable, requestProviderInvitesTable, providerResponsesTable, providerProfilesTable, jobsTable, completionConfirmationsTable, reviewsTable, platformSettingsTable, requestMediaTable, mediaUploadTokensTable } from "@workspace/db";
-import { eq, and, sql } from "drizzle-orm";
+import { eq, and, sql, avg, count } from "drizzle-orm";
 import { ObjectStorageService, ObjectNotFoundError } from "../lib/objectStorage";
 
 const objectStorageService = new ObjectStorageService();
@@ -12,7 +12,7 @@ const ALLOWED_IMAGE_CONTENT_TYPES = new Set([
 const MAX_FILE_SIZE_BYTES = 10 * 1024 * 1024;
 import { generateId, generateSecureToken, formatRequestNumber } from "../lib/tokens";
 import { logAudit } from "../lib/audit";
-import { sendEmail, customerRequestConfirmation, completionConfirmationEmail, reviewInvitationEmail } from "../lib/email";
+import { sendEmail, customerRequestConfirmation, completionConfirmationEmail, reviewInvitationEmail, providerSelectedEmail, customerSelectionConfirmationEmail } from "../lib/email";
 
 const router = Router();
 
@@ -174,8 +174,22 @@ router.get("/status/:token", async (req, res) => {
   const { hasiWhatsapp, publicUrl } = await getSettings();
   const whatsappMsg = encodeURIComponent(`Hi Hasi Aruba, I have a question about my request ${request.requestNumber}`);
 
+  // Resolve selected provider name if applicable
+  let selectedProviderName: string | null = null;
+  if (["provider_selected", "inspection_scheduled", "work_in_progress", "completion_pending", "completed"].includes(request.status)) {
+    const [job] = await db.select().from(jobsTable).where(eq(jobsTable.requestId, request.id)).limit(1);
+    if (job) {
+      const [prov] = await db.select({ displayName: providerProfilesTable.displayName }).from(providerProfilesTable).where(eq(providerProfilesTable.id, job.providerId)).limit(1);
+      selectedProviderName = prov?.displayName ?? null;
+    }
+  }
+
+  // Show comparison link for all statuses where the comparison endpoint will serve content
+  const comparisonVisible = ["options_available", "provider_selected", "inspection_scheduled", "work_in_progress", "completion_pending", "completed", "issue_reported"].includes(request.status) && !!request.comparisonToken;
+
   res.json({
     requestNumber: request.requestNumber,
+    title: request.title,
     status: request.status,
     statusLabel: STATUS_LABELS[request.status]?.en ?? request.status,
     statusLabelEs: STATUS_LABELS[request.status]?.es ?? request.status,
@@ -187,8 +201,9 @@ router.get("/status/:token", async (req, res) => {
       statusLabelEs: STATUS_LABELS[h.status]?.es ?? h.status,
       createdAt: h.createdAt,
     })),
-    comparisonAvailable: request.status === "options_available" && !!request.comparisonToken,
-    comparisonToken: request.status === "options_available" ? request.comparisonToken : null,
+    comparisonAvailable: comparisonVisible,
+    comparisonToken: comparisonVisible ? request.comparisonToken : null,
+    selectedProviderName,
     preferredDate: request.preferredDate,
     isUrgent: request.isUrgent,
   });
@@ -198,15 +213,33 @@ router.get("/status/:token", async (req, res) => {
 router.get("/comparison/:token", async (req, res) => {
   const [request] = await db.select().from(customerRequestsTable).where(eq(customerRequestsTable.comparisonToken, req.params.token)).limit(1);
   if (!request) { res.status(404).json({ error: "Comparison page not found" }); return; }
-  if (!["options_available", "provider_selected", "inspection_scheduled", "work_in_progress"].includes(request.status)) {
-    res.status(404).json({ error: "Options not yet available" }); return;
+  // All statuses after options_available can view the comparison; earlier statuses return isPublished:false
+  const COMPARISON_VISIBLE_STATUSES = ["options_available", "provider_selected", "inspection_scheduled", "work_in_progress", "completion_pending", "completed", "issue_reported"];
+  if (!COMPARISON_VISIBLE_STATUSES.includes(request.status)) {
+    res.json({ requestNumber: request.requestNumber, title: request.title, isPublished: false, selectedProviderId: null, selectedProvider: null, options: [] }); return;
   }
 
+  // Approved responses are shown; selected response keeps its "selected" status
   const responses = await db.select().from(providerResponsesTable)
-    .where(and(eq(providerResponsesTable.requestId, request.id), eq(providerResponsesTable.status, "approved")));
+    .where(and(eq(providerResponsesTable.requestId, request.id), sql`${providerResponsesTable.status} IN ('approved', 'selected')`));
 
   const options = await Promise.all(responses.map(async (resp) => {
     const [provider] = await db.select().from(providerProfilesTable).where(eq(providerProfilesTable.id, resp.providerId)).limit(1);
+    // Rating and job count
+    const [ratingRow] = await db
+      .select({ avg: avg(reviewsTable.overallRating), cnt: count(reviewsTable.id) })
+      .from(reviewsTable)
+      .innerJoin(jobsTable, eq(jobsTable.id, reviewsTable.jobId))
+      .where(eq(jobsTable.providerId, resp.providerId));
+    const [jobRow] = await db
+      .select({ cnt: count(jobsTable.id) })
+      .from(jobsTable)
+      .where(and(eq(jobsTable.providerId, resp.providerId), eq(jobsTable.status, "completed")));
+    // Parse line items
+    let lineItems: unknown[] = [];
+    if (resp.lineItemsJson) {
+      try { lineItems = JSON.parse(resp.lineItemsJson as string); } catch { /* ignore */ }
+    }
     return {
       responseId: resp.id,
       providerId: resp.providerId,
@@ -221,21 +254,37 @@ router.get("/comparison/:token", async (req, res) => {
         hasiPreferred: provider?.badgeHasiPreferred,
       },
       isNewProvider: (provider?.foundingJobsUsed ?? 0) === 0,
+      averageRating: ratingRow?.avg ? parseFloat(Number(ratingRow.avg).toFixed(1)) : null,
+      reviewCount: Number(ratingRow?.cnt ?? 0),
+      completedJobs: Number(jobRow?.cnt ?? 0),
       responseType: resp.responseType,
+      quoteTitle: resp.quoteTitle,
+      lineItems,
       totalClientPrice: resp.totalClientPrice,
       inspectionType: resp.inspectionType,
       inspectionFee: resp.inspectionFee,
+      inspectionNotes: resp.clarificationMessage,  // providers use clarificationMessage for inspection notes
+      clarificationMessage: resp.clarificationMessage,
       whatsIncluded: resp.whatsIncluded,
       whatsExcluded: resp.whatsExcluded,
       warrantyInfo: resp.warrantyInfo,
       earliestAvailability: resp.earliestAvailability,
       estimatedDuration: resp.estimatedDuration,
       paymentTerms: resp.paymentTerms,
+      depositRequired: resp.depositRequired,
       quoteExpiresAt: resp.quoteExpiresAt,
+      providerNotes: resp.providerNotes,
     };
   }));
 
-  res.json({ requestNumber: request.requestNumber, title: request.title, selectedProviderId: null, options });
+  const selectedProviderId = responses.find(r => r.status === "selected")?.providerId ?? null;
+  let selectedProvider: { providerName: string } | null = null;
+  if (selectedProviderId) {
+    const [selProv] = await db.select({ displayName: providerProfilesTable.displayName }).from(providerProfilesTable).where(eq(providerProfilesTable.id, selectedProviderId)).limit(1);
+    if (selProv) selectedProvider = { providerName: selProv.displayName ?? "Provider" };
+  }
+
+  res.json({ requestNumber: request.requestNumber, title: request.title, isPublished: true, selectedProviderId, selectedProvider, options });
 });
 
 // POST /api/requests/comparison/:token/select
@@ -245,28 +294,85 @@ router.post("/comparison/:token/select", async (req, res) => {
   if (!request) { res.status(404).json({ error: "Not found" }); return; }
   if (request.status !== "options_available") { res.status(400).json({ error: "Selection not available" }); return; }
 
+  // Only allow selecting an admin-approved quote response
   const [response] = await db.select().from(providerResponsesTable)
-    .where(and(eq(providerResponsesTable.id, responseId), eq(providerResponsesTable.requestId, request.id))).limit(1);
-  if (!response) { res.status(404).json({ error: "Response not found" }); return; }
+    .where(and(
+      eq(providerResponsesTable.id, responseId),
+      eq(providerResponsesTable.requestId, request.id),
+      eq(providerResponsesTable.status, "approved"),
+      eq(providerResponsesTable.responseType, "quote")
+    )).limit(1);
+  if (!response) { res.status(400).json({ error: "Response not eligible for selection" }); return; }
 
-  const confirmationToken = generateSecureToken();
-  await db.update(customerRequestsTable).set({ status: "provider_selected", confirmationToken }).where(eq(customerRequestsTable.id, request.id));
-  await db.update(providerResponsesTable).set({ status: "selected" }).where(eq(providerResponsesTable.id, responseId));
-
+  // Fetch provider info before transaction (read-only, safe outside)
   const [provider] = await db.select().from(providerProfilesTable).where(eq(providerProfilesTable.id, response.providerId)).limit(1);
-  const jobId = generateId();
-  await db.insert(jobsTable).values({
-    id: jobId, jobNumber: `JOB-${Date.now()}`, requestId: request.id,
-    providerId: response.providerId, responseId: response.id,
-    status: "selected", finalPrice: response.totalClientPrice,
-  });
-  await db.insert(requestStatusHistoryTable).values({ id: generateId(), requestId: request.id, status: "provider_selected", changedBy: "customer" });
 
+  // Atomic selection: conditional UPDATE prevents concurrent double-selection under READ COMMITTED.
+  // If the request was already transitioned by another request, the conditional WHERE matches zero
+  // rows and .returning() returns an empty array — we detect this and return 409 without any writes.
+  const confirmationToken = generateSecureToken();
+  const jobId = generateId();
+  // Append generateId() to make the job number collision-resistant for simultaneous requests
+  const jobNumber = `JOB-${generateId()}`;
+
+  // Sentinel errors for expected conflicts — thrown inside the transaction to guarantee rollback
+  class SelectConflict extends Error { constructor(public reason: "already_selected" | "response_conflict") { super(reason); } }
+
+  let conflictReason: "already_selected" | "response_conflict" | null = null;
+  try {
+    await db.transaction(async (tx) => {
+      // Conditional UPDATE: only transitions if status is still 'options_available'.
+      // Throwing on 0 rows rolls back ALL prior writes in this transaction.
+      const updated = await tx.update(customerRequestsTable)
+        .set({ status: "provider_selected", confirmationToken })
+        .where(and(eq(customerRequestsTable.id, request.id), eq(customerRequestsTable.status, "options_available")))
+        .returning({ id: customerRequestsTable.id });
+      if (updated.length === 0) throw new SelectConflict("already_selected");
+
+      // Mark the approved-quote response as selected.
+      // Throws if concurrent publish reset it to 'submitted' between our pre-check and here.
+      const respUpdated = await tx.update(providerResponsesTable)
+        .set({ status: "selected" })
+        .where(and(eq(providerResponsesTable.id, response.id), eq(providerResponsesTable.status, "approved")))
+        .returning({ id: providerResponsesTable.id });
+      if (respUpdated.length === 0) throw new SelectConflict("response_conflict");
+
+      // Job and history inside the same transaction — atomically coupled to status change
+      await tx.insert(jobsTable).values({
+        id: jobId, jobNumber, requestId: request.id,
+        providerId: response.providerId, responseId: response.id,
+        status: "selected", finalPrice: response.totalClientPrice,
+      });
+      await tx.insert(requestStatusHistoryTable).values({
+        id: generateId(), requestId: request.id, status: "provider_selected", changedBy: "customer",
+      });
+    });
+  } catch (err) {
+    if (err instanceof SelectConflict) {
+      conflictReason = err.reason;
+    } else {
+      throw err; // unexpected error — re-throw
+    }
+  }
+
+  if (conflictReason) {
+    res.status(409).json({ error: conflictReason === "already_selected" ? "A provider has already been selected for this request" : "Selection conflict — please try again" });
+    return;
+  }
+
+  // Emails sent only after successful commit (non-fatal)
+  const lang = (request.preferredLanguage as "en" | "es") ?? "en";
   if (provider?.email) {
-    const { providerSelectedEmail } = await import("../lib/email");
-    const lang = request.preferredLanguage as "en" | "es";
-    const html = providerSelectedEmail(lang, request.requestNumber, request.fullName, request.whatsapp, request.email);
-    await sendEmail({ to: provider.email, subject: `Selected for ${request.requestNumber}`, html });
+    try {
+      const html = providerSelectedEmail(lang, request.requestNumber, request.fullName, request.whatsapp, request.email);
+      await sendEmail({ to: provider.email, subject: lang === "es" ? `Seleccionado — ${request.requestNumber}` : `Selected — ${request.requestNumber}`, html });
+    } catch { /* non-fatal */ }
+  }
+  if (request.email) {
+    try {
+      const html = customerSelectionConfirmationEmail(lang, request.fullName, request.requestNumber, provider?.displayName ?? "your provider");
+      await sendEmail({ to: request.email, subject: lang === "es" ? `Proveedor confirmado — ${request.requestNumber}` : `Provider confirmed — ${request.requestNumber}`, html });
+    } catch { /* non-fatal */ }
   }
 
   await logAudit({ actor: request.email, action: "select_provider", entityType: "request", entityId: request.id, description: `Selected provider ${provider?.displayName}` });

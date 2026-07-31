@@ -3,7 +3,7 @@ import { db, customerRequestsTable, providerAccountsTable, providerProfilesTable
 import { eq, and, desc, count, sum, sql, gte, lte, like, or, inArray } from "drizzle-orm";
 import { requireAuth, type AuthenticatedRequest } from "../lib/auth";
 import { generateId, generateSecureToken } from "../lib/tokens";
-import { sendEmail, providerInviteEmail } from "../lib/email";
+import { sendEmail, providerInviteEmail, quotesReadyEmail } from "../lib/email";
 import { logAudit } from "../lib/audit";
 import { calculatePricingBreakdown } from "../lib/pricing";
 
@@ -92,12 +92,18 @@ router.get("/requests/:id", async (req, res) => {
     return { ...inv, providerName: p?.displayName ?? null };
   }));
 
+  // Enrich responses with provider display names
+  const enrichedResponses = await Promise.all(responses.map(async resp => {
+    const [p] = await db.select({ displayName: providerProfilesTable.displayName }).from(providerProfilesTable).where(eq(providerProfilesTable.id, resp.providerId)).limit(1);
+    return { ...resp, providerName: p?.displayName ?? null };
+  }));
+
   res.json({
     ...request,
     categoryName: catRow[0]?.name ?? null,
     areaName: areaRow[0]?.name ?? null,
     invites: enrichedInvites,
-    responses,
+    responses: enrichedResponses,
     statusHistory: history,
     media,
   });
@@ -262,24 +268,79 @@ router.post("/requests/:id/comparison", async (req, res) => {
   const [request] = await db.select().from(customerRequestsTable).where(eq(customerRequestsTable.id, req.params.id)).limit(1);
   if (!request) { res.status(404).json({ error: "Not found" }); return; }
 
-  const comparisonToken = request.comparisonToken ?? generateSecureToken();
-  await db.update(customerRequestsTable).set({ status: "options_available", comparisonToken }).where(eq(customerRequestsTable.id, request.id));
-  await db.insert(requestStatusHistoryTable).values({ id: generateId(), requestId: request.id, status: "options_available", changedBy: actorEmail(req) });
+  // Statuses that must block re-publishing (customer already selected a provider)
+  const POST_SELECTION_STATUSES = ["provider_selected", "inspection_scheduled", "work_in_progress", "completion_pending", "completed", "issue_reported", "cancelled"];
 
-  if (Array.isArray(responseIds)) {
-    await db.update(providerResponsesTable).set({ status: "approved" }).where(sql`${providerResponsesTable.id} = ANY(${responseIds}::text[])`).catch(() => {
-      // Fallback for non-native arrays
+  const comparisonToken = request.comparisonToken ?? generateSecureToken();
+
+  // Atomic publish: conditional UPDATE guards against racing with the customer select endpoint.
+  // Throwing inside the transaction callback guarantees rollback of all prior writes.
+  class PublishConflict extends Error { constructor() { super("POST_SELECTION"); } }
+
+  let publishConflict = false;
+  try {
+    await db.transaction(async (tx) => {
+      const updated = await tx.update(customerRequestsTable)
+        .set({ status: "options_available", comparisonToken })
+        .where(and(
+          eq(customerRequestsTable.id, request.id),
+          sql`${customerRequestsTable.status} NOT IN (${sql.join(POST_SELECTION_STATUSES.map(s => sql`${s}`), sql`, `)})`
+        ))
+        .returning({ id: customerRequestsTable.id });
+
+      if (updated.length === 0) throw new PublishConflict(); // post-selection — rollback everything
+
+      await tx.insert(requestStatusHistoryTable).values({
+        id: generateId(), requestId: request.id, status: "options_available", changedBy: actorEmail(req),
+      });
+
+      // Reset previously approved responses to submitted, then approve the requested set.
+      // Only quote responses can be approved — other types (inspection/clarification/decline)
+      // are read-only for the admin and must never be surfaced to the customer.
+      await tx.update(providerResponsesTable)
+        .set({ status: "submitted" })
+        .where(and(eq(providerResponsesTable.requestId, request.id), eq(providerResponsesTable.status, "approved")));
+
+      if (Array.isArray(responseIds) && responseIds.length > 0) {
+        for (const rid of responseIds) {
+          await tx.update(providerResponsesTable)
+            .set({ status: "approved" })
+            .where(and(
+              eq(providerResponsesTable.id, rid),
+              eq(providerResponsesTable.requestId, request.id),
+              eq(providerResponsesTable.responseType, "quote") // only quotes can be approved
+            ));
+        }
+      }
     });
-    for (const rid of responseIds) {
-      await db.update(providerResponsesTable).set({ status: "approved" }).where(eq(providerResponsesTable.id, rid));
+  } catch (err) {
+    if (err instanceof PublishConflict) {
+      publishConflict = true;
+    } else {
+      throw err;
     }
+  }
+
+  if (publishConflict) {
+    res.status(409).json({ error: "Comparison cannot be re-published after a provider has been selected" }); return;
   }
 
   await logAudit({ actor: actorEmail(req), actorRole: "admin", action: "publish_comparison", entityType: "request", entityId: request.id, description: "Published comparison page" });
 
   const [settings] = await db.select().from(platformSettingsTable).where(eq(platformSettingsTable.id, "singleton")).limit(1).catch(() => [null]);
   const publicUrl = (settings as any)?.hasiPublicUrl ?? "https://hasiaruba.com";
-  res.json({ comparisonToken, comparisonUrl: `${publicUrl}/comparison/${comparisonToken}` });
+  const comparisonUrl = `${publicUrl}/comparison/${comparisonToken}`;
+
+  // Email customer that quotes are ready (sent after commit, non-fatal)
+  if (request.email) {
+    try {
+      const lang = (request.preferredLanguage as "en" | "es") ?? "en";
+      const html = quotesReadyEmail(lang, request.fullName, request.requestNumber, comparisonUrl);
+      await sendEmail({ to: request.email, subject: lang === "es" ? `Tus cotizaciones están listas — ${request.requestNumber}` : `Your quotes are ready — ${request.requestNumber}`, html });
+    } catch { /* non-fatal */ }
+  }
+
+  res.json({ comparisonToken, comparisonUrl });
 });
 
 // GET /api/admin/providers

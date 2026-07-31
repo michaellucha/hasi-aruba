@@ -282,10 +282,17 @@ export interface CustomerRequestStatus {
   categoryName?: string;
   areaName?: string;
   title?: string;
-  createdAt: string;
+  createdAt?: string;
   statusHistory?: StatusHistoryEntry[];
   hasiWhatsapp?: string;
   whatsappMessage?: string;
+  /** @nullable */
+  selectedProviderName?: string | null;
+  comparisonAvailable?: boolean;
+  /** @nullable */
+  comparisonToken?: string | null;
+  preferredDate?: string | null;
+  isUrgent?: boolean;
 }
 
 export interface ComparisonOption {
@@ -298,13 +305,20 @@ export interface ComparisonOption {
   /** @nullable */
   averageRating?: number | null;
   reviewCount?: number;
+  completedJobs?: number;
   isNewProvider?: boolean;
+  responseType?: string;
+  /** @nullable */
+  quoteTitle?: string | null;
+  lineItems?: QuoteLineItem[];
   /** @nullable */
   totalClientPrice?: number | null;
   /** @nullable */
   inspectionType?: string | null;
   /** @nullable */
   inspectionFee?: number | null;
+  /** @nullable */
+  inspectionNotes?: string | null;
   /** @nullable */
   whatsIncluded?: string | null;
   /** @nullable */
@@ -313,6 +327,16 @@ export interface ComparisonOption {
   warrantyInfo?: string | null;
   /** @nullable */
   earliestAvailability?: string | null;
+  /** @nullable */
+  estimatedDuration?: string | null;
+  /** @nullable */
+  paymentTerms?: string | null;
+  /** @nullable */
+  depositRequired?: number | null;
+  /** @nullable */
+  quoteExpiresAt?: string | null;
+  /** @nullable */
+  providerNotes?: string | null;
   providerProfileUrl?: string;
   workPhotoUrls?: string[];
 }
