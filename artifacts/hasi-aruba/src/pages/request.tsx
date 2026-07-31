@@ -7,31 +7,26 @@ import { useListCategories, useListAreas, useSubmitRequest } from '@workspace/ap
 import { Header } from '@/components/header';
 import { Footer } from '@/components/footer';
 import { Button } from '@/components/ui/button';
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
 import { Form, FormControl, FormField, FormItem, FormLabel, FormMessage, FormDescription } from '@/components/ui/form';
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Checkbox } from '@/components/ui/checkbox';
-import { ArrowRight, ArrowLeft, CheckCircle2, MessageCircle, ImagePlus, X, Loader2, AlertCircle } from 'lucide-react';
+import { ArrowRight, ArrowLeft, CheckCircle2, MessageCircle, ImagePlus, X, Loader2, AlertCircle, BadgeCheck } from 'lucide-react';
 import { Link } from 'wouter';
 
+// ── Schema ─────────────────────────────────────────────────────────────────
 const requestSchema = z.object({
   preferredLanguage: z.string().default('en'),
-  fullName: z.string().min(2, 'Name is required'),
+  // title is auto-generated before submit — not shown to the user
+  fullName: z.string().min(1, 'First name is required'),
   whatsapp: z.string().min(7, 'WhatsApp number is required'),
-  email: z.string().email('Valid email is required'),
-  categoryId: z.string().min(1, 'Please select a category'),
-  subcategoryId: z.string().optional(),
+  email: z.string().email('Please enter a valid email address'),
+  categoryId: z.string().min(1, 'Please select a service'),
   areaId: z.string().min(1, 'Please select an area'),
-  address: z.string().optional(),
-  title: z.string().min(5, 'Please provide a brief title'),
-  description: z.string().min(20, 'Please provide more details'),
+  description: z.string().min(10, 'Please describe what you need (at least 10 characters)'),
   preferredDate: z.string().optional(),
-  isFlexibleDate: z.boolean().default(false),
-  isUrgent: z.boolean().default(false),
-  hasAccess: z.boolean().default(false),
-  inspectionAccepted: z.boolean().default(false),
   budgetAwg: z.string().optional(),
   uploadTokenIds: z.array(z.string()).optional(),
   agreeToTerms: z.boolean().refine((val) => val === true, 'You must agree to the terms'),
@@ -39,11 +34,12 @@ const requestSchema = z.object({
 
 type RequestFormData = z.infer<typeof requestSchema>;
 
+// ── PhotoUpload ─────────────────────────────────────────────────────────────
 interface UploadedPhoto {
   id: string;
   previewUrl: string;
   objectPath: string;
-  uploadTokenId: string; // server-issued token for validation on submit
+  uploadTokenId: string;
   uploading: boolean;
   error?: string;
 }
@@ -59,7 +55,6 @@ function PhotoUpload({
   const inputRef = useRef<HTMLInputElement>(null);
 
   const uploadFile = async (file: File): Promise<{ objectPath: string; uploadTokenId: string }> => {
-    // Step 1: get presigned URL and server-issued upload token
     const metaRes = await fetch('/api/storage/uploads/request-url', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -69,8 +64,6 @@ function PhotoUpload({
     const { uploadURL, objectPath, uploadTokenId } = await metaRes.json() as {
       uploadURL: string; objectPath: string; uploadTokenId: string;
     };
-
-    // Step 2: PUT file directly to GCS
     const uploadRes = await fetch(uploadURL, {
       method: 'PUT',
       headers: { 'Content-Type': file.type },
@@ -125,11 +118,7 @@ function PhotoUpload({
       <div className="grid grid-cols-3 sm:grid-cols-5 gap-2">
         {photos.map((photo) => (
           <div key={photo.id} className="relative aspect-square rounded-lg overflow-hidden bg-muted border">
-            <img
-              src={photo.previewUrl}
-              alt=""
-              className="w-full h-full object-cover"
-            />
+            <img src={photo.previewUrl} alt="" className="w-full h-full object-cover" />
             {photo.uploading && (
               <div className="absolute inset-0 bg-black/50 flex items-center justify-center">
                 <Loader2 className="h-5 w-5 text-white animate-spin" />
@@ -164,10 +153,12 @@ function PhotoUpload({
         )}
       </div>
 
+      {/* accept="image/*" capture="environment" lets mobile users open camera or gallery */}
       <input
         ref={inputRef}
         type="file"
         accept="image/*"
+        capture="environment"
         multiple
         className="hidden"
         onChange={(e) => e.target.files && handleFiles(e.target.files)}
@@ -178,11 +169,15 @@ function PhotoUpload({
   );
 }
 
+// ── Main page ───────────────────────────────────────────────────────────────
 export default function RequestPage() {
   const { t, lang } = useI18n();
   const [step, setStep] = useState(1);
   const [photos, setPhotos] = useState<UploadedPhoto[]>([]);
-  const [submittedRequest, setSubmittedRequest] = useState<{ requestNumber: string; statusToken: string } | null>(null);
+  const [submittedRequest, setSubmittedRequest] = useState<{
+    requestNumber: string;
+    statusToken: string;
+  } | null>(null);
 
   const { data: categories } = useListCategories();
   const { data: areas } = useListAreas();
@@ -192,10 +187,6 @@ export default function RequestPage() {
     resolver: zodResolver(requestSchema),
     defaultValues: {
       preferredLanguage: lang,
-      isFlexibleDate: false,
-      isUrgent: false,
-      hasAccess: false,
-      inspectionAccepted: false,
       agreeToTerms: false,
     },
   });
@@ -203,33 +194,40 @@ export default function RequestPage() {
   const selectedCategoryId = form.watch('categoryId');
   const selectedCategory = categories?.find((c) => c.id === selectedCategoryId);
 
-  // Fields that must be valid before advancing to the next step
-  const stepFields: Record<number, Array<keyof RequestFormData>> = {
-    1: ['fullName', 'whatsapp', 'email'],
-    2: ['categoryId', 'areaId', 'title', 'description'],
-    3: [], // all optional
-  };
+  // Step 1 fields that must be valid before advancing
+  const step1Fields: Array<keyof RequestFormData> = ['categoryId', 'areaId', 'description'];
 
   const handleNext = async () => {
-    const fields = stepFields[step] ?? [];
-    const valid = fields.length === 0 || await form.trigger(fields);
-    if (valid) setStep(step + 1);
+    const valid = await form.trigger(step1Fields);
+    if (valid) setStep(2);
   };
 
   const onSubmit = async (data: RequestFormData) => {
-    // Only include photos with server-issued upload tokens
+    // Auto-generate a title the backend requires (min 5 chars)
+    const categoryLabel =
+      (lang === 'es' ? selectedCategory?.nameEs : selectedCategory?.name) ?? 'Service';
+    const autoTitle = `${categoryLabel} – ${data.description.slice(0, 50)}`.slice(0, 120);
+
     const uploadTokenIds = photos
       .filter((p) => !p.uploading && !p.error && p.uploadTokenId)
       .map((p) => p.uploadTokenId);
 
-    const payload = {
-      ...data,
-      budgetAwg: data.budgetAwg ? Number(data.budgetAwg) : undefined,
-      uploadTokenIds,
-    };
-
     submitRequest.mutate(
-      { data: payload },
+      {
+        data: {
+          ...data,
+          title: autoTitle,
+          // removed fields default to safe values
+          subcategoryId: undefined,
+          address: undefined,
+          isFlexibleDate: false,
+          isUrgent: false,
+          hasAccess: false,
+          inspectionAccepted: false,
+          budgetAwg: data.budgetAwg ? Number(data.budgetAwg) : undefined,
+          uploadTokenIds,
+        } as Parameters<typeof submitRequest.mutate>[0]['data'],
+      },
       {
         onSuccess: (response) => {
           setSubmittedRequest({
@@ -243,6 +241,7 @@ export default function RequestPage() {
 
   const hasiWhatsapp = '+2975000000';
 
+  // ── Success screen ─────────────────────────────────────────────────────
   if (submittedRequest) {
     const whatsappMsg = encodeURIComponent(
       `Hi Hasi Aruba, I have a question about my request ${submittedRequest.requestNumber}`
@@ -291,117 +290,50 @@ export default function RequestPage() {
     );
   }
 
-  const totalSteps = 4;
-
+  // ── Form ───────────────────────────────────────────────────────────────
   return (
     <div className="min-h-screen flex flex-col bg-background">
       <Header />
-      <main className="flex-1 py-12 sm:py-20">
-        <div className="container mx-auto px-4 sm:px-6 lg:px-8 max-w-3xl">
-          <div className="mb-8">
-            <h1 className="font-display text-3xl sm:text-4xl font-bold mb-2">{t('request.title')}</h1>
-            <p className="text-muted-foreground mb-4">
-              {t('request.step' + step)}
-              {' '}
-              <span className="text-sm text-muted-foreground/60">({step}/{totalSteps})</span>
-            </p>
-            <div className="flex items-center gap-2">
-              {Array.from({ length: totalSteps }).map((_, i) => (
-                <div
-                  key={i}
-                  className={`h-2 flex-1 rounded-full transition-colors ${
-                    i + 1 <= step ? 'bg-primary' : 'bg-muted'
-                  }`}
-                />
-              ))}
+      <main className="flex-1 py-10 sm:py-16">
+        <div className="container mx-auto px-4 sm:px-6 lg:px-8 max-w-xl">
+
+          {/* Page heading */}
+          <div className="mb-6">
+            <h1 className="font-display text-3xl sm:text-4xl font-bold mb-1">
+              {t('request.title')}
+            </h1>
+            {/* "It's free" trust badge */}
+            <div className="inline-flex items-center gap-1.5 mt-2 px-3 py-1 rounded-full bg-secondary/10 text-secondary text-sm font-medium">
+              <BadgeCheck className="h-4 w-4 shrink-0" />
+              {t('request.free')}
             </div>
+          </div>
+
+          {/* Step indicator */}
+          <div className="flex items-center gap-2 mb-6">
+            {[1, 2].map((n) => (
+              <div
+                key={n}
+                className={`h-1.5 flex-1 rounded-full transition-colors ${
+                  n <= step ? 'bg-primary' : 'bg-muted'
+                }`}
+              />
+            ))}
           </div>
 
           <Form {...form}>
             <form onSubmit={form.handleSubmit(onSubmit)}>
-              {/* ── STEP 1: Contact ── */}
+
+              {/* ── STEP 1: Service details ── */}
               {step === 1 && (
                 <Card>
-                  <CardHeader>
+                  <CardHeader className="pb-4">
                     <CardTitle>{t('request.step1')}</CardTitle>
                     <CardDescription>{t('request.step1.desc')}</CardDescription>
                   </CardHeader>
-                  <CardContent className="space-y-4">
-                    <FormField
-                      control={form.control}
-                      name="preferredLanguage"
-                      render={({ field }) => (
-                        <FormItem>
-                          <FormLabel>{t('request.preferredLanguage')}</FormLabel>
-                          <Select onValueChange={field.onChange} value={field.value}>
-                            <FormControl>
-                              <SelectTrigger>
-                                <SelectValue />
-                              </SelectTrigger>
-                            </FormControl>
-                            <SelectContent>
-                              <SelectItem value="en">English</SelectItem>
-                              <SelectItem value="es">Español</SelectItem>
-                            </SelectContent>
-                          </Select>
-                          <FormMessage />
-                        </FormItem>
-                      )}
-                    />
+                  <CardContent className="space-y-5">
 
-                    <FormField
-                      control={form.control}
-                      name="fullName"
-                      render={({ field }) => (
-                        <FormItem>
-                          <FormLabel>{t('request.fullName')}</FormLabel>
-                          <FormControl>
-                            <Input {...field} placeholder="Juan Perez" />
-                          </FormControl>
-                          <FormMessage />
-                        </FormItem>
-                      )}
-                    />
-
-                    <FormField
-                      control={form.control}
-                      name="whatsapp"
-                      render={({ field }) => (
-                        <FormItem>
-                          <FormLabel>{t('request.whatsapp')}</FormLabel>
-                          <FormControl>
-                            <Input {...field} placeholder="+297 5XX XXXX" type="tel" />
-                          </FormControl>
-                          <FormMessage />
-                        </FormItem>
-                      )}
-                    />
-
-                    <FormField
-                      control={form.control}
-                      name="email"
-                      render={({ field }) => (
-                        <FormItem>
-                          <FormLabel>{t('request.email')}</FormLabel>
-                          <FormControl>
-                            <Input {...field} type="email" placeholder="email@example.com" />
-                          </FormControl>
-                          <FormMessage />
-                        </FormItem>
-                      )}
-                    />
-                  </CardContent>
-                </Card>
-              )}
-
-              {/* ── STEP 2: Service Details ── */}
-              {step === 2 && (
-                <Card>
-                  <CardHeader>
-                    <CardTitle>{t('request.step2')}</CardTitle>
-                    <CardDescription>{t('request.step2.desc')}</CardDescription>
-                  </CardHeader>
-                  <CardContent className="space-y-4">
+                    {/* Category */}
                     <FormField
                       control={form.control}
                       name="categoryId"
@@ -415,9 +347,9 @@ export default function RequestPage() {
                               </SelectTrigger>
                             </FormControl>
                             <SelectContent>
-                              {categories?.map((category) => (
-                                <SelectItem key={category.id} value={category.id}>
-                                  {lang === 'es' ? category.nameEs : category.name}
+                              {categories?.map((cat) => (
+                                <SelectItem key={cat.id} value={cat.id}>
+                                  {lang === 'es' ? cat.nameEs : cat.name}
                                 </SelectItem>
                               ))}
                             </SelectContent>
@@ -427,33 +359,7 @@ export default function RequestPage() {
                       )}
                     />
 
-                    {selectedCategory?.subcategories && selectedCategory.subcategories.length > 0 && (
-                      <FormField
-                        control={form.control}
-                        name="subcategoryId"
-                        render={({ field }) => (
-                          <FormItem>
-                            <FormLabel>{t('request.subcategory')}</FormLabel>
-                            <Select onValueChange={field.onChange} value={field.value}>
-                              <FormControl>
-                                <SelectTrigger>
-                                  <SelectValue placeholder={t('request.subcategory.placeholder')} />
-                                </SelectTrigger>
-                              </FormControl>
-                              <SelectContent>
-                                {(selectedCategory.subcategories ?? []).map((sub) => (
-                                  <SelectItem key={sub.id} value={sub.id}>
-                                    {lang === 'es' ? sub.nameEs : sub.name}
-                                  </SelectItem>
-                                ))}
-                              </SelectContent>
-                            </Select>
-                            <FormMessage />
-                          </FormItem>
-                        )}
-                      />
-                    )}
-
+                    {/* Area */}
                     <FormField
                       control={form.control}
                       name="areaId"
@@ -479,20 +385,7 @@ export default function RequestPage() {
                       )}
                     />
 
-                    <FormField
-                      control={form.control}
-                      name="title"
-                      render={({ field }) => (
-                        <FormItem>
-                          <FormLabel>{t('request.title.label')}</FormLabel>
-                          <FormControl>
-                            <Input {...field} placeholder={t('request.title.placeholder')} />
-                          </FormControl>
-                          <FormMessage />
-                        </FormItem>
-                      )}
-                    />
-
+                    {/* Description */}
                     <FormField
                       control={form.control}
                       name="description"
@@ -502,26 +395,95 @@ export default function RequestPage() {
                           <FormControl>
                             <Textarea
                               {...field}
-                              rows={5}
+                              rows={4}
                               placeholder={t('request.description.placeholder')}
+                              className="resize-none"
                             />
                           </FormControl>
                           <FormMessage />
                         </FormItem>
                       )}
                     />
+
+                    {/* Photos (optional) */}
+                    <div className="space-y-2">
+                      <p className="text-sm font-medium">{t('request.photos')}</p>
+                      <PhotoUpload photos={photos} onChange={setPhotos} />
+                    </div>
                   </CardContent>
                 </Card>
               )}
 
-              {/* ── STEP 3: Scheduling ── */}
-              {step === 3 && (
+              {/* ── STEP 2: Contact info ── */}
+              {step === 2 && (
                 <Card>
-                  <CardHeader>
-                    <CardTitle>{t('request.step3')}</CardTitle>
-                    <CardDescription>{t('request.step3.desc')}</CardDescription>
+                  <CardHeader className="pb-4">
+                    <CardTitle>{t('request.step2')}</CardTitle>
+                    <CardDescription>{t('request.step2.desc')}</CardDescription>
                   </CardHeader>
-                  <CardContent className="space-y-4">
+                  <CardContent className="space-y-5">
+
+                    {/* First name */}
+                    <FormField
+                      control={form.control}
+                      name="fullName"
+                      render={({ field }) => (
+                        <FormItem>
+                          <FormLabel>{t('request.firstName')}</FormLabel>
+                          <FormControl>
+                            <Input {...field} placeholder="Juan" autoComplete="given-name" />
+                          </FormControl>
+                          <FormMessage />
+                        </FormItem>
+                      )}
+                    />
+
+                    {/* WhatsApp */}
+                    <FormField
+                      control={form.control}
+                      name="whatsapp"
+                      render={({ field }) => (
+                        <FormItem>
+                          <FormLabel>{t('request.whatsapp')}</FormLabel>
+                          <FormControl>
+                            <Input
+                              {...field}
+                              placeholder="+297 5XX XXXX"
+                              type="tel"
+                              autoComplete="tel"
+                              inputMode="tel"
+                            />
+                          </FormControl>
+                          <FormMessage />
+                        </FormItem>
+                      )}
+                    />
+
+                    {/* Email */}
+                    <FormField
+                      control={form.control}
+                      name="email"
+                      render={({ field }) => (
+                        <FormItem>
+                          <FormLabel>{t('request.email')}</FormLabel>
+                          <FormControl>
+                            <Input
+                              {...field}
+                              type="email"
+                              placeholder="email@example.com"
+                              autoComplete="email"
+                              inputMode="email"
+                            />
+                          </FormControl>
+                          <FormDescription className="text-xs">
+                            {t('request.email.hint')}
+                          </FormDescription>
+                          <FormMessage />
+                        </FormItem>
+                      )}
+                    />
+
+                    {/* Preferred date (optional) */}
                     <FormField
                       control={form.control}
                       name="preferredDate"
@@ -536,84 +498,7 @@ export default function RequestPage() {
                       )}
                     />
 
-                    <FormField
-                      control={form.control}
-                      name="isFlexibleDate"
-                      render={({ field }) => (
-                        <FormItem className="flex items-start space-x-3 space-y-0 rounded-lg border p-4">
-                          <FormControl>
-                            <Checkbox checked={field.value} onCheckedChange={field.onChange} />
-                          </FormControl>
-                          <div className="space-y-1 leading-none">
-                            <FormLabel>{t('request.flexibleDate')}</FormLabel>
-                          </div>
-                        </FormItem>
-                      )}
-                    />
-
-                    <FormField
-                      control={form.control}
-                      name="isUrgent"
-                      render={({ field }) => (
-                        <FormItem className="flex items-start space-x-3 space-y-0 rounded-lg border p-4">
-                          <FormControl>
-                            <Checkbox checked={field.value} onCheckedChange={field.onChange} />
-                          </FormControl>
-                          <div className="space-y-1 leading-none">
-                            <FormLabel>{t('request.urgent')}</FormLabel>
-                          </div>
-                        </FormItem>
-                      )}
-                    />
-
-                    <FormField
-                      control={form.control}
-                      name="hasAccess"
-                      render={({ field }) => (
-                        <FormItem className="flex items-start space-x-3 space-y-0 rounded-lg border p-4">
-                          <FormControl>
-                            <Checkbox checked={field.value} onCheckedChange={field.onChange} />
-                          </FormControl>
-                          <div className="space-y-1 leading-none">
-                            <FormLabel>{t('request.hasAccess')}</FormLabel>
-                          </div>
-                        </FormItem>
-                      )}
-                    />
-
-                    <FormField
-                      control={form.control}
-                      name="inspectionAccepted"
-                      render={({ field }) => (
-                        <FormItem className="flex items-start space-x-3 space-y-0 rounded-lg border p-4">
-                          <FormControl>
-                            <Checkbox checked={field.value} onCheckedChange={field.onChange} />
-                          </FormControl>
-                          <div className="space-y-1 leading-none">
-                            <FormLabel>{t('request.inspectionAccepted')}</FormLabel>
-                          </div>
-                        </FormItem>
-                      )}
-                    />
-                  </CardContent>
-                </Card>
-              )}
-
-              {/* ── STEP 4: Photos & Budget ── */}
-              {step === 4 && (
-                <Card>
-                  <CardHeader>
-                    <CardTitle>{t('request.step4')}</CardTitle>
-                    <CardDescription>{t('request.step4.desc')}</CardDescription>
-                  </CardHeader>
-                  <CardContent className="space-y-6">
-                    {/* Photos */}
-                    <div className="space-y-2">
-                      <p className="text-sm font-medium">{t('request.photos')}</p>
-                      <PhotoUpload photos={photos} onChange={setPhotos} />
-                    </div>
-
-                    {/* Budget */}
+                    {/* Budget (optional) */}
                     <FormField
                       control={form.control}
                       name="budgetAwg"
@@ -626,9 +511,12 @@ export default function RequestPage() {
                               type="number"
                               min="0"
                               placeholder="500"
+                              inputMode="numeric"
                             />
                           </FormControl>
-                          <FormDescription>{t('request.budget.hint')}</FormDescription>
+                          <FormDescription className="text-xs">
+                            {t('request.budget.hint')}
+                          </FormDescription>
                           <FormMessage />
                         </FormItem>
                       )}
@@ -641,10 +529,13 @@ export default function RequestPage() {
                       render={({ field }) => (
                         <FormItem className="flex items-start space-x-3 space-y-0 rounded-lg border p-4">
                           <FormControl>
-                            <Checkbox checked={field.value} onCheckedChange={field.onChange} />
+                            <Checkbox
+                              checked={field.value}
+                              onCheckedChange={field.onChange}
+                            />
                           </FormControl>
                           <div className="space-y-1 leading-none">
-                            <FormLabel>
+                            <FormLabel className="font-normal text-sm leading-snug">
                               {t('request.agreeTerms')}{' '}
                               <Link href="/terms" className="text-primary underline">
                                 {t('request.terms.link')}
@@ -654,8 +545,8 @@ export default function RequestPage() {
                                 {t('request.privacy.link')}
                               </Link>
                             </FormLabel>
+                            <FormMessage />
                           </div>
-                          <FormMessage />
                         </FormItem>
                       )}
                     />
@@ -670,26 +561,29 @@ export default function RequestPage() {
                 </Card>
               )}
 
-              <div className="mt-6 flex gap-3">
-                {step > 1 && (
-                  <Button type="button" variant="outline" onClick={() => setStep(step - 1)} className="gap-2">
+              {/* Navigation */}
+              <div className="mt-5 flex gap-3">
+                {step === 2 && (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    onClick={() => setStep(1)}
+                    className="gap-2"
+                  >
                     <ArrowLeft className="h-4 w-4" />
                     {t('common.back')}
                   </Button>
                 )}
-                {step < totalSteps ? (
-                  <Button
-                    type="button"
-                    onClick={handleNext}
-                    className="ml-auto gap-2"
-                  >
+
+                {step === 1 ? (
+                  <Button type="button" onClick={handleNext} className="ml-auto gap-2">
                     {t('common.next')}
                     <ArrowRight className="h-4 w-4" />
                   </Button>
                 ) : (
                   <Button
                     type="submit"
-                    className="ml-auto"
+                    className="ml-auto min-w-[140px]"
                     disabled={submitRequest.isPending || photos.some((p) => p.uploading)}
                   >
                     {submitRequest.isPending ? (
