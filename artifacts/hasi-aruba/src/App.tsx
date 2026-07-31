@@ -44,6 +44,9 @@ import AdminSettingsPage from '@/pages/admin/settings';
 import AdminCategoriesPage from '@/pages/admin/categories';
 import AdminAreasPage from '@/pages/admin/areas';
 import AdminPricingPage from '@/pages/admin/pricing';
+import AdminReviewsPage from '@/pages/admin/reviews';
+import AdminStatementsPage from '@/pages/admin/statements';
+import AdminWhatsAppQueuePage from '@/pages/admin/whatsapp-queue';
 
 import NotFound from '@/pages/not-found';
 
@@ -168,6 +171,21 @@ function Router() {
       <Route path="/admin/pricing">
         <ProtectedRoute requiredRole="admin" redirectTo="/admin/login">
           <AdminPricingPage />
+        </ProtectedRoute>
+      </Route>
+      <Route path="/admin/reviews">
+        <ProtectedRoute requiredRole="admin" redirectTo="/admin/login">
+          <AdminReviewsPage />
+        </ProtectedRoute>
+      </Route>
+      <Route path="/admin/statements">
+        <ProtectedRoute requiredRole="admin" redirectTo="/admin/login">
+          <AdminStatementsPage />
+        </ProtectedRoute>
+      </Route>
+      <Route path="/admin/whatsapp-queue">
+        <ProtectedRoute requiredRole="admin" redirectTo="/admin/login">
+          <AdminWhatsAppQueuePage />
         </ProtectedRoute>
       </Route>
 

@@ -1,6 +1,6 @@
 import { Router } from "express";
 import { db, customerRequestsTable, providerAccountsTable, providerProfilesTable, providerServicesTable, providerAreasTable, requestProviderInvitesTable, providerResponsesTable, jobsTable, reviewsTable, monthlyStatementsTable, statementItemsTable, providerFeeEntriesTable, auditLogsTable, requestStatusHistoryTable, jobStatusHistoryTable, serviceCategoriesTable, arubaAreasTable, platformSettingsTable, requestMediaTable } from "@workspace/db";
-import { eq, and, desc, count, sum, sql, gte, lte, like, or, inArray } from "drizzle-orm";
+import { eq, and, desc, count, sum, sql, gte, lte, like, or, inArray, isNull } from "drizzle-orm";
 import { requireAuth, type AuthenticatedRequest } from "../lib/auth";
 import { generateId, generateSecureToken } from "../lib/tokens";
 import { sendEmail, providerInviteEmail, quotesReadyEmail } from "../lib/email";
@@ -472,11 +472,14 @@ router.get("/statements", async (req, res) => {
   const pageNum = Math.max(1, parseInt(page));
   const limitNum = Math.min(100, Math.max(1, parseInt(limit)));
   const offset = (pageNum - 1) * limitNum;
-  let q = db.select().from(monthlyStatementsTable);
-  if (status) q = q.where(eq(monthlyStatementsTable.status, status)) as typeof q;
-  const statements = await q.orderBy(desc(monthlyStatementsTable.createdAt)).limit(limitNum).offset(offset);
-  const [total] = await db.select({ count: count() }).from(monthlyStatementsTable);
-  res.json({ statements, total: total.count, page: pageNum, limit: limitNum });
+  const whereClause = status ? eq(monthlyStatementsTable.status, status) : undefined;
+  const statements = await db.select().from(monthlyStatementsTable)
+    .where(whereClause)
+    .orderBy(desc(monthlyStatementsTable.createdAt))
+    .limit(limitNum)
+    .offset(offset);
+  const [totalRow] = await db.select({ count: count() }).from(monthlyStatementsTable).where(whereClause);
+  res.json({ statements, total: totalRow.count, page: pageNum, limit: limitNum });
 });
 
 // POST /api/admin/statements/generate
@@ -525,14 +528,16 @@ router.patch("/statements/:id/paid", async (req, res) => {
   res.json({ status: "paid" });
 });
 
-// GET /api/admin/whatsapp-queue
+// GET /api/admin/whatsapp-queue — shows pending invites not yet WhatsApp-notified
 router.get("/whatsapp-queue", async (req, res) => {
-  const pending = await db.select().from(requestProviderInvitesTable).where(eq(requestProviderInvitesTable.status, "pending")).orderBy(desc(requestProviderInvitesTable.sentAt));
+  const pending = await db.select().from(requestProviderInvitesTable)
+    .where(and(eq(requestProviderInvitesTable.status, "pending"), isNull(requestProviderInvitesTable.whatsappSentAt)))
+    .orderBy(desc(requestProviderInvitesTable.createdAt));
+  const [settings] = await db.select().from(platformSettingsTable).where(eq(platformSettingsTable.id, "singleton")).limit(1).catch(() => [null]);
+  const publicUrl = (settings as any)?.hasiPublicUrl ?? "https://hasiaruba.com";
   const result = await Promise.all(pending.map(async (inv) => {
     const [request] = await db.select().from(customerRequestsTable).where(eq(customerRequestsTable.id, inv.requestId)).limit(1);
     const [provider] = await db.select().from(providerProfilesTable).where(eq(providerProfilesTable.id, inv.providerId)).limit(1);
-    const [settings] = await db.select().from(platformSettingsTable).where(eq(platformSettingsTable.id, "singleton")).limit(1).catch(() => [null]);
-    const publicUrl = (settings as any)?.hasiPublicUrl ?? "https://hasiaruba.com";
     const msg = `Hi ${provider?.displayName}, a customer is looking for help with "${request?.title ?? "service"}". View and respond here: ${publicUrl}/provider/invites/${inv.inviteToken}`;
     return { id: inv.id, providerId: inv.providerId, providerName: provider?.displayName, providerWhatsapp: provider?.whatsapp, requestNumber: request?.requestNumber, whatsappMessage: msg, sentAt: inv.sentAt };
   }));
@@ -540,8 +545,13 @@ router.get("/whatsapp-queue", async (req, res) => {
 });
 
 // PATCH /api/admin/whatsapp-queue/:id/mark-sent
+// Records that the admin has sent the WhatsApp message; does NOT change invite status so provider can still respond.
 router.patch("/whatsapp-queue/:id/mark-sent", async (req, res) => {
-  const [inv] = await db.update(requestProviderInvitesTable).set({ status: "responded" }).where(eq(requestProviderInvitesTable.id, req.params.id)).returning();
+  const [inv] = await db.update(requestProviderInvitesTable)
+    .set({ whatsappSentAt: new Date() })
+    .where(eq(requestProviderInvitesTable.id, req.params['id'] as string))
+    .returning();
+  if (!inv) { res.status(404).json({ error: "Invite not found" }); return; }
   res.json({ status: "sent" });
 });
 

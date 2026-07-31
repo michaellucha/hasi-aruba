@@ -12,6 +12,7 @@ export const requestProviderInvitesTable = pgTable("request_provider_invites", {
   status: text("status").notNull().default("pending"), // 'pending' | 'responded' | 'expired' | 'declined'
   expiresAt: timestamp("expires_at", { withTimezone: true }),
   sentAt: timestamp("sent_at", { withTimezone: true }).defaultNow(),
+  whatsappSentAt: timestamp("whatsapp_sent_at", { withTimezone: true }), // set by admin after manually sending WhatsApp
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 });
 
