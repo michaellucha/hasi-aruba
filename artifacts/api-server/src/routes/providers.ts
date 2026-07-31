@@ -122,13 +122,19 @@ router.get("/:id/reviews", async (req, res) => {
 // POST /api/providers/apply
 router.post("/apply", async (req, res) => {
   const body = req.body as {
-    email: string; password?: string; displayName: string; bio?: string;
+    email: string; password: string; displayName: string; bio?: string;
     whatsapp?: string; isCompany?: boolean; legalName?: string;
+    preferredLanguage?: string;
     categoriesServed?: string[]; areasServed?: string[];
+    minimumCallout?: number; quotesFromPhotos?: boolean; inspectionRequired?: boolean;
   };
 
-  if (!body.email || !body.displayName) {
-    res.status(400).json({ error: "Email and display name required" });
+  if (!body.email || !body.displayName || !body.password) {
+    res.status(400).json({ error: "Email, display name, and password are required" });
+    return;
+  }
+  if (body.password.length < 8) {
+    res.status(400).json({ error: "Password must be at least 8 characters" });
     return;
   }
 
@@ -141,27 +147,30 @@ router.post("/apply", async (req, res) => {
   }
 
   const salt = process.env.PASSWORD_SALT ?? "hasi-aruba-salt";
-  const passwordHash = body.password
-    ? createHash("sha256").update(`${salt}:${body.password}`).digest("hex")
-    : createHash("sha256").update(`${salt}:${generateId()}`).digest("hex");
+  const passwordHash = createHash("sha256").update(`${salt}:${body.password}`).digest("hex");
 
   const accountId = generateId();
   const profileId = generateId();
+  const lang = (body.preferredLanguage === "es" ? "es" : "en") as "en" | "es";
 
   await db.insert(providerAccountsTable).values({
     id: accountId,
     email: body.email.toLowerCase(),
     passwordHash,
+    preferredLanguage: lang,
   });
 
   await db.insert(providerProfilesTable).values({
     id: profileId,
     accountId,
     displayName: body.displayName,
-    bio: body.bio,
-    whatsapp: body.whatsapp,
+    bio: body.bio ?? null,
+    whatsapp: body.whatsapp ?? null,
     isCompany: body.isCompany ?? false,
-    legalName: body.legalName,
+    legalName: body.legalName ?? null,
+    minimumCallout: body.minimumCallout ?? null,
+    quotesFromPhotos: body.quotesFromPhotos ?? false,
+    inspectionPolicy: body.inspectionRequired ? "required" : "not_required",
     status: "application_submitted",
   });
 
@@ -177,7 +186,31 @@ router.post("/apply", async (req, res) => {
   }
 
   await logAudit({ actor: body.email, action: "provider_apply", entityType: "provider", entityId: profileId, description: `New provider application: ${body.displayName}` });
-  res.status(201).json({ message: "Application submitted", providerId: profileId });
+
+  // Send emails (non-fatal)
+  const { sendEmail, providerApplicationConfirmation, adminNewApplicationNotification } = await import("../lib/email");
+  const { platformSettingsTable } = await import("@workspace/db");
+  const [settings] = await db.select().from(platformSettingsTable).where(eq(platformSettingsTable.id, "singleton")).limit(1).catch(() => [null]);
+  const publicUrl = (settings as any)?.hasiPublicUrl ?? "https://hasiaruba.com";
+  const adminEmail = process.env.ADMIN_EMAIL ?? "admin@hasiaruba.com";
+
+  sendEmail({
+    to: body.email.toLowerCase(),
+    subject: lang === "es" ? "Solicitud de proveedor recibida — Hasi Aruba" : "Provider application received — Hasi Aruba",
+    html: providerApplicationConfirmation(lang, body.displayName),
+  }).catch(() => {});
+
+  sendEmail({
+    to: adminEmail,
+    subject: `New provider application: ${body.displayName}`,
+    html: adminNewApplicationNotification(body.displayName, body.email.toLowerCase(), `${publicUrl}/admin/providers`),
+  }).catch(() => {});
+
+  // Return a JWT so the provider can log in immediately
+  const { signToken } = await import("../lib/auth");
+  const token = signToken({ sub: accountId, role: "provider", email: body.email.toLowerCase(), providerId: profileId });
+
+  res.status(201).json({ token, role: "provider", providerId: profileId, displayName: body.displayName });
 });
 
 export default router;

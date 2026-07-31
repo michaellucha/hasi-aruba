@@ -167,13 +167,20 @@ router.post("/requests/:id/comparison", async (req, res) => {
 router.get("/providers", async (req, res) => {
   const { status, page = "1", limit = "20" } = req.query as { status?: string; page?: string; limit?: string };
   const pageNum = Math.max(1, parseInt(page));
-  const limitNum = Math.min(100, 1, parseInt(limit));
+  const limitNum = Math.min(100, Math.max(1, parseInt(limit)));
   const offset = (pageNum - 1) * limitNum;
   let q = db.select().from(providerProfilesTable);
   if (status) q = q.where(eq(providerProfilesTable.status, status)) as typeof q;
   const providers = await q.orderBy(desc(providerProfilesTable.createdAt)).limit(limitNum).offset(offset);
-  const [total] = await db.select({ count: count() }).from(providerProfilesTable);
-  res.json({ providers, total: total.count, page: pageNum, limit: limitNum });
+  const [totalRow] = await db.select({ count: count() }).from(providerProfilesTable);
+  const { providerAccountsTable } = await import("@workspace/db");
+  const enriched = await Promise.all(providers.map(async p => {
+    const [acct] = p.accountId
+      ? await db.select({ email: providerAccountsTable.email, preferredLanguage: providerAccountsTable.preferredLanguage }).from(providerAccountsTable).where(eq(providerAccountsTable.id, p.accountId)).limit(1)
+      : [null];
+    return { ...p, email: acct?.email, preferredLanguage: acct?.preferredLanguage };
+  }));
+  res.json({ providers: enriched, total: totalRow.count, page: pageNum, limit: limitNum });
 });
 
 // GET /api/admin/providers/:id
@@ -182,7 +189,11 @@ router.get("/providers/:id", async (req, res) => {
   if (!profile) { res.status(404).json({ error: "Not found" }); return; }
   const services = await db.select().from(providerServicesTable).where(eq(providerServicesTable.providerId, profile.id));
   const areas = await db.select().from(providerAreasTable).where(eq(providerAreasTable.providerId, profile.id));
-  res.json({ ...profile, categoriesServed: services.map(s => s.categoryId), areasServed: areas.map(a => a.areaId) });
+  const { providerAccountsTable } = await import("@workspace/db");
+  const [acct] = profile.accountId
+    ? await db.select({ email: providerAccountsTable.email, preferredLanguage: providerAccountsTable.preferredLanguage }).from(providerAccountsTable).where(eq(providerAccountsTable.id, profile.accountId)).limit(1)
+    : [null];
+  res.json({ ...profile, email: acct?.email, preferredLanguage: acct?.preferredLanguage, categoriesServed: services.map(s => s.categoryId), areasServed: areas.map(a => a.areaId) });
 });
 
 // PATCH /api/admin/providers/:id/status
@@ -191,6 +202,24 @@ router.patch("/providers/:id/status", async (req, res) => {
   const [p] = await db.update(providerProfilesTable).set({ status }).where(eq(providerProfilesTable.id, req.params.id)).returning();
   if (!p) { res.status(404).json({ error: "Not found" }); return; }
   await logAudit({ actor: actorEmail(req), actorRole: "admin", action: "update_provider_status", entityType: "provider", entityId: req.params.id, description: `Status → ${status}. ${notes ?? ""}` });
+
+  // Notify the provider by email
+  try {
+    const { providerAccountsTable } = await import("@workspace/db");
+    const [account] = await db.select().from(providerAccountsTable).where(eq(providerAccountsTable.id, p.accountId ?? "")).limit(1);
+    if (account) {
+      const { sendEmail, providerStatusUpdateEmail } = await import("../lib/email");
+      const lang = (account.preferredLanguage === "es" ? "es" : "en") as "en" | "es";
+      await sendEmail({
+        to: account.email,
+        subject: status === "active"
+          ? (lang === "es" ? "¡Tu solicitud ha sido aprobada! — Hasi Aruba" : "Your application has been approved! — Hasi Aruba")
+          : (lang === "es" ? "Actualización de tu solicitud — Hasi Aruba" : "Application update — Hasi Aruba"),
+        html: providerStatusUpdateEmail(lang, p.displayName, status, notes),
+      });
+    }
+  } catch (_) { /* non-fatal */ }
+
   res.json({ status });
 });
 

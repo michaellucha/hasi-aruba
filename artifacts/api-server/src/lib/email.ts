@@ -175,6 +175,73 @@ export function completionConfirmationEmail(lang: "en" | "es", requestNumber: st
   return buildEmail(lang, subject, content);
 }
 
+// ─── Provider application emails ──────────────────────────────────────────
+
+export function providerApplicationConfirmation(lang: "en" | "es", displayName: string): string {
+  const en = `
+    <h2>Application Received — Thank You!</h2>
+    <p>Hi <strong>${displayName}</strong>,</p>
+    <p>We've received your provider application for Hasi Aruba. Our team will review your information and get back to you within 2–3 business days.</p>
+    <p><strong>What happens next?</strong></p>
+    <ul>
+      <li>Our team reviews your application</li>
+      <li>You'll receive an email when your status changes</li>
+      <li>Once approved, you'll start receiving job requests from customers</li>
+    </ul>
+    <p>You can already log in to update your profile and add work photos while you wait.</p>`;
+  const es = `
+    <h2>¡Solicitud Recibida — Gracias!</h2>
+    <p>Hola <strong>${displayName}</strong>,</p>
+    <p>Hemos recibido tu solicitud como proveedor en Hasi Aruba. Nuestro equipo revisará tu información y te responderá en 2–3 días hábiles.</p>
+    <p><strong>¿Qué pasa después?</strong></p>
+    <ul>
+      <li>Nuestro equipo revisa tu solicitud</li>
+      <li>Recibirás un correo cuando cambie tu estado</li>
+      <li>Una vez aprobado, empezarás a recibir solicitudes de clientes</li>
+    </ul>
+    <p>Ya puedes iniciar sesión para actualizar tu perfil y agregar fotos mientras esperas.</p>`;
+  const content = lang === "es" ? es : en;
+  const title = lang === "es" ? "Solicitud de proveedor recibida" : "Provider application received";
+  return buildEmail(lang, title, content);
+}
+
+export function adminNewApplicationNotification(displayName: string, email: string, adminUrl: string): string {
+  const content = `
+    <h2>New Provider Application</h2>
+    <p>A new provider has applied to join Hasi Aruba and is awaiting review.</p>
+    <ul>
+      <li><strong>Name:</strong> ${displayName}</li>
+      <li><strong>Email:</strong> ${email}</li>
+    </ul>
+    <p><a href="${adminUrl}" class="btn">Review Application</a></p>`;
+  return buildEmail("en", "New provider application — Hasi Aruba", content);
+}
+
+export function providerStatusUpdateEmail(lang: "en" | "es", displayName: string, status: string, adminNotes?: string): string {
+  const isApproved = status === "active";
+  const isRejected = status === "rejected";
+
+  const en_title = isApproved ? "Your application has been approved!" : isRejected ? "Application update — Hasi Aruba" : "Action required on your application";
+  const es_title = isApproved ? "¡Tu solicitud ha sido aprobada!" : isRejected ? "Actualización de tu solicitud" : "Acción requerida en tu solicitud";
+
+  const enContent = `
+    <h2>${en_title}</h2>
+    <p>Hi <strong>${displayName}</strong>,</p>
+    ${isApproved ? `<p>🎉 Great news! Your provider application has been <strong>approved</strong>. You can now log in and start receiving job requests from customers.</p>` : ""}
+    ${isRejected ? `<p>After reviewing your application, we're unable to approve it at this time.</p>${adminNotes ? `<p><strong>Reason:</strong> ${adminNotes}</p>` : ""}<p>If you have questions, please contact us at support@hasiaruba.com.</p>` : ""}
+    ${!isApproved && !isRejected ? `<p>We've reviewed your application and need a bit more information before we can proceed.</p>${adminNotes ? `<p><strong>What we need:</strong> ${adminNotes}</p>` : ""}<p>Please log in to update your application.</p>` : ""}`;
+  const esContent = `
+    <h2>${es_title}</h2>
+    <p>Hola <strong>${displayName}</strong>,</p>
+    ${isApproved ? `<p>🎉 ¡Buenas noticias! Tu solicitud como proveedor ha sido <strong>aprobada</strong>. Ya puedes iniciar sesión y empezar a recibir solicitudes de clientes.</p>` : ""}
+    ${isRejected ? `<p>Después de revisar tu solicitud, no podemos aprobarla en este momento.</p>${adminNotes ? `<p><strong>Motivo:</strong> ${adminNotes}</p>` : ""}<p>Si tienes preguntas, contáctanos en support@hasiaruba.com.</p>` : ""}
+    ${!isApproved && !isRejected ? `<p>Hemos revisado tu solicitud y necesitamos un poco más de información antes de continuar.</p>${adminNotes ? `<p><strong>Qué necesitamos:</strong> ${adminNotes}</p>` : ""}<p>Por favor inicia sesión para actualizar tu solicitud.</p>` : ""}`;
+
+  const content = lang === "es" ? esContent : enContent;
+  const title = lang === "es" ? es_title : en_title;
+  return buildEmail(lang, title, content);
+}
+
 export function reviewInvitationEmail(lang: "en" | "es", requestNumber: string, providerName: string, reviewUrl: string): string {
   const en = `
     <h2>Leave a Verified Review</h2>

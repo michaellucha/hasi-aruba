@@ -1,23 +1,575 @@
+import React, { useState, useEffect } from 'react';
+import { useLocation, Link } from 'wouter';
 import { Header } from '@/components/header';
 import { Footer } from '@/components/footer';
-import { Card, CardContent } from '@/components/ui/card';
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
+import { Textarea } from '@/components/ui/textarea';
+import { Switch } from '@/components/ui/switch';
+import { Checkbox } from '@/components/ui/checkbox';
+import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { useI18n } from '@/contexts/i18n-context';
+import { useAuth } from '@/contexts/auth-context';
+import { CheckCircle2, ChevronLeft, ChevronRight, Eye, EyeOff } from 'lucide-react';
+
+interface Category { id: string; name: string; nameEs: string; slug: string; }
+interface Area { id: string; name: string; nameEs: string; }
+
+interface FormData {
+  displayName: string;
+  isCompany: boolean;
+  legalName: string;
+  email: string;
+  password: string;
+  confirmPassword: string;
+  whatsapp: string;
+  preferredLanguage: 'en' | 'es';
+  bio: string;
+  categoriesServed: string[];
+  areasServed: string[];
+  minimumCallout: string;
+  quotesFromPhotos: boolean;
+  inspectionRequired: boolean;
+  acceptTerms: boolean;
+}
 
 export default function ProviderRegisterPage() {
+  const { t, lang } = useI18n();
+  const { login } = useAuth();
+  const [, setLocation] = useLocation();
+
+  const [step, setStep] = useState(1);
+  const [categories, setCategories] = useState<Category[]>([]);
+  const [areas, setAreas] = useState<Area[]>([]);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [success, setSuccess] = useState(false);
+  const [showPassword, setShowPassword] = useState(false);
+
+  const [form, setForm] = useState<FormData>({
+    displayName: '',
+    isCompany: false,
+    legalName: '',
+    email: '',
+    password: '',
+    confirmPassword: '',
+    whatsapp: '',
+    preferredLanguage: lang,
+    bio: '',
+    categoriesServed: [],
+    areasServed: [],
+    minimumCallout: '',
+    quotesFromPhotos: false,
+    inspectionRequired: false,
+    acceptTerms: false,
+  });
+
+  useEffect(() => {
+    fetch('/api/categories').then(r => r.json()).then(setCategories).catch(() => {});
+    fetch('/api/areas').then(r => r.json()).then(setAreas).catch(() => {});
+  }, []);
+
+  const set = (field: keyof FormData, value: FormData[keyof FormData]) =>
+    setForm(prev => ({ ...prev, [field]: value }));
+
+  const toggleCategory = (id: string) =>
+    set('categoriesServed', form.categoriesServed.includes(id)
+      ? form.categoriesServed.filter(c => c !== id)
+      : [...form.categoriesServed, id]);
+
+  const toggleArea = (id: string) =>
+    set('areasServed', form.areasServed.includes(id)
+      ? form.areasServed.filter(a => a !== id)
+      : [...form.areasServed, id]);
+
+  const validateStep = (): string | null => {
+    if (step === 1) {
+      if (!form.displayName.trim()) return t('register.error.required');
+      if (!form.email.trim()) return t('register.error.required');
+      if (!form.whatsapp.trim()) return t('register.error.required');
+      if (form.password.length < 8) return t('register.error.passwordShort');
+      if (form.password !== form.confirmPassword) return t('register.error.passwordMismatch');
+    }
+    if (step === 2) {
+      if (form.categoriesServed.length === 0) return t('register.error.selectCategories');
+      if (form.areasServed.length === 0) return t('register.error.selectAreas');
+    }
+    if (step === 3) {
+      if (!form.acceptTerms) return t('register.error.acceptTerms');
+    }
+    return null;
+  };
+
+  const handleNext = (e: React.FormEvent) => {
+    e.preventDefault();
+    const err = validateStep();
+    if (err) { setError(err); return; }
+    setError(null);
+    setStep(s => Math.min(s + 1, 3));
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const err = validateStep();
+    if (err) { setError(err); return; }
+    setLoading(true);
+    setError(null);
+    try {
+      const response = await fetch('/api/providers/apply', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          displayName: form.displayName.trim(),
+          isCompany: form.isCompany,
+          legalName: form.legalName.trim() || undefined,
+          email: form.email.trim().toLowerCase(),
+          password: form.password,
+          whatsapp: form.whatsapp.trim(),
+          preferredLanguage: form.preferredLanguage,
+          bio: form.bio.trim() || undefined,
+          categoriesServed: form.categoriesServed,
+          areasServed: form.areasServed,
+          minimumCallout: form.minimumCallout ? parseFloat(form.minimumCallout) : undefined,
+          quotesFromPhotos: form.quotesFromPhotos,
+          inspectionRequired: form.inspectionRequired,
+        }),
+      });
+      const data = await response.json();
+      if (response.status === 409) { setError(t('register.error.emailTaken')); return; }
+      if (!response.ok) { setError(data.error || t('register.error.generic')); return; }
+      login(data.token, 'provider');
+      setSuccess(true);
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    } catch {
+      setError(t('register.error.generic'));
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  // ─── Success screen ────────────────────────────────────────────────────────
+  if (success) {
+    return (
+      <div className="min-h-screen flex flex-col bg-background">
+        <Header />
+        <main className="flex-1 flex items-center justify-center py-16 px-4">
+          <Card className="w-full max-w-md text-center">
+            <CardContent className="pt-12 pb-10 px-8">
+              <div className="flex justify-center mb-6">
+                <div className="h-20 w-20 rounded-full bg-secondary/10 flex items-center justify-center">
+                  <CheckCircle2 className="h-10 w-10 text-secondary" />
+                </div>
+              </div>
+              <h1 className="font-display text-2xl font-bold mb-3">{t('register.success.title')}</h1>
+              <p className="text-muted-foreground mb-2 text-sm leading-relaxed">{t('register.success.text')}</p>
+              <p className="text-xs text-muted-foreground mb-8">{t('register.success.note')}</p>
+              <Button onClick={() => setLocation('/provider/dashboard')} className="w-full">
+                {t('register.success.login')}
+              </Button>
+            </CardContent>
+          </Card>
+        </main>
+        <Footer />
+      </div>
+    );
+  }
+
+  const stepTitles = [
+    t('register.step1.title'),
+    t('register.step2.title'),
+    t('register.step3.title'),
+  ];
+
   return (
     <div className="min-h-screen flex flex-col bg-background">
       <Header />
-      <main className="flex-1 py-12 sm:py-20">
-        <div className="container mx-auto px-4 sm:px-6 lg:px-8 max-w-3xl">
-          <h1 className="font-display text-4xl font-bold mb-8 text-center">
-            Provider Registration
-          </h1>
-          <Card>
-            <CardContent className="p-12 text-center">
-              <p className="text-muted-foreground">
-                Registration form coming soon. Contact us directly to apply.
-              </p>
-            </CardContent>
-          </Card>
+      <main className="flex-1 py-8 px-4">
+        <div className="max-w-2xl mx-auto">
+
+          {/* Page title */}
+          <div className="text-center mb-8">
+            <h1 className="font-display text-3xl sm:text-4xl font-bold mb-2">{t('register.title')}</h1>
+            <p className="text-muted-foreground">{t('register.subtitle')}</p>
+          </div>
+
+          {/* Step indicator */}
+          <div className="flex items-center justify-center mb-8">
+            {[1, 2, 3].map(s => (
+              <React.Fragment key={s}>
+                <div className="flex flex-col items-center gap-1">
+                  <div className={`h-9 w-9 rounded-full flex items-center justify-center text-sm font-bold border-2 transition-all ${
+                    step === s ? 'bg-primary text-primary-foreground border-primary shadow-sm' :
+                    step > s ? 'bg-secondary text-white border-secondary' :
+                    'border-border text-muted-foreground'
+                  }`}>
+                    {step > s ? <CheckCircle2 className="h-4 w-4" /> : s}
+                  </div>
+                  <span className={`hidden sm:block text-xs font-medium ${step === s ? 'text-primary' : 'text-muted-foreground'}`}>
+                    {stepTitles[s - 1]}
+                  </span>
+                </div>
+                {s < 3 && (
+                  <div className={`flex-1 h-0.5 mx-2 max-w-20 transition-colors ${step > s ? 'bg-secondary' : 'bg-border'}`} />
+                )}
+              </React.Fragment>
+            ))}
+          </div>
+
+          {/* Form card */}
+          <form onSubmit={step === 3 ? handleSubmit : handleNext}>
+            <Card>
+              <CardHeader>
+                <CardTitle className="text-xl">{stepTitles[step - 1]}</CardTitle>
+              </CardHeader>
+              <CardContent className="space-y-5">
+
+                {/* ── STEP 1: Account & Contact ───────────────────────────── */}
+                {step === 1 && (
+                  <>
+                    <div className="space-y-2">
+                      <Label htmlFor="displayName">{t('register.field.displayName')} *</Label>
+                      <Input
+                        id="displayName"
+                        value={form.displayName}
+                        onChange={e => set('displayName', e.target.value)}
+                        placeholder={lang === 'es' ? 'Ej. Juan Pérez o Electricidad Aruba S.A.' : 'e.g. John Smith or Aruba Electric Co.'}
+                        autoComplete="name"
+                        required
+                      />
+                    </div>
+
+                    <div className="flex items-center gap-3 py-1">
+                      <Switch id="isCompany" checked={form.isCompany} onCheckedChange={v => set('isCompany', v)} />
+                      <Label htmlFor="isCompany" className="cursor-pointer font-normal">
+                        {t('register.field.isCompany')}
+                      </Label>
+                    </div>
+
+                    {form.isCompany && (
+                      <div className="space-y-2">
+                        <Label htmlFor="legalName">{t('register.field.legalName')}</Label>
+                        <Input
+                          id="legalName"
+                          value={form.legalName}
+                          onChange={e => set('legalName', e.target.value)}
+                          placeholder={lang === 'es' ? 'Nombre legal registrado' : 'Official registered name'}
+                        />
+                      </div>
+                    )}
+
+                    <div className="space-y-2">
+                      <Label htmlFor="email">{t('register.field.email')} *</Label>
+                      <Input
+                        id="email"
+                        type="email"
+                        value={form.email}
+                        onChange={e => set('email', e.target.value)}
+                        placeholder="you@example.com"
+                        autoComplete="email"
+                        required
+                      />
+                    </div>
+
+                    <div className="space-y-2">
+                      <Label htmlFor="password">{t('register.field.password')} *</Label>
+                      <div className="relative">
+                        <Input
+                          id="password"
+                          type={showPassword ? 'text' : 'password'}
+                          value={form.password}
+                          onChange={e => set('password', e.target.value)}
+                          placeholder={lang === 'es' ? 'Mín. 8 caracteres' : 'Min. 8 characters'}
+                          autoComplete="new-password"
+                          className="pr-10"
+                          required
+                        />
+                        <button
+                          type="button"
+                          onClick={() => setShowPassword(!showPassword)}
+                          className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground transition-colors"
+                          tabIndex={-1}
+                        >
+                          {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="space-y-2">
+                      <Label htmlFor="confirmPassword">{t('register.field.confirmPassword')} *</Label>
+                      <Input
+                        id="confirmPassword"
+                        type="password"
+                        value={form.confirmPassword}
+                        onChange={e => set('confirmPassword', e.target.value)}
+                        placeholder={lang === 'es' ? 'Repite tu contraseña' : 'Repeat your password'}
+                        autoComplete="new-password"
+                        required
+                      />
+                    </div>
+
+                    <div className="space-y-2">
+                      <Label htmlFor="whatsapp">{t('register.field.whatsapp')} *</Label>
+                      <Input
+                        id="whatsapp"
+                        type="tel"
+                        value={form.whatsapp}
+                        onChange={e => set('whatsapp', e.target.value)}
+                        placeholder="+297 5XX XXXX"
+                        autoComplete="tel"
+                        required
+                      />
+                      <p className="text-xs text-muted-foreground">
+                        {lang === 'es' ? 'Clientes y el equipo Hasi te contactarán aquí.' : 'Customers and the Hasi team will reach you here.'}
+                      </p>
+                    </div>
+
+                    <div className="space-y-2">
+                      <Label>{t('register.field.preferredLanguage')}</Label>
+                      <div className="flex gap-3">
+                        {(['en', 'es'] as const).map(l => (
+                          <button
+                            key={l}
+                            type="button"
+                            onClick={() => set('preferredLanguage', l)}
+                            className={`flex-1 py-2.5 px-4 rounded-md border-2 text-sm font-medium transition-colors ${
+                              form.preferredLanguage === l
+                                ? 'border-primary bg-primary/5 text-primary'
+                                : 'border-border hover:border-primary/40'
+                            }`}
+                          >
+                            {l === 'en' ? '🇬🇧 English' : '🇪🇸 Español'}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  </>
+                )}
+
+                {/* ── STEP 2: Services & Pricing ──────────────────────────── */}
+                {step === 2 && (
+                  <>
+                    <div className="space-y-2">
+                      <Label htmlFor="bio">{t('register.field.bio')}</Label>
+                      <Textarea
+                        id="bio"
+                        value={form.bio}
+                        onChange={e => set('bio', e.target.value.slice(0, 400))}
+                        placeholder={lang === 'es'
+                          ? 'Ej. Electricista certificado con 10 años de experiencia en instalaciones residenciales y comerciales...'
+                          : 'e.g. Certified electrician with 10 years of experience in residential and commercial installations...'}
+                        className="resize-none"
+                        rows={3}
+                      />
+                      <p className="text-xs text-muted-foreground text-right">{form.bio.length}/400</p>
+                    </div>
+
+                    <div className="space-y-2">
+                      <Label>{t('register.field.categories')} *</Label>
+                      <p className="text-xs text-muted-foreground">{lang === 'es' ? 'Selecciona todos los servicios que ofreces.' : 'Select all services you offer.'}</p>
+                      <div className="border rounded-md p-3 max-h-56 overflow-y-auto grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                        {categories.map(cat => (
+                          <label
+                            key={cat.id}
+                            className="flex items-center gap-2.5 cursor-pointer hover:bg-muted/50 rounded px-2 py-1.5 transition-colors"
+                          >
+                            <Checkbox
+                              checked={form.categoriesServed.includes(cat.id)}
+                              onCheckedChange={() => toggleCategory(cat.id)}
+                            />
+                            <span className="text-sm leading-tight">{lang === 'es' ? cat.nameEs : cat.name}</span>
+                          </label>
+                        ))}
+                      </div>
+                      {form.categoriesServed.length > 0 && (
+                        <p className="text-xs text-secondary font-semibold">
+                          ✓ {form.categoriesServed.length} {lang === 'es' ? 'seleccionados' : 'selected'}
+                        </p>
+                      )}
+                    </div>
+
+                    <div className="space-y-2">
+                      <Label>{t('register.field.areas')} *</Label>
+                      <p className="text-xs text-muted-foreground">{lang === 'es' ? 'Selecciona las áreas donde prestas tus servicios.' : 'Select the areas where you provide your services.'}</p>
+                      <div className="border rounded-md p-3 max-h-52 overflow-y-auto grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                        {areas.map(area => (
+                          <label
+                            key={area.id}
+                            className="flex items-center gap-2.5 cursor-pointer hover:bg-muted/50 rounded px-2 py-1.5 transition-colors"
+                          >
+                            <Checkbox
+                              checked={form.areasServed.includes(area.id)}
+                              onCheckedChange={() => toggleArea(area.id)}
+                            />
+                            <span className="text-sm">{lang === 'es' ? area.nameEs : area.name}</span>
+                          </label>
+                        ))}
+                      </div>
+                      {form.areasServed.length > 0 && (
+                        <p className="text-xs text-secondary font-semibold">
+                          ✓ {form.areasServed.length} {lang === 'es' ? 'seleccionadas' : 'selected'}
+                        </p>
+                      )}
+                    </div>
+
+                    <div className="space-y-2">
+                      <Label htmlFor="minimumCallout">{t('register.field.minimumCallout')}</Label>
+                      <div className="relative">
+                        <span className="absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground text-sm font-medium">AWG</span>
+                        <Input
+                          id="minimumCallout"
+                          type="number"
+                          min="0"
+                          step="5"
+                          value={form.minimumCallout}
+                          onChange={e => set('minimumCallout', e.target.value)}
+                          placeholder="50"
+                          className="pl-14"
+                        />
+                      </div>
+                      <p className="text-xs text-muted-foreground">{t('register.field.minimumCallout.hint')}</p>
+                    </div>
+
+                    <div className="space-y-4 border rounded-md p-4 bg-muted/20">
+                      <div className="flex items-center justify-between gap-4">
+                        <div className="space-y-0.5">
+                          <p className="text-sm font-medium">{t('register.field.quotesFromPhotos')}</p>
+                          <p className="text-xs text-muted-foreground">
+                            {lang === 'es' ? 'Puedes dar una cotización aproximada sin visitar el lugar' : 'You can give an estimate without visiting the site'}
+                          </p>
+                        </div>
+                        <Switch checked={form.quotesFromPhotos} onCheckedChange={v => set('quotesFromPhotos', v)} />
+                      </div>
+
+                      <div className="h-px bg-border" />
+
+                      <div className="flex items-center justify-between gap-4">
+                        <div className="space-y-0.5">
+                          <p className="text-sm font-medium">{t('register.field.inspectionRequired')}</p>
+                          <p className="text-xs text-muted-foreground">
+                            {lang === 'es' ? 'Necesitas ver el trabajo antes de dar un precio definitivo' : 'You need to see the job before giving a final price'}
+                          </p>
+                        </div>
+                        <Switch checked={form.inspectionRequired} onCheckedChange={v => set('inspectionRequired', v)} />
+                      </div>
+                    </div>
+                  </>
+                )}
+
+                {/* ── STEP 3: Review & Submit ──────────────────────────────── */}
+                {step === 3 && (
+                  <>
+                    {/* Summary card */}
+                    <div className="bg-muted/40 border rounded-lg p-4 space-y-2.5">
+                      <h3 className="font-semibold text-sm mb-3">
+                        {lang === 'es' ? 'Resumen de tu solicitud' : 'Application Summary'}
+                      </h3>
+                      <dl className="space-y-2 text-sm">
+                        <div className="flex gap-2 flex-wrap">
+                          <dt className="text-muted-foreground min-w-32 shrink-0">{t('register.field.displayName')}:</dt>
+                          <dd className="font-medium">{form.displayName}</dd>
+                        </div>
+                        <div className="flex gap-2 flex-wrap">
+                          <dt className="text-muted-foreground min-w-32 shrink-0">{t('register.field.email')}:</dt>
+                          <dd>{form.email}</dd>
+                        </div>
+                        <div className="flex gap-2 flex-wrap">
+                          <dt className="text-muted-foreground min-w-32 shrink-0">{t('register.field.whatsapp')}:</dt>
+                          <dd>{form.whatsapp}</dd>
+                        </div>
+                        <div className="flex gap-2 flex-wrap">
+                          <dt className="text-muted-foreground min-w-32 shrink-0">
+                            {lang === 'es' ? 'Servicios:' : 'Services:'}
+                          </dt>
+                          <dd>{form.categoriesServed.length} {lang === 'es' ? 'seleccionados' : 'selected'}</dd>
+                        </div>
+                        <div className="flex gap-2 flex-wrap">
+                          <dt className="text-muted-foreground min-w-32 shrink-0">
+                            {lang === 'es' ? 'Áreas:' : 'Areas:'}
+                          </dt>
+                          <dd>{form.areasServed.length} {lang === 'es' ? 'seleccionadas' : 'selected'}</dd>
+                        </div>
+                        {form.minimumCallout && (
+                          <div className="flex gap-2 flex-wrap">
+                            <dt className="text-muted-foreground min-w-32 shrink-0">
+                              {lang === 'es' ? 'Visita mínima:' : 'Min. callout:'}
+                            </dt>
+                            <dd>AWG {form.minimumCallout}</dd>
+                          </div>
+                        )}
+                      </dl>
+                    </div>
+
+                    {/* Photos note */}
+                    <div className="bg-secondary/5 border border-secondary/20 rounded-lg p-4">
+                      <p className="text-sm">
+                        <span className="font-medium">📸 {lang === 'es' ? 'Fotos' : 'Photos'}:</span>{' '}
+                        <span className="text-muted-foreground">{t('register.photos.note')}</span>
+                      </p>
+                    </div>
+
+                    {/* Terms */}
+                    <label className="flex items-start gap-3 cursor-pointer group">
+                      <Checkbox
+                        className="mt-0.5"
+                        checked={form.acceptTerms}
+                        onCheckedChange={v => set('acceptTerms', !!v)}
+                      />
+                      <span className="text-sm leading-relaxed group-hover:text-foreground transition-colors">
+                        {lang === 'es' ? 'He leído y acepto los ' : 'I have read and accept the '}
+                        <Link href="/terms" className="text-primary hover:underline">
+                          {lang === 'es' ? 'Términos y Condiciones del Proveedor' : 'Provider Terms & Conditions'}
+                        </Link>
+                        {' *'}
+                      </span>
+                    </label>
+                  </>
+                )}
+
+                {/* Error display */}
+                {error && (
+                  <div className="bg-destructive/10 text-destructive text-sm rounded-md px-4 py-3 border border-destructive/20">
+                    {error}
+                  </div>
+                )}
+
+                {/* Step navigation */}
+                <div className={`flex gap-3 pt-2 ${step > 1 ? 'justify-between' : 'justify-end'}`}>
+                  {step > 1 && (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      onClick={() => { setError(null); setStep(s => s - 1); window.scrollTo({ top: 0, behavior: 'smooth' }); }}
+                      className="gap-2"
+                    >
+                      <ChevronLeft className="h-4 w-4" />
+                      {t('register.back')}
+                    </Button>
+                  )}
+                  {step < 3 ? (
+                    <Button type="submit" className="gap-2">
+                      {t('register.next')}
+                      <ChevronRight className="h-4 w-4" />
+                    </Button>
+                  ) : (
+                    <Button type="submit" disabled={loading} className="gap-2 min-w-36">
+                      {loading
+                        ? (lang === 'es' ? 'Enviando...' : 'Submitting...')
+                        : t('register.submit')}
+                    </Button>
+                  )}
+                </div>
+              </CardContent>
+            </Card>
+          </form>
+
+          <p className="text-center text-sm text-muted-foreground mt-6">
+            {lang === 'es' ? '¿Ya tienes una cuenta?' : 'Already have an account?'}{' '}
+            <Link href="/provider/login" className="text-primary hover:underline font-medium">
+              {lang === 'es' ? 'Iniciar sesión' : 'Sign in'}
+            </Link>
+          </p>
         </div>
       </main>
       <Footer />

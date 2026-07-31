@@ -1,19 +1,385 @@
+import { useState, useEffect, useCallback } from 'react';
 import { AdminLayout } from '@/components/admin-layout';
-import { Card, CardContent } from '@/components/ui/card';
-import { Users } from 'lucide-react';
-import { EmptyState } from '@/components/empty-state';
+import { Button } from '@/components/ui/button';
+import { Badge } from '@/components/ui/badge';
+import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { Textarea } from '@/components/ui/textarea';
+import { Label } from '@/components/ui/label';
+import {
+  Dialog,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+  DialogDescription,
+} from '@/components/ui/dialog';
+import { useAuth } from '@/contexts/auth-context';
+import { Loader2, User, CheckCircle, XCircle, AlertCircle, Clock, ChevronRight } from 'lucide-react';
+
+interface Provider {
+  id: string;
+  displayName: string;
+  bio: string | null;
+  whatsapp: string | null;
+  isCompany: boolean;
+  legalName: string | null;
+  status: string;
+  minimumCallout: number | null;
+  quotesFromPhotos: boolean;
+  inspectionPolicy: string | null;
+  languages: string;
+  createdAt: string;
+  categoriesServed?: string[];
+  areasServed?: string[];
+  // from join with account
+  email?: string;
+  preferredLanguage?: string;
+}
+
+const STATUS_LABELS: Record<string, { label: string; color: string; icon: typeof Clock }> = {
+  application_submitted: { label: 'Pending Review', color: 'bg-yellow-100 text-yellow-800 border-yellow-200', icon: Clock },
+  application_incomplete: { label: 'Incomplete', color: 'bg-gray-100 text-gray-700 border-gray-200', icon: AlertCircle },
+  pending_changes: { label: 'Changes Requested', color: 'bg-orange-100 text-orange-800 border-orange-200', icon: AlertCircle },
+  active: { label: 'Approved', color: 'bg-green-100 text-green-800 border-green-200', icon: CheckCircle },
+  active_paused: { label: 'Paused', color: 'bg-blue-100 text-blue-700 border-blue-200', icon: Clock },
+  rejected: { label: 'Rejected', color: 'bg-red-100 text-red-800 border-red-200', icon: XCircle },
+  suspended: { label: 'Suspended', color: 'bg-red-100 text-red-800 border-red-200', icon: XCircle },
+};
+
+const FILTER_TABS = [
+  { key: '', label: 'All' },
+  { key: 'application_submitted', label: 'Pending' },
+  { key: 'pending_changes', label: 'Changes Requested' },
+  { key: 'active', label: 'Approved' },
+  { key: 'rejected', label: 'Rejected' },
+];
+
+function StatusBadge({ status }: { status: string }) {
+  const meta = STATUS_LABELS[status] ?? { label: status, color: 'bg-gray-100 text-gray-700 border-gray-200', icon: Clock };
+  return (
+    <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium border ${meta.color}`}>
+      {meta.label}
+    </span>
+  );
+}
 
 export default function AdminProvidersPage() {
+  const { token } = useAuth();
+  const [filter, setFilter] = useState('');
+  const [providers, setProviders] = useState<Provider[]>([]);
+  const [total, setTotal] = useState(0);
+  const [loading, setLoading] = useState(true);
+  const [selected, setSelected] = useState<Provider | null>(null);
+  const [detailLoading, setDetailLoading] = useState(false);
+  const [actionLoading, setActionLoading] = useState(false);
+  const [notes, setNotes] = useState('');
+  const [actionSuccess, setActionSuccess] = useState('');
+
+  const fetchProviders = useCallback(async () => {
+    setLoading(true);
+    try {
+      const url = `/api/admin/providers${filter ? `?status=${filter}` : ''}`;
+      const res = await fetch(url, { headers: { Authorization: `Bearer ${token}` } });
+      if (res.ok) {
+        const data = await res.json();
+        setProviders(data.providers ?? []);
+        setTotal(data.total ?? 0);
+      }
+    } finally {
+      setLoading(false);
+    }
+  }, [filter, token]);
+
+  useEffect(() => { fetchProviders(); }, [fetchProviders]);
+
+  const openDetail = async (p: Provider) => {
+    setSelected(p);
+    setNotes('');
+    setActionSuccess('');
+    setDetailLoading(true);
+    try {
+      const res = await fetch(`/api/admin/providers/${p.id}`, {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (res.ok) {
+        const data = await res.json();
+        setSelected(data);
+      }
+    } finally {
+      setDetailLoading(false);
+    }
+  };
+
+  const applyStatus = async (status: string) => {
+    if (!selected) return;
+    setActionLoading(true);
+    setActionSuccess('');
+    try {
+      const res = await fetch(`/api/admin/providers/${selected.id}/status`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify({ status, notes: notes.trim() || undefined }),
+      });
+      if (res.ok) {
+        const label = STATUS_LABELS[status]?.label ?? status;
+        setActionSuccess(`Status updated to "${label}". Email sent to provider.`);
+        setSelected(prev => prev ? { ...prev, status } : null);
+        fetchProviders();
+      }
+    } finally {
+      setActionLoading(false);
+    }
+  };
+
   return (
     <AdminLayout>
       <div className="space-y-6">
-        <h1 className="font-display text-3xl font-bold">Providers</h1>
-        <EmptyState
-          icon={Users}
-          title="No providers yet"
-          description="Registered providers will appear here"
-        />
+        {/* Header */}
+        <div className="flex items-center justify-between">
+          <div>
+            <h1 className="font-display text-3xl font-bold">Providers</h1>
+            <p className="text-muted-foreground text-sm mt-1">{total} total providers</p>
+          </div>
+        </div>
+
+        {/* Filter tabs */}
+        <div className="flex gap-1 border-b">
+          {FILTER_TABS.map(tab => (
+            <button
+              key={tab.key}
+              onClick={() => setFilter(tab.key)}
+              className={`px-4 py-2 text-sm font-medium border-b-2 -mb-px transition-colors ${
+                filter === tab.key
+                  ? 'border-primary text-primary'
+                  : 'border-transparent text-muted-foreground hover:text-foreground'
+              }`}
+            >
+              {tab.label}
+            </button>
+          ))}
+        </div>
+
+        {/* Provider list */}
+        {loading ? (
+          <div className="flex items-center justify-center py-16">
+            <Loader2 className="h-8 w-8 animate-spin text-muted-foreground" />
+          </div>
+        ) : providers.length === 0 ? (
+          <div className="text-center py-16">
+            <User className="h-12 w-12 text-muted-foreground mx-auto mb-4" />
+            <p className="text-muted-foreground font-medium">No providers found</p>
+            <p className="text-sm text-muted-foreground mt-1">
+              {filter ? 'Try a different status filter.' : 'Provider applications will appear here.'}
+            </p>
+          </div>
+        ) : (
+          <div className="space-y-3">
+            {providers.map(p => (
+              <button
+                key={p.id}
+                onClick={() => openDetail(p)}
+                className="w-full text-left"
+              >
+                <Card className="hover:shadow-md transition-all hover:border-primary/30 cursor-pointer group">
+                  <CardContent className="py-4 px-5">
+                    <div className="flex items-center justify-between gap-4">
+                      <div className="flex items-center gap-3 min-w-0">
+                        <div className="h-10 w-10 rounded-full bg-primary/10 flex items-center justify-center shrink-0">
+                          <span className="font-display font-bold text-primary text-sm">
+                            {p.displayName.charAt(0).toUpperCase()}
+                          </span>
+                        </div>
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <span className="font-semibold text-sm truncate">{p.displayName}</span>
+                            {p.isCompany && (
+                              <span className="text-xs text-muted-foreground border rounded px-1.5 py-0.5">Company</span>
+                            )}
+                          </div>
+                          <div className="flex items-center gap-3 mt-0.5 flex-wrap">
+                            <StatusBadge status={p.status} />
+                            <span className="text-xs text-muted-foreground">
+                              Applied {new Date(p.createdAt).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })}
+                            </span>
+                            {p.whatsapp && (
+                              <span className="text-xs text-muted-foreground hidden sm:block">{p.whatsapp}</span>
+                            )}
+                          </div>
+                        </div>
+                      </div>
+                      <ChevronRight className="h-4 w-4 text-muted-foreground group-hover:text-primary shrink-0 transition-colors" />
+                    </div>
+                  </CardContent>
+                </Card>
+              </button>
+            ))}
+          </div>
+        )}
       </div>
+
+      {/* Provider detail dialog */}
+      <Dialog open={!!selected} onOpenChange={open => { if (!open) setSelected(null); }}>
+        <DialogContent className="max-w-2xl max-h-[90vh] overflow-y-auto">
+          {selected && (
+            <>
+              <DialogHeader>
+                <DialogTitle className="flex items-center gap-3">
+                  <div className="h-10 w-10 rounded-full bg-primary/10 flex items-center justify-center shrink-0">
+                    <span className="font-display font-bold text-primary">
+                      {selected.displayName.charAt(0).toUpperCase()}
+                    </span>
+                  </div>
+                  <div>
+                    <span className="block">{selected.displayName}</span>
+                    <StatusBadge status={selected.status} />
+                  </div>
+                </DialogTitle>
+                <DialogDescription>
+                  Applied {new Date(selected.createdAt).toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' })}
+                </DialogDescription>
+              </DialogHeader>
+
+              {detailLoading ? (
+                <div className="flex items-center justify-center py-12">
+                  <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
+                </div>
+              ) : (
+                <div className="space-y-5 mt-2">
+                  {/* Contact */}
+                  <section>
+                    <h3 className="text-sm font-semibold text-muted-foreground uppercase tracking-wide mb-3">Contact</h3>
+                    <dl className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-sm">
+                      {selected.email && (
+                        <div><dt className="text-muted-foreground">Email</dt><dd className="font-medium break-all">{selected.email}</dd></div>
+                      )}
+                      {selected.whatsapp && (
+                        <div><dt className="text-muted-foreground">WhatsApp</dt><dd className="font-medium">{selected.whatsapp}</dd></div>
+                      )}
+                      {selected.legalName && (
+                        <div><dt className="text-muted-foreground">Legal Name</dt><dd className="font-medium">{selected.legalName}</dd></div>
+                      )}
+                      <div><dt className="text-muted-foreground">Type</dt><dd className="font-medium">{selected.isCompany ? 'Company' : 'Individual'}</dd></div>
+                      {selected.preferredLanguage && (
+                        <div><dt className="text-muted-foreground">Language</dt><dd className="font-medium">{selected.preferredLanguage === 'es' ? 'Spanish' : 'English'}</dd></div>
+                      )}
+                    </dl>
+                  </section>
+
+                  {/* Bio */}
+                  {selected.bio && (
+                    <section>
+                      <h3 className="text-sm font-semibold text-muted-foreground uppercase tracking-wide mb-2">About</h3>
+                      <p className="text-sm leading-relaxed">{selected.bio}</p>
+                    </section>
+                  )}
+
+                  {/* Services & Areas */}
+                  <section>
+                    <h3 className="text-sm font-semibold text-muted-foreground uppercase tracking-wide mb-3">Services & Coverage</h3>
+                    <div className="grid grid-cols-2 gap-4 text-sm">
+                      <div>
+                        <dt className="text-muted-foreground mb-1">Services offered</dt>
+                        <dd className="font-medium">{(selected.categoriesServed?.length ?? 0)} categories</dd>
+                      </div>
+                      <div>
+                        <dt className="text-muted-foreground mb-1">Areas served</dt>
+                        <dd className="font-medium">{(selected.areasServed?.length ?? 0)} areas</dd>
+                      </div>
+                    </div>
+                  </section>
+
+                  {/* Pricing */}
+                  <section>
+                    <h3 className="text-sm font-semibold text-muted-foreground uppercase tracking-wide mb-3">Pricing</h3>
+                    <dl className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-sm">
+                      <div>
+                        <dt className="text-muted-foreground">Min. callout</dt>
+                        <dd className="font-medium">{selected.minimumCallout ? `AWG ${selected.minimumCallout}` : '—'}</dd>
+                      </div>
+                      <div>
+                        <dt className="text-muted-foreground">Quote from photos</dt>
+                        <dd className="font-medium">{selected.quotesFromPhotos ? '✓ Yes' : '✗ No'}</dd>
+                      </div>
+                      <div>
+                        <dt className="text-muted-foreground">Inspection required</dt>
+                        <dd className="font-medium">{selected.inspectionPolicy === 'required' ? '✓ Yes' : '✗ No'}</dd>
+                      </div>
+                    </dl>
+                  </section>
+
+                  {/* Admin action */}
+                  <section className="border-t pt-5">
+                    <h3 className="text-sm font-semibold mb-3">Admin Action</h3>
+
+                    {actionSuccess && (
+                      <div className="bg-green-50 text-green-800 text-sm rounded-md px-4 py-3 border border-green-200 mb-4 flex items-center gap-2">
+                        <CheckCircle className="h-4 w-4 shrink-0" />
+                        {actionSuccess}
+                      </div>
+                    )}
+
+                    <div className="space-y-3">
+                      <div>
+                        <Label htmlFor="admin-notes" className="text-sm">Notes to provider (optional)</Label>
+                        <Textarea
+                          id="admin-notes"
+                          value={notes}
+                          onChange={e => setNotes(e.target.value)}
+                          placeholder="Add a note explaining the decision — this will be included in the email sent to the provider."
+                          className="mt-1.5 resize-none"
+                          rows={3}
+                        />
+                      </div>
+
+                      <div className="flex flex-wrap gap-2">
+                        {selected.status !== 'active' && (
+                          <Button
+                            onClick={() => applyStatus('active')}
+                            disabled={actionLoading}
+                            className="gap-2 bg-green-600 hover:bg-green-700 text-white"
+                          >
+                            {actionLoading ? <Loader2 className="h-4 w-4 animate-spin" /> : <CheckCircle className="h-4 w-4" />}
+                            Approve
+                          </Button>
+                        )}
+                        <Button
+                          variant="outline"
+                          onClick={() => applyStatus('pending_changes')}
+                          disabled={actionLoading}
+                          className="gap-2 border-orange-300 text-orange-700 hover:bg-orange-50"
+                        >
+                          <AlertCircle className="h-4 w-4" />
+                          Request Changes
+                        </Button>
+                        {selected.status !== 'rejected' && (
+                          <Button
+                            variant="outline"
+                            onClick={() => applyStatus('rejected')}
+                            disabled={actionLoading}
+                            className="gap-2 border-red-300 text-red-700 hover:bg-red-50"
+                          >
+                            <XCircle className="h-4 w-4" />
+                            Reject
+                          </Button>
+                        )}
+                        {selected.status === 'active' && (
+                          <Button
+                            variant="outline"
+                            onClick={() => applyStatus('suspended')}
+                            disabled={actionLoading}
+                            className="gap-2 text-muted-foreground"
+                          >
+                            Suspend
+                          </Button>
+                        )}
+                      </div>
+                    </div>
+                  </section>
+                </div>
+              )}
+            </>
+          )}
+        </DialogContent>
+      </Dialog>
     </AdminLayout>
   );
 }
