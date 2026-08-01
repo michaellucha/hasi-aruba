@@ -1,6 +1,6 @@
 import { Router } from "express";
-import { db, customerRequestsTable, requestStatusHistoryTable, requestSequenceTable, requestProviderInvitesTable, providerResponsesTable, providerProfilesTable, jobsTable, jobOriginRecordsTable, completionConfirmationsTable, reviewsTable, platformSettingsTable, requestMediaTable, mediaUploadTokensTable, providerFeeEntriesTable, requestOpportunityEventsTable, providerServicesTable, providerAreasTable, providerAccountsTable, serviceCategoriesTable, arubaAreasTable, providerAgreementsTable } from "@workspace/db";
-import { eq, and, sql, avg, count, or } from "drizzle-orm";
+import { db, customerRequestsTable, requestStatusHistoryTable, requestSequenceTable, requestProviderInvitesTable, providerResponsesTable, providerProfilesTable, jobsTable, jobOriginRecordsTable, completionConfirmationsTable, reviewsTable, platformSettingsTable, requestMediaTable, mediaUploadTokensTable, providerFeeEntriesTable, requestOpportunityEventsTable, providerServicesTable, providerAreasTable, providerAccountsTable, serviceCategoriesTable, arubaAreasTable, providerAgreementsTable, antiBypassResponsesTable, circumventionFlagsTable } from "@workspace/db";
+import { eq, and, sql, avg, count, or, isNull } from "drizzle-orm";
 import { ObjectStorageService, ObjectNotFoundError } from "../lib/objectStorage";
 import { AGREEMENT_VERSION } from "../lib/agreement";
 
@@ -13,7 +13,7 @@ const ALLOWED_IMAGE_CONTENT_TYPES = new Set([
 const MAX_FILE_SIZE_BYTES = 10 * 1024 * 1024;
 import { generateId, generateSecureToken, formatRequestNumber } from "../lib/tokens";
 import { logAudit } from "../lib/audit";
-import { sendEmail, customerRequestConfirmation, completionConfirmationEmail, reviewInvitationEmail, providerSelectedEmail, customerSelectionConfirmationEmail, preferredProviderOpportunityEmail, inspectionScheduledEmail } from "../lib/email";
+import { sendEmail, customerRequestConfirmation, completionConfirmationEmail, reviewInvitationEmail, providerSelectedEmail, customerSelectionConfirmationEmail, preferredProviderOpportunityEmail, inspectionScheduledEmail, antiBypassQuestionEmail } from "../lib/email";
 import { logger } from "../lib/logger";
 import { triggerGeneralRelease } from "../lib/autoRelease";
 import { autoPublishResponse } from "../lib/autoPublish";
@@ -617,12 +617,12 @@ router.get("/confirm/:token", async (req, res) => {
   if (!request) { res.status(404).json({ error: "Not found" }); return; }
   const [job] = await db.select().from(jobsTable).where(eq(jobsTable.requestId, request.id)).limit(1);
   const [provider] = job ? await db.select().from(providerProfilesTable).where(eq(providerProfilesTable.id, job.providerId)).limit(1) : [null];
-  res.json({ requestNumber: request.requestNumber, providerName: provider?.displayName, finalPrice: job?.finalPrice, jobStatus: job?.status });
+  res.json({ requestNumber: request.requestNumber, providerName: provider?.displayName ?? "Provider", finalPrice: job?.finalPrice, jobStatus: job?.status, lang: (request.preferredLanguage as "en" | "es") ?? "en" });
 });
 
 // POST /api/requests/confirm/:token
 router.post("/confirm/:token", async (req, res) => {
-  const { outcome, issueDescription } = req.body as { outcome: string; issueDescription?: string };
+  const { outcome, issueDescription, finalAmountPaid } = req.body as { outcome: string; issueDescription?: string; finalAmountPaid?: number };
 
   // Validate outcome against the three allowed values
   const ALLOWED_OUTCOMES = ["confirmed", "issue", "not_completed"] as const;
@@ -631,8 +631,8 @@ router.post("/confirm/:token", async (req, res) => {
     return;
   }
   // Require a description whenever something went wrong
-  if (outcome !== "confirmed" && !issueDescription?.trim()) {
-    res.status(400).json({ error: "issueDescription is required when outcome is not 'confirmed'" });
+  if (outcome === "issue" && !issueDescription?.trim()) {
+    res.status(400).json({ error: "issueDescription is required when reporting an issue" });
     return;
   }
 
@@ -679,7 +679,7 @@ router.post("/confirm/:token", async (req, res) => {
     // All writes in the same transaction — exactly one confirmation row, one fee entry
     await tx.insert(completionConfirmationsTable).values({
       id: generateId(), jobId: job.id, outcome: validOutcome, issueDescription: issueDescription?.trim(),
-      confirmedFinalPrice: job.finalPrice, confirmedAt: new Date(),
+      confirmedFinalPrice: (typeof finalAmountPaid === "number" && isFinite(finalAmountPaid) && finalAmountPaid >= 0) ? finalAmountPaid : job.finalPrice, confirmedAt: new Date(),
     });
     await tx.update(customerRequestsTable).set({ status: newRequestStatus }).where(eq(customerRequestsTable.id, request.id));
     await tx.insert(requestStatusHistoryTable).values({ id: generateId(), requestId: request.id, status: newRequestStatus, changedBy: "customer" });
@@ -716,7 +716,39 @@ router.post("/confirm/:token", async (req, res) => {
     } catch { /* non-fatal */ }
   }
 
-  res.json({ outcome: validOutcome, message: "Confirmation recorded" });
+  // Anti-bypass question: triggered when customer says "Not yet" and contact details were already revealed
+  if (validOutcome === "not_completed" && job.contactRevealedAt && !job.antiBypassSentAt) {
+    try {
+      const antiBypassToken = generateSecureToken();
+      // Claim the slot with token only — sentAt is set AFTER delivery is confirmed durable
+      const claimed = await db.update(jobsTable)
+        .set({ antiBypassToken })
+        .where(and(eq(jobsTable.id, job.id), isNull(jobsTable.antiBypassToken)))
+        .returning({ id: jobsTable.id });
+      if (claimed.length > 0) {
+        const { publicUrl } = await getSettings();
+        const lang = (request.preferredLanguage as "en" | "es") ?? "en";
+        const antiBypassUrl = `${publicUrl}/anti-bypass/${antiBypassToken}`;
+        const html = antiBypassQuestionEmail(lang, request.requestNumber, antiBypassUrl);
+        // sendEmail always resolves — Resend failures go to the outbox for admin retry
+        await sendEmail({
+          to: request.email,
+          subject: lang === "es"
+            ? `Pregunta sobre su experiencia — ${request.requestNumber}`
+            : `A question about your experience — ${request.requestNumber}`,
+          html,
+        });
+        // Record delivery state AFTER the email is durably accepted
+        const sentAt = new Date();
+        await db.update(jobsTable).set({ antiBypassSentAt: sentAt }).where(eq(jobsTable.id, job.id));
+        await db.insert(antiBypassResponsesTable).values({ id: generateId(), jobId: job.id, sentAt });
+      }
+    } catch (err) {
+      logger.error({ err, jobId: job.id }, "Failed to trigger anti-bypass question");
+    }
+  }
+
+  res.json({ outcome: validOutcome, message: "Confirmation recorded", reviewToken: reviewToken ?? undefined });
 });
 
 // GET /api/requests/review/:token
@@ -863,5 +895,71 @@ async function grantEarlyAccess({ requestId, requestNumber, categoryId, areaId, 
     }
   }
 }
+
+// GET /api/requests/anti-bypass/:token — question context for the anti-bypass page
+router.get("/anti-bypass/:token", async (req, res) => {
+  const [job] = await db.select().from(jobsTable).where(eq(jobsTable.antiBypassToken, req.params.token)).limit(1);
+  if (!job) { res.status(404).json({ error: "Not found" }); return; }
+  const [request] = await db.select().from(customerRequestsTable).where(eq(customerRequestsTable.id, job.requestId)).limit(1);
+  const [provider] = await db.select({ displayName: providerProfilesTable.displayName })
+    .from(providerProfilesTable).where(eq(providerProfilesTable.id, job.providerId)).limit(1);
+  const [existing] = await db.select({ response: antiBypassResponsesTable.response })
+    .from(antiBypassResponsesTable).where(eq(antiBypassResponsesTable.jobId, job.id)).limit(1);
+  res.json({
+    requestNumber: request?.requestNumber ?? null,
+    providerName: provider?.displayName ?? null,
+    lang: (request?.preferredLanguage as "en" | "es") ?? "en",
+    responded: !!existing?.response,
+  });
+});
+
+// POST /api/requests/anti-bypass/:token — record customer response
+router.post("/anti-bypass/:token", async (req, res) => {
+  const { response } = req.body as { response: string };
+  const ALLOWED_RESPONSES = ["yes", "no", "help"] as const;
+  if (!ALLOWED_RESPONSES.includes(response as typeof ALLOWED_RESPONSES[number])) {
+    res.status(400).json({ error: "Invalid response. Allowed: yes, no, help" }); return;
+  }
+  const validResponse = response as "yes" | "no" | "help";
+
+  const [job] = await db.select().from(jobsTable).where(eq(jobsTable.antiBypassToken, req.params.token)).limit(1);
+  if (!job) { res.status(404).json({ error: "Not found" }); return; }
+
+  const [existing] = await db.select({ id: antiBypassResponsesTable.id, response: antiBypassResponsesTable.response })
+    .from(antiBypassResponsesTable).where(eq(antiBypassResponsesTable.jobId, job.id)).limit(1);
+  if (existing?.response) {
+    res.json({ message: "Response already recorded", response: existing.response }); return;
+  }
+
+  const now = new Date();
+  if (existing) {
+    await db.update(antiBypassResponsesTable)
+      .set({ response: validResponse, respondedAt: now })
+      .where(eq(antiBypassResponsesTable.id, existing.id));
+  } else {
+    await db.insert(antiBypassResponsesTable).values({
+      id: generateId(), jobId: job.id, response: validResponse,
+      respondedAt: now, sentAt: job.antiBypassSentAt ?? now,
+    });
+  }
+
+  if (validResponse === "yes") {
+    await db.insert(circumventionFlagsTable).values({
+      id: generateId(), jobId: job.id,
+      flagType: "customer_confirmed_bypass",
+      flagSource: "anti_bypass_response",
+      notes: `Customer confirmed working outside Hasi Aruba for job ${job.jobNumber}`,
+    });
+  } else if (validResponse === "help") {
+    await db.insert(circumventionFlagsTable).values({
+      id: generateId(), jobId: job.id,
+      flagType: "support_request",
+      flagSource: "anti_bypass_response",
+      notes: `Customer requested help regarding job ${job.jobNumber}`,
+    });
+  }
+
+  res.json({ message: "Response recorded", response: validResponse });
+});
 
 export default router;

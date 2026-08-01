@@ -1,12 +1,12 @@
 import { Router } from "express";
-import { db, providerProfilesTable, providerServicesTable, providerAreasTable, requestProviderInvitesTable, providerResponsesTable, customerRequestsTable, jobsTable, jobStatusHistoryTable, reviewsTable, invoicesTable, invoiceSequenceTable, monthlyStatementsTable, statementItemsTable, providerFeeEntriesTable, requestStatusHistoryTable, platformSettingsTable, pricingTiersTable, serviceCategoriesTable, arubaAreasTable, requestMediaTable, providerWorkPhotosTable, mediaUploadTokensTable, providerAgreementsTable } from "@workspace/db";
+import { db, providerProfilesTable, providerServicesTable, providerAreasTable, requestProviderInvitesTable, providerResponsesTable, customerRequestsTable, jobsTable, jobStatusHistoryTable, reviewsTable, invoicesTable, invoiceSequenceTable, monthlyStatementsTable, statementItemsTable, providerFeeEntriesTable, requestStatusHistoryTable, platformSettingsTable, pricingTiersTable, serviceCategoriesTable, arubaAreasTable, requestMediaTable, providerWorkPhotosTable, mediaUploadTokensTable, providerAgreementsTable, antiBypassResponsesTable } from "@workspace/db";
 import { AGREEMENT_VERSION } from "../lib/agreement";
 import { eq, and, desc, sql, avg, count, sum, isNull, gt, or } from "drizzle-orm";
 import { requireAuth, type AuthenticatedRequest } from "../lib/auth";
 import { generateId, generateSecureToken } from "../lib/tokens";
 import { calculatePricingBreakdown } from "../lib/pricing";
     import { autoPublishResponse } from "../lib/autoPublish";
-import { sendEmail, completionConfirmationEmail } from "../lib/email";
+import { sendEmail, completionConfirmationEmail, antiBypassQuestionEmail } from "../lib/email";
 import { logAudit } from "../lib/audit";
 
 const router = Router();
@@ -629,6 +629,43 @@ router.patch("/jobs/:id/status", async (req, res) => {
   if (!job) { res.status(404).json({ error: "Job not found" }); return; }
   await db.update(jobsTable).set({ status }).where(eq(jobsTable.id, job.id));
   await db.insert(jobStatusHistoryTable).values({ id: generateId(), jobId: job.id, status, notes, changedBy: pid });
+
+  // Anti-bypass question: when provider cancels a job where contact details were already revealed
+  if (status === "cancelled" && job.contactRevealedAt && !job.antiBypassSentAt) {
+    try {
+      const antiBypassToken = generateSecureToken();
+      // Claim the slot with token only — sentAt is set AFTER delivery is confirmed durable
+      const claimed = await db.update(jobsTable)
+        .set({ antiBypassToken })
+        .where(and(eq(jobsTable.id, job.id), isNull(jobsTable.antiBypassToken)))
+        .returning({ id: jobsTable.id });
+      if (claimed.length > 0) {
+        const [request] = await db.select().from(customerRequestsTable).where(eq(customerRequestsTable.id, job.requestId)).limit(1);
+        if (request?.email) {
+          const [settings] = await db.select().from(platformSettingsTable).where(eq(platformSettingsTable.id, "singleton")).limit(1).catch(() => [null]);
+          const publicUrl = (settings as any)?.hasiPublicUrl ?? "https://hasiaruba.com";
+          const lang = (request.preferredLanguage as "en" | "es") ?? "en";
+          const antiBypassUrl = `${publicUrl}/anti-bypass/${antiBypassToken}`;
+          const html = antiBypassQuestionEmail(lang, request.requestNumber, antiBypassUrl);
+          // sendEmail always resolves — Resend failures go to the outbox for admin retry
+          await sendEmail({
+            to: request.email,
+            subject: lang === "es"
+              ? `Pregunta sobre su experiencia — ${request.requestNumber}`
+              : `A question about your experience — ${request.requestNumber}`,
+            html,
+          });
+          // Record delivery state AFTER the email is durably accepted
+          const sentAt = new Date();
+          await db.update(jobsTable).set({ antiBypassSentAt: sentAt }).where(eq(jobsTable.id, job.id));
+          await db.insert(antiBypassResponsesTable).values({ id: generateId(), jobId: job.id, sentAt });
+        }
+      }
+    } catch (err) {
+      // Non-fatal — status update already succeeded
+    }
+  }
+
   res.json({ status, message: "Status updated" });
 });
 
@@ -648,7 +685,7 @@ router.post("/jobs/:id/complete", async (req, res) => {
 
   const confirmationToken = generateSecureToken();
   await db.update(customerRequestsTable).set({ status: "completion_pending", confirmationToken }).where(eq(customerRequestsTable.id, request.id));
-  await db.update(jobsTable).set({ status: "completion_pending", finalPrice, completionNotes: body.completionNotes, warrantyInfo: body.warrantyInfo }).where(eq(jobsTable.id, job.id));
+  await db.update(jobsTable).set({ status: "completion_pending", finalPrice, completionNotes: body.completionNotes, warrantyInfo: body.warrantyInfo, completionPendingAt: new Date() }).where(eq(jobsTable.id, job.id));
   await db.insert(requestStatusHistoryTable).values({ id: generateId(), requestId: request.id, status: "completion_pending", changedBy: pid });
 
   const [profile] = await db.select().from(providerProfilesTable).where(eq(providerProfilesTable.id, pid)).limit(1);

@@ -354,6 +354,41 @@ export function reviewInvitationEmail(lang: "en" | "es", requestNumber: string, 
     return buildEmail(lang, subject, content);
     }
 
+export function completionReminderEmail(lang: "en" | "es", requestNumber: string, providerName: string, confirmUrl: string): string {
+  const en = `
+    <h2>Reminder: Was the Work Completed? — ${requestNumber}</h2>
+    <p>We're following up on your job with <strong>${providerName}</strong>.</p>
+    <p>Please take a moment to let us know whether the work was completed:</p>
+    <p><a href="${confirmUrl}" class="btn">Confirm or Report Issue</a></p>
+    <p>Your response helps us close out the job and ensure you receive great service.</p>`;
+  const es = `
+    <h2>Recordatorio: ¿Se completó el trabajo? — ${requestNumber}</h2>
+    <p>Hacemos seguimiento a tu trabajo con <strong>${providerName}</strong>.</p>
+    <p>Por favor tómate un momento para indicarnos si el trabajo fue completado:</p>
+    <p><a href="${confirmUrl}" class="btn">Confirmar o Reportar Problema</a></p>`;
+  const content = lang === "es" ? es : en;
+  const subject = lang === "es" ? `Recordatorio — ${requestNumber}` : `Reminder — ${requestNumber}`;
+  return buildEmail(lang, subject, content);
+}
+
+export function antiBypassQuestionEmail(lang: "en" | "es", requestNumber: string, antiBypassUrl: string): string {
+  const en = `
+    <h2>A Quick Question About Your Experience — ${requestNumber}</h2>
+    <p>We noticed that your recent job (${requestNumber}) was not completed through Hasi Aruba.</p>
+    <p>We have one confidential question to help us improve the platform:</p>
+    <p><a href="${antiBypassUrl}" class="btn">Answer One Question</a></p>
+    <p>This takes less than 10 seconds and helps us serve you better.</p>`;
+  const es = `
+    <h2>Una pregunta sobre su experiencia — ${requestNumber}</h2>
+    <p>Notamos que tu trabajo reciente (${requestNumber}) no fue completado a través de Hasi Aruba.</p>
+    <p>Tenemos una pregunta confidencial para ayudarnos a mejorar la plataforma:</p>
+    <p><a href="${antiBypassUrl}" class="btn">Responder una Pregunta</a></p>
+    <p>Toma menos de 10 segundos y nos ayuda a servirte mejor.</p>`;
+  const content = lang === "es" ? es : en;
+  const subject = lang === "es" ? `Pregunta sobre su experiencia — ${requestNumber}` : `A question about your experience — ${requestNumber}`;
+  return buildEmail(lang, subject, content);
+}
+
     export function inspectionScheduledEmail(
     lang: "en" | "es",
     recipientName: string,

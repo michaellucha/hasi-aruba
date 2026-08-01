@@ -24,6 +24,11 @@ export const jobsTable = pgTable("jobs", {
   selectionReversedReason: text("selection_reversed_reason"),
   completedAt: timestamp("completed_at", { withTimezone: true }),
   contactRevealedAt: timestamp("contact_revealed_at", { withTimezone: true }),
+  completionPendingAt: timestamp("completion_pending_at", { withTimezone: true }),
+  confirmationReminderSentAt: timestamp("confirmation_reminder_sent_at", { withTimezone: true }),
+  antiBypassToken: text("anti_bypass_token"),
+  antiBypassSentAt: timestamp("anti_bypass_sent_at", { withTimezone: true }),
+  antiBypassReminderSentAt: timestamp("anti_bypass_reminder_sent_at", { withTimezone: true }),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow().$onUpdate(() => new Date()),
 });
@@ -93,8 +98,29 @@ export const jobSequenceTable = pgTable("job_sequence", {
   lastNumber: text("last_number").notNull().default("1000"),
 });
 
+export const antiBypassResponsesTable = pgTable("anti_bypass_responses", {
+  id: text("id").primaryKey(),
+  jobId: text("job_id").notNull().references(() => jobsTable.id),
+  response: text("response"), // 'yes' | 'no' | 'help', null until responded
+  respondedAt: timestamp("responded_at", { withTimezone: true }),
+  sentAt: timestamp("sent_at", { withTimezone: true }).notNull(),
+  reminderSentAt: timestamp("reminder_sent_at", { withTimezone: true }),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+export const circumventionFlagsTable = pgTable("circumvention_flags", {
+  id: text("id").primaryKey(),
+  jobId: text("job_id").notNull().references(() => jobsTable.id),
+  flagType: text("flag_type").notNull(), // 'customer_confirmed_bypass' | 'support_request'
+  flagSource: text("flag_source").notNull().default("anti_bypass_response"),
+  notes: text("notes"),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
 export const insertJobSchema = createInsertSchema(jobsTable).omit({ createdAt: true, updatedAt: true });
 export type Job = typeof jobsTable.$inferSelect;
 export type InsertJob = z.infer<typeof insertJobSchema>;
 export type CompletionConfirmation = typeof completionConfirmationsTable.$inferSelect;
 export type JobOriginRecord = typeof jobOriginRecordsTable.$inferSelect;
+export type AntiBypassResponse = typeof antiBypassResponsesTable.$inferSelect;
+export type CircumventionFlag = typeof circumventionFlagsTable.$inferSelect;

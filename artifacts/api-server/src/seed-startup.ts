@@ -134,6 +134,37 @@ async function runSchemaMigrations(): Promise<void> {
     )
   `);
   await db.execute(sql`CREATE INDEX IF NOT EXISTS provider_agreements_provider_id_idx ON provider_agreements(provider_id)`);
+
+  // Migration: Completion flow & anti-bypass columns on jobs
+  await db.execute(sql`ALTER TABLE jobs ADD COLUMN IF NOT EXISTS completion_pending_at timestamptz`);
+  await db.execute(sql`ALTER TABLE jobs ADD COLUMN IF NOT EXISTS confirmation_reminder_sent_at timestamptz`);
+  await db.execute(sql`ALTER TABLE jobs ADD COLUMN IF NOT EXISTS anti_bypass_token text`);
+  await db.execute(sql`CREATE UNIQUE INDEX IF NOT EXISTS jobs_anti_bypass_token_unique ON jobs(anti_bypass_token) WHERE anti_bypass_token IS NOT NULL`);
+  await db.execute(sql`ALTER TABLE jobs ADD COLUMN IF NOT EXISTS anti_bypass_sent_at timestamptz`);
+  await db.execute(sql`ALTER TABLE jobs ADD COLUMN IF NOT EXISTS anti_bypass_reminder_sent_at timestamptz`);
+  await db.execute(sql`
+    CREATE TABLE IF NOT EXISTS anti_bypass_responses (
+      id text PRIMARY KEY,
+      job_id text NOT NULL REFERENCES jobs(id),
+      response text,
+      responded_at timestamptz,
+      sent_at timestamptz NOT NULL,
+      reminder_sent_at timestamptz,
+      created_at timestamptz NOT NULL DEFAULT now()
+    )
+  `);
+  await db.execute(sql`CREATE INDEX IF NOT EXISTS anti_bypass_responses_job_id_idx ON anti_bypass_responses(job_id)`);
+  await db.execute(sql`
+    CREATE TABLE IF NOT EXISTS circumvention_flags (
+      id text PRIMARY KEY,
+      job_id text NOT NULL REFERENCES jobs(id),
+      flag_type text NOT NULL,
+      flag_source text NOT NULL DEFAULT 'anti_bypass_response',
+      notes text,
+      created_at timestamptz NOT NULL DEFAULT now()
+    )
+  `);
+  await db.execute(sql`CREATE INDEX IF NOT EXISTS circumvention_flags_job_id_idx ON circumvention_flags(job_id)`);
   logger.info("Schema migration applied: Preferred Provider early-access columns");
 }
 
