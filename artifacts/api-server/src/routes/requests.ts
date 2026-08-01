@@ -831,6 +831,13 @@ async function grantEarlyAccess({ requestId, requestNumber, categoryId, areaId, 
       .where(and(eq(requestProviderInvitesTable.requestId, requestId), eq(requestProviderInvitesTable.providerId, p.id))).limit(1);
     if (existing.length > 0) continue;
 
+    // Skip providers who have not accepted the current platform-use agreement
+    const [agr] = await db.select({ id: providerAgreementsTable.id })
+      .from(providerAgreementsTable)
+      .where(and(eq(providerAgreementsTable.providerId, p.id), eq(providerAgreementsTable.agreementVersion, AGREEMENT_VERSION)))
+      .limit(1);
+    if (!agr) continue;
+
     const inviteToken = generateSecureToken();
     await db.insert(requestProviderInvitesTable).values({
       id: generateId(), requestId, providerId: p.id, inviteToken,

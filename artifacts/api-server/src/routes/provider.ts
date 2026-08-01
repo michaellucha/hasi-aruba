@@ -284,6 +284,11 @@ router.post("/accept-agreement", async (req, res) => {
 // GET /api/provider/invites — enriched with request context
 router.get("/invites", async (req, res) => {
   const pid = providerId(req);
+  const [agrCheck] = await db.select({ id: providerAgreementsTable.id })
+    .from(providerAgreementsTable)
+    .where(and(eq(providerAgreementsTable.providerId, pid), eq(providerAgreementsTable.agreementVersion, AGREEMENT_VERSION)))
+    .limit(1);
+  if (!agrCheck) { res.status(403).json({ error: "agreement_required", currentVersion: AGREEMENT_VERSION }); return; }
   const invites = await db.select().from(requestProviderInvitesTable)
     .where(eq(requestProviderInvitesTable.providerId, pid))
     .orderBy(desc(requestProviderInvitesTable.sentAt));
@@ -322,6 +327,11 @@ router.get("/invites", async (req, res) => {
 // GET /api/provider/invites/:token — enriched with category/area names and photos
 router.get("/invites/:token", async (req, res) => {
   const pid = providerId(req);
+  const [agrCheck2] = await db.select({ id: providerAgreementsTable.id })
+    .from(providerAgreementsTable)
+    .where(and(eq(providerAgreementsTable.providerId, pid), eq(providerAgreementsTable.agreementVersion, AGREEMENT_VERSION)))
+    .limit(1);
+  if (!agrCheck2) { res.status(403).json({ error: "agreement_required", currentVersion: AGREEMENT_VERSION }); return; }
   const [invite] = await db.select().from(requestProviderInvitesTable)
     .where(eq(requestProviderInvitesTable.inviteToken, req.params.token)).limit(1);
   if (!invite || invite.providerId !== pid) { res.status(404).json({ error: "Invite not found" }); return; }
@@ -357,6 +367,11 @@ router.get("/invites/:token", async (req, res) => {
 // POST /api/provider/invites/:token/respond
 router.post("/invites/:token/respond", async (req, res) => {
   const pid = providerId(req);
+  const [agrCheck3] = await db.select({ id: providerAgreementsTable.id })
+    .from(providerAgreementsTable)
+    .where(and(eq(providerAgreementsTable.providerId, pid), eq(providerAgreementsTable.agreementVersion, AGREEMENT_VERSION)))
+    .limit(1);
+  if (!agrCheck3) { res.status(403).json({ error: "agreement_required", currentVersion: AGREEMENT_VERSION }); return; }
   const [invite] = await db.select().from(requestProviderInvitesTable).where(eq(requestProviderInvitesTable.inviteToken, req.params.token)).limit(1);
   if (!invite || invite.providerId !== pid) { res.status(404).json({ error: "Invite not found" }); return; }
 

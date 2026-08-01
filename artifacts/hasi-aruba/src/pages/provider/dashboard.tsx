@@ -36,12 +36,14 @@ function AgreementModal({
 }) {
   const [accepting, setAccepting] = useState(false);
   const [agreed, setAgreed] = useState(false);
+  const [acceptError, setAcceptError] = useState<string | null>(null);
 
   const handleAccept = async () => {
     if (!agreed) return;
     setAccepting(true);
+    setAcceptError(null);
     try {
-      await fetch('/api/provider/accept-agreement', {
+      const response = await fetch('/api/provider/accept-agreement', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -49,7 +51,17 @@ function AgreementModal({
         },
         body: JSON.stringify({ language: lang }),
       });
-      onAccept();
+      if (response.ok) {
+        onAccept();
+      } else {
+        setAcceptError(lang === 'es'
+          ? 'No se pudo registrar la aceptación. Inténtalo de nuevo.'
+          : 'Could not record your acceptance. Please try again.');
+      }
+    } catch {
+      setAcceptError(lang === 'es'
+        ? 'Error de red. Comprueba tu conexión e inténtalo de nuevo.'
+        : 'Network error. Check your connection and try again.');
     } finally {
       setAccepting(false);
     }
@@ -87,6 +99,9 @@ function AgreementModal({
                 : `I have read and accept the Hasi Aruba Provider Agreement (v${AGREEMENT_VERSION})`}
             </span>
           </label>
+          {acceptError && (
+            <p className="text-xs text-destructive">{acceptError}</p>
+          )}
           <Button
             onClick={handleAccept}
             disabled={!agreed || accepting}
