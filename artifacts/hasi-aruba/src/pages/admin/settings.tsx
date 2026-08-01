@@ -1,18 +1,175 @@
+import { useState, useEffect } from 'react';
 import { AdminLayout } from '@/components/admin-layout';
-import { Card, CardContent } from '@/components/ui/card';
-import { Settings } from 'lucide-react';
-import { EmptyState } from '@/components/empty-state';
+import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
+import { useAuth } from '@/contexts/auth-context';
+import { Loader2, Settings, CheckCircle2 } from 'lucide-react';
+
+interface PlatformSettings {
+  hasiWhatsappNumber: string;
+  hasiSupportEmail: string;
+  hasiPublicUrl: string;
+  billingCutoffDay: number;
+  invoiceGenerationFeeAwg: number;
+  foundingProviderEnabled: boolean;
+  foundingProviderFreeJobs: number;
+  preferredProviderEarlyAccessMinutes: number;
+}
 
 export default function AdminSettingsPage() {
+  const { token } = useAuth();
+  const [settings, setSettings] = useState<PlatformSettings | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [saved, setSaved] = useState(false);
+
+  useEffect(() => {
+    fetch('/api/settings', { headers: { Authorization: `Bearer ${token}` } })
+      .then(r => r.ok ? r.json() : null)
+      .then(data => {
+        if (data) setSettings(data);
+      })
+      .finally(() => setLoading(false));
+  }, [token]);
+
+  const save = async () => {
+    if (!settings) return;
+    setSaving(true);
+    setSaved(false);
+    try {
+      const res = await fetch('/api/settings', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify(settings),
+      });
+      if (res.ok) setSaved(true);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const update = <K extends keyof PlatformSettings>(key: K, value: PlatformSettings[K]) => {
+    setSettings(prev => prev ? { ...prev, [key]: value } : prev);
+    setSaved(false);
+  };
+
   return (
     <AdminLayout>
-      <div className="space-y-6">
-        <h1 className="font-display text-3xl font-bold">Platform Settings</h1>
-        <EmptyState
-          icon={Settings}
-          title="Settings"
-          description="Platform configuration coming soon"
-        />
+      <div className="space-y-6 max-w-2xl">
+        <div>
+          <h1 className="font-display text-3xl font-bold">Platform Settings</h1>
+          <p className="text-muted-foreground text-sm mt-1">Configure platform-wide behaviour and defaults.</p>
+        </div>
+
+        {loading ? (
+          <div className="flex items-center justify-center py-16">
+            <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
+          </div>
+        ) : settings ? (
+          <div className="space-y-6">
+            {/* Contact */}
+            <Card>
+              <CardHeader className="pb-3">
+                <CardTitle className="text-base flex items-center gap-2">
+                  <Settings className="h-4 w-4" /> Contact & Branding
+                </CardTitle>
+              </CardHeader>
+              <CardContent className="space-y-4">
+                <div className="space-y-1.5">
+                  <Label htmlFor="whatsapp">Hasi WhatsApp Number</Label>
+                  <Input id="whatsapp" value={settings.hasiWhatsappNumber} onChange={e => update('hasiWhatsappNumber', e.target.value)} placeholder="+2975000000" />
+                </div>
+                <div className="space-y-1.5">
+                  <Label htmlFor="support-email">Support Email</Label>
+                  <Input id="support-email" type="email" value={settings.hasiSupportEmail} onChange={e => update('hasiSupportEmail', e.target.value)} placeholder="support@hasiaruba.com" />
+                </div>
+                <div className="space-y-1.5">
+                  <Label htmlFor="public-url">Public URL</Label>
+                  <Input id="public-url" value={settings.hasiPublicUrl} onChange={e => update('hasiPublicUrl', e.target.value)} placeholder="https://hasiaruba.com" />
+                </div>
+              </CardContent>
+            </Card>
+
+            {/* Preferred Provider */}
+            <Card>
+              <CardHeader className="pb-3">
+                <CardTitle className="text-base">⭐ Preferred Provider Early Access</CardTitle>
+              </CardHeader>
+              <CardContent className="space-y-4">
+                <div className="space-y-1.5">
+                  <Label htmlFor="early-access-minutes">Early-access window (minutes)</Label>
+                  <p className="text-xs text-muted-foreground">Hasi Preferred Providers have exclusive access to a new request for this many minutes before it is released to all matching providers.</p>
+                  <Input
+                    id="early-access-minutes"
+                    type="number"
+                    min={5}
+                    max={1440}
+                    value={settings.preferredProviderEarlyAccessMinutes}
+                    onChange={e => update('preferredProviderEarlyAccessMinutes', Math.max(5, parseInt(e.target.value) || 30))}
+                    className="max-w-[160px]"
+                  />
+                </div>
+              </CardContent>
+            </Card>
+
+            {/* Billing */}
+            <Card>
+              <CardHeader className="pb-3">
+                <CardTitle className="text-base">Billing</CardTitle>
+              </CardHeader>
+              <CardContent className="space-y-4">
+                <div className="space-y-1.5">
+                  <Label htmlFor="cutoff-day">Billing cutoff day (1–28)</Label>
+                  <Input id="cutoff-day" type="number" min={1} max={28} value={settings.billingCutoffDay} onChange={e => update('billingCutoffDay', parseInt(e.target.value) || 26)} className="max-w-[120px]" />
+                </div>
+                <div className="space-y-1.5">
+                  <Label htmlFor="invoice-fee">Invoice generation fee (AWG)</Label>
+                  <Input id="invoice-fee" type="number" step="0.01" min={0} value={settings.invoiceGenerationFeeAwg} onChange={e => update('invoiceGenerationFeeAwg', parseFloat(e.target.value) || 1)} className="max-w-[160px]" />
+                </div>
+              </CardContent>
+            </Card>
+
+            {/* Founding Provider */}
+            <Card>
+              <CardHeader className="pb-3">
+                <CardTitle className="text-base">Founding Provider Programme</CardTitle>
+              </CardHeader>
+              <CardContent className="space-y-4">
+                <div className="flex items-center gap-3">
+                  <input
+                    type="checkbox"
+                    id="founding-enabled"
+                    checked={settings.foundingProviderEnabled}
+                    onChange={e => update('foundingProviderEnabled', e.target.checked)}
+                    className="h-4 w-4"
+                  />
+                  <Label htmlFor="founding-enabled">Enable founding provider benefits</Label>
+                </div>
+                <div className="space-y-1.5">
+                  <Label htmlFor="founding-jobs">Free jobs for founding providers</Label>
+                  <Input id="founding-jobs" type="number" min={0} max={20} value={settings.foundingProviderFreeJobs} onChange={e => update('foundingProviderFreeJobs', parseInt(e.target.value) || 2)} className="max-w-[120px]" />
+                </div>
+              </CardContent>
+            </Card>
+
+            {/* Save */}
+            <div className="flex items-center gap-3">
+              <Button onClick={save} disabled={saving} className="gap-2">
+                {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
+                {saving ? 'Saving…' : 'Save Settings'}
+              </Button>
+              {saved && (
+                <span className="flex items-center gap-1.5 text-sm text-green-700">
+                  <CheckCircle2 className="h-4 w-4" /> Saved
+                </span>
+              )}
+            </div>
+          </div>
+        ) : (
+          <p className="text-muted-foreground">Failed to load settings.</p>
+        )}
       </div>
     </AdminLayout>
   );

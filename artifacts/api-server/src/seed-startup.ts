@@ -32,9 +32,65 @@ async function runSchemaMigrations(): Promise<void> {
       logger.info("Schema migration applied: Google OAuth columns on provider_accounts");
     }
   } catch (err) {
-    // Log but don't crash — schema may already be correct
     logger.warn({ err }, "Schema migration check failed (may already be applied)");
   }
+
+  // Migration: Preferred Provider early-access workflow
+  // Adds early-access columns, new table, and a unique constraint on invites.
+  // This migration does NOT catch errors — a genuine DB failure propagates to
+  // runSeed() so the caller knows migrations are incomplete and can skip the job.
+  await db.execute(sql`ALTER TABLE platform_settings ADD COLUMN IF NOT EXISTS preferred_provider_early_access_minutes integer NOT NULL DEFAULT 30`);
+  await db.execute(sql`ALTER TABLE provider_profiles ADD COLUMN IF NOT EXISTS serves_all_aruba boolean NOT NULL DEFAULT false`);
+  await db.execute(sql`ALTER TABLE customer_requests ADD COLUMN IF NOT EXISTS early_access_expires_at timestamptz`);
+  await db.execute(sql`ALTER TABLE customer_requests ADD COLUMN IF NOT EXISTS auto_release_paused boolean NOT NULL DEFAULT false`);
+  await db.execute(sql`ALTER TABLE customer_requests ADD COLUMN IF NOT EXISTS early_access_released boolean NOT NULL DEFAULT false`);
+  await db.execute(sql`ALTER TABLE request_provider_invites ADD COLUMN IF NOT EXISTS is_early_access boolean NOT NULL DEFAULT false`);
+  await db.execute(sql`
+    CREATE TABLE IF NOT EXISTS request_opportunity_events (
+      id text PRIMARY KEY,
+      request_id text NOT NULL REFERENCES customer_requests(id) ON DELETE CASCADE,
+      provider_id text REFERENCES provider_profiles(id) ON DELETE SET NULL,
+      event_type text NOT NULL,
+      created_at timestamptz NOT NULL DEFAULT now()
+    )
+  `);
+  await db.execute(sql`CREATE INDEX IF NOT EXISTS req_opp_events_request_id_idx ON request_opportunity_events(request_id)`);
+  // Deduplicate any pre-existing (request_id, provider_id) pairs before adding the
+  // unique index — keeps the most-recently-sent invite, repointing FK-dependent rows first.
+  // Step 1: Repoint provider_responses.invite_id from duplicate invites to the retained one
+  //         so we don't violate the restrictive FK when deleting duplicates.
+  await db.execute(sql`
+    WITH retained AS (
+      SELECT DISTINCT ON (request_id, provider_id) id AS retained_id, request_id, provider_id
+      FROM request_provider_invites
+      ORDER BY request_id, provider_id, sent_at DESC NULLS LAST, id DESC
+    ),
+    duplicates AS (
+      SELECT rpi.id AS dup_id, r.retained_id
+      FROM request_provider_invites rpi
+      JOIN retained r ON r.request_id = rpi.request_id AND r.provider_id = rpi.provider_id
+      WHERE rpi.id <> r.retained_id
+    )
+    UPDATE provider_responses
+    SET invite_id = d.retained_id
+    FROM duplicates d
+    WHERE provider_responses.invite_id = d.dup_id
+  `);
+  // Step 2: Delete the now-unreferenced duplicate invite rows
+  await db.execute(sql`
+    DELETE FROM request_provider_invites
+    WHERE id NOT IN (
+      SELECT DISTINCT ON (request_id, provider_id) id
+      FROM request_provider_invites
+      ORDER BY request_id, provider_id, sent_at DESC NULLS LAST, id DESC
+    )
+  `);
+  // Unique DB constraint prevents duplicate invites from concurrent invite pathways
+  await db.execute(sql`CREATE UNIQUE INDEX IF NOT EXISTS req_prov_invites_unique ON request_provider_invites(request_id, provider_id)`);
+  // earlyAccessGrantAttempted: set before any distribution attempt so the background job
+  // can durably retry requests whose initial distribution failed before setting an expiry.
+  await db.execute(sql`ALTER TABLE customer_requests ADD COLUMN IF NOT EXISTS early_access_grant_attempted boolean NOT NULL DEFAULT false`);
+  logger.info("Schema migration applied: Preferred Provider early-access columns");
 }
 
 const SALT = process.env.PASSWORD_SALT ?? "hasi-aruba-salt";

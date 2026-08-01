@@ -5,7 +5,7 @@ import { Card, CardContent } from '@/components/ui/card';
 import { EmptyState } from '@/components/empty-state';
 import { useAuth } from '@/contexts/auth-context';
 import { useI18n } from '@/contexts/i18n-context';
-import { Mail, AlertCircle, Clock, ChevronRight, MapPin, Tag } from 'lucide-react';
+import { Mail, AlertCircle, Clock, ChevronRight, MapPin, Tag, Star } from 'lucide-react';
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -20,6 +20,8 @@ interface Invite {
   categoryName: string | null;
   areaName: string | null;
   description: string | null;
+  isEarlyAccess: boolean;
+  earlyAccessExpiresAt: string | null;
 }
 
 // ─── Invite list item ─────────────────────────────────────────────────────────
@@ -33,6 +35,11 @@ function InviteCard({ invite }: { invite: Invite }) {
   // Urgency: expiring within 24h
   const expiresIn = invite.expiresAt ? new Date(invite.expiresAt).getTime() - Date.now() : Infinity;
   const expiringSoon = expiresIn > 0 && expiresIn < 24 * 60 * 60 * 1000;
+
+  // Early-access countdown (minutes remaining in the exclusive window)
+  const earlyAccessMs = invite.earlyAccessExpiresAt ? new Date(invite.earlyAccessExpiresAt).getTime() - Date.now() : -1;
+  const earlyAccessActive = invite.isEarlyAccess && earlyAccessMs > 0;
+  const earlyAccessMinutes = earlyAccessActive ? Math.ceil(earlyAccessMs / 60000) : 0;
 
   return (
     <Link href={`/provider/invites/${invite.inviteToken}`}>
@@ -78,6 +85,13 @@ function InviteCard({ invite }: { invite: Invite }) {
               <div className="flex items-center gap-2 flex-wrap mb-1">
                 {invite.requestNumber && (
                   <span className="font-mono text-[11px] text-muted-foreground">{invite.requestNumber}</span>
+                )}
+                {/* Early access badge */}
+                {invite.isEarlyAccess && (
+                  <span className="inline-flex items-center gap-0.5 text-[10px] font-semibold px-1.5 py-0.5 rounded-full bg-amber-50 text-amber-700 border border-amber-300">
+                    <Star className="h-2.5 w-2.5 fill-amber-500 text-amber-500" />
+                    {earlyAccessActive ? `Early access · ${earlyAccessMinutes}m left` : 'Early access'}
+                  </span>
                 )}
                 {/* Status badge */}
                 {expired ? (

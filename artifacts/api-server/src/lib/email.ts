@@ -284,6 +284,41 @@ export function providerStatusUpdateEmail(lang: "en" | "es", displayName: string
   return buildEmail(lang, title, content);
 }
 
+export function preferredProviderOpportunityEmail(lang: "en" | "es", requestNumber: string, category: string, area: string, responseUrl: string, minutesRemaining: number): string {
+  const en = `
+    <h2>⭐ Early Access — New Service Request ${requestNumber}</h2>
+    <p>As a <strong>Hasi Preferred Provider</strong>, you have exclusive early access to this opportunity for the next <strong>${minutesRemaining} minutes</strong>.</p>
+    <p>A customer is looking for a <strong>${category}</strong> professional in <strong>${area}</strong>.</p>
+    <p><a href="${responseUrl}" class="btn">View Request &amp; Respond</a></p>
+    <p>Please respond promptly — this exclusive window closes in ${minutesRemaining} minutes, after which other providers will also be invited.</p>`;
+  const es = `
+    <h2>⭐ Acceso Anticipado — Nueva Solicitud ${requestNumber}</h2>
+    <p>Como <strong>Proveedor Preferido de Hasi</strong>, tienes acceso exclusivo a esta oportunidad durante los próximos <strong>${minutesRemaining} minutos</strong>.</p>
+    <p>Un cliente busca un profesional de <strong>${category}</strong> en <strong>${area}</strong>.</p>
+    <p><a href="${responseUrl}" class="btn">Ver Solicitud y Responder</a></p>
+    <p>Por favor responde pronto — este período exclusivo cierra en ${minutesRemaining} minutos.</p>`;
+  const content = lang === "es" ? es : en;
+  const subject = lang === "es" ? `⭐ Acceso anticipado — ${requestNumber}` : `⭐ Early access — ${requestNumber}`;
+  return buildEmail(lang, subject, content);
+}
+
+export function generalReleaseOpportunityEmail(lang: "en" | "es", requestNumber: string, category: string, area: string, responseUrl: string): string {
+  const en = `
+    <h2>New Matching Opportunity — ${requestNumber}</h2>
+    <p>A customer is looking for a <strong>${category}</strong> professional in <strong>${area}</strong>.</p>
+    <p>You have been matched as a potential provider. Please review the request and respond with a quote, inspection request, or decline.</p>
+    <p><a href="${responseUrl}" class="btn">View Request &amp; Respond</a></p>
+    <p>This link is unique to you. Please respond promptly.</p>`;
+  const es = `
+    <h2>Nueva Oportunidad — ${requestNumber}</h2>
+    <p>Un cliente busca un profesional de <strong>${category}</strong> en <strong>${area}</strong>.</p>
+    <p>Has sido identificado como un posible proveedor. Por favor revisa la solicitud y responde.</p>
+    <p><a href="${responseUrl}" class="btn">Ver Solicitud y Responder</a></p>`;
+  const content = lang === "es" ? es : en;
+  const subject = lang === "es" ? `Nueva oportunidad — ${requestNumber}` : `New opportunity — ${requestNumber}`;
+  return buildEmail(lang, subject, content);
+}
+
 export function reviewInvitationEmail(lang: "en" | "es", requestNumber: string, providerName: string, reviewUrl: string): string {
   const en = `
     <h2>Leave a Verified Review</h2>

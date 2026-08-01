@@ -61,6 +61,7 @@ interface MatchSuggestion {
   completedJobs: number;
   areasServed: string[];
   isFoundingProvider: boolean;
+  isPreferred: boolean;
   exactMatch: boolean;
 }
 
@@ -125,12 +126,23 @@ interface ResponseEntry {
   createdAt: string;
 }
 
+interface OpportunityProviderEntry {
+  providerId: string;
+  providerName: string | null;
+  grantedAt: string;
+  responseType: 'quote' | 'inspection' | 'clarification' | 'declined' | null;
+}
+
 interface RequestDetail extends RequestSummary {
   invites: InviteEntry[];
   responses: ResponseEntry[];
   statusHistory: StatusHistoryEntry[];
   media: MediaItem[];
   comparisonToken: string | null;
+  earlyAccessExpiresAt: string | null;
+  autoReleasePaused: boolean;
+  earlyAccessReleased: boolean;
+  opportunityActivity: OpportunityProviderEntry[];
 }
 
 // ─── Status config ─────────────────────────────────────────────────────────
@@ -295,6 +307,126 @@ function StatusTimeline({ history }: { history: StatusHistoryEntry[] }) {
 }
 
 // ─── Suggestion row ──────────────────────────────────────────────────────────
+
+// ─── Opportunity Activity Panel ───────────────────────────────────────────────
+
+function OpportunityActivityPanel({
+  detail, token, onAction,
+}: {
+  detail: RequestDetail;
+  token: string;
+  onAction: () => void;
+}) {
+  const [acting, setActing] = useState<string | null>(null);
+  const [now, setNow] = useState(Date.now());
+
+  // Refresh countdown every 30s
+  useEffect(() => {
+    const id = setInterval(() => setNow(Date.now()), 30000);
+    return () => clearInterval(id);
+  }, []);
+
+  if (!detail.earlyAccessExpiresAt && (!detail.opportunityActivity || detail.opportunityActivity.length === 0)) return null;
+
+  const expiresAt = detail.earlyAccessExpiresAt ? new Date(detail.earlyAccessExpiresAt) : null;
+  const msLeft = expiresAt ? expiresAt.getTime() - now : -1;
+  const minutesLeft = Math.max(0, Math.ceil(msLeft / 60000));
+  const windowActive = !detail.earlyAccessReleased && msLeft > 0;
+  const windowExpired = !detail.earlyAccessReleased && msLeft <= 0;
+
+  const callAdmin = async (endpoint: string, key: string) => {
+    setActing(key);
+    await fetch(`/api/admin/requests/${detail.id}/${endpoint}`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    setActing(null);
+    onAction();
+  };
+
+  const RESPONSE_LABELS: Record<string, { label: string; color: string }> = {
+    quote: { label: 'Quoted', color: 'text-green-700 bg-green-50 border-green-200' },
+    inspection: { label: 'Inspection req.', color: 'text-blue-700 bg-blue-50 border-blue-200' },
+    clarification: { label: 'Needs info', color: 'text-yellow-700 bg-yellow-50 border-yellow-200' },
+    decline: { label: 'Declined', color: 'text-red-600 bg-red-50 border-red-200' },
+    declined: { label: 'Declined', color: 'text-red-600 bg-red-50 border-red-200' },
+  };
+
+  return (
+    <div className="space-y-3">
+      <div className="flex items-center justify-between gap-2 flex-wrap">
+        <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wide flex items-center gap-1.5">
+          <Star className="h-3.5 w-3.5 text-amber-500" /> Preferred Provider Early Access
+        </p>
+        <div className="flex items-center gap-2">
+          {detail.earlyAccessReleased ? (
+            <span className="text-xs text-muted-foreground">Released to all providers</span>
+          ) : windowActive ? (
+            <span className="text-xs font-medium text-amber-700 bg-amber-50 border border-amber-200 rounded-full px-2 py-0.5">
+              {detail.autoReleasePaused ? '⏸ Paused' : `${minutesLeft}m remaining`}
+            </span>
+          ) : windowExpired ? (
+            <span className="text-xs text-muted-foreground">Window expired</span>
+          ) : null}
+        </div>
+      </div>
+
+      {/* Preferred providers list */}
+      {detail.opportunityActivity && detail.opportunityActivity.length > 0 ? (
+        <div className="space-y-1.5">
+          {detail.opportunityActivity.map(p => {
+            const resp = p.responseType ? RESPONSE_LABELS[p.responseType] : null;
+            return (
+              <div key={p.providerId} className="flex items-center justify-between gap-3 text-sm px-3 py-2 rounded-md bg-amber-50/50 border border-amber-100">
+                <span className="font-medium truncate">{p.providerName ?? 'Unknown'}</span>
+                {resp ? (
+                  <span className={`text-[11px] font-semibold px-2 py-0.5 rounded-full border ${resp.color}`}>{resp.label}</span>
+                ) : (
+                  <span className="text-[11px] text-muted-foreground italic">Awaiting</span>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      ) : (
+        <p className="text-sm text-muted-foreground">No preferred providers matched this request.</p>
+      )}
+
+      {/* Admin controls */}
+      {!detail.earlyAccessReleased && (
+        <div className="flex flex-wrap gap-2 pt-1">
+          <button
+            onClick={() => callAdmin('release', 'release')}
+            disabled={!!acting}
+            className="text-xs font-medium px-3 py-1.5 rounded-md bg-primary text-primary-foreground hover:bg-primary/90 disabled:opacity-50 flex items-center gap-1"
+          >
+            {acting === 'release' && <Loader2 className="h-3 w-3 animate-spin" />}
+            Release Now
+          </button>
+          {detail.autoReleasePaused ? (
+            <button
+              onClick={() => callAdmin('unpause-release', 'unpause')}
+              disabled={!!acting}
+              className="text-xs font-medium px-3 py-1.5 rounded-md border hover:bg-gray-50 disabled:opacity-50 flex items-center gap-1"
+            >
+              {acting === 'unpause' && <Loader2 className="h-3 w-3 animate-spin" />}
+              Resume Auto-release
+            </button>
+          ) : (
+            <button
+              onClick={() => callAdmin('pause-release', 'pause')}
+              disabled={!!acting}
+              className="text-xs font-medium px-3 py-1.5 rounded-md border hover:bg-gray-50 disabled:opacity-50 flex items-center gap-1"
+            >
+              {acting === 'pause' && <Loader2 className="h-3 w-3 animate-spin" />}
+              Pause Auto-release
+            </button>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
 
 function SuggestionRow({
   s,
@@ -1021,6 +1153,20 @@ function RequestDetailPanel({
                         />
                       ))}
                     </div>
+                  </section>
+                </>
+              )}
+
+              {/* ── Opportunity Activity ──────────────────────────────────── */}
+              {(d.earlyAccessExpiresAt || (d.opportunityActivity && d.opportunityActivity.length > 0)) && (
+                <>
+                  <div className="border-t" />
+                  <section>
+                    <OpportunityActivityPanel
+                      detail={d}
+                      token={token}
+                      onAction={refresh}
+                    />
                   </section>
                 </>
               )}

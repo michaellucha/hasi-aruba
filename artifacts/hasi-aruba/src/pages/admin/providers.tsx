@@ -13,7 +13,7 @@ import {
   DialogDescription,
 } from '@/components/ui/dialog';
 import { useAuth } from '@/contexts/auth-context';
-import { Loader2, User, CheckCircle, XCircle, AlertCircle, Clock, ChevronRight } from 'lucide-react';
+import { Loader2, User, CheckCircle, XCircle, AlertCircle, Clock, ChevronRight, Star } from 'lucide-react';
 
 interface Provider {
   id: string;
@@ -33,6 +33,8 @@ interface Provider {
   // from join with account
   email?: string;
   preferredLanguage?: string;
+  badgeHasiPreferred?: boolean;
+  servesAllAruba?: boolean;
 }
 
 const STATUS_LABELS: Record<string, { label: string; color: string; icon: typeof Clock }> = {
@@ -106,6 +108,34 @@ export default function AdminProvidersPage() {
       }
     } finally {
       setDetailLoading(false);
+    }
+  };
+
+  const toggleBadge = async (field: 'hasiPreferred' | 'servesAllAruba', value: boolean) => {
+    if (!selected) return;
+    setActionLoading(true);
+    setActionSuccess('');
+    try {
+      const body: Record<string, boolean> = {};
+      if (field === 'hasiPreferred') body.hasiPreferred = value;
+      else body.servesAllAruba = value;
+      const res = await fetch(`/api/admin/providers/${selected.id}/badges`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify(body),
+      });
+      if (res.ok) {
+        if (field === 'hasiPreferred') {
+          setSelected(prev => prev ? { ...prev, badgeHasiPreferred: value } : null);
+          setActionSuccess(value ? 'Marked as Hasi Preferred Provider.' : 'Preferred status removed.');
+        } else {
+          setSelected(prev => prev ? { ...prev, servesAllAruba: value } : null);
+          setActionSuccess(value ? 'Provider now serves all Aruba.' : 'Serves-all-Aruba removed.');
+        }
+        fetchProviders();
+      }
+    } finally {
+      setActionLoading(false);
     }
   };
 
@@ -193,6 +223,11 @@ export default function AdminProvidersPage() {
                             <span className="font-semibold text-sm truncate">{p.displayName}</span>
                             {p.isCompany && (
                               <span className="text-xs text-muted-foreground border rounded px-1.5 py-0.5">Company</span>
+                            )}
+                            {p.badgeHasiPreferred && (
+                              <span className="inline-flex items-center gap-0.5 text-[10px] font-semibold px-1.5 py-0.5 rounded-full bg-amber-50 text-amber-700 border border-amber-300">
+                                <Star className="h-2.5 w-2.5 fill-amber-500 text-amber-500" /> Preferred
+                              </span>
                             )}
                           </div>
                           <div className="flex items-center gap-3 mt-0.5 flex-wrap">
@@ -304,6 +339,39 @@ export default function AdminProvidersPage() {
                         <dd className="font-medium">{selected.inspectionPolicy === 'required' ? '✓ Yes' : '✗ No'}</dd>
                       </div>
                     </dl>
+                  </section>
+
+                  {/* Preferred Provider */}
+                  <section className="border-t pt-5">
+                    <h3 className="text-sm font-semibold mb-3 flex items-center gap-1.5"><Star className="h-4 w-4 text-amber-500" /> Preferred Provider</h3>
+                    <div className="space-y-3">
+                      <div className="flex items-center justify-between gap-4 text-sm">
+                        <div>
+                          <p className="font-medium">Hasi Preferred badge</p>
+                          <p className="text-xs text-muted-foreground mt-0.5">Gets exclusive 30-min early access to new requests.</p>
+                        </div>
+                        <button
+                          onClick={() => toggleBadge('hasiPreferred', !selected.badgeHasiPreferred)}
+                          disabled={actionLoading}
+                          className={`relative inline-flex h-6 w-11 items-center rounded-full transition-colors ${selected.badgeHasiPreferred ? 'bg-amber-500' : 'bg-gray-200'}`}
+                        >
+                          <span className={`inline-block h-4 w-4 transform rounded-full bg-white transition-transform ${selected.badgeHasiPreferred ? 'translate-x-6' : 'translate-x-1'}`} />
+                        </button>
+                      </div>
+                      <div className="flex items-center justify-between gap-4 text-sm">
+                        <div>
+                          <p className="font-medium">Serves all Aruba</p>
+                          <p className="text-xs text-muted-foreground mt-0.5">Match this provider to requests from any area.</p>
+                        </div>
+                        <button
+                          onClick={() => toggleBadge('servesAllAruba', !selected.servesAllAruba)}
+                          disabled={actionLoading}
+                          className={`relative inline-flex h-6 w-11 items-center rounded-full transition-colors ${selected.servesAllAruba ? 'bg-primary' : 'bg-gray-200'}`}
+                        >
+                          <span className={`inline-block h-4 w-4 transform rounded-full bg-white transition-transform ${selected.servesAllAruba ? 'translate-x-6' : 'translate-x-1'}`} />
+                        </button>
+                      </div>
+                    </div>
                   </section>
 
                   {/* Admin action */}

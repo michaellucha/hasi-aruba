@@ -18,6 +18,7 @@ router.get("/", async (_req, res) => {
       invoiceGenerationFeeAwg: 1.0,
       foundingProviderEnabled: true,
       foundingProviderFreeJobs: 2,
+      preferredProviderEarlyAccessMinutes: 30,
     });
     return;
   }

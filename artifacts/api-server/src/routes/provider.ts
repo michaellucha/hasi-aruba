@@ -252,6 +252,7 @@ router.get("/invites", async (req, res) => {
       description: customerRequestsTable.description,
       categoryId: customerRequestsTable.categoryId,
       areaId: customerRequestsTable.areaId,
+      earlyAccessExpiresAt: customerRequestsTable.earlyAccessExpiresAt,
     }).from(customerRequestsTable).where(eq(customerRequestsTable.id, inv.requestId)).limit(1);
 
     const [catRow] = req2?.categoryId
@@ -268,6 +269,7 @@ router.get("/invites", async (req, res) => {
       categoryName: catRow?.name ?? null,
       areaName: areaRow?.name ?? null,
       description: req2?.description ?? null,
+      earlyAccessExpiresAt: req2?.earlyAccessExpiresAt?.toISOString() ?? null,
     };
   }));
 

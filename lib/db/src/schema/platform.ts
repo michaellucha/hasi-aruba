@@ -13,6 +13,7 @@ export const platformSettingsTable = pgTable("platform_settings", {
   foundingProviderFreeJobs: integer("founding_provider_free_jobs").notNull().default(2),
   managedServiceEnabled: boolean("managed_service_enabled").notNull().default(false),
   feeCap2500: real("fee_cap_2500").notNull().default(500.0),
+  preferredProviderEarlyAccessMinutes: integer("preferred_provider_early_access_minutes").notNull().default(30),
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow().$onUpdate(() => new Date()),
 });
 

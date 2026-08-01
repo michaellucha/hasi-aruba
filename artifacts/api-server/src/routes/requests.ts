@@ -1,6 +1,6 @@
 import { Router } from "express";
-import { db, customerRequestsTable, requestStatusHistoryTable, requestSequenceTable, requestProviderInvitesTable, providerResponsesTable, providerProfilesTable, jobsTable, completionConfirmationsTable, reviewsTable, platformSettingsTable, requestMediaTable, mediaUploadTokensTable, providerFeeEntriesTable } from "@workspace/db";
-import { eq, and, sql, avg, count } from "drizzle-orm";
+import { db, customerRequestsTable, requestStatusHistoryTable, requestSequenceTable, requestProviderInvitesTable, providerResponsesTable, providerProfilesTable, jobsTable, completionConfirmationsTable, reviewsTable, platformSettingsTable, requestMediaTable, mediaUploadTokensTable, providerFeeEntriesTable, requestOpportunityEventsTable, providerServicesTable, providerAreasTable, providerAccountsTable, serviceCategoriesTable, arubaAreasTable } from "@workspace/db";
+import { eq, and, sql, avg, count, or } from "drizzle-orm";
 import { ObjectStorageService, ObjectNotFoundError } from "../lib/objectStorage";
 
 const objectStorageService = new ObjectStorageService();
@@ -12,7 +12,9 @@ const ALLOWED_IMAGE_CONTENT_TYPES = new Set([
 const MAX_FILE_SIZE_BYTES = 10 * 1024 * 1024;
 import { generateId, generateSecureToken, formatRequestNumber } from "../lib/tokens";
 import { logAudit } from "../lib/audit";
-import { sendEmail, customerRequestConfirmation, completionConfirmationEmail, reviewInvitationEmail, providerSelectedEmail, customerSelectionConfirmationEmail } from "../lib/email";
+import { sendEmail, customerRequestConfirmation, completionConfirmationEmail, reviewInvitationEmail, providerSelectedEmail, customerSelectionConfirmationEmail, preferredProviderOpportunityEmail } from "../lib/email";
+import { logger } from "../lib/logger";
+import { triggerGeneralRelease } from "../lib/autoRelease";
 
 const router = Router();
 
@@ -158,6 +160,29 @@ router.post("/", async (req, res) => {
   const emailHtml = customerRequestConfirmation(lang, requestNumber, statusUrl, hasiWhatsapp);
   await sendEmail({ to: body.email, subject: lang === "es" ? `Solicitud recibida — ${requestNumber}` : `Request received — ${requestNumber}`, html: emailHtml });
   await logAudit({ actor: body.email, action: "submit_request", entityType: "request", entityId: requestId, description: `Customer submitted request ${requestNumber}` });
+
+  // Mark this request as needing distribution BEFORE any async work.
+  // earlyAccessGrantAttempted=true is the durable signal the background job uses
+  // to retry any request whose initial distribution failed entirely (i.e. no
+  // earlyAccessExpiresAt was ever set and earlyAccessReleased is still false).
+  await db.update(customerRequestsTable)
+    .set({ earlyAccessGrantAttempted: true })
+    .where(eq(customerRequestsTable.id, requestId));
+
+  // Grant early access to Hasi Preferred Providers.
+  // Awaited so failures are handled synchronously. If grant fails, immediately
+  // attempt general release as a fallback. If that also fails, the background job
+  // will retry on its next tick (earlyAccessGrantAttempted=true guards the query).
+  try {
+    await grantEarlyAccess({ requestId, requestNumber, categoryId: body.categoryId, areaId: body.areaId, lang, publicUrl });
+  } catch (err) {
+    logger.error({ err }, "Early access grant failed — attempting immediate general release as fallback");
+    try {
+      await triggerGeneralRelease(requestId);
+    } catch (releaseErr) {
+      logger.error({ err: releaseErr }, "General release fallback also failed — background job will retry on next tick");
+    }
+  }
 
   res.status(201).json({ requestNumber, requestId, statusToken, statusUrl });
 });
@@ -599,5 +624,100 @@ router.post("/review/:token", async (req, res) => {
 
   res.status(201).json({ message: "Review submitted" });
 });
+
+// ─── Early-access grant for Hasi Preferred Providers ──────────────────────────
+
+async function grantEarlyAccess({ requestId, requestNumber, categoryId, areaId, lang, publicUrl }: {
+  requestId: string; requestNumber: string; categoryId: string;
+  areaId: string; lang: "en" | "es"; publicUrl: string;
+}): Promise<void> {
+  // Read early-access duration from settings
+  const [settings] = await db.select().from(platformSettingsTable).where(eq(platformSettingsTable.id, "singleton")).limit(1).catch(() => [null]);
+  const minutes = (settings as any)?.preferredProviderEarlyAccessMinutes ?? 30;
+
+  // Find providers matching category
+  const catProviders = await db.select({ pid: providerServicesTable.providerId }).from(providerServicesTable).where(eq(providerServicesTable.categoryId, categoryId));
+  const catIds = new Set(catProviders.map(r => r.pid));
+  if (catIds.size === 0) return;
+
+  // Find area-matching providers
+  const areaProviders = await db.select({ pid: providerAreasTable.providerId }).from(providerAreasTable).where(eq(providerAreasTable.areaId, areaId));
+  const areaIds = new Set(areaProviders.map(r => r.pid));
+
+  // Get preferred providers: active, not paused, badgeHasiPreferred=true
+  const preferred = await db.select().from(providerProfilesTable).where(and(
+    eq(providerProfilesTable.badgeHasiPreferred, true),
+    eq(providerProfilesTable.status, "active"),
+    eq(providerProfilesTable.isPaused, false),
+  ));
+
+  // Filter: must match category AND (match area OR servesAllAruba)
+  const eligible = preferred.filter(p => catIds.has(p.id) && (areaIds.has(p.id) || p.servesAllAruba));
+
+  if (eligible.length === 0) {
+    // No preferred providers matched — skip the exclusive window and release immediately to all regular providers.
+    await triggerGeneralRelease(requestId);
+    return;
+  }
+
+  // Mutex check: if the scheduler already claimed general release while we were
+  // discovering providers, abort early-access grant to preserve mutual exclusivity.
+  const [freshState] = await db.select({ earlyAccessReleased: customerRequestsTable.earlyAccessReleased })
+    .from(customerRequestsTable).where(eq(customerRequestsTable.id, requestId)).limit(1);
+  if (freshState?.earlyAccessReleased) {
+    logger.info({ requestId }, "General release already claimed — aborting early-access grant");
+    return;
+  }
+
+  // Atomically claim the early-access window.
+  // The conditional WHERE (earlyAccessReleased=false) makes this the mutex:
+  // if general release was claimed between our mutex check and here, the UPDATE
+  // affects 0 rows (returning is empty) and we abort without creating any invites.
+  const expiresAt = new Date(Date.now() + minutes * 60 * 1000);
+  const claimedExpiry = await db.update(customerRequestsTable)
+    .set({ earlyAccessExpiresAt: expiresAt })
+    .where(and(eq(customerRequestsTable.id, requestId), eq(customerRequestsTable.earlyAccessReleased, false)))
+    .returning({ id: customerRequestsTable.id });
+
+  if (claimedExpiry.length === 0) {
+    logger.info({ requestId }, "earlyAccessExpiresAt claim failed — general release already set, aborting early-access grant");
+    return;
+  }
+
+  // Load category/area names for email
+  const [catRow] = await db.select({ name: serviceCategoriesTable.name }).from(serviceCategoriesTable).where(eq(serviceCategoriesTable.id, categoryId)).limit(1);
+  const [areaRow] = await db.select({ name: arubaAreasTable.name }).from(arubaAreasTable).where(eq(arubaAreasTable.id, areaId)).limit(1);
+
+  for (const p of eligible) {
+    // Check not already invited
+    const existing = await db.select().from(requestProviderInvitesTable)
+      .where(and(eq(requestProviderInvitesTable.requestId, requestId), eq(requestProviderInvitesTable.providerId, p.id))).limit(1);
+    if (existing.length > 0) continue;
+
+    const inviteToken = generateSecureToken();
+    await db.insert(requestProviderInvitesTable).values({
+      id: generateId(), requestId, providerId: p.id, inviteToken,
+      expiresAt: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000),
+      sentAt: new Date(), isEarlyAccess: true,
+    });
+
+    // Log early_access_granted event
+    await db.insert(requestOpportunityEventsTable).values({
+      id: generateId(), requestId, providerId: p.id, eventType: "early_access_granted",
+    });
+
+    // Send early-access email
+    if (p.accountId) {
+      const [acct] = await db.select({ email: providerAccountsTable.email, preferredLanguage: providerAccountsTable.preferredLanguage })
+        .from(providerAccountsTable).where(eq(providerAccountsTable.id, p.accountId)).limit(1);
+      if (acct?.email) {
+        const providerLang = (acct.preferredLanguage === "es" ? "es" : "en") as "en" | "es";
+        const responseUrl = `${publicUrl}/provider/invites/${inviteToken}`;
+        const html = preferredProviderOpportunityEmail(providerLang, requestNumber, catRow?.name ?? "", areaRow?.name ?? "", responseUrl, minutes);
+        await sendEmail({ to: acct.email, subject: providerLang === "es" ? `⭐ Acceso anticipado — ${requestNumber}` : `⭐ Early access — ${requestNumber}`, html }).catch(() => {});
+      }
+    }
+  }
+}
 
 export default router;

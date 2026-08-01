@@ -1,5 +1,5 @@
 import { Router } from "express";
-import { db, customerRequestsTable, providerAccountsTable, providerProfilesTable, providerServicesTable, providerAreasTable, requestProviderInvitesTable, providerResponsesTable, jobsTable, reviewsTable, monthlyStatementsTable, statementItemsTable, providerFeeEntriesTable, auditLogsTable, requestStatusHistoryTable, jobStatusHistoryTable, serviceCategoriesTable, arubaAreasTable, platformSettingsTable, requestMediaTable } from "@workspace/db";
+import { db, customerRequestsTable, providerAccountsTable, providerProfilesTable, providerServicesTable, providerAreasTable, requestProviderInvitesTable, providerResponsesTable, jobsTable, reviewsTable, monthlyStatementsTable, statementItemsTable, providerFeeEntriesTable, auditLogsTable, requestStatusHistoryTable, jobStatusHistoryTable, serviceCategoriesTable, arubaAreasTable, platformSettingsTable, requestMediaTable, requestOpportunityEventsTable } from "@workspace/db";
 import { eq, and, desc, count, sum, sql, gte, lte, like, or, inArray, isNull } from "drizzle-orm";
 import { requireAuth, type AuthenticatedRequest } from "../lib/auth";
 import { generateId, generateSecureToken } from "../lib/tokens";
@@ -77,13 +77,14 @@ router.get("/requests", async (req, res) => {
 router.get("/requests/:id", async (req, res) => {
   const [request] = await db.select().from(customerRequestsTable).where(eq(customerRequestsTable.id, req.params.id)).limit(1);
   if (!request) { res.status(404).json({ error: "Request not found" }); return; }
-  const [invites, responses, history, media, catRow, areaRow] = await Promise.all([
+  const [invites, responses, history, media, catRow, areaRow, oppEvents] = await Promise.all([
     db.select().from(requestProviderInvitesTable).where(eq(requestProviderInvitesTable.requestId, request.id)),
     db.select().from(providerResponsesTable).where(eq(providerResponsesTable.requestId, request.id)),
     db.select().from(requestStatusHistoryTable).where(eq(requestStatusHistoryTable.requestId, request.id)).orderBy(requestStatusHistoryTable.createdAt),
     db.select({ url: requestMediaTable.url, mediaType: requestMediaTable.mediaType, createdAt: requestMediaTable.createdAt }).from(requestMediaTable).where(eq(requestMediaTable.requestId, request.id)).orderBy(requestMediaTable.createdAt),
     db.select({ name: serviceCategoriesTable.name }).from(serviceCategoriesTable).where(eq(serviceCategoriesTable.id, request.categoryId)).limit(1),
     db.select({ name: arubaAreasTable.name }).from(arubaAreasTable).where(eq(arubaAreasTable.id, request.areaId)).limit(1),
+    db.select().from(requestOpportunityEventsTable).where(eq(requestOpportunityEventsTable.requestId, request.id)).orderBy(requestOpportunityEventsTable.createdAt),
   ]);
 
   // Enrich invites with provider display names
@@ -98,6 +99,19 @@ router.get("/requests/:id", async (req, res) => {
     return { ...resp, providerName: p?.displayName ?? null };
   }));
 
+  // Build opportunity activity: preferred providers who got early access + their current response
+  const earlyAccessEvents = oppEvents.filter(e => e.eventType === "early_access_granted" && e.providerId);
+  const opportunityActivity = await Promise.all(earlyAccessEvents.map(async ev => {
+    const [p] = await db.select({ displayName: providerProfilesTable.displayName }).from(providerProfilesTable).where(eq(providerProfilesTable.id, ev.providerId!)).limit(1);
+    const response = responses.find(r => r.providerId === ev.providerId);
+    return {
+      providerId: ev.providerId!,
+      providerName: p?.displayName ?? null,
+      grantedAt: ev.createdAt,
+      responseType: response?.responseType ?? null, // 'quote' | 'inspection' | 'clarification' | 'declined' | null
+    };
+  }));
+
   res.json({
     ...request,
     categoryName: catRow[0]?.name ?? null,
@@ -106,6 +120,7 @@ router.get("/requests/:id", async (req, res) => {
     responses: enrichedResponses,
     statusHistory: history,
     media,
+    opportunityActivity,
   });
 });
 
@@ -165,6 +180,7 @@ router.get("/requests/:id/match-suggestions", async (req, res) => {
       id: p.id,
       displayName: p.displayName,
       isFoundingProvider: p.isFoundingProvider,
+      isPreferred: p.badgeHasiPreferred,
       exactMatch: areaIds.has(pid),
       averageRating: ratingRow[0]?.avg ? parseFloat(Number(ratingRow[0].avg).toFixed(1)) : null,
       completedJobs: jobRow[0]?.cnt ?? 0,
@@ -173,6 +189,36 @@ router.get("/requests/:id/match-suggestions", async (req, res) => {
   }));
 
   res.json(suggestions.filter(Boolean));
+});
+
+// POST /api/admin/requests/:id/release — trigger general release immediately
+router.post("/requests/:id/release", async (req, res) => {
+  const [request] = await db.select().from(customerRequestsTable).where(eq(customerRequestsTable.id, req.params.id)).limit(1);
+  if (!request) { res.status(404).json({ error: "Not found" }); return; }
+  const { triggerGeneralRelease } = await import("../lib/autoRelease");
+  await triggerGeneralRelease(request.id);
+  await logAudit({ actor: actorEmail(req), actorRole: "admin", action: "manual_release", entityType: "request", entityId: request.id, description: "Admin manually triggered general release" });
+  res.json({ released: true });
+});
+
+// POST /api/admin/requests/:id/pause-release
+router.post("/requests/:id/pause-release", async (req, res) => {
+  const [request] = await db.select().from(customerRequestsTable).where(eq(customerRequestsTable.id, req.params.id)).limit(1);
+  if (!request) { res.status(404).json({ error: "Not found" }); return; }
+  await db.update(customerRequestsTable).set({ autoReleasePaused: true }).where(eq(customerRequestsTable.id, request.id));
+  await db.insert(requestOpportunityEventsTable).values({ id: generateId(), requestId: request.id, providerId: null, eventType: "release_paused" });
+  await logAudit({ actor: actorEmail(req), actorRole: "admin", action: "pause_release", entityType: "request", entityId: request.id, description: "Auto-release paused" });
+  res.json({ paused: true });
+});
+
+// POST /api/admin/requests/:id/unpause-release
+router.post("/requests/:id/unpause-release", async (req, res) => {
+  const [request] = await db.select().from(customerRequestsTable).where(eq(customerRequestsTable.id, req.params.id)).limit(1);
+  if (!request) { res.status(404).json({ error: "Not found" }); return; }
+  await db.update(customerRequestsTable).set({ autoReleasePaused: false }).where(eq(customerRequestsTable.id, request.id));
+  await db.insert(requestOpportunityEventsTable).values({ id: generateId(), requestId: request.id, providerId: null, eventType: "release_unpaused" });
+  await logAudit({ actor: actorEmail(req), actorRole: "admin", action: "unpause_release", entityType: "request", entityId: request.id, description: "Auto-release unpaused" });
+  res.json({ paused: false });
 });
 
 // POST /api/admin/requests/:id/invite
@@ -427,10 +473,12 @@ router.patch("/providers/:id/badges", async (req, res) => {
   if (badges.businessRegVerified !== undefined) updates["badgeBusinessRegVerified"] = badges.businessRegVerified;
   if (badges.certificationVerified !== undefined) updates["badgeCertificationVerified"] = badges.certificationVerified;
   if (badges.hasiPreferred !== undefined) updates["badgeHasiPreferred"] = badges.hasiPreferred;
-  const [p] = await db.update(providerProfilesTable).set(updates).where(eq(providerProfilesTable.id, req.params.id)).returning();
+  const profileUpdates: Record<string, boolean> = { ...updates };
+  if ((req.body as any).servesAllAruba !== undefined) profileUpdates["servesAllAruba"] = (req.body as any).servesAllAruba;
+  const [p] = await db.update(providerProfilesTable).set(profileUpdates).where(eq(providerProfilesTable.id, req.params.id)).returning();
   if (!p) { res.status(404).json({ error: "Not found" }); return; }
   await logAudit({ actor: actorEmail(req), actorRole: "admin", action: "update_provider_badges", entityType: "provider", entityId: req.params.id, description: `Updated badges: ${JSON.stringify(badges)}` });
-  res.json({ badges: { emailVerified: p.badgeEmailVerified, phoneVerified: p.badgePhoneVerified, identityVerified: p.badgeIdentityVerified, businessRegVerified: p.badgeBusinessRegVerified, certificationVerified: p.badgeCertificationVerified, hasiPreferred: p.badgeHasiPreferred } });
+  res.json({ badges: { emailVerified: p.badgeEmailVerified, phoneVerified: p.badgePhoneVerified, identityVerified: p.badgeIdentityVerified, businessRegVerified: p.badgeBusinessRegVerified, certificationVerified: p.badgeCertificationVerified, hasiPreferred: p.badgeHasiPreferred }, servesAllAruba: p.servesAllAruba });
 });
 
 // GET /api/admin/jobs

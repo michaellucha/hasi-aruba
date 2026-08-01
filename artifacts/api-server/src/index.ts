@@ -1,6 +1,7 @@
 import app from "./app";
 import { logger } from "./lib/logger";
 import { runSeed } from "./seed-startup";
+import { startAutoReleaseJob } from "./lib/autoRelease";
 
 const rawPort = process.env["PORT"];
 
@@ -24,10 +25,12 @@ app.listen(port, async (err) => {
 
   logger.info({ port }, "Server listening");
 
-  // Run seed on startup (idempotent — checks before inserting)
+  // Run seed/migrations on startup, then start the auto-release job.
+  // The job is only started when migrations succeed so it never queries absent columns.
   try {
     await runSeed();
+    startAutoReleaseJob();
   } catch (seedErr) {
-    logger.warn({ err: seedErr }, "Seed failed (non-fatal)");
+    logger.warn({ err: seedErr }, "Seed/migration failed — auto-release job not started. Restart to retry.");
   }
 });

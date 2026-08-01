@@ -13,6 +13,7 @@ export const requestProviderInvitesTable = pgTable("request_provider_invites", {
   expiresAt: timestamp("expires_at", { withTimezone: true }),
   sentAt: timestamp("sent_at", { withTimezone: true }).defaultNow(),
   whatsappSentAt: timestamp("whatsapp_sent_at", { withTimezone: true }), // set by admin after manually sending WhatsApp
+  isEarlyAccess: boolean("is_early_access").notNull().default(false), // true = preferred provider early-access invite
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 });
 
