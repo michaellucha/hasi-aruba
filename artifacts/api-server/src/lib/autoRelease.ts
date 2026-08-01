@@ -92,7 +92,9 @@ export async function triggerGeneralRelease(requestId: string): Promise<void> {
 
       const [profile] = await db.select({ status: providerProfilesTable.status, accountId: providerProfilesTable.accountId, badgeHasiPreferred: providerProfilesTable.badgeHasiPreferred, isPaused: providerProfilesTable.isPaused })
         .from(providerProfilesTable).where(eq(providerProfilesTable.id, pid)).limit(1);
-      if (!profile || profile.status !== "active" || profile.isPaused || profile.badgeHasiPreferred) continue;
+      // Preferred providers get early access but must NOT be permanently excluded from general
+      // release — include them if they were not already invited during the early-access window.
+      if (!profile || profile.status !== "active" || profile.isPaused) continue;
 
       // Skip providers who have not accepted the current platform-use agreement
       const [agr] = await db.select({ id: providerAgreementsTable.id })

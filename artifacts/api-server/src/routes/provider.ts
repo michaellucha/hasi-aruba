@@ -119,6 +119,9 @@ router.patch("/me/profile", async (req, res) => {
   if (Array.isArray(areasServed)) {
     await db.delete(providerAreasTable).where(eq(providerAreasTable.providerId, pid));
     if (areasServed.length > 0) await db.insert(providerAreasTable).values(areasServed.map((aid: string) => ({ id: generateId(), providerId: pid, areaId: aid })));
+    // "Anywhere in Aruba" (area-012) is the UI's wildcard selection — sync the matcher flag.
+    const servesAll = (areasServed as string[]).includes("area-012");
+    await db.update(providerProfilesTable).set({ servesAllAruba: servesAll }).where(eq(providerProfilesTable.id, pid));
   }
   const [updated] = await db.select().from(providerProfilesTable).where(eq(providerProfilesTable.id, pid)).limit(1);
   res.json(updated);
