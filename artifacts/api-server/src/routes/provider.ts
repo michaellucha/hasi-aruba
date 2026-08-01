@@ -1,5 +1,5 @@
 import { Router } from "express";
-import { db, providerProfilesTable, providerServicesTable, providerAreasTable, requestProviderInvitesTable, providerResponsesTable, customerRequestsTable, jobsTable, jobStatusHistoryTable, reviewsTable, invoicesTable, invoiceSequenceTable, monthlyStatementsTable, statementItemsTable, providerFeeEntriesTable, requestStatusHistoryTable, platformSettingsTable, pricingTiersTable, serviceCategoriesTable, arubaAreasTable, requestMediaTable } from "@workspace/db";
+import { db, providerProfilesTable, providerServicesTable, providerAreasTable, requestProviderInvitesTable, providerResponsesTable, customerRequestsTable, jobsTable, jobStatusHistoryTable, reviewsTable, invoicesTable, invoiceSequenceTable, monthlyStatementsTable, statementItemsTable, providerFeeEntriesTable, requestStatusHistoryTable, platformSettingsTable, pricingTiersTable, serviceCategoriesTable, arubaAreasTable, requestMediaTable, providerWorkPhotosTable } from "@workspace/db";
 import { eq, and, desc, sql, avg, count, sum, isNull, gt, or } from "drizzle-orm";
 import { requireAuth, type AuthenticatedRequest } from "../lib/auth";
 import { generateId, generateSecureToken } from "../lib/tokens";
@@ -80,6 +80,37 @@ router.patch("/me/profile", async (req, res) => {
   }
   const [updated] = await db.select().from(providerProfilesTable).where(eq(providerProfilesTable.id, pid)).limit(1);
   res.json(updated);
+});
+
+// GET /api/provider/me/work-photos
+router.get("/me/work-photos", async (req, res) => {
+  const pid = providerId(req);
+  const photos = await db.select().from(providerWorkPhotosTable)
+    .where(eq(providerWorkPhotosTable.providerId, pid))
+    .orderBy(providerWorkPhotosTable.createdAt);
+  res.json(photos);
+});
+
+// POST /api/provider/me/work-photos — add a work photo (max 5)
+router.post("/me/work-photos", async (req, res) => {
+  const pid = providerId(req);
+  const { url, caption } = req.body as { url?: string; caption?: string };
+  if (!url) { res.status(400).json({ error: "url is required" }); return; }
+  const existing = await db.select({ count: count() }).from(providerWorkPhotosTable).where(eq(providerWorkPhotosTable.providerId, pid));
+  if ((existing[0]?.count ?? 0) >= 5) { res.status(400).json({ error: "Maximum 5 work photos allowed" }); return; }
+  const [photo] = await db.insert(providerWorkPhotosTable).values({ id: generateId(), providerId: pid, url, caption: caption ?? null }).returning();
+  res.json(photo);
+});
+
+// DELETE /api/provider/me/work-photos/:photoId
+router.delete("/me/work-photos/:photoId", async (req, res) => {
+  const pid = providerId(req);
+  const { photoId } = req.params;
+  const [photo] = await db.select().from(providerWorkPhotosTable)
+    .where(and(eq(providerWorkPhotosTable.id, photoId), eq(providerWorkPhotosTable.providerId, pid))).limit(1);
+  if (!photo) { res.status(404).json({ error: "Photo not found" }); return; }
+  await db.delete(providerWorkPhotosTable).where(eq(providerWorkPhotosTable.id, photoId));
+  res.json({ ok: true });
 });
 
 // GET /api/provider/invites — enriched with request context

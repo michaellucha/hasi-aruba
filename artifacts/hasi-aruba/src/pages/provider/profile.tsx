@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { useLocation } from 'wouter';
 import { ProviderLayout } from '@/components/provider-layout';
 import { useGetMyProviderProfile } from '@workspace/api-client-react';
@@ -9,47 +9,185 @@ import { Avatar, AvatarImage, AvatarFallback } from '@/components/ui/avatar';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import { Textarea } from '@/components/ui/textarea';
 import { VerificationBadges } from '@/components/verification-badges';
+import { AuthImage } from '@/components/auth-image';
 import { useToast } from '@/hooks/use-toast';
+import type { Category, Area } from '@workspace/api-client-react';
 
-interface GoogleStatus {
-  googleConnected: boolean;
-  hasPassword: boolean;
-  canDisconnect: boolean;
-}
+interface GoogleStatus { googleConnected: boolean; hasPassword: boolean; canDisconnect: boolean; }
+interface WorkPhoto { id: string; url: string; caption: string | null; }
 
 function useGoogleStatus(token: string | null) {
   const [status, setStatus] = useState<GoogleStatus | null>(null);
-
-  useEffect(() => {
+  const fetch_ = () => {
     if (!token) return;
-    fetch('/api/auth/google/status', {
-      headers: { Authorization: `Bearer ${token}` },
-    })
+    fetch('/api/auth/google/status', { headers: { Authorization: `Bearer ${token}` } })
       .then((r) => (r.ok ? r.json() : null))
-      .then((data: GoogleStatus | null) => { if (data) setStatus(data); })
+      .then((d: GoogleStatus | null) => { if (d) setStatus(d); })
       .catch(() => {});
-  }, [token]);
+  };
+  useEffect(fetch_, [token]); // eslint-disable-line react-hooks/exhaustive-deps
+  return { status, refetch: fetch_ };
+}
 
-  return { status, refetch: () => {
+function useWorkPhotos(token: string | null) {
+  const [photos, setPhotos] = useState<WorkPhoto[]>([]);
+  const load = () => {
     if (!token) return;
-    fetch('/api/auth/google/status', {
-      headers: { Authorization: `Bearer ${token}` },
-    })
-      .then((r) => (r.ok ? r.json() : null))
-      .then((data: GoogleStatus | null) => { if (data) setStatus(data); })
+    fetch('/api/provider/me/work-photos', { headers: { Authorization: `Bearer ${token}` } })
+      .then((r) => (r.ok ? r.json() : []))
+      .then((d: WorkPhoto[]) => setPhotos(d))
       .catch(() => {});
-  }};
+  };
+  useEffect(load, [token]); // eslint-disable-line react-hooks/exhaustive-deps
+  return { photos, reload: load };
 }
 
 export default function ProviderProfilePage() {
-  const { data: profile, isLoading } = useGetMyProviderProfile();
+  const { data: profile, isLoading, refetch } = useGetMyProviderProfile();
   const { token } = useAuth();
-  const { t } = useI18n();
+  const { t, lang } = useI18n();
   const { status: googleStatus, refetch: refetchGoogle } = useGoogleStatus(token);
+  const { photos: workPhotos, reload: reloadPhotos } = useWorkPhotos(token);
   const { toast } = useToast();
   const [, setLocation] = useLocation();
-  const [disconnecting, setDisconnecting] = useState(false);
+
+  // All-categories and all-areas for the multi-selects
+  const [allCategories, setAllCategories] = useState<Category[]>([]);
+  const [allAreas, setAllAreas] = useState<Area[]>([]);
+
+  // Raw profile data (with IDs for categories/areas)
+  const [rawCategoriesServed, setRawCategoriesServed] = useState<string[]>([]);
+  const [rawAreasServed, setRawAreasServed] = useState<string[]>([]);
+
+  useEffect(() => {
+    fetch('/api/categories').then((r) => r.json()).then(setAllCategories).catch(() => {});
+    fetch('/api/areas').then((r) => r.json()).then(setAllAreas).catch(() => {});
+  }, []);
+
+  // Load raw IDs from the profile endpoint
+  useEffect(() => {
+    if (!token) return;
+    fetch('/api/provider/me/profile', { headers: { Authorization: `Bearer ${token}` } })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d: { categoriesServed?: string[]; areasServed?: string[] } | null) => {
+        if (d) {
+          setRawCategoriesServed(d.categoriesServed ?? []);
+          setRawAreasServed(d.areasServed ?? []);
+        }
+      })
+      .catch(() => {});
+  }, [token, profile]);
+
+  // Edit mode state
+  const [editing, setEditing] = useState(false);
+  const [displayName, setDisplayName] = useState('');
+  const [bio, setBio] = useState('');
+  const [whatsapp, setWhatsapp] = useState('');
+  const [minimumCallout, setMinimumCallout] = useState('');
+  const [quotesFromPhotos, setQuotesFromPhotos] = useState(false);
+  const [editCategories, setEditCategories] = useState<string[]>([]);
+  const [editAreas, setEditAreas] = useState<string[]>([]);
+  const [saving, setSaving] = useState(false);
+
+  const startEdit = () => {
+    if (!profile) return;
+    setDisplayName(profile.displayName ?? '');
+    setBio(profile.bio ?? '');
+    setWhatsapp(profile.whatsapp ?? '');
+    setMinimumCallout(profile.minimumCallout != null ? String(profile.minimumCallout) : '');
+    setQuotesFromPhotos(profile.quotesFromPhotos ?? false);
+    setEditCategories([...rawCategoriesServed]);
+    setEditAreas([...rawAreasServed]);
+    setEditing(true);
+  };
+
+  const handleSave = async () => {
+    if (!token) return;
+    setSaving(true);
+    try {
+      const res = await fetch('/api/provider/me/profile', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify({
+          displayName: displayName || undefined,
+          bio: bio || undefined,
+          whatsapp: whatsapp || undefined,
+          minimumCallout: minimumCallout ? parseFloat(minimumCallout) : undefined,
+          quotesFromPhotos,
+          categoriesServed: editCategories,
+          areasServed: editAreas,
+        }),
+      });
+      if (!res.ok) throw new Error('Failed');
+      setRawCategoriesServed(editCategories);
+      setRawAreasServed(editAreas);
+      await refetch();
+      setEditing(false);
+      toast({ title: t('profile.saved') });
+    } catch {
+      toast({ title: t('profile.error'), variant: 'destructive' });
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  // Work photo upload
+  const [uploadingPhoto, setUploadingPhoto] = useState(false);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+
+  const handlePhotoUpload = async (file: File) => {
+    if (!token) return;
+    if (workPhotos.length >= 5) {
+      toast({ title: t('profile.photos.max'), variant: 'destructive' });
+      return;
+    }
+    setUploadingPhoto(true);
+    try {
+      // 1. Get presigned upload URL
+      const metaRes = await fetch('/api/storage/uploads/request-url', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify({ mimeType: file.type }),
+      });
+      if (!metaRes.ok) throw new Error('Failed to get upload URL');
+      const { uploadURL, objectPath } = await metaRes.json() as { uploadURL: string; objectPath: string };
+
+      // 2. Upload directly to storage
+      const uploadRes = await fetch(uploadURL, { method: 'PUT', body: file, headers: { 'Content-Type': file.type } });
+      if (!uploadRes.ok) throw new Error('Upload failed');
+
+      // 3. Save to work photos
+      const saveRes = await fetch('/api/provider/me/work-photos', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify({ url: objectPath }),
+      });
+      if (!saveRes.ok) throw new Error('Failed to save photo');
+
+      reloadPhotos();
+      toast({ title: t('profile.photos.saved') });
+    } catch {
+      toast({ title: t('common.error'), variant: 'destructive' });
+    } finally {
+      setUploadingPhoto(false);
+    }
+  };
+
+  const handleDeletePhoto = async (photoId: string) => {
+    if (!token) return;
+    try {
+      await fetch(`/api/provider/me/work-photos/${photoId}`, {
+        method: 'DELETE',
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      reloadPhotos();
+      toast({ title: t('profile.photos.deleted') });
+    } catch {
+      toast({ title: t('common.error'), variant: 'destructive' });
+    }
+  };
 
   // Password change state
   const [showPasswordForm, setShowPasswordForm] = useState(false);
@@ -57,16 +195,11 @@ export default function ProviderProfilePage() {
   const [newPassword, setNewPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [passwordSaving, setPasswordSaving] = useState(false);
+  const [disconnecting, setDisconnecting] = useState(false);
 
   const handleChangePassword = async () => {
-    if (newPassword.length < 8) {
-      toast({ title: t('profile.password.error.short'), variant: 'destructive' });
-      return;
-    }
-    if (newPassword !== confirmPassword) {
-      toast({ title: t('profile.password.error.mismatch'), variant: 'destructive' });
-      return;
-    }
+    if (newPassword.length < 8) { toast({ title: t('profile.password.error.short'), variant: 'destructive' }); return; }
+    if (newPassword !== confirmPassword) { toast({ title: t('profile.password.error.mismatch'), variant: 'destructive' }); return; }
     if (!token) return;
     setPasswordSaving(true);
     try {
@@ -79,92 +212,52 @@ export default function ProviderProfilePage() {
       });
       if (res.ok) {
         toast({ title: t('profile.password.success') });
-        setShowPasswordForm(false);
-        setCurrentPassword('');
-        setNewPassword('');
-        setConfirmPassword('');
-        refetchGoogle(); // hasPassword flag may have changed
+        setShowPasswordForm(false); setCurrentPassword(''); setNewPassword(''); setConfirmPassword('');
+        refetchGoogle();
       } else {
         const data = await res.json().catch(() => ({})) as { error?: string };
         toast({ title: data.error ?? t('common.error'), variant: 'destructive' });
       }
-    } catch {
-      toast({ title: t('common.error'), variant: 'destructive' });
-    } finally {
-      setPasswordSaving(false);
-    }
+    } catch { toast({ title: t('common.error'), variant: 'destructive' }); }
+    finally { setPasswordSaving(false); }
   };
 
-  // Handle success/error from Google OAuth redirect
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
-    const success = params.get('success');
-    const error = params.get('error');
-    if (success === 'google_linked') {
+    if (params.get('success') === 'google_linked') {
       toast({ title: 'Google connected', description: 'Your Google account has been linked.' });
-      refetchGoogle();
-      setLocation('/provider/profile', { replace: true });
-    } else if (error === 'google_already_linked') {
-      toast({
-        title: 'Already linked',
-        description: 'That Google account is already connected to another provider.',
-        variant: 'destructive',
-      });
+      refetchGoogle(); setLocation('/provider/profile', { replace: true });
+    } else if (params.get('error') === 'google_already_linked') {
+      toast({ title: 'Already linked', description: 'That Google account is already connected to another provider.', variant: 'destructive' });
       setLocation('/provider/profile', { replace: true });
     }
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   const handleConnectGoogle = async () => {
     if (!token) return;
-    try {
-      const res = await fetch('/api/auth/google/link-init', {
-        method: 'POST',
-        headers: { Authorization: `Bearer ${token}` },
-      });
-      if (!res.ok) {
-        toast({ title: 'Error', description: 'Could not start Google connection.', variant: 'destructive' });
-        return;
-      }
-      const { redirectUrl } = await res.json() as { redirectUrl: string };
-      window.location.href = redirectUrl;
-    } catch {
-      toast({ title: 'Error', description: 'Could not start Google connection.', variant: 'destructive' });
-    }
+    const res = await fetch('/api/auth/google/link-init', { method: 'POST', headers: { Authorization: `Bearer ${token}` } });
+    if (!res.ok) { toast({ title: 'Error', description: 'Could not start Google connection.', variant: 'destructive' }); return; }
+    const { redirectUrl } = await res.json() as { redirectUrl: string };
+    window.location.href = redirectUrl;
   };
 
   const handleDisconnectGoogle = async () => {
     if (!token) return;
     setDisconnecting(true);
     try {
-      const res = await fetch('/api/auth/google/unlink', {
-        method: 'DELETE',
-        headers: { Authorization: `Bearer ${token}` },
-      });
-      if (res.ok) {
-        toast({ title: 'Google disconnected', description: 'Google has been unlinked from your account.' });
-        refetchGoogle();
-      } else {
-        const data = await res.json().catch(() => ({}));
-        toast({ title: 'Error', description: data.error ?? 'Something went wrong', variant: 'destructive' });
-      }
-    } catch {
-      toast({ title: 'Error', description: 'Something went wrong', variant: 'destructive' });
-    } finally {
-      setDisconnecting(false);
-    }
+      const res = await fetch('/api/auth/google/unlink', { method: 'DELETE', headers: { Authorization: `Bearer ${token}` } });
+      if (res.ok) { toast({ title: 'Google disconnected' }); refetchGoogle(); }
+      else { const d = await res.json().catch(() => ({})); toast({ title: 'Error', description: (d as {error?:string}).error ?? 'Something went wrong', variant: 'destructive' }); }
+    } catch { toast({ title: 'Error', description: 'Something went wrong', variant: 'destructive' }); }
+    finally { setDisconnecting(false); }
   };
 
   if (isLoading) {
     return (
       <ProviderLayout>
         <div className="space-y-6">
-          <h1 className="font-display text-3xl font-bold">Profile</h1>
-          <Card className="animate-pulse">
-            <CardContent className="p-12">
-              <div className="h-4 bg-muted rounded w-1/2 mb-3"></div>
-              <div className="h-4 bg-muted rounded w-3/4"></div>
-            </CardContent>
-          </Card>
+          <h1 className="font-display text-3xl font-bold">{t('provider.profile')}</h1>
+          <Card className="animate-pulse"><CardContent className="p-12"><div className="h-4 bg-muted rounded w-1/2 mb-3" /><div className="h-4 bg-muted rounded w-3/4" /></CardContent></Card>
         </div>
       </ProviderLayout>
     );
@@ -172,125 +265,300 @@ export default function ProviderProfilePage() {
 
   if (!profile) return null;
 
-  const initials = profile.displayName
-    .split(' ')
-    .map((n) => n[0])
-    .join('')
-    .toUpperCase()
-    .slice(0, 2);
+  const initials = profile.displayName.split(' ').map((n) => n[0]).join('').toUpperCase().slice(0, 2);
 
   return (
     <ProviderLayout>
       <div className="space-y-6">
-        <h1 className="font-display text-3xl font-bold">Profile</h1>
+        <h1 className="font-display text-3xl font-bold">{t('provider.profile')}</h1>
 
-        {/* Profile info */}
+        {/* ── Profile Info ── */}
         <Card>
-          <CardContent className="p-8">
-            <div className="flex items-start gap-6 mb-6">
-              <Avatar className="h-24 w-24">
+          <CardHeader className="flex flex-row items-center justify-between pb-2">
+            <CardTitle className="text-lg">{t('profile.section.info')}</CardTitle>
+            {!editing && (
+              <Button variant="outline" size="sm" onClick={startEdit}>{t('profile.edit')}</Button>
+            )}
+          </CardHeader>
+          <CardContent className="space-y-5">
+            <div className="flex items-start gap-5">
+              <Avatar className="h-20 w-20 shrink-0">
                 {profile.logoUrl && <AvatarImage src={profile.logoUrl} />}
-                <AvatarFallback className="bg-primary text-primary-foreground font-semibold text-2xl">
-                  {initials}
-                </AvatarFallback>
+                <AvatarFallback className="bg-primary text-primary-foreground font-semibold text-xl">{initials}</AvatarFallback>
               </Avatar>
-              <div className="flex-1">
-                <h2 className="font-display text-2xl font-bold mb-2">{profile.displayName}</h2>
-                <div className="text-sm text-muted-foreground mb-3">
-                  {profile.isCompany ? 'Business' : 'Individual'} · {profile.status}
-                </div>
-                <VerificationBadges badges={profile.badges} />
+              <div className="flex-1 min-w-0">
+                {editing ? (
+                  <div className="space-y-3">
+                    <div className="space-y-1.5">
+                      <Label htmlFor="edit-name">{t('profile.field.displayName')}</Label>
+                      <Input id="edit-name" value={displayName} onChange={(e) => setDisplayName(e.target.value)} />
+                    </div>
+                  </div>
+                ) : (
+                  <>
+                    <h2 className="font-display text-2xl font-bold mb-1">{profile.displayName}</h2>
+                    <div className="text-sm text-muted-foreground mb-2">
+                      {profile.isCompany ? (lang === 'es' ? 'Empresa' : 'Business') : (lang === 'es' ? 'Individual' : 'Individual')} · {profile.status}
+                    </div>
+                    <VerificationBadges badges={profile.badges} />
+                  </>
+                )}
               </div>
             </div>
-            {profile.bio && (
-              <div className="mb-6">
-                <h3 className="font-semibold mb-2">Bio</h3>
-                <p className="text-muted-foreground">{profile.bio}</p>
+
+            {editing ? (
+              <div className="space-y-4">
+                <div className="space-y-1.5">
+                  <Label htmlFor="edit-bio">{t('profile.field.bio')}</Label>
+                  <Textarea id="edit-bio" rows={3} value={bio} onChange={(e) => setBio(e.target.value)} />
+                </div>
+                <div className="grid sm:grid-cols-2 gap-4">
+                  <div className="space-y-1.5">
+                    <Label htmlFor="edit-wa">{t('profile.field.whatsapp')}</Label>
+                    <Input id="edit-wa" value={whatsapp} onChange={(e) => setWhatsapp(e.target.value)} />
+                  </div>
+                  <div className="space-y-1.5">
+                    <Label htmlFor="edit-callout">{t('profile.field.minimumCallout')}</Label>
+                    <Input id="edit-callout" type="number" min={0} step={5} value={minimumCallout} onChange={(e) => setMinimumCallout(e.target.value)} />
+                  </div>
+                </div>
+                <div className="flex flex-col sm:flex-row gap-4">
+                  <label className="flex items-center gap-2 cursor-pointer select-none">
+                    <input type="checkbox" className="rounded" checked={quotesFromPhotos} onChange={(e) => setQuotesFromPhotos(e.target.checked)} />
+                    <span className="text-sm">{t('profile.field.quotesFromPhotos')}</span>
+                  </label>
+                </div>
+                <div className="flex gap-2 pt-1">
+                  <Button size="sm" onClick={handleSave} disabled={saving}>{saving ? t('common.loading') : t('profile.save')}</Button>
+                  <Button size="sm" variant="ghost" onClick={() => setEditing(false)}>{t('common.cancel')}</Button>
+                </div>
+              </div>
+            ) : (
+              <div className="space-y-4">
+                {profile.bio && (
+                  <div>
+                    <div className="text-sm font-semibold mb-1">{t('profile.field.bio')}</div>
+                    <p className="text-muted-foreground text-sm">{profile.bio}</p>
+                  </div>
+                )}
+                <div className="grid sm:grid-cols-2 gap-4 text-sm">
+                  <div>
+                    <div className="font-semibold mb-0.5">Email</div>
+                    <div className="text-muted-foreground">{profile.email || '—'}</div>
+                  </div>
+                  <div>
+                    <div className="font-semibold mb-0.5">{t('profile.field.whatsapp')}</div>
+                    <div className="text-muted-foreground">{profile.whatsapp || '—'}</div>
+                  </div>
+                  {profile.minimumCallout != null && (
+                    <div>
+                      <div className="font-semibold mb-0.5">{t('profile.field.minimumCallout')}</div>
+                      <div className="text-muted-foreground">AWG {profile.minimumCallout}</div>
+                    </div>
+                  )}
+                  <div>
+                    <div className="font-semibold mb-0.5">{t('profile.field.quotesFromPhotos')}</div>
+                    <div className="text-muted-foreground">{profile.quotesFromPhotos ? (lang === 'es' ? 'Sí' : 'Yes') : (lang === 'es' ? 'No' : 'No')}</div>
+                  </div>
+                </div>
               </div>
             )}
-            <div className="grid sm:grid-cols-2 gap-4">
-              <div>
-                <div className="text-sm font-semibold mb-1">Email</div>
-                <div className="text-muted-foreground">{profile.email || 'Not set'}</div>
-              </div>
-              <div>
-                <div className="text-sm font-semibold mb-1">WhatsApp</div>
-                <div className="text-muted-foreground">{profile.whatsapp || 'Not set'}</div>
-              </div>
-            </div>
           </CardContent>
         </Card>
 
-        {/* Connected accounts */}
+        {/* ── Services & Areas ── */}
+        <Card>
+          <CardHeader className="flex flex-row items-center justify-between pb-2">
+            <CardTitle className="text-lg">{t('profile.section.services')}</CardTitle>
+            {!editing && (
+              <Button variant="outline" size="sm" onClick={startEdit}>{t('profile.edit')}</Button>
+            )}
+          </CardHeader>
+          <CardContent className="space-y-5">
+            <div>
+              <div className="text-sm font-semibold mb-2">{t('profile.categories.title')}</div>
+              {allCategories.length === 0 ? (
+                <p className="text-sm text-muted-foreground">—</p>
+              ) : (
+                <div className="flex flex-wrap gap-2">
+                  {allCategories.map((cat) => {
+                    const active = editing ? editCategories.includes(cat.id) : rawCategoriesServed.includes(cat.id);
+                    return (
+                      <button
+                        key={cat.id}
+                        type="button"
+                        disabled={!editing}
+                        onClick={() => {
+                          if (!editing) return;
+                          setEditCategories((prev) =>
+                            prev.includes(cat.id) ? prev.filter((id) => id !== cat.id) : [...prev, cat.id]
+                          );
+                        }}
+                        className={[
+                          'px-3 py-1 rounded-full text-sm border transition-colors',
+                          active
+                            ? 'bg-primary text-primary-foreground border-primary'
+                            : 'bg-background text-muted-foreground border-border',
+                          editing ? 'cursor-pointer hover:opacity-80' : 'cursor-default',
+                        ].join(' ')}
+                      >
+                        {lang === 'es' ? cat.nameEs : cat.name}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+
+            <div>
+              <div className="text-sm font-semibold mb-2">{t('profile.areas.title')}</div>
+              {allAreas.length === 0 ? (
+                <p className="text-sm text-muted-foreground">—</p>
+              ) : (
+                <div className="flex flex-wrap gap-2">
+                  {allAreas.map((area) => {
+                    const active = editing ? editAreas.includes(area.id) : rawAreasServed.includes(area.id);
+                    return (
+                      <button
+                        key={area.id}
+                        type="button"
+                        disabled={!editing}
+                        onClick={() => {
+                          if (!editing) return;
+                          setEditAreas((prev) =>
+                            prev.includes(area.id) ? prev.filter((id) => id !== area.id) : [...prev, area.id]
+                          );
+                        }}
+                        className={[
+                          'px-3 py-1 rounded-full text-sm border transition-colors',
+                          active
+                            ? 'bg-primary text-primary-foreground border-primary'
+                            : 'bg-background text-muted-foreground border-border',
+                          editing ? 'cursor-pointer hover:opacity-80' : 'cursor-default',
+                        ].join(' ')}
+                      >
+                        {lang === 'es' ? area.nameEs : area.name}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+
+            {editing && (
+              <div className="flex gap-2 pt-1">
+                <Button size="sm" onClick={handleSave} disabled={saving}>{saving ? t('common.loading') : t('profile.save')}</Button>
+                <Button size="sm" variant="ghost" onClick={() => setEditing(false)}>{t('common.cancel')}</Button>
+              </div>
+            )}
+          </CardContent>
+        </Card>
+
+        {/* ── Work Photos ── */}
         <Card>
           <CardHeader>
-            <CardTitle className="text-lg">Sign-in Methods</CardTitle>
+            <CardTitle className="text-lg">{t('profile.photos.title')}</CardTitle>
+            <p className="text-sm text-muted-foreground">{t('profile.photos.max')}</p>
+          </CardHeader>
+          <CardContent>
+            <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 mb-4">
+              {workPhotos.map((photo) => (
+                <div key={photo.id} className="relative group aspect-square rounded-lg overflow-hidden border bg-muted">
+                  <AuthImage
+                    src={photo.url}
+                    alt={photo.caption ?? 'Work photo'}
+                    className="w-full h-full object-cover"
+                    fallback={
+                      <div className="w-full h-full flex items-center justify-center text-muted-foreground text-xs p-2 text-center">
+                        {photo.caption || 'Photo'}
+                      </div>
+                    }
+                  />
+                  <div className="absolute inset-0 bg-black/50 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center">
+                    <Button
+                      size="sm"
+                      variant="destructive"
+                      onClick={() => handleDeletePhoto(photo.id)}
+                    >
+                      {t('profile.photos.delete')}
+                    </Button>
+                  </div>
+                </div>
+              ))}
+
+              {workPhotos.length < 5 && (
+                <button
+                  type="button"
+                  onClick={() => fileInputRef.current?.click()}
+                  disabled={uploadingPhoto}
+                  className="aspect-square rounded-lg border-2 border-dashed border-border flex flex-col items-center justify-center gap-2 text-muted-foreground hover:border-primary hover:text-primary transition-colors disabled:opacity-50"
+                >
+                  {uploadingPhoto ? (
+                    <span className="text-xs">{t('profile.photos.uploading')}</span>
+                  ) : (
+                    <>
+                      <svg className="h-6 w-6" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 4v16m8-8H4" />
+                      </svg>
+                      <span className="text-xs font-medium">{t('profile.photos.upload')}</span>
+                    </>
+                  )}
+                </button>
+              )}
+            </div>
+
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept="image/jpeg,image/png,image/webp"
+              className="hidden"
+              onChange={(e) => {
+                const file = e.target.files?.[0];
+                if (file) { handlePhotoUpload(file); e.target.value = ''; }
+              }}
+            />
+          </CardContent>
+        </Card>
+
+        {/* ── Sign-in Methods ── */}
+        <Card>
+          <CardHeader>
+            <CardTitle className="text-lg">{t('profile.section.signIn')}</CardTitle>
           </CardHeader>
           <CardContent className="space-y-4">
             {/* Password */}
-            <div className="border-b last:border-0 pb-4">
+            <div className="border-b pb-4">
               <div className="flex items-center justify-between py-3">
                 <div className="flex items-center gap-3">
-                  <div className="h-9 w-9 rounded-lg bg-muted flex items-center justify-center text-muted-foreground text-sm font-bold">
-                    🔑
-                  </div>
+                  <div className="h-9 w-9 rounded-lg bg-muted flex items-center justify-center text-muted-foreground text-sm font-bold">🔑</div>
                   <div>
-                    <div className="text-sm font-medium">{t('google.signInMethods').includes('Methods') ? 'Password' : 'Contraseña'}</div>
-                    <div className="text-xs text-muted-foreground">
-                      {googleStatus?.hasPassword ? t('profile.password.enabled') : t('profile.password.notSet')}
-                    </div>
+                    <div className="text-sm font-medium">{lang === 'es' ? 'Contraseña' : 'Password'}</div>
+                    <div className="text-xs text-muted-foreground">{googleStatus?.hasPassword ? t('profile.password.enabled') : t('profile.password.notSet')}</div>
                   </div>
                 </div>
-                <Button
-                  variant="outline"
-                  size="sm"
-                  onClick={() => setShowPasswordForm((v) => !v)}
-                >
+                <Button variant="outline" size="sm" onClick={() => setShowPasswordForm((v) => !v)}>
                   {googleStatus?.hasPassword ? t('profile.password.change') : t('profile.password.set')}
                 </Button>
               </div>
-
               {showPasswordForm && (
-                <div className="mt-2 rounded-lg border border-border bg-muted/30 p-4 space-y-3">
+                <div className="mt-2 rounded-lg border bg-muted/30 p-4 space-y-3">
                   {googleStatus?.hasPassword && (
                     <div className="space-y-1.5">
                       <Label htmlFor="current-pw">{t('profile.password.current')}</Label>
-                      <Input
-                        id="current-pw"
-                        type="password"
-                        value={currentPassword}
-                        onChange={(e) => setCurrentPassword(e.target.value)}
-                        autoComplete="current-password"
-                      />
+                      <Input id="current-pw" type="password" value={currentPassword} onChange={(e) => setCurrentPassword(e.target.value)} autoComplete="current-password" />
                     </div>
                   )}
                   <div className="space-y-1.5">
                     <Label htmlFor="new-pw">{t('profile.password.new')}</Label>
-                    <Input
-                      id="new-pw"
-                      type="password"
-                      value={newPassword}
-                      onChange={(e) => setNewPassword(e.target.value)}
-                      autoComplete="new-password"
-                    />
+                    <Input id="new-pw" type="password" value={newPassword} onChange={(e) => setNewPassword(e.target.value)} autoComplete="new-password" />
                   </div>
                   <div className="space-y-1.5">
                     <Label htmlFor="confirm-pw">{t('profile.password.confirm')}</Label>
-                    <Input
-                      id="confirm-pw"
-                      type="password"
-                      value={confirmPassword}
-                      onChange={(e) => setConfirmPassword(e.target.value)}
-                      autoComplete="new-password"
-                    />
+                    <Input id="confirm-pw" type="password" value={confirmPassword} onChange={(e) => setConfirmPassword(e.target.value)} autoComplete="new-password" />
                   </div>
                   <div className="flex gap-2 pt-1">
-                    <Button size="sm" onClick={handleChangePassword} disabled={passwordSaving}>
-                      {passwordSaving ? t('common.loading') : t('profile.password.save')}
-                    </Button>
-                    <Button size="sm" variant="ghost" onClick={() => setShowPasswordForm(false)}>
-                      {t('common.cancel')}
-                    </Button>
+                    <Button size="sm" onClick={handleChangePassword} disabled={passwordSaving}>{passwordSaving ? t('common.loading') : t('profile.password.save')}</Button>
+                    <Button size="sm" variant="ghost" onClick={() => setShowPasswordForm(false)}>{t('common.cancel')}</Button>
                   </div>
                 </div>
               )}
@@ -309,40 +577,22 @@ export default function ProviderProfilePage() {
                 </div>
                 <div>
                   <div className="text-sm font-medium">Google</div>
-                  <div className="text-xs text-muted-foreground">
-                    {googleStatus?.googleConnected ? 'Connected' : 'Not connected'}
-                  </div>
+                  <div className="text-xs text-muted-foreground">{googleStatus?.googleConnected ? (lang === 'es' ? 'Conectado' : 'Connected') : (lang === 'es' ? 'No conectado' : 'Not connected')}</div>
                 </div>
               </div>
-
               {googleStatus && (
                 googleStatus.googleConnected ? (
                   <div className="flex items-center gap-3">
-                    <span className="text-xs font-medium px-2.5 py-1 rounded-full bg-secondary/10 text-secondary">
-                      Connected
-                    </span>
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      onClick={handleDisconnectGoogle}
-                      disabled={disconnecting || !googleStatus.canDisconnect}
-                      title={
-                        !googleStatus.canDisconnect
-                          ? 'Set a password first before disconnecting Google'
-                          : undefined
-                      }
-                    >
-                      {disconnecting ? 'Disconnecting…' : 'Disconnect'}
+                    <span className="text-xs font-medium px-2.5 py-1 rounded-full bg-secondary/10 text-secondary">{lang === 'es' ? 'Conectado' : 'Connected'}</span>
+                    <Button variant="outline" size="sm" onClick={handleDisconnectGoogle} disabled={disconnecting || !googleStatus.canDisconnect}>
+                      {disconnecting ? (lang === 'es' ? 'Desconectando…' : 'Disconnecting…') : (lang === 'es' ? 'Desconectar' : 'Disconnect')}
                     </Button>
                   </div>
                 ) : (
-                  <Button variant="outline" size="sm" onClick={handleConnectGoogle}>
-                    Connect Google
-                  </Button>
+                  <Button variant="outline" size="sm" onClick={handleConnectGoogle}>{lang === 'es' ? 'Conectar Google' : 'Connect Google'}</Button>
                 )
               )}
             </div>
-
             {googleStatus && !googleStatus.hasPassword && googleStatus.googleConnected && (
               <p className="text-xs text-muted-foreground bg-muted/40 rounded-md px-3 py-2">
                 {t('profile.password.notSet')}. {t('profile.password.set')} above before disconnecting Google.
