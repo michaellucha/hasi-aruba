@@ -100,7 +100,7 @@ export const jobSequenceTable = pgTable("job_sequence", {
 
 export const antiBypassResponsesTable = pgTable("anti_bypass_responses", {
   id: text("id").primaryKey(),
-  jobId: text("job_id").notNull().references(() => jobsTable.id),
+  jobId: text("job_id").notNull().unique().references(() => jobsTable.id),
   response: text("response"), // 'yes' | 'no' | 'help', null until responded
   respondedAt: timestamp("responded_at", { withTimezone: true }),
   sentAt: timestamp("sent_at", { withTimezone: true }).notNull(),

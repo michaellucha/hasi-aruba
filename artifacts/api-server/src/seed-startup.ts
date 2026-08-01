@@ -153,7 +153,7 @@ async function runSchemaMigrations(): Promise<void> {
       created_at timestamptz NOT NULL DEFAULT now()
     )
   `);
-  await db.execute(sql`CREATE INDEX IF NOT EXISTS anti_bypass_responses_job_id_idx ON anti_bypass_responses(job_id)`);
+  await db.execute(sql`CREATE UNIQUE INDEX IF NOT EXISTS anti_bypass_responses_job_id_unique ON anti_bypass_responses(job_id)`);
   await db.execute(sql`
     CREATE TABLE IF NOT EXISTS circumvention_flags (
       id text PRIMARY KEY,

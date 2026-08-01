@@ -655,10 +655,12 @@ router.patch("/jobs/:id/status", async (req, res) => {
               : `A question about your experience — ${request.requestNumber}`,
             html,
           });
-          // Record delivery state AFTER the email is durably accepted
+          // Atomically record delivery state + response row AFTER durable acceptance
           const sentAt = new Date();
-          await db.update(jobsTable).set({ antiBypassSentAt: sentAt }).where(eq(jobsTable.id, job.id));
-          await db.insert(antiBypassResponsesTable).values({ id: generateId(), jobId: job.id, sentAt });
+          await db.transaction(async (tx) => {
+            await tx.update(jobsTable).set({ antiBypassSentAt: sentAt }).where(eq(jobsTable.id, job.id));
+            await tx.insert(antiBypassResponsesTable).values({ id: generateId(), jobId: job.id, sentAt }).onConflictDoNothing();
+          });
         }
       }
     } catch (err) {

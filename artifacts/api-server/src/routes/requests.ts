@@ -738,10 +738,12 @@ router.post("/confirm/:token", async (req, res) => {
             : `A question about your experience — ${request.requestNumber}`,
           html,
         });
-        // Record delivery state AFTER the email is durably accepted
+        // Atomically record delivery state + response row AFTER durable acceptance
         const sentAt = new Date();
-        await db.update(jobsTable).set({ antiBypassSentAt: sentAt }).where(eq(jobsTable.id, job.id));
-        await db.insert(antiBypassResponsesTable).values({ id: generateId(), jobId: job.id, sentAt });
+        await db.transaction(async (tx) => {
+          await tx.update(jobsTable).set({ antiBypassSentAt: sentAt }).where(eq(jobsTable.id, job.id));
+          await tx.insert(antiBypassResponsesTable).values({ id: generateId(), jobId: job.id, sentAt }).onConflictDoNothing();
+        });
       }
     } catch (err) {
       logger.error({ err, jobId: job.id }, "Failed to trigger anti-bypass question");
@@ -943,20 +945,22 @@ router.post("/anti-bypass/:token", async (req, res) => {
     });
   }
 
-  if (validResponse === "yes") {
-    await db.insert(circumventionFlagsTable).values({
-      id: generateId(), jobId: job.id,
-      flagType: "customer_confirmed_bypass",
-      flagSource: "anti_bypass_response",
-      notes: `Customer confirmed working outside Hasi Aruba for job ${job.jobNumber}`,
-    });
-  } else if (validResponse === "help") {
-    await db.insert(circumventionFlagsTable).values({
-      id: generateId(), jobId: job.id,
-      flagType: "support_request",
-      flagSource: "anti_bypass_response",
-      notes: `Customer requested help regarding job ${job.jobNumber}`,
-    });
+  if (validResponse === "yes" || validResponse === "help") {
+    const flagType = validResponse === "yes" ? "customer_confirmed_bypass" : "support_request";
+    // Idempotent: skip if this flag type already exists for this job
+    const [existingFlag] = await db.select({ id: circumventionFlagsTable.id })
+      .from(circumventionFlagsTable)
+      .where(and(eq(circumventionFlagsTable.jobId, job.id), eq(circumventionFlagsTable.flagType, flagType)))
+      .limit(1);
+    if (!existingFlag) {
+      await db.insert(circumventionFlagsTable).values({
+        id: generateId(), jobId: job.id, flagType,
+        flagSource: "anti_bypass_response",
+        notes: validResponse === "yes"
+          ? `Customer confirmed working outside Hasi Aruba for job ${job.jobNumber}`
+          : `Customer requested help regarding job ${job.jobNumber}`,
+      });
+    }
   }
 
   res.json({ message: "Response recorded", response: validResponse });

@@ -13,11 +13,18 @@ interface EmailOptions {
  * Send an email via Resend if configured, otherwise store in dev outbox.
  * Never crashes the app on missing credentials.
  */
+/**
+ * Send an email via Resend, falling back to the outbox on Resend failure.
+ * Resolves only when the message is either dispatched by Resend or durably
+ * queued in the outbox. Throws when BOTH Resend AND outbox persistence fail
+ * so callers must not advance delivery-state DB fields on a thrown error.
+ */
 export async function sendEmail(options: EmailOptions): Promise<void> {
   const resendKey = process.env.RESEND_API_KEY;
   const fromEmail = process.env.RESEND_FROM_EMAIL ?? "noreply@hasiaruba.com";
 
   if (resendKey && resendKey !== "dev") {
+    let resendFailed = false;
     try {
       const response = await fetch("https://api.resend.com/emails", {
         method: "POST",
@@ -35,32 +42,38 @@ export async function sendEmail(options: EmailOptions): Promise<void> {
       if (!response.ok) {
         const text = await response.text();
         logger.error({ status: response.status, body: text }, "Resend API error");
-        await storeInOutbox(options, "failed");
+        resendFailed = true;
       } else {
         logger.info({ to: options.to, subject: options.subject }, "Email sent via Resend");
+        return;
       }
     } catch (err) {
       logger.error({ err }, "Failed to send email via Resend");
+      resendFailed = true;
+    }
+    if (resendFailed) {
+      // throws if DB write fails — propagates to caller as "not durably accepted"
       await storeInOutbox(options, "failed");
     }
   } else {
+    // Dev mode: throws on DB failure so caller knows delivery state is not guaranteed
     await storeInOutbox(options, "queued");
     logger.info({ to: options.to, subject: options.subject }, "Email stored in dev outbox (Resend not configured)");
   }
 }
 
+/**
+ * Persist email to the outbox for admin retry.
+ * Throws on DB failure so callers know durable acceptance was not achieved.
+ */
 async function storeInOutbox(options: EmailOptions, status: string): Promise<void> {
-  try {
-    await db.insert(emailOutboxTable).values({
-      id: generateId(),
-      to: options.to,
-      subject: options.subject,
-      htmlBody: options.html,
-      status,
-    });
-  } catch (err) {
-    logger.error({ err }, "Failed to store email in outbox");
-  }
+  await db.insert(emailOutboxTable).values({
+    id: generateId(),
+    to: options.to,
+    subject: options.subject,
+    htmlBody: options.html,
+    status,
+  });
 }
 
 // Email template helpers

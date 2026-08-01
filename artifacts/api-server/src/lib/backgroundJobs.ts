@@ -131,17 +131,16 @@ export async function retryPendingAntiBypassInitialSends(): Promise<void> {
         html,
       });
 
+      // Atomically record delivery state + response row AFTER durable acceptance
       const sentAt = new Date();
-      await db.update(jobsTable)
-        .set({ antiBypassSentAt: sentAt })
-        .where(and(eq(jobsTable.id, job.id), isNull(jobsTable.antiBypassSentAt)));
-
-      // Upsert response row — may already exist if partial failure on initial trigger
-      const [existing] = await db.select({ id: antiBypassResponsesTable.id })
-        .from(antiBypassResponsesTable).where(eq(antiBypassResponsesTable.jobId, job.id)).limit(1);
-      if (!existing) {
-        await db.insert(antiBypassResponsesTable).values({ id: generateId(), jobId: job.id, sentAt });
-      }
+      await db.transaction(async (tx) => {
+        await tx.update(jobsTable)
+          .set({ antiBypassSentAt: sentAt })
+          .where(and(eq(jobsTable.id, job.id), isNull(jobsTable.antiBypassSentAt)));
+        await tx.insert(antiBypassResponsesTable)
+          .values({ id: generateId(), jobId: job.id, sentAt })
+          .onConflictDoNothing();
+      });
       logger.info({ jobId: job.id }, "Anti-bypass initial send completed (retry)");
     } catch (err) {
       logger.error({ err, jobId: job.id }, "Failed to retry anti-bypass initial send");
