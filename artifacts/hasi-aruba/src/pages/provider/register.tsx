@@ -46,6 +46,64 @@ interface FormData {
   acceptTerms: boolean;
 }
 
+/** Visual step indicator shown at the top of the form */
+function StepIndicator({
+  step,
+  stepTitles,
+  stepDescs,
+}: {
+  step: number;
+  stepTitles: string[];
+  stepDescs: string[];
+}) {
+  return (
+    <div className="mb-8">
+      {/* Step dots + connectors */}
+      <div className="flex items-center justify-center">
+        {[1, 2, 3].map((s) => (
+          <React.Fragment key={s}>
+            <div className="flex flex-col items-center gap-1.5">
+              <div
+                className={`h-10 w-10 rounded-full flex items-center justify-center text-sm font-bold border-2 transition-all duration-300 ${
+                  step === s
+                    ? 'bg-primary text-primary-foreground border-primary shadow-md scale-110'
+                    : step > s
+                    ? 'bg-secondary text-white border-secondary'
+                    : 'border-border text-muted-foreground bg-background'
+                }`}
+              >
+                {step > s ? <CheckCircle2 className="h-5 w-5" /> : s}
+              </div>
+              <span
+                className={`hidden sm:block text-xs font-semibold text-center leading-tight max-w-[80px] ${
+                  step === s ? 'text-primary' : 'text-muted-foreground'
+                }`}
+              >
+                {stepTitles[s - 1]}
+              </span>
+            </div>
+            {s < 3 && (
+              <div
+                className={`flex-1 h-0.5 mx-3 max-w-24 transition-colors duration-300 ${
+                  step > s ? 'bg-secondary' : 'bg-border'
+                }`}
+              />
+            )}
+          </React.Fragment>
+        ))}
+      </div>
+
+      {/* Active step description */}
+      <p className="text-center text-sm text-muted-foreground mt-4 sm:hidden">
+        {stepTitles[step - 1]}
+      </p>
+      <p className="text-center text-sm text-muted-foreground mt-2">
+        {stepDescs[step - 1]}
+      </p>
+    </div>
+  );
+}
+
 export default function ProviderRegisterPage() {
   const { t, lang } = useI18n();
   const { login, token } = useAuth();
@@ -204,21 +262,26 @@ export default function ProviderRegisterPage() {
       <div className="min-h-screen flex flex-col bg-background">
         <Header />
         <main className="flex-1 flex items-center justify-center py-16 px-4">
-          <Card className="w-full max-w-md text-center">
-            <CardContent className="pt-12 pb-10 px-8">
-              <div className="flex justify-center mb-6">
-                <div className="h-20 w-20 rounded-full bg-secondary/10 flex items-center justify-center">
-                  <CheckCircle2 className="h-10 w-10 text-secondary" />
-                </div>
+          <div className="w-full max-w-md text-center">
+            {/* Icon */}
+            <div className="flex justify-center mb-6">
+              <div className="h-20 w-20 rounded-full bg-secondary/10 flex items-center justify-center">
+                <CheckCircle2 className="h-10 w-10 text-secondary" />
               </div>
-              <h1 className="font-display text-2xl font-bold mb-3">{t('register.success.title')}</h1>
-              <p className="text-muted-foreground mb-2 text-sm leading-relaxed">{t('register.success.text')}</p>
-              <p className="text-xs text-muted-foreground mb-8">{t('register.success.note')}</p>
-              <Button onClick={() => setLocation('/provider/dashboard')} className="w-full">
-                {t('register.success.login')}
-              </Button>
-            </CardContent>
-          </Card>
+            </div>
+            <h1 className="font-display text-2xl sm:text-3xl font-bold mb-3">
+              {t('register.success.title')}
+            </h1>
+            <p className="text-muted-foreground mb-2 text-sm leading-relaxed">
+              {t('register.success.text')}
+            </p>
+            <p className="text-xs text-muted-foreground mb-8">
+              {t('register.success.note')}
+            </p>
+            <Button onClick={() => setLocation('/provider/dashboard')} className="w-full h-11">
+              {t('register.success.login')}
+            </Button>
+          </div>
         </main>
         <Footer />
       </div>
@@ -231,6 +294,12 @@ export default function ProviderRegisterPage() {
     t('register.step3.title'),
   ];
 
+  const stepDescs = [
+    t('register.step1.desc'),
+    t('register.step2.desc'),
+    t('register.step3.desc'),
+  ];
+
   return (
     <div className="min-h-screen flex flex-col bg-background">
       <Header />
@@ -239,53 +308,35 @@ export default function ProviderRegisterPage() {
 
           {/* Page title */}
           <div className="text-center mb-8">
-            <h1 className="font-display text-3xl sm:text-4xl font-bold mb-2">{t('register.title')}</h1>
+            <h1 className="font-display text-3xl sm:text-4xl font-bold mb-2">
+              {t('register.title')}
+            </h1>
             <p className="text-muted-foreground">{t('register.subtitle')}</p>
           </div>
 
           {/* Step indicator */}
-          <div className="flex items-center justify-center mb-8">
-            {[1, 2, 3].map(s => (
-              <React.Fragment key={s}>
-                <div className="flex flex-col items-center gap-1">
-                  <div className={`h-9 w-9 rounded-full flex items-center justify-center text-sm font-bold border-2 transition-all ${
-                    step === s ? 'bg-primary text-primary-foreground border-primary shadow-sm' :
-                    step > s ? 'bg-secondary text-white border-secondary' :
-                    'border-border text-muted-foreground'
-                  }`}>
-                    {step > s ? <CheckCircle2 className="h-4 w-4" /> : s}
-                  </div>
-                  <span className={`hidden sm:block text-xs font-medium ${step === s ? 'text-primary' : 'text-muted-foreground'}`}>
-                    {stepTitles[s - 1]}
-                  </span>
-                </div>
-                {s < 3 && (
-                  <div className={`flex-1 h-0.5 mx-2 max-w-20 transition-colors ${step > s ? 'bg-secondary' : 'bg-border'}`} />
-                )}
-              </React.Fragment>
-            ))}
-          </div>
+          <StepIndicator step={step} stepTitles={stepTitles} stepDescs={stepDescs} />
 
           {/* Google sign-in option (standard mode, step 1 only) */}
           {!googleMode && step === 1 && googleEnabled && (
-            <Card className="mb-4">
+            <Card className="mb-5 border-border/60">
               <CardContent className="p-4">
                 <Button
                   type="button"
                   variant="outline"
-                  className="w-full gap-3 h-11"
+                  className="w-full gap-3 h-11 font-medium"
                   onClick={() => { window.location.href = '/api/auth/google?intent=login'; }}
                 >
                   <GoogleIcon />
-                  {lang === 'es' ? 'Registrarse con Google' : 'Continue with Google'}
+                  {t('google.continueWith')}
                 </Button>
                 <div className="relative mt-4">
                   <div className="absolute inset-0 flex items-center">
                     <span className="w-full border-t" />
                   </div>
                   <div className="relative flex justify-center text-xs uppercase">
-                    <span className="bg-card px-2 text-muted-foreground">
-                      {lang === 'es' ? 'o regístrate con correo' : 'or register with email'}
+                    <span className="bg-card px-3 text-muted-foreground tracking-wider">
+                      {t('google.orEmail')}
                     </span>
                   </div>
                 </div>
@@ -295,16 +346,14 @@ export default function ProviderRegisterPage() {
 
           {/* Google mode: "Signed in with Google" banner */}
           {googleMode && step === 1 && (
-            <div className="mb-4 bg-secondary/5 border border-secondary/20 rounded-lg px-4 py-3 flex items-center gap-3">
+            <div className="mb-5 bg-secondary/5 border border-secondary/20 rounded-lg px-4 py-3 flex items-center gap-3">
               <GoogleIcon />
               <div>
                 <p className="text-sm font-medium text-secondary">
-                  {lang === 'es' ? 'Conectado con Google' : 'Signed in with Google'}
+                  {t('google.signedIn')}
                 </p>
                 <p className="text-xs text-muted-foreground">
-                  {lang === 'es'
-                    ? 'Tu nombre y correo están verificados. Completa el resto para finalizar tu solicitud.'
-                    : 'Your name and email are verified. Complete the rest to finish your application.'}
+                  {t('google.signedIn.hint')}
                 </p>
               </div>
             </div>
@@ -312,8 +361,8 @@ export default function ProviderRegisterPage() {
 
           {/* Form card */}
           <form onSubmit={step === 3 ? handleSubmit : handleNext}>
-            <Card>
-              <CardHeader>
+            <Card className="border-border/60 shadow-sm">
+              <CardHeader className="pb-4">
                 <CardTitle className="text-xl">{stepTitles[step - 1]}</CardTitle>
               </CardHeader>
               <CardContent className="space-y-5">
@@ -325,38 +374,55 @@ export default function ProviderRegisterPage() {
                     {!googleMode && (
                       <>
                         <div className="space-y-2">
-                          <Label htmlFor="displayName">{t('register.field.displayName')} *</Label>
+                          <Label htmlFor="displayName" className="text-sm font-medium">
+                            {t('register.field.displayName')} *
+                          </Label>
                           <Input
                             id="displayName"
                             value={form.displayName}
                             onChange={e => set('displayName', e.target.value)}
                             placeholder={lang === 'es' ? 'Ej. Juan Pérez o Electricidad Aruba S.A.' : 'e.g. John Smith or Aruba Electric Co.'}
                             autoComplete="name"
+                            className="h-11"
                             required
                           />
+                          <p className="text-xs text-muted-foreground">
+                            {lang === 'es'
+                              ? 'Nombre visible para los clientes.'
+                              : 'This is what customers will see.'}
+                          </p>
                         </div>
 
-                        <div className="flex items-center gap-3 py-1">
-                          <Switch id="isCompany" checked={form.isCompany} onCheckedChange={v => set('isCompany', v)} />
-                          <Label htmlFor="isCompany" className="cursor-pointer font-normal">
+                        <div className="flex items-center gap-3 py-1 px-3 bg-muted/30 rounded-md border border-border/50">
+                          <Switch
+                            id="isCompany"
+                            checked={form.isCompany}
+                            onCheckedChange={v => set('isCompany', v)}
+                          />
+                          <Label htmlFor="isCompany" className="cursor-pointer font-normal text-sm">
                             {t('register.field.isCompany')}
                           </Label>
                         </div>
 
                         {form.isCompany && (
                           <div className="space-y-2">
-                            <Label htmlFor="legalName">{t('register.field.legalName')}</Label>
+                            <Label htmlFor="legalName" className="text-sm font-medium">
+                              {t('register.field.legalName')}
+                            </Label>
                             <Input
                               id="legalName"
                               value={form.legalName}
                               onChange={e => set('legalName', e.target.value)}
                               placeholder={lang === 'es' ? 'Nombre legal registrado' : 'Official registered name'}
+                              className="h-11"
                             />
                           </div>
                         )}
 
                         <div className="space-y-2">
-                          <Label htmlFor="email">{t('register.field.email')} *</Label>
+                          <Label htmlFor="email" className="text-sm font-medium">
+                            {t('register.field.email')} *
+                          </Label>
                           <Input
                             id="email"
                             type="email"
@@ -364,12 +430,15 @@ export default function ProviderRegisterPage() {
                             onChange={e => set('email', e.target.value)}
                             placeholder="you@example.com"
                             autoComplete="email"
+                            className="h-11"
                             required
                           />
                         </div>
 
                         <div className="space-y-2">
-                          <Label htmlFor="password">{t('register.field.password')} *</Label>
+                          <Label htmlFor="password" className="text-sm font-medium">
+                            {t('register.field.password')} *
+                          </Label>
                           <div className="relative">
                             <Input
                               id="password"
@@ -378,7 +447,7 @@ export default function ProviderRegisterPage() {
                               onChange={e => set('password', e.target.value)}
                               placeholder={lang === 'es' ? 'Mín. 8 caracteres' : 'Min. 8 characters'}
                               autoComplete="new-password"
-                              className="pr-10"
+                              className="h-11 pr-10"
                               required
                             />
                             <button
@@ -386,6 +455,7 @@ export default function ProviderRegisterPage() {
                               onClick={() => setShowPassword(!showPassword)}
                               className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground transition-colors"
                               tabIndex={-1}
+                              aria-label={showPassword ? 'Hide password' : 'Show password'}
                             >
                               {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
                             </button>
@@ -393,7 +463,9 @@ export default function ProviderRegisterPage() {
                         </div>
 
                         <div className="space-y-2">
-                          <Label htmlFor="confirmPassword">{t('register.field.confirmPassword')} *</Label>
+                          <Label htmlFor="confirmPassword" className="text-sm font-medium">
+                            {t('register.field.confirmPassword')} *
+                          </Label>
                           <Input
                             id="confirmPassword"
                             type="password"
@@ -401,6 +473,7 @@ export default function ProviderRegisterPage() {
                             onChange={e => set('confirmPassword', e.target.value)}
                             placeholder={lang === 'es' ? 'Repite tu contraseña' : 'Repeat your password'}
                             autoComplete="new-password"
+                            className="h-11"
                             required
                           />
                         </div>
@@ -408,7 +481,9 @@ export default function ProviderRegisterPage() {
                     )}
 
                     <div className="space-y-2">
-                      <Label htmlFor="whatsapp">{t('register.field.whatsapp')} *</Label>
+                      <Label htmlFor="whatsapp" className="text-sm font-medium">
+                        {t('register.field.whatsapp')} *
+                      </Label>
                       <Input
                         id="whatsapp"
                         type="tel"
@@ -416,22 +491,27 @@ export default function ProviderRegisterPage() {
                         onChange={e => set('whatsapp', e.target.value)}
                         placeholder="+297 5XX XXXX"
                         autoComplete="tel"
+                        className="h-11"
                         required
                       />
                       <p className="text-xs text-muted-foreground">
-                        {lang === 'es' ? 'Clientes y el equipo Hasi te contactarán aquí.' : 'Customers and the Hasi team will reach you here.'}
+                        {lang === 'es'
+                          ? 'Clientes y el equipo Hasi te contactarán aquí.'
+                          : 'Customers and the Hasi team will reach you here.'}
                       </p>
                     </div>
 
                     <div className="space-y-2">
-                      <Label>{t('register.field.preferredLanguage')}</Label>
+                      <Label className="text-sm font-medium">
+                        {t('register.field.preferredLanguage')}
+                      </Label>
                       <div className="flex gap-3">
                         {(['en', 'es'] as const).map(l => (
                           <button
                             key={l}
                             type="button"
                             onClick={() => set('preferredLanguage', l)}
-                            className={`flex-1 py-2.5 px-4 rounded-md border-2 text-sm font-medium transition-colors ${
+                            className={`flex-1 py-3 px-4 rounded-md border-2 text-sm font-medium transition-all ${
                               form.preferredLanguage === l
                                 ? 'border-primary bg-primary/5 text-primary'
                                 : 'border-border hover:border-primary/40'
@@ -445,11 +525,13 @@ export default function ProviderRegisterPage() {
                   </>
                 )}
 
-                {/* ── STEP 2: Services & Pricing ──────────────────────────── */}
+                {/* ── STEP 2: Services & Work Details ─────────────────────── */}
                 {step === 2 && (
                   <>
                     <div className="space-y-2">
-                      <Label htmlFor="bio">{t('register.field.bio')}</Label>
+                      <Label htmlFor="bio" className="text-sm font-medium">
+                        {t('register.field.bio')}
+                      </Label>
                       <Textarea
                         id="bio"
                         value={form.bio}
@@ -460,61 +542,85 @@ export default function ProviderRegisterPage() {
                         className="resize-none"
                         rows={3}
                       />
-                      <p className="text-xs text-muted-foreground text-right">{form.bio.length}/400</p>
+                      <p className="text-xs text-muted-foreground text-right">
+                        {form.bio.length}/400
+                      </p>
                     </div>
 
                     <div className="space-y-2">
-                      <Label>{t('register.field.categories')} *</Label>
-                      <p className="text-xs text-muted-foreground">{lang === 'es' ? 'Selecciona todos los servicios que ofreces.' : 'Select all services you offer.'}</p>
-                      <div className="border rounded-md p-3 max-h-56 overflow-y-auto grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                      <Label className="text-sm font-medium">
+                        {t('register.field.categories')} *
+                      </Label>
+                      <p className="text-xs text-muted-foreground">
+                        {lang === 'es'
+                          ? 'Selecciona todos los servicios que ofreces.'
+                          : 'Select all services you offer.'}
+                      </p>
+                      <div className="border rounded-md p-3 max-h-56 overflow-y-auto grid grid-cols-1 sm:grid-cols-2 gap-1">
                         {categories.map(cat => (
                           <label
                             key={cat.id}
-                            className="flex items-center gap-2.5 cursor-pointer hover:bg-muted/50 rounded px-2 py-1.5 transition-colors"
+                            className="flex items-center gap-2.5 cursor-pointer hover:bg-muted/50 rounded px-2 py-2 transition-colors"
                           >
                             <Checkbox
                               checked={form.categoriesServed.includes(cat.id)}
                               onCheckedChange={() => toggleCategory(cat.id)}
                             />
-                            <span className="text-sm leading-tight">{lang === 'es' ? cat.nameEs : cat.name}</span>
+                            <span className="text-sm leading-tight">
+                              {lang === 'es' ? cat.nameEs : cat.name}
+                            </span>
                           </label>
                         ))}
                       </div>
                       {form.categoriesServed.length > 0 && (
                         <p className="text-xs text-secondary font-semibold">
-                          ✓ {form.categoriesServed.length} {lang === 'es' ? 'seleccionados' : 'selected'}
+                          ✓ {form.categoriesServed.length}{' '}
+                          {lang === 'es' ? 'seleccionados' : 'selected'}
                         </p>
                       )}
                     </div>
 
                     <div className="space-y-2">
-                      <Label>{t('register.field.areas')} *</Label>
-                      <p className="text-xs text-muted-foreground">{lang === 'es' ? 'Selecciona las áreas donde prestas tus servicios.' : 'Select the areas where you provide your services.'}</p>
-                      <div className="border rounded-md p-3 max-h-52 overflow-y-auto grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                      <Label className="text-sm font-medium">
+                        {t('register.field.areas')} *
+                      </Label>
+                      <p className="text-xs text-muted-foreground">
+                        {lang === 'es'
+                          ? 'Selecciona las áreas donde prestas tus servicios.'
+                          : 'Select the areas where you provide your services.'}
+                      </p>
+                      <div className="border rounded-md p-3 max-h-52 overflow-y-auto grid grid-cols-1 sm:grid-cols-2 gap-1">
                         {areas.map(area => (
                           <label
                             key={area.id}
-                            className="flex items-center gap-2.5 cursor-pointer hover:bg-muted/50 rounded px-2 py-1.5 transition-colors"
+                            className="flex items-center gap-2.5 cursor-pointer hover:bg-muted/50 rounded px-2 py-2 transition-colors"
                           >
                             <Checkbox
                               checked={form.areasServed.includes(area.id)}
                               onCheckedChange={() => toggleArea(area.id)}
                             />
-                            <span className="text-sm">{lang === 'es' ? area.nameEs : area.name}</span>
+                            <span className="text-sm">
+                              {lang === 'es' ? area.nameEs : area.name}
+                            </span>
                           </label>
                         ))}
                       </div>
                       {form.areasServed.length > 0 && (
                         <p className="text-xs text-secondary font-semibold">
-                          ✓ {form.areasServed.length} {lang === 'es' ? 'seleccionadas' : 'selected'}
+                          ✓ {form.areasServed.length}{' '}
+                          {lang === 'es' ? 'seleccionadas' : 'selected'}
                         </p>
                       )}
                     </div>
 
                     <div className="space-y-2">
-                      <Label htmlFor="minimumCallout">{t('register.field.minimumCallout')}</Label>
+                      <Label htmlFor="minimumCallout" className="text-sm font-medium">
+                        {t('register.field.minimumCallout')}
+                      </Label>
                       <div className="relative">
-                        <span className="absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground text-sm font-medium">AWG</span>
+                        <span className="absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground text-sm font-medium">
+                          AWG
+                        </span>
                         <Input
                           id="minimumCallout"
                           type="number"
@@ -523,33 +629,47 @@ export default function ProviderRegisterPage() {
                           value={form.minimumCallout}
                           onChange={e => set('minimumCallout', e.target.value)}
                           placeholder="50"
-                          className="pl-14"
+                          className="pl-14 h-11"
                         />
                       </div>
-                      <p className="text-xs text-muted-foreground">{t('register.field.minimumCallout.hint')}</p>
+                      <p className="text-xs text-muted-foreground">
+                        {t('register.field.minimumCallout.hint')}
+                      </p>
                     </div>
 
-                    <div className="space-y-4 border rounded-md p-4 bg-muted/20">
-                      <div className="flex items-center justify-between gap-4">
+                    <div className="space-y-0 border rounded-md bg-muted/20 divide-y divide-border/60">
+                      <div className="flex items-center justify-between gap-4 px-4 py-4">
                         <div className="space-y-0.5">
-                          <p className="text-sm font-medium">{t('register.field.quotesFromPhotos')}</p>
+                          <p className="text-sm font-medium">
+                            {t('register.field.quotesFromPhotos')}
+                          </p>
                           <p className="text-xs text-muted-foreground">
-                            {lang === 'es' ? 'Puedes dar una cotización aproximada sin visitar el lugar' : 'You can give an estimate without visiting the site'}
+                            {lang === 'es'
+                              ? 'Puedes dar una cotización aproximada sin visitar el lugar'
+                              : 'You can give an estimate without visiting the site'}
                           </p>
                         </div>
-                        <Switch checked={form.quotesFromPhotos} onCheckedChange={v => set('quotesFromPhotos', v)} />
+                        <Switch
+                          checked={form.quotesFromPhotos}
+                          onCheckedChange={v => set('quotesFromPhotos', v)}
+                        />
                       </div>
 
-                      <div className="h-px bg-border" />
-
-                      <div className="flex items-center justify-between gap-4">
+                      <div className="flex items-center justify-between gap-4 px-4 py-4">
                         <div className="space-y-0.5">
-                          <p className="text-sm font-medium">{t('register.field.inspectionRequired')}</p>
+                          <p className="text-sm font-medium">
+                            {t('register.field.inspectionRequired')}
+                          </p>
                           <p className="text-xs text-muted-foreground">
-                            {lang === 'es' ? 'Necesitas ver el trabajo antes de dar un precio definitivo' : 'You need to see the job before giving a final price'}
+                            {lang === 'es'
+                              ? 'Necesitas ver el trabajo antes de dar un precio definitivo'
+                              : 'You need to see the job before giving a final price'}
                           </p>
                         </div>
-                        <Switch checked={form.inspectionRequired} onCheckedChange={v => set('inspectionRequired', v)} />
+                        <Switch
+                          checked={form.inspectionRequired}
+                          onCheckedChange={v => set('inspectionRequired', v)}
+                        />
                       </div>
                     </div>
                   </>
@@ -559,34 +679,50 @@ export default function ProviderRegisterPage() {
                 {step === 3 && (
                   <>
                     {/* Summary card */}
-                    <div className="bg-muted/40 border rounded-lg p-4 space-y-2.5">
+                    <div className="bg-muted/40 border border-border/60 rounded-lg p-4 space-y-2.5">
                       <h3 className="font-semibold text-sm mb-3">
                         {lang === 'es' ? 'Resumen de tu solicitud' : 'Application Summary'}
                       </h3>
                       <dl className="space-y-2 text-sm">
+                        {!googleMode && (
+                          <>
+                            <div className="flex gap-2 flex-wrap">
+                              <dt className="text-muted-foreground min-w-32 shrink-0">
+                                {t('register.field.displayName')}:
+                              </dt>
+                              <dd className="font-medium">{form.displayName || '—'}</dd>
+                            </div>
+                            <div className="flex gap-2 flex-wrap">
+                              <dt className="text-muted-foreground min-w-32 shrink-0">
+                                {t('register.field.email')}:
+                              </dt>
+                              <dd>{form.email || '—'}</dd>
+                            </div>
+                          </>
+                        )}
                         <div className="flex gap-2 flex-wrap">
-                          <dt className="text-muted-foreground min-w-32 shrink-0">{t('register.field.displayName')}:</dt>
-                          <dd className="font-medium">{form.displayName}</dd>
-                        </div>
-                        <div className="flex gap-2 flex-wrap">
-                          <dt className="text-muted-foreground min-w-32 shrink-0">{t('register.field.email')}:</dt>
-                          <dd>{form.email}</dd>
-                        </div>
-                        <div className="flex gap-2 flex-wrap">
-                          <dt className="text-muted-foreground min-w-32 shrink-0">{t('register.field.whatsapp')}:</dt>
-                          <dd>{form.whatsapp}</dd>
+                          <dt className="text-muted-foreground min-w-32 shrink-0">
+                            {t('register.field.whatsapp')}:
+                          </dt>
+                          <dd>{form.whatsapp || '—'}</dd>
                         </div>
                         <div className="flex gap-2 flex-wrap">
                           <dt className="text-muted-foreground min-w-32 shrink-0">
                             {lang === 'es' ? 'Servicios:' : 'Services:'}
                           </dt>
-                          <dd>{form.categoriesServed.length} {lang === 'es' ? 'seleccionados' : 'selected'}</dd>
+                          <dd>
+                            {form.categoriesServed.length}{' '}
+                            {lang === 'es' ? 'seleccionados' : 'selected'}
+                          </dd>
                         </div>
                         <div className="flex gap-2 flex-wrap">
                           <dt className="text-muted-foreground min-w-32 shrink-0">
                             {lang === 'es' ? 'Áreas:' : 'Areas:'}
                           </dt>
-                          <dd>{form.areasServed.length} {lang === 'es' ? 'seleccionadas' : 'selected'}</dd>
+                          <dd>
+                            {form.areasServed.length}{' '}
+                            {lang === 'es' ? 'seleccionadas' : 'selected'}
+                          </dd>
                         </div>
                         {form.minimumCallout && (
                           <div className="flex gap-2 flex-wrap">
@@ -600,23 +736,28 @@ export default function ProviderRegisterPage() {
                     </div>
 
                     {/* Photos note */}
-                    <div className="bg-secondary/5 border border-secondary/20 rounded-lg p-4">
-                      <p className="text-sm">
-                        <span className="font-medium">📸 {lang === 'es' ? 'Fotos' : 'Photos'}:</span>{' '}
-                        <span className="text-muted-foreground">{t('register.photos.note')}</span>
-                      </p>
+                    <div className="bg-secondary/5 border border-secondary/20 rounded-lg p-4 flex items-start gap-3">
+                      <span className="text-lg leading-none">📸</span>
+                      <div>
+                        <p className="text-sm font-medium mb-0.5">
+                          {lang === 'es' ? 'Fotos de trabajo' : 'Work Photos'}
+                        </p>
+                        <p className="text-xs text-muted-foreground leading-relaxed">
+                          {t('register.photos.note')}
+                        </p>
+                      </div>
                     </div>
 
                     {/* Terms */}
-                    <label className="flex items-start gap-3 cursor-pointer group">
+                    <label className="flex items-start gap-3 cursor-pointer group rounded-md p-3 hover:bg-muted/30 transition-colors border border-transparent hover:border-border/50">
                       <Checkbox
-                        className="mt-0.5"
+                        className="mt-0.5 shrink-0"
                         checked={form.acceptTerms}
                         onCheckedChange={v => set('acceptTerms', !!v)}
                       />
-                      <span className="text-sm leading-relaxed group-hover:text-foreground transition-colors">
+                      <span className="text-sm leading-relaxed">
                         {lang === 'es' ? 'He leído y acepto los ' : 'I have read and accept the '}
-                        <Link href="/terms" className="text-primary hover:underline">
+                        <Link href="/terms" className="text-primary hover:underline font-medium">
                           {lang === 'es' ? 'Términos y Condiciones del Proveedor' : 'Provider Terms & Conditions'}
                         </Link>
                         {' *'}
@@ -638,7 +779,11 @@ export default function ProviderRegisterPage() {
                     <Button
                       type="button"
                       variant="outline"
-                      onClick={() => { setError(null); setStep(s => s - 1); window.scrollTo({ top: 0, behavior: 'smooth' }); }}
+                      onClick={() => {
+                        setError(null);
+                        setStep(s => s - 1);
+                        window.scrollTo({ top: 0, behavior: 'smooth' });
+                      }}
                       className="gap-2"
                     >
                       <ChevronLeft className="h-4 w-4" />
@@ -646,12 +791,16 @@ export default function ProviderRegisterPage() {
                     </Button>
                   )}
                   {step < 3 ? (
-                    <Button type="submit" className="gap-2">
+                    <Button type="submit" className="gap-2 h-11 px-6">
                       {t('register.next')}
                       <ChevronRight className="h-4 w-4" />
                     </Button>
                   ) : (
-                    <Button type="submit" disabled={loading} className="gap-2 min-w-36">
+                    <Button
+                      type="submit"
+                      disabled={loading}
+                      className="gap-2 min-w-36 h-11"
+                    >
                       {loading
                         ? (lang === 'es' ? 'Enviando...' : 'Submitting...')
                         : t('register.submit')}

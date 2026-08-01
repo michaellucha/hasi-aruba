@@ -1,7 +1,7 @@
 import { useState, useEffect } from 'react';
 import { useLocation, Link } from 'wouter';
 import { useAuth } from '@/contexts/auth-context';
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+import { useI18n } from '@/contexts/i18n-context';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -46,9 +46,45 @@ function errorMessage(code: string): string {
   }
 }
 
+/** Decorative wave/circle motif for the brand panel */
+function BrandDecoration() {
+  return (
+    <svg
+      viewBox="0 0 400 320"
+      fill="none"
+      xmlns="http://www.w3.org/2000/svg"
+      className="w-full max-w-sm opacity-20"
+      aria-hidden="true"
+    >
+      <circle cx="200" cy="160" r="140" stroke="white" strokeWidth="1.5" />
+      <circle cx="200" cy="160" r="100" stroke="white" strokeWidth="1.5" />
+      <circle cx="200" cy="160" r="60" stroke="white" strokeWidth="1.5" />
+      <path
+        d="M20 200 Q100 120 200 160 Q300 200 380 120"
+        stroke="white"
+        strokeWidth="2"
+        strokeLinecap="round"
+      />
+      <path
+        d="M20 240 Q100 160 200 200 Q300 240 380 160"
+        stroke="white"
+        strokeWidth="2"
+        strokeLinecap="round"
+      />
+      <path
+        d="M20 280 Q100 200 200 240 Q300 280 380 200"
+        stroke="white"
+        strokeWidth="2"
+        strokeLinecap="round"
+      />
+    </svg>
+  );
+}
+
 export default function ProviderLoginPage() {
   const [, setLocation] = useLocation();
   const { login } = useAuth();
+  const { t, lang } = useI18n();
   const redirectAfterLogin =
     new URLSearchParams(window.location.search).get('redirect') ?? '/provider/dashboard';
   const errorCode = new URLSearchParams(window.location.search).get('error');
@@ -111,80 +147,160 @@ export default function ProviderLoginPage() {
   };
 
   return (
-    <div className="min-h-screen flex items-center justify-center bg-gradient-to-br from-background via-background to-secondary/5 p-4">
-      <Card className="w-full max-w-md">
-        <CardHeader className="text-center">
-          <div className="flex items-center justify-center gap-2 mb-4">
-            <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-primary">
+    <div className="min-h-screen flex flex-col lg:flex-row">
+
+      {/* ── Brand panel (desktop left / mobile top header) ─────────────── */}
+      <div className="bg-primary lg:w-[45%] lg:min-h-screen flex flex-col">
+
+        {/* Mobile compact header */}
+        <div className="flex items-center gap-3 px-6 py-5 lg:hidden">
+          <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-primary-foreground/10 border border-primary-foreground/20">
+            <span className="font-display text-lg font-bold text-primary-foreground">H</span>
+          </div>
+          <span className="font-display text-lg font-semibold text-primary-foreground">Hasi Aruba</span>
+        </div>
+
+        {/* Desktop full panel */}
+        <div className="hidden lg:flex flex-col flex-1 px-12 pt-14 pb-12">
+          {/* Logo */}
+          <div className="flex items-center gap-3 mb-auto">
+            <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-primary-foreground/10 border border-primary-foreground/20">
               <span className="font-display text-xl font-bold text-primary-foreground">H</span>
             </div>
+            <span className="font-display text-xl font-semibold text-primary-foreground">Hasi Aruba</span>
           </div>
-          <CardTitle className="text-2xl">Provider Login</CardTitle>
-          <CardDescription>Sign in to access your provider dashboard</CardDescription>
-        </CardHeader>
-        <CardContent className="space-y-4">
+
+          {/* Central content */}
+          <div className="flex-1 flex flex-col justify-center py-16">
+            <BrandDecoration />
+            <h2 className="font-display text-3xl xl:text-4xl font-bold text-primary-foreground mt-8 leading-tight">
+              {t('login.tagline')}
+            </h2>
+            <p className="text-primary-foreground/70 mt-3 text-base leading-relaxed max-w-xs">
+              {t('login.tagline.sub')}
+            </p>
+
+            {/* Feature bullets */}
+            <ul className="mt-10 space-y-3">
+              {[
+                t('login.feature1'),
+                t('login.feature2'),
+                t('login.feature3'),
+              ].map((item) => (
+                <li key={item} className="flex items-center gap-3 text-primary-foreground/80 text-sm">
+                  <span className="h-1.5 w-1.5 rounded-full bg-primary-foreground/50 shrink-0" />
+                  {item}
+                </li>
+              ))}
+            </ul>
+          </div>
+
+          {/* Footer note */}
+          <p className="text-primary-foreground/40 text-xs">
+            © {new Date().getFullYear()} Hasi Aruba
+          </p>
+        </div>
+      </div>
+
+      {/* ── Login form panel ────────────────────────────────────────────── */}
+      <div className="flex-1 flex items-center justify-center px-6 py-10 lg:py-16 bg-background">
+        <div className="w-full max-w-md">
+
+          {/* Form header */}
+          <div className="mb-8">
+            <h1 className="font-display text-2xl sm:text-3xl font-bold text-foreground">
+              {t('login.title')}
+            </h1>
+            <p className="text-muted-foreground mt-1.5">
+              {t('login.subtitle')}
+            </p>
+          </div>
+
           {/* Google Sign-in */}
           {googleEnabled && (
             <>
               <Button
                 type="button"
                 variant="outline"
-                className="w-full gap-3 h-11"
+                className="w-full gap-3 h-12 text-sm font-medium"
                 onClick={handleGoogleLogin}
               >
                 <GoogleIcon />
-                Continue with Google
+                {t('google.continueWith')}
               </Button>
 
-              <div className="relative">
+              <div className="relative my-6">
                 <div className="absolute inset-0 flex items-center">
-                  <span className="w-full border-t" />
+                  <span className="w-full border-t border-border" />
                 </div>
                 <div className="relative flex justify-center text-xs uppercase">
-                  <span className="bg-card px-2 text-muted-foreground">or</span>
+                  <span className="bg-background px-3 text-muted-foreground tracking-wider">
+                    {t('google.orLogin')}
+                  </span>
                 </div>
               </div>
             </>
           )}
 
-          {/* Email / password */}
-          <form onSubmit={handleSubmit} className="space-y-4">
+          {/* Email / password form */}
+          <form onSubmit={handleSubmit} className="space-y-5">
             <div className="space-y-2">
-              <Label htmlFor="email">Email</Label>
+              <Label htmlFor="email" className="text-sm font-medium">
+                {t('register.field.email')}
+              </Label>
               <Input
                 id="email"
                 type="email"
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
-                placeholder="provider@example.com"
+                placeholder="you@example.com"
+                autoComplete="email"
+                className="h-11"
                 required
               />
             </div>
+
             <div className="space-y-2">
-              <Label htmlFor="password">Password</Label>
+              <div className="flex items-center justify-between">
+                <Label htmlFor="password" className="text-sm font-medium">
+                  {t('register.field.password')}
+                </Label>
+                <Link
+                  href="/provider/forgot-password"
+                  className="text-xs text-primary hover:underline"
+                >
+                  {t('login.forgotPassword')}
+                </Link>
+              </div>
               <Input
                 id="password"
                 type="password"
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
+                autoComplete="current-password"
+                className="h-11"
                 required
               />
             </div>
-            <Button type="submit" className="w-full" disabled={isLoading}>
-              {isLoading ? 'Signing in…' : 'Sign In'}
+
+            <Button
+              type="submit"
+              className="w-full h-11 font-semibold"
+              disabled={isLoading}
+            >
+              {isLoading ? (lang === 'es' ? 'Iniciando sesión…' : 'Signing in…') : t('login.signIn')}
             </Button>
           </form>
 
-          <div className="text-center text-sm">
-            <p className="text-muted-foreground">
-              Not a provider yet?{' '}
-              <Link href="/apply" className="text-primary hover:underline">
-                Apply now
-              </Link>
-            </p>
-          </div>
-        </CardContent>
-      </Card>
+          {/* Apply link */}
+          <p className="text-center text-sm text-muted-foreground mt-6">
+            {t('login.noAccount')}{' '}
+            <Link href="/apply" className="text-primary hover:underline font-medium">
+              {t('login.applyNow')}
+            </Link>
+          </p>
+        </div>
+      </div>
     </div>
   );
 }

@@ -539,6 +539,24 @@ const translations: Record<Language, Record<string, string>> = {
     'ds.step.describe':       'Describe Need',
     'ds.step.quotes':         'Receive Quotes',
     'ds.step.choose':         'Choose & Schedule',
+
+    // Provider login page
+    'login.tagline':          'Grow your business with Hasi',
+    'login.tagline.sub':      'Manage requests, track quotes, and close jobs — all in one place.',
+    'login.feature1':         'Receive qualified service requests',
+    'login.feature2':         'Submit quotes and track your responses',
+    'login.feature3':         'Get paid and build your reputation',
+    'login.title':            'Welcome back',
+    'login.subtitle':         'Sign in to your provider dashboard',
+    'login.forgotPassword':   'Forgot password?',
+    'login.noAccount':        'Not a provider yet?',
+    'login.applyNow':         'Apply now',
+    'login.signIn':           'Sign In',
+
+    // Registration step descriptions
+    'register.step1.desc':    'Set up your login credentials and how customers can reach you.',
+    'register.step2.desc':    'Tell us about your services, where you work, and how you prefer to quote.',
+    'register.step3.desc':    'Review your application and agree to our terms to submit.',
   },
   es: {
     // Header
@@ -1068,6 +1086,24 @@ const translations: Record<Language, Record<string, string>> = {
     'ds.step.describe':       'Describe tu Necesidad',
     'ds.step.quotes':         'Recibe Cotizaciones',
     'ds.step.choose':         'Elige y Agenda',
+
+    // Provider login page (ES)
+    'login.tagline':          'Haz crecer tu negocio con Hasi',
+    'login.tagline.sub':      'Gestiona solicitudes, cotizaciones y trabajos — todo en un solo lugar.',
+    'login.feature1':         'Recibe solicitudes de servicio calificadas',
+    'login.feature2':         'Envía cotizaciones y sigue tus respuestas',
+    'login.feature3':         'Cobra y construye tu reputación',
+    'login.title':            'Bienvenido de vuelta',
+    'login.subtitle':         'Inicia sesión en tu panel de proveedor',
+    'login.forgotPassword':   '¿Olvidaste tu contraseña?',
+    'login.noAccount':        '¿Aún no eres proveedor?',
+    'login.applyNow':         'Aplicar ahora',
+    'login.signIn':           'Iniciar Sesión',
+
+    // Registration step descriptions (ES)
+    'register.step1.desc':    'Configura tus credenciales y cómo los clientes pueden contactarte.',
+    'register.step2.desc':    'Cuéntanos sobre tus servicios, dónde trabajas y cómo prefieres cotizar.',
+    'register.step3.desc':    'Revisa tu solicitud y acepta nuestros términos para enviar.',
   },
 };
 
