@@ -1,0 +1,372 @@
+Add a simple anti-circumvention system to Hasi Aruba so providers cannot easily take Hasi-introduced customers outside the platform to avoid Hasi fees.
+
+Keep the customer experience simple. Do not add long questionnaires, repeated follow-ups, or unnecessary steps.
+
+Do not rebuild working request, provider, quote, inspection, job, invoice, review, email, WhatsApp, or admin systems. Integrate this into the existing workflow.
+
+CORE RULE
+
+Any job introduced through a Hasi Aruba request must remain recorded and completed through Hasi Aruba.
+
+A provider may communicate directly with the customer after being selected, but the provider must still:
+
+- Keep the job active in Hasi
+- Update the job status
+- Record the final price
+- Mark the job completed
+- Allow the customer to confirm completion
+
+Do not apply this rule to unrelated future work that was never introduced through Hasi.
+
+CONTACT PRIVACY
+
+Before the customer accepts an inspection or selects a quote, providers must not see:
+
+- Customer WhatsApp number
+- Customer email
+- Exact service address
+
+Providers may see only:
+
+- Request number
+- Service category
+- General area
+- Description
+- Approved photos
+- Preferred date
+- Budget when provided
+
+Reveal contact details only after:
+
+- The customer accepts that provider’s inspection offer, or
+- The customer selects that provider’s quote
+
+Record the exact date and time contact details were revealed.
+
+JOB ORIGIN RECORD
+
+Every provider introduction must keep a permanent record containing:
+
+- Request ID
+- Request number
+- Customer ID or customer reference
+- Provider ID
+- Invitation date
+- Provider response date
+- Quote or inspection response
+- Customer selection date
+- Contact-details-revealed date
+- Quoted price
+- Final price
+- Completion status
+- Cancellation status
+
+Providers must not be able to edit or delete this history.
+
+PROVIDER AGREEMENT
+
+Add a required provider agreement during registration or before receiving opportunities.
+
+English:
+
+“Jobs introduced through Hasi Aruba must remain recorded and completed through Hasi Aruba. I may not ask a customer to cancel or move an introduced job outside the platform to avoid applicable Hasi fees.”
+
+Spanish:
+
+“Los trabajos presentados a través de Hasi Aruba deben permanecer registrados y completarse dentro de Hasi Aruba. No puedo pedirle a un cliente que cancele o continúe un trabajo presentado fuera de la plataforma para evitar las tarifas aplicables de Hasi.”
+
+Store:
+
+- Provider ID
+- Agreement version
+- Acceptance date
+- IP address when available
+- Language used
+
+CUSTOMER FOLLOW-UP — KEEP IT SIMPLE
+
+Do not send customers a long list of questions.
+
+NORMAL COMPLETION FLOW
+
+When the provider marks a job completed, ask only:
+
+English:
+
+“Was the work completed?”
+
+Options:
+
+- Yes
+- Not yet
+- Report an issue
+
+Spanish:
+
+“¿Se completó el trabajo?”
+
+Options:
+
+- Sí
+- Todavía no
+- Reportar un problema
+
+If the customer selects Yes, ask:
+
+English:
+
+“What was the final amount paid?”
+
+Spanish:
+
+“¿Cuál fue el monto final pagado?”
+
+Then offer an optional review.
+
+Do not ask additional questions about whether the provider contacted them, whether an inspection happened, or whether they hired the provider. The system already knows this from the timeline.
+
+REMINDERS
+
+For completion confirmation:
+
+- Send one initial message
+- Send one reminder after 24 hours
+- Do not send additional automatic reminders
+
+Use email and WhatsApp when enabled.
+
+ANTI-BYPASS QUESTION
+
+Only ask an anti-bypass question when all of these are true:
+
+- Customer contact details were revealed
+- The provider later cancelled the job or marked it not completed
+- The customer has not already confirmed a normal cancellation
+
+Ask only one question:
+
+English:
+
+“Did you continue working with this provider outside Hasi Aruba?”
+
+Options:
+
+- Yes
+- No
+- I need help
+
+Spanish:
+
+“¿Continuó trabajando con este proveedor fuera de Hasi Aruba?”
+
+Options:
+
+- Sí
+- No
+- Necesito ayuda
+
+Use neutral wording.
+
+Do not accuse the provider or customer.
+
+Send:
+
+- One initial message
+- One reminder after 24 hours
+- No further automatic reminders
+
+SUSPICIOUS-ACTIVITY FLAGS
+
+Create an internal admin flag only when there is a meaningful reason, such as:
+
+- Provider cancels after customer contact details were revealed
+- Customer says the work continued outside Hasi
+- Customer confirms completion while provider marked it cancelled
+- Provider repeatedly has selected jobs with no completion update
+- Final reported price is much lower than the accepted quote without explanation
+- Customer reports that the provider asked them to cancel Hasi
+- Provider repeatedly cancels after being selected
+- Provider repeatedly avoids entering final prices
+
+One flag must not automatically suspend a provider.
+
+ADMIN REVIEW PAGE
+
+Create a simple admin review section for possible off-platform activity.
+
+Show:
+
+- Provider name
+- Customer request number
+- Service
+- Accepted quote or inspection
+- Contact-reveal date
+- Provider-reported status
+- Customer-reported status
+- Quoted price
+- Final price
+- Flag reason
+- Previous related flags
+- Admin notes
+
+Admin actions:
+
+- Dismiss flag
+- Request explanation
+- Issue warning
+- Remove Hasi Preferred Provider status
+- Pause new opportunities
+- Apply the applicable confirmed Hasi fee
+- Suspend provider
+- Restore provider
+
+Every admin action must:
+
+- Require a note
+- Record the administrator
+- Record the date and time
+- Create an audit-log entry
+
+Do not automatically charge or suspend a provider based only on one customer response.
+
+PROVIDER COMPLIANCE
+
+Add internal provider compliance indicators based on:
+
+- Completion reporting
+- Accurate final prices
+- Customer confirmations
+- Cancellation rate after selection
+- Confirmed off-platform reports
+- Disputes
+- Response rate
+
+Do not publicly display an accusatory compliance score.
+
+Use internal compliance only for:
+
+- Hasi Preferred Provider eligibility
+- Early-access eligibility
+- Matching priority
+- Manual-review requirements
+- Temporary opportunity pauses
+
+REPEAT BOOKINGS
+
+Add a “Book Again” option after a completed job.
+
+When the customer selects Book Again:
+
+1. Create a new Hasi request.
+2. Link it to the previous job and provider.
+3. Prefill the service and provider where appropriate.
+4. Allow the customer to update the description, area, date, and photos.
+5. Notify the previous provider.
+6. Keep the repeat job tracked through Hasi.
+
+Add a configurable reduced fee for repeat jobs.
+
+Do not permanently charge the full first-job referral fee for every future repeat booking unless configured by admin.
+
+CUSTOMER BENEFITS
+
+Explain briefly that keeping the job inside Hasi provides:
+
+- Job tracking
+- Email and WhatsApp updates
+- Professional invoice options
+- Verified review eligibility
+- Complaint support
+- Warranty records
+- Easy repeat booking
+
+Do not show a large warning or legal message to the customer.
+
+PROVIDER BENEFITS
+
+Show providers that completing jobs properly through Hasi can improve:
+
+- Hasi Preferred Provider eligibility
+- Early access to opportunities
+- Matching priority
+- Search visibility
+- Reviews
+- Job history
+- Repeat bookings
+
+AUTOMATIC WORKFLOW
+
+This anti-circumvention system must work with the existing automatic Hasi workflow.
+
+The admin should not need to approve normal quotes, inspections, jobs, or completion updates.
+
+The admin only reviews exceptions and suspicious cases.
+
+Do not slow down:
+
+- Provider quote submission
+- Inspection acceptance
+- Customer provider selection
+- Job creation
+- Contact-detail reveal
+- Completion confirmation
+- Reviews
+
+SECURITY
+
+- Keep customer contact details hidden before selection
+- Do not expose exact addresses publicly
+- Do not allow providers to delete introduction records
+- Do not expose internal compliance flags publicly
+- Restrict flags to authorized admin staff
+- Add audit logs
+- Use server-side validation
+- Prevent duplicate follow-up messages
+- Keep secure links token-based
+
+LANGUAGES
+
+All new customer and provider wording must support:
+
+- English
+- Spanish
+
+Use the existing translation system.
+
+Do not hardcode English-only text.
+
+TESTING
+
+Test:
+
+1. Provider cannot see customer contact details before selection.
+2. Contact details appear after quote selection.
+3. Contact details appear after inspection acceptance.
+4. Introduction and contact-reveal records cannot be deleted by providers.
+5. Normal completion asks only whether the work was completed.
+6. Final amount is requested only after customer confirms completion.
+7. Review remains optional.
+8. Only one completion reminder is sent after 24 hours.
+9. Provider cancellation after contact reveal triggers the single anti-bypass question.
+10. Anti-bypass question is not sent for normal jobs.
+11. Customer confirms work continued outside Hasi.
+12. Admin receives an internal flag.
+13. One flag does not automatically suspend the provider.
+14. Admin can dismiss or investigate the flag.
+15. Admin enforcement actions create audit logs.
+16. Book Again creates a new tracked Hasi request.
+17. Repeat-job fee configuration works.
+18. English and Spanish messages work.
+19. Email and WhatsApp messages do not duplicate.
+20. Existing automatic request and job workflow continues working.
+
+After completion, provide:
+
+- Features implemented
+- Database changes
+- Customer messages added
+- Provider agreement added
+- Admin review tools added
+- Tests passed
+- Tests failed
+- Remaining manual steps
