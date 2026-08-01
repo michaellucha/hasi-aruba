@@ -1,5 +1,6 @@
 import { Router } from "express";
-import { db, providerProfilesTable, providerServicesTable, providerAreasTable, reviewsTable, serviceCategoriesTable, arubaAreasTable } from "@workspace/db";
+import { Readable } from "stream";
+import { db, providerProfilesTable, providerServicesTable, providerAreasTable, reviewsTable, serviceCategoriesTable, arubaAreasTable, providerWorkPhotosTable } from "@workspace/db";
 import { eq, and, avg, count, sql } from "drizzle-orm";
 import { requireAuth, type AuthenticatedRequest } from "../lib/auth";
 import { generateId } from "../lib/tokens";
@@ -12,12 +13,32 @@ async function getProviderPublic(providerId: string) {
   if (!profile) return null;
   if (profile.status !== "active" && profile.status !== "active_paused") return null;
 
-  const services = await db.select({ categoryId: providerServicesTable.categoryId })
-    .from(providerServicesTable).where(eq(providerServicesTable.providerId, providerId));
-  const areas = await db.select({ areaId: providerAreasTable.areaId })
-    .from(providerAreasTable).where(eq(providerAreasTable.providerId, providerId));
-  const [stats] = await db.select({ avg: avg(reviewsTable.overallRating), count: count() })
-    .from(reviewsTable).where(and(eq(reviewsTable.providerId, providerId), eq(reviewsTable.isHidden, false)));
+  const [services, areas, statsRows, photos] = await Promise.all([
+    db.select({
+      id: serviceCategoriesTable.id,
+      name: serviceCategoriesTable.name,
+      nameEs: serviceCategoriesTable.nameEs,
+    })
+      .from(providerServicesTable)
+      .innerJoin(serviceCategoriesTable, eq(providerServicesTable.categoryId, serviceCategoriesTable.id))
+      .where(eq(providerServicesTable.providerId, providerId)),
+    db.select({
+      id: arubaAreasTable.id,
+      name: arubaAreasTable.name,
+      nameEs: arubaAreasTable.nameEs,
+    })
+      .from(providerAreasTable)
+      .innerJoin(arubaAreasTable, eq(providerAreasTable.areaId, arubaAreasTable.id))
+      .where(eq(providerAreasTable.providerId, providerId)),
+    db.select({ avg: avg(reviewsTable.overallRating), count: count() })
+      .from(reviewsTable).where(and(eq(reviewsTable.providerId, providerId), eq(reviewsTable.isHidden, false))),
+    db.select({ id: providerWorkPhotosTable.id, url: providerWorkPhotosTable.url, caption: providerWorkPhotosTable.caption })
+      .from(providerWorkPhotosTable)
+      .where(eq(providerWorkPhotosTable.providerId, providerId))
+      .orderBy(providerWorkPhotosTable.createdAt),
+  ]);
+
+  const stats = statsRows[0];
 
   return {
     id: profile.id,
@@ -40,8 +61,13 @@ async function getProviderPublic(providerId: string) {
     },
     averageRating: stats?.avg ? parseFloat(Number(stats.avg).toFixed(2)) : null,
     reviewCount: stats?.count ?? 0,
-    categoriesServed: services.map(s => s.categoryId),
-    areasServed: areas.map(a => a.areaId),
+    categoriesServed: services,
+    areasServed: areas,
+    workPhotos: photos.map(p => ({
+      id: p.id,
+      url: `/api/providers/${providerId}/photos/${p.id}`,
+      caption: p.caption,
+    })),
     inspectionPolicy: profile.inspectionPolicy,
     quotesFromPhotos: profile.quotesFromPhotos,
   };
@@ -88,6 +114,47 @@ router.get("/:id", async (req, res) => {
   const provider = await getProviderPublic(req.params.id);
   if (!provider) { res.status(404).json({ error: "Provider not found" }); return; }
   res.json(provider);
+});
+
+// GET /api/providers/:id/photos/:photoId — public, no auth required
+router.get("/:id/photos/:photoId", async (req, res) => {
+  const { id: providerId, photoId } = req.params;
+
+  // Verify the provider is publicly visible before serving any photos
+  const [profile] = await db.select({ status: providerProfilesTable.status })
+    .from(providerProfilesTable)
+    .where(eq(providerProfilesTable.id, providerId))
+    .limit(1);
+  if (!profile || (profile.status !== "active" && profile.status !== "active_paused")) {
+    res.status(404).json({ error: "Provider not found" });
+    return;
+  }
+
+  const [photo] = await db.select()
+    .from(providerWorkPhotosTable)
+    .where(and(eq(providerWorkPhotosTable.id, photoId), eq(providerWorkPhotosTable.providerId, providerId)))
+    .limit(1);
+  if (!photo) { res.status(404).json({ error: "Photo not found" }); return; }
+
+  try {
+    const { ObjectStorageService } = await import("../lib/objectStorage");
+    const storageSvc = new ObjectStorageService();
+    const objectFile = await storageSvc.getObjectEntityFile(photo.url);
+    const response = await storageSvc.downloadObject(objectFile);
+    res.status(response.status);
+    response.headers.forEach((value: string, key: string) => res.setHeader(key, value));
+    res.setHeader("Cache-Control", "public, max-age=86400");
+    res.setHeader("Content-Disposition", "inline");
+    res.setHeader("X-Content-Type-Options", "nosniff");
+    if (response.body) {
+      const nodeStream = Readable.fromWeb(response.body as ReadableStream<Uint8Array>);
+      nodeStream.pipe(res);
+    } else {
+      res.end();
+    }
+  } catch {
+    res.status(404).json({ error: "Photo not found" });
+  }
 });
 
 // GET /api/providers/:id/reviews

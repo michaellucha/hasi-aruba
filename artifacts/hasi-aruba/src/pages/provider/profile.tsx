@@ -145,24 +145,24 @@ export default function ProviderProfilePage() {
     }
     setUploadingPhoto(true);
     try {
-      // 1. Get presigned upload URL
-      const metaRes = await fetch('/api/storage/uploads/request-url', {
+      // 1. Get presigned upload URL via provider-authenticated endpoint
+      const metaRes = await fetch('/api/provider/me/upload-url', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-        body: JSON.stringify({ mimeType: file.type }),
+        body: JSON.stringify({ name: file.name, size: file.size, contentType: file.type }),
       });
       if (!metaRes.ok) throw new Error('Failed to get upload URL');
-      const { uploadURL, objectPath } = await metaRes.json() as { uploadURL: string; objectPath: string };
+      const { uploadURL, objectPath, uploadTokenId } = await metaRes.json() as { uploadURL: string; objectPath: string; uploadTokenId: string };
 
       // 2. Upload directly to storage
       const uploadRes = await fetch(uploadURL, { method: 'PUT', body: file, headers: { 'Content-Type': file.type } });
       if (!uploadRes.ok) throw new Error('Upload failed');
 
-      // 3. Save to work photos
+      // 3. Save to work photos (include token to prove ownership of this upload)
       const saveRes = await fetch('/api/provider/me/work-photos', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-        body: JSON.stringify({ url: objectPath }),
+        body: JSON.stringify({ url: objectPath, uploadTokenId }),
       });
       if (!saveRes.ok) throw new Error('Failed to save photo');
 

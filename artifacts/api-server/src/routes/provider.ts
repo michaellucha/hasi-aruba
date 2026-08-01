@@ -1,5 +1,5 @@
 import { Router } from "express";
-import { db, providerProfilesTable, providerServicesTable, providerAreasTable, requestProviderInvitesTable, providerResponsesTable, customerRequestsTable, jobsTable, jobStatusHistoryTable, reviewsTable, invoicesTable, invoiceSequenceTable, monthlyStatementsTable, statementItemsTable, providerFeeEntriesTable, requestStatusHistoryTable, platformSettingsTable, pricingTiersTable, serviceCategoriesTable, arubaAreasTable, requestMediaTable, providerWorkPhotosTable } from "@workspace/db";
+import { db, providerProfilesTable, providerServicesTable, providerAreasTable, requestProviderInvitesTable, providerResponsesTable, customerRequestsTable, jobsTable, jobStatusHistoryTable, reviewsTable, invoicesTable, invoiceSequenceTable, monthlyStatementsTable, statementItemsTable, providerFeeEntriesTable, requestStatusHistoryTable, platformSettingsTable, pricingTiersTable, serviceCategoriesTable, arubaAreasTable, requestMediaTable, providerWorkPhotosTable, mediaUploadTokensTable } from "@workspace/db";
 import { eq, and, desc, sql, avg, count, sum, isNull, gt, or } from "drizzle-orm";
 import { requireAuth, type AuthenticatedRequest } from "../lib/auth";
 import { generateId, generateSecureToken } from "../lib/tokens";
@@ -82,6 +82,30 @@ router.patch("/me/profile", async (req, res) => {
   res.json(updated);
 });
 
+// POST /api/provider/me/upload-url — provider-authenticated presigned upload URL for work photos
+router.post("/me/upload-url", async (req, res) => {
+  const { ObjectStorageService } = await import("../lib/objectStorage");
+  const storageSvc = new ObjectStorageService();
+  const { name, size, contentType } = req.body as { name?: string; size?: number; contentType?: string };
+  if (!name || !size || !contentType) {
+    res.status(400).json({ error: "name, size, and contentType are required" }); return;
+  }
+  const ALLOWED_IMAGE_TYPES = new Set(["image/jpeg", "image/jpg", "image/png", "image/webp", "image/gif", "image/heic", "image/heif"]);
+  const mimeBase = contentType.split(";")[0].trim().toLowerCase();
+  if (!ALLOWED_IMAGE_TYPES.has(mimeBase)) {
+    res.status(400).json({ error: "Only image files are accepted (JPEG, PNG, WebP, GIF, HEIC)" }); return;
+  }
+  if (!Number.isFinite(size) || size <= 0 || size > 10 * 1024 * 1024) {
+    res.status(400).json({ error: "File size must be between 1 byte and 10 MB" }); return;
+  }
+  const uploadURL = await storageSvc.getObjectEntityUploadURL();
+  const objectPath = storageSvc.normalizeObjectEntityPath(uploadURL);
+  const tokenId = generateId();
+  const expiresAt = new Date(Date.now() + 2 * 60 * 60 * 1000);
+  await db.insert(mediaUploadTokensTable).values({ id: tokenId, objectPath, contentType: mimeBase, sizeBytes: size, expiresAt });
+  res.json({ uploadURL, objectPath, uploadTokenId: tokenId });
+});
+
 // GET /api/provider/me/work-photos
 router.get("/me/work-photos", async (req, res) => {
   const pid = providerId(req);
@@ -94,11 +118,72 @@ router.get("/me/work-photos", async (req, res) => {
 // POST /api/provider/me/work-photos — add a work photo (max 5)
 router.post("/me/work-photos", async (req, res) => {
   const pid = providerId(req);
-  const { url, caption } = req.body as { url?: string; caption?: string };
+  const { url, caption, uploadTokenId } = req.body as { url?: string; caption?: string; uploadTokenId?: string };
   if (!url) { res.status(400).json({ error: "url is required" }); return; }
-  const existing = await db.select({ count: count() }).from(providerWorkPhotosTable).where(eq(providerWorkPhotosTable.providerId, pid));
-  if ((existing[0]?.count ?? 0) >= 5) { res.status(400).json({ error: "Maximum 5 work photos allowed" }); return; }
-  const [photo] = await db.insert(providerWorkPhotosTable).values({ id: generateId(), providerId: pid, url, caption: caption ?? null }).returning();
+  if (!uploadTokenId) { res.status(400).json({ error: "uploadTokenId is required" }); return; }
+
+  // Validate the upload token: must exist, match the submitted path, be unexpired, and not yet used
+  const [token] = await db.select().from(mediaUploadTokensTable)
+    .where(eq(mediaUploadTokensTable.id, uploadTokenId))
+    .limit(1);
+  if (!token) { res.status(400).json({ error: "Invalid upload token" }); return; }
+  if (token.objectPath !== url) { res.status(400).json({ error: "Upload token does not match the submitted path" }); return; }
+  if (token.usedAt) { res.status(400).json({ error: "Upload token has already been used" }); return; }
+  if (new Date(token.expiresAt) < new Date()) { res.status(400).json({ error: "Upload token has expired" }); return; }
+
+  // Fetch actual object metadata from storage — enforces image-only and size limits
+  // on the real stored bytes, not just client-declared values.
+  const { ObjectStorageService, ObjectNotFoundError } = await import("../lib/objectStorage");
+  const storageSvc = new ObjectStorageService();
+  const ALLOWED_IMAGE_TYPES = new Set(["image/jpeg", "image/jpg", "image/png", "image/webp", "image/gif", "image/heic", "image/heif"]);
+  const MAX_FILE_SIZE = 10 * 1024 * 1024;
+
+  let actualContentType: string;
+  let actualSize: number;
+  try {
+    const meta = await storageSvc.getObjectEntityMetadata(url);
+    actualContentType = meta.contentType.split(";")[0].trim().toLowerCase();
+    actualSize = meta.size;
+  } catch (e) {
+    if (e instanceof ObjectNotFoundError) {
+      res.status(400).json({ error: "Uploaded file not found in storage" }); return;
+    }
+    throw e;
+  }
+  if (!ALLOWED_IMAGE_TYPES.has(actualContentType)) {
+    res.status(400).json({ error: "Stored file is not an allowed image type" }); return;
+  }
+  if (actualSize > MAX_FILE_SIZE) {
+    res.status(400).json({ error: "Stored file exceeds the 10 MB limit" }); return;
+  }
+
+  // Atomically claim the token using SQL conditions (prevents concurrent replay)
+  const claimed = await db.update(mediaUploadTokensTable)
+    .set({ usedAt: new Date() })
+    .where(and(
+      eq(mediaUploadTokensTable.id, uploadTokenId),
+      sql`${mediaUploadTokensTable.usedAt} IS NULL`,
+      sql`${mediaUploadTokensTable.expiresAt} > NOW()`,
+      eq(mediaUploadTokensTable.objectPath, url),
+    ))
+    .returning({ id: mediaUploadTokensTable.id });
+  if (claimed.length === 0) {
+    res.status(400).json({ error: "Upload token is invalid, expired, already used, or path mismatch" }); return;
+  }
+
+  // Enforce max photo count and insert inside a transaction to prevent races
+  let photo: typeof providerWorkPhotosTable.$inferSelect;
+  try {
+    [photo] = await db.transaction(async (tx) => {
+      const [countRow] = await tx.select({ count: count() }).from(providerWorkPhotosTable).where(eq(providerWorkPhotosTable.providerId, pid));
+      if ((countRow?.count ?? 0) >= 5) throw Object.assign(new Error("Maximum 5 work photos allowed"), { httpStatus: 400 });
+      return tx.insert(providerWorkPhotosTable).values({ id: generateId(), providerId: pid, url, caption: caption ?? null }).returning();
+    });
+  } catch (e: unknown) {
+    const err = e as { httpStatus?: number; message?: string };
+    if (err.httpStatus === 400) { res.status(400).json({ error: err.message }); return; }
+    throw e;
+  }
   res.json(photo);
 });
 
@@ -304,7 +389,7 @@ router.post("/invites/:token/respond", async (req, res) => {
         try {
           const [settings] = await tx.select().from(platformSettingsTable).where(eq(platformSettingsTable.id, "singleton")).limit(1).catch(() => [null]);
           const configuredTiers = await tx.select().from(pricingTiersTable).catch(() => [] as typeof pricingTiersTable.$inferSelect[]);
-          const useTiers = configuredTiers.length > 0 ? configuredTiers : undefined; // undefined → DEFAULT_TIERS in pricing engine
+          const useTiers = configuredTiers.length > 0 ? (configuredTiers as import("../lib/pricing").PricingTierConfig[]) : undefined; // undefined → DEFAULT_TIERS in pricing engine
           const feeCap = (settings as any)?.feeCap2500 ?? 500;
           const foundingEnabled = (settings as any)?.foundingProviderEnabled ?? true;
           const foundingFreeJobs = (settings as any)?.foundingProviderFreeJobs ?? 2;

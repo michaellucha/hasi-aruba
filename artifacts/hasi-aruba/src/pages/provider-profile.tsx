@@ -7,7 +7,7 @@ import { Button } from '@/components/ui/button';
 import { Avatar, AvatarImage, AvatarFallback } from '@/components/ui/avatar';
 import { VerificationBadges } from '@/components/verification-badges';
 import { Separator } from '@/components/ui/separator';
-import { Star, MapPin, Briefcase, ArrowRight, ArrowLeft, Award } from 'lucide-react';
+import { Star, MapPin, Briefcase, ArrowRight, ArrowLeft, Award, Camera } from 'lucide-react';
 import { format } from 'date-fns';
 
 export default function ProviderProfilePage() {
@@ -183,6 +183,54 @@ export default function ProviderProfilePage() {
               </div>
             )}
           </div>
+
+          {/* Work Gallery */}
+          {provider.workPhotos && provider.workPhotos.length > 0 ? (
+            <div
+              className="rounded-2xl p-8"
+              style={{ background: 'white', border: '1.5px solid rgba(6,43,79,0.08)' }}
+            >
+              <h2 className="font-display text-xl font-bold mb-6 flex items-center gap-2" style={{ color: '#062B4F' }}>
+                <Camera className="h-5 w-5" style={{ color: '#10A6A6' }} />
+                {t('providerProfile.gallery')}
+              </h2>
+              <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
+                {provider.workPhotos.map((photo) => (
+                  <div
+                    key={photo.id}
+                    className="aspect-square rounded-xl overflow-hidden"
+                    style={{ border: '1px solid rgba(6,43,79,0.08)' }}
+                  >
+                    <img
+                      src={photo.url}
+                      alt={photo.caption ?? t('providerProfile.gallery')}
+                      className="w-full h-full object-cover"
+                      loading="lazy"
+                    />
+                  </div>
+                ))}
+              </div>
+            </div>
+          ) : (
+            <div
+              className="rounded-2xl p-8 text-center"
+              style={{ background: 'white', border: '1.5px solid rgba(6,43,79,0.08)' }}
+            >
+              <h2 className="font-display text-xl font-bold mb-4 flex items-center justify-center gap-2" style={{ color: '#062B4F' }}>
+                <Camera className="h-5 w-5" style={{ color: '#10A6A6' }} />
+                {t('providerProfile.gallery')}
+              </h2>
+              <div className="flex flex-col items-center gap-3 py-4">
+                <div
+                  className="h-14 w-14 rounded-full flex items-center justify-center"
+                  style={{ background: 'rgba(16,166,166,0.1)' }}
+                >
+                  <Camera className="h-7 w-7" style={{ color: '#10A6A6' }} />
+                </div>
+                <p className="text-sm" style={{ color: '#60758A' }}>{t('providerProfile.noPhotos')}</p>
+              </div>
+            </div>
+          )}
 
           {/* Reviews */}
           {reviews.length > 0 && (

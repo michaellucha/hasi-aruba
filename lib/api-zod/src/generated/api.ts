@@ -258,6 +258,11 @@ export const ListProvidersResponse = zod.object({
   "quotesFromPhotos": zod.boolean().optional(),
   "isFoundingProvider": zod.boolean().optional(),
   "foundingJobsRemaining": zod.number().optional(),
+  "workPhotos": zod.array(zod.object({
+  "id": zod.string(),
+  "url": zod.string(),
+  "caption": zod.string().nullish()
+})).optional(),
   "createdAt": zod.string()
 })),
   "total": zod.number(),
@@ -322,6 +327,11 @@ export const GetProviderResponse = zod.object({
   "quotesFromPhotos": zod.boolean().optional(),
   "isFoundingProvider": zod.boolean().optional(),
   "foundingJobsRemaining": zod.number().optional(),
+  "workPhotos": zod.array(zod.object({
+  "id": zod.string(),
+  "url": zod.string(),
+  "caption": zod.string().nullish()
+})).optional(),
   "createdAt": zod.string()
 })
 
@@ -395,6 +405,11 @@ export const ApplyAsProviderResponse = zod.object({
   "quotesFromPhotos": zod.boolean().optional(),
   "isFoundingProvider": zod.boolean().optional(),
   "foundingJobsRemaining": zod.number().optional(),
+  "workPhotos": zod.array(zod.object({
+  "id": zod.string(),
+  "url": zod.string(),
+  "caption": zod.string().nullish()
+})).optional(),
   "createdAt": zod.string()
 })
 
@@ -451,6 +466,11 @@ export const GetMyProviderProfileResponse = zod.object({
   "quotesFromPhotos": zod.boolean().optional(),
   "isFoundingProvider": zod.boolean().optional(),
   "foundingJobsRemaining": zod.number().optional(),
+  "workPhotos": zod.array(zod.object({
+  "id": zod.string(),
+  "url": zod.string(),
+  "caption": zod.string().nullish()
+})).optional(),
   "createdAt": zod.string()
 })
 
@@ -520,6 +540,11 @@ export const UpdateMyProviderProfileResponse = zod.object({
   "quotesFromPhotos": zod.boolean().optional(),
   "isFoundingProvider": zod.boolean().optional(),
   "foundingJobsRemaining": zod.number().optional(),
+  "workPhotos": zod.array(zod.object({
+  "id": zod.string(),
+  "url": zod.string(),
+  "caption": zod.string().nullish()
+})).optional(),
   "createdAt": zod.string()
 })
 
@@ -1220,7 +1245,10 @@ export const GetRequestStatusResponse = zod.object({
   "createdAt": zod.string()
 })).optional(),
   "hasiWhatsapp": zod.string().optional(),
-  "whatsappMessage": zod.string().optional()
+  "whatsappMessage": zod.string().optional(),
+  "comparisonAvailable": zod.boolean().optional(),
+  "comparisonToken": zod.string().nullish(),
+  "selectedProviderName": zod.string().nullish()
 })
 
 
@@ -1751,6 +1779,11 @@ export const GetMatchingSuggestionsResponseItem = zod.object({
   "quotesFromPhotos": zod.boolean().optional(),
   "isFoundingProvider": zod.boolean().optional(),
   "foundingJobsRemaining": zod.number().optional(),
+  "workPhotos": zod.array(zod.object({
+  "id": zod.string(),
+  "url": zod.string(),
+  "caption": zod.string().nullish()
+})).optional(),
   "createdAt": zod.string()
 }),
   "matchScore": zod.number(),

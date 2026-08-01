@@ -481,6 +481,8 @@ const translations: Record<Language, Record<string, string>> = {
     'providerProfile.requestCta': 'Request this service',
     'providerProfile.ctaTitle': 'Ready to hire this provider?',
     'providerProfile.ctaText': 'Submit a request and this provider may be matched to your job.',
+    'providerProfile.gallery': 'Work Gallery',
+    'providerProfile.noPhotos': 'No work photos yet.',
 
     // How It Works page
     'howItWorks.subtitle': 'Getting the service you need is simple. Submit one request and let qualified providers come to you.',
@@ -1167,6 +1169,8 @@ const translations: Record<Language, Record<string, string>> = {
     'providerProfile.requestCta': 'Solicitar este servicio',
     'providerProfile.ctaTitle': '¿Listo para contratar a este proveedor?',
     'providerProfile.ctaText': 'Envía una solicitud y este proveedor podría ser asignado a tu trabajo.',
+    'providerProfile.gallery': 'Galería de Trabajo',
+    'providerProfile.noPhotos': 'Aún no hay fotos de trabajo.',
 
     // How It Works page (ES)
     'howItWorks.subtitle': 'Obtener el servicio que necesitas es simple. Envía una solicitud y deja que los proveedores vengan a ti.',
