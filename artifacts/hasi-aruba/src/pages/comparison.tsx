@@ -81,7 +81,7 @@ function LineItemsTable({ items, total, t }: { items: LineItem[]; total: number;
 export default function ComparisonPage() {
   const { token } = useParams<{ token: string }>();
   const { t } = useI18n();
-  const { data: comparison, isLoading } = useGetComparisonPage(token!);
+  const { data: comparison, isLoading, isError } = useGetComparisonPage(token!);
   const selectProvider = useSelectProvider();
 
   if (isLoading) {
@@ -90,6 +90,24 @@ export default function ComparisonPage() {
         <Header />
         <main className="flex-1 flex items-center justify-center">
           <p className="text-muted-foreground">{t('common.loading')}</p>
+        </main>
+        <Footer />
+      </div>
+    );
+  }
+
+  // 404 / invalid token — show a clear error, not the "preparing" state
+  if (isError) {
+    return (
+      <div className="min-h-screen flex flex-col bg-background">
+        <Header />
+        <main className="flex-1 flex items-center justify-center px-4">
+          <Card className="max-w-md w-full">
+            <CardContent className="p-12 text-center">
+              <p className="font-semibold text-lg mb-2">{t('status.invalid')}</p>
+              <p className="text-sm text-muted-foreground">{t('status.invalidHint')}</p>
+            </CardContent>
+          </Card>
         </main>
         <Footer />
       </div>

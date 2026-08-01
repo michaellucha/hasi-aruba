@@ -1,5 +1,12 @@
 import React, { createContext, useContext, useState, useEffect, ReactNode } from 'react';
 import { useLocation } from 'wouter';
+import { setAuthTokenGetter } from '@workspace/api-client-react';
+
+// Wire the API client to always read the current token from localStorage.
+// This must be done once at module load so all customFetch calls include
+// the Bearer token automatically — without this, provider/admin API calls
+// that use the generated hooks would send requests with no Authorization header.
+setAuthTokenGetter(() => localStorage.getItem('hasi-token'));
 
 interface AuthContextValue {
   token: string | null;

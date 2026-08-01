@@ -52,6 +52,7 @@ import AdminEmailOutboxPage from '@/pages/admin/email-outbox';
 
 import MyRequestsPage from '@/pages/my-requests';
 import FindRequestPage from '@/pages/find-request';
+import ConfirmPage from '@/pages/confirm';
 import GoogleCallbackPage from '@/pages/provider/google-callback';
 import NotFound from '@/pages/not-found';
 
@@ -83,6 +84,7 @@ function Router() {
       <Route path="/privacy" component={PrivacyPage} />
       <Route path="/my-requests" component={MyRequestsPage} />
       <Route path="/find-request" component={FindRequestPage} />
+      <Route path="/confirm/:token" component={ConfirmPage} />
       <Route path="/provider/google-callback" component={GoogleCallbackPage} />
 
       {/* Provider portal */}

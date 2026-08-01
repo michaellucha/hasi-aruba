@@ -19,7 +19,7 @@ export default function ProviderBalancePage() {
             </CardHeader>
             <CardContent>
               <div className="text-3xl font-bold">
-                AWG {balance?.pendingBalanceAwg.toFixed(2) || '0.00'}
+                AWG {(balance?.pendingBalanceAwg ?? 0).toFixed(2)}
               </div>
             </CardContent>
           </Card>
@@ -31,7 +31,7 @@ export default function ProviderBalancePage() {
             </CardHeader>
             <CardContent>
               <div className="text-3xl font-bold">
-                AWG {balance?.unbilledFeesAwg.toFixed(2) || '0.00'}
+                AWG {(balance?.unbilledFeesAwg ?? 0).toFixed(2)}
               </div>
             </CardContent>
           </Card>

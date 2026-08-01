@@ -1,5 +1,5 @@
 import { Router } from "express";
-import { db, providerProfilesTable, providerServicesTable, providerAreasTable, requestProviderInvitesTable, providerResponsesTable, customerRequestsTable, jobsTable, jobStatusHistoryTable, reviewsTable, invoicesTable, invoiceSequenceTable, monthlyStatementsTable, statementItemsTable, providerFeeEntriesTable, requestStatusHistoryTable, platformSettingsTable, serviceCategoriesTable, arubaAreasTable, requestMediaTable } from "@workspace/db";
+import { db, providerProfilesTable, providerServicesTable, providerAreasTable, requestProviderInvitesTable, providerResponsesTable, customerRequestsTable, jobsTable, jobStatusHistoryTable, reviewsTable, invoicesTable, invoiceSequenceTable, monthlyStatementsTable, statementItemsTable, providerFeeEntriesTable, requestStatusHistoryTable, platformSettingsTable, pricingTiersTable, serviceCategoriesTable, arubaAreasTable, requestMediaTable } from "@workspace/db";
 import { eq, and, desc, sql, avg, count, sum, isNull, gt, or } from "drizzle-orm";
 import { requireAuth, type AuthenticatedRequest } from "../lib/auth";
 import { generateId, generateSecureToken } from "../lib/tokens";
@@ -262,6 +262,38 @@ router.post("/invites/:token/respond", async (req, res) => {
       }
 
       const { lineItems: validLineItems, total: computedTotal } = validateAndComputeLineItems(body.lineItemsJson);
+
+      // Calculate and snapshot the Hasi platform fee at submission time.
+      // Load configured pricing tiers, platform settings, and the provider's
+      // founding-provider status so the snapshot reflects real configured values.
+      let estimatedHasiFee: number | null = null;
+      let estimatedProviderEarnings: number | null = null;
+      let pricingSnapshotJson: string | null = null;
+      if (responseType === "quote" && computedTotal > 0) {
+        try {
+          const [settings] = await tx.select().from(platformSettingsTable).where(eq(platformSettingsTable.id, "singleton")).limit(1).catch(() => [null]);
+          const configuredTiers = await tx.select().from(pricingTiersTable).catch(() => [] as typeof pricingTiersTable.$inferSelect[]);
+          const useTiers = configuredTiers.length > 0 ? configuredTiers : undefined; // undefined → DEFAULT_TIERS in pricing engine
+          const feeCap = (settings as any)?.feeCap2500 ?? 500;
+          const foundingEnabled = (settings as any)?.foundingProviderEnabled ?? true;
+          const foundingFreeJobs = (settings as any)?.foundingProviderFreeJobs ?? 2;
+          const [prov] = await tx.select({ isFoundingProvider: providerProfilesTable.isFoundingProvider, foundingJobsUsed: providerProfilesTable.foundingJobsUsed })
+            .from(providerProfilesTable).where(eq(providerProfilesTable.id, pid)).limit(1);
+          const foundingCtx = {
+            isFoundingProvider: prov?.isFoundingProvider ?? false,
+            foundingJobsUsed: prov?.foundingJobsUsed ?? 0,
+            foundingJobsAllowed: foundingFreeJobs,
+            foundingProviderEnabled: foundingEnabled,
+          };
+          const breakdown = calculatePricingBreakdown(computedTotal, useTiers, feeCap, foundingCtx);
+          estimatedHasiFee = breakdown.hasiFee;
+          estimatedProviderEarnings = breakdown.providerEarnings;
+          pricingSnapshotJson = JSON.stringify(breakdown);
+        } catch {
+          // Non-fatal: store null, snapshot can be recalculated from pricing engine
+        }
+      }
+
       await tx.insert(providerResponsesTable).values({
         id: responseId,
         requestId: invite.requestId,
@@ -286,6 +318,9 @@ router.post("/invites/:token/respond", async (req, res) => {
         inspectionFee: strictNum(body.inspectionFee, "inspectionFee"),
         clarificationMessage: toStr(body.clarificationMessage),
         declineReason: toStr(body.declineReason),
+        estimatedHasiFee,
+        estimatedProviderEarnings,
+        pricingSnapshotJson,
       });
     });
     res.status(201).json({ responseId, message: "Response submitted" });
@@ -337,7 +372,22 @@ router.get("/jobs", async (req, res) => {
     ? and(eq(jobsTable.providerId, pid), eq(jobsTable.status, status))
     : eq(jobsTable.providerId, pid);
   const jobs = await db.select().from(jobsTable).where(whereClause).orderBy(desc(jobsTable.createdAt));
-  res.json(jobs);
+
+  // Enrich with category and area names from the linked request
+  const enriched = await Promise.all(jobs.map(async (job) => {
+    const [request] = await db.select({
+      requestNumber: customerRequestsTable.requestNumber,
+      title: customerRequestsTable.title,
+      categoryId: customerRequestsTable.categoryId,
+      areaId: customerRequestsTable.areaId,
+    }).from(customerRequestsTable).where(eq(customerRequestsTable.id, job.requestId)).limit(1);
+    if (!request) return { ...job, categoryName: null, areaName: null, requestNumber: null };
+    const [cat] = await db.select({ name: serviceCategoriesTable.name }).from(serviceCategoriesTable).where(eq(serviceCategoriesTable.id, request.categoryId)).limit(1);
+    const [area] = await db.select({ name: arubaAreasTable.name }).from(arubaAreasTable).where(eq(arubaAreasTable.id, request.areaId)).limit(1);
+    return { ...job, categoryName: cat?.name ?? null, areaName: area?.name ?? null, requestNumber: request.requestNumber, title: request.title };
+  }));
+
+  res.json(enriched);
 });
 
 // GET /api/provider/jobs/:id
@@ -364,23 +414,28 @@ router.patch("/jobs/:id/status", async (req, res) => {
 // POST /api/provider/jobs/:id/complete
 router.post("/jobs/:id/complete", async (req, res) => {
   const pid = providerId(req);
-  const body = req.body as { finalPrice: number; completionNotes?: string; warrantyInfo?: string };
+  const body = req.body as { finalPrice?: number; completionNotes?: string; warrantyInfo?: string };
   const [job] = await db.select().from(jobsTable).where(and(eq(jobsTable.id, req.params.id), eq(jobsTable.providerId, pid))).limit(1);
   if (!job) { res.status(404).json({ error: "Job not found" }); return; }
   const [request] = await db.select().from(customerRequestsTable).where(eq(customerRequestsTable.id, job.requestId)).limit(1);
   if (!request) { res.status(404).json({ error: "Request not found" }); return; }
 
+  // finalPrice is optional — fall back to the quoted price already on the job
+  const finalPrice: number = (typeof body.finalPrice === "number" && isFinite(body.finalPrice) && body.finalPrice >= 0)
+    ? body.finalPrice
+    : (job.finalPrice ?? 0);
+
   const confirmationToken = generateSecureToken();
   await db.update(customerRequestsTable).set({ status: "completion_pending", confirmationToken }).where(eq(customerRequestsTable.id, request.id));
-  await db.update(jobsTable).set({ status: "completion_pending", finalPrice: body.finalPrice, completionNotes: body.completionNotes, warrantyInfo: body.warrantyInfo }).where(eq(jobsTable.id, job.id));
+  await db.update(jobsTable).set({ status: "completion_pending", finalPrice, completionNotes: body.completionNotes, warrantyInfo: body.warrantyInfo }).where(eq(jobsTable.id, job.id));
   await db.insert(requestStatusHistoryTable).values({ id: generateId(), requestId: request.id, status: "completion_pending", changedBy: pid });
 
   const [profile] = await db.select().from(providerProfilesTable).where(eq(providerProfilesTable.id, pid)).limit(1);
   const [settings] = await db.select().from(platformSettingsTable).where(eq(platformSettingsTable.id, "singleton")).limit(1).catch(() => [null]);
   const publicUrl = (settings as any)?.hasiPublicUrl ?? "https://hasiaruba.com";
-  const lang = request.preferredLanguage as "en" | "es";
+  const lang = (request.preferredLanguage as "en" | "es") ?? "en";
   const confirmUrl = `${publicUrl}/confirm/${confirmationToken}`;
-  const html = completionConfirmationEmail(lang, request.requestNumber, profile?.displayName ?? "Provider", body.finalPrice, confirmUrl);
+  const html = completionConfirmationEmail(lang, request.requestNumber, profile?.displayName ?? "Provider", finalPrice, confirmUrl);
   await sendEmail({ to: request.email, subject: lang === "es" ? "Confirma que el trabajo fue completado" : "Confirm work completion", html });
 
   res.json({ message: "Completion submitted, customer notified", confirmationToken });
@@ -517,11 +572,23 @@ router.post("/invoices/:id/generate", async (req, res) => {
 // GET /api/provider/balance
 router.get("/balance", async (req, res) => {
   const pid = providerId(req);
-  const entries = await db.select().from(providerFeeEntriesTable)
-    .where(and(eq(providerFeeEntriesTable.providerId, pid), eq(providerFeeEntriesTable.isBilled, false)));
-  const totalPending = entries.reduce((sum, e) => sum + e.amountAwg, 0);
-  const allEntries = await db.select().from(providerFeeEntriesTable).where(eq(providerFeeEntriesTable.providerId, pid)).orderBy(desc(providerFeeEntriesTable.createdAt));
-  res.json({ pendingBalanceAwg: Math.round(totalPending * 100) / 100, feeEntries: allEntries });
+  const [unbilledEntries, allEntries, completedCount] = await Promise.all([
+    db.select().from(providerFeeEntriesTable)
+      .where(and(eq(providerFeeEntriesTable.providerId, pid), eq(providerFeeEntriesTable.isBilled, false))),
+    db.select().from(providerFeeEntriesTable)
+      .where(eq(providerFeeEntriesTable.providerId, pid))
+      .orderBy(desc(providerFeeEntriesTable.createdAt)),
+    db.select({ count: count() }).from(jobsTable)
+      .where(and(eq(jobsTable.providerId, pid), eq(jobsTable.status, "completed"))),
+  ]);
+  const unbilledTotal = unbilledEntries.reduce((sum, e) => sum + e.amountAwg, 0);
+  const pendingBalanceAwg = Math.round(unbilledTotal * 100) / 100;
+  res.json({
+    pendingBalanceAwg,
+    unbilledFeesAwg: pendingBalanceAwg,          // alias expected by the UI
+    completedJobsCount: completedCount[0]?.count ?? 0,
+    feeEntries: allEntries,
+  });
 });
 
 // GET /api/provider/statements

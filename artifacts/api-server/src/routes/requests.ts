@@ -1,5 +1,5 @@
 import { Router } from "express";
-import { db, customerRequestsTable, requestStatusHistoryTable, requestSequenceTable, requestProviderInvitesTable, providerResponsesTable, providerProfilesTable, jobsTable, completionConfirmationsTable, reviewsTable, platformSettingsTable, requestMediaTable, mediaUploadTokensTable } from "@workspace/db";
+import { db, customerRequestsTable, requestStatusHistoryTable, requestSequenceTable, requestProviderInvitesTable, providerResponsesTable, providerProfilesTable, jobsTable, completionConfirmationsTable, reviewsTable, platformSettingsTable, requestMediaTable, mediaUploadTokensTable, providerFeeEntriesTable } from "@workspace/db";
 import { eq, and, sql, avg, count } from "drizzle-orm";
 import { ObjectStorageService, ObjectNotFoundError } from "../lib/objectStorage";
 
@@ -460,35 +460,101 @@ router.get("/confirm/:token", async (req, res) => {
 
 // POST /api/requests/confirm/:token
 router.post("/confirm/:token", async (req, res) => {
-  const { outcome, issueDescription } = req.body as { outcome: "confirmed" | "issue" | "not_completed"; issueDescription?: string };
+  const { outcome, issueDescription } = req.body as { outcome: string; issueDescription?: string };
+
+  // Validate outcome against the three allowed values
+  const ALLOWED_OUTCOMES = ["confirmed", "issue", "not_completed"] as const;
+  if (!ALLOWED_OUTCOMES.includes(outcome as typeof ALLOWED_OUTCOMES[number])) {
+    res.status(400).json({ error: "Invalid outcome. Allowed values: confirmed, issue, not_completed" });
+    return;
+  }
+  // Require a description whenever something went wrong
+  if (outcome !== "confirmed" && !issueDescription?.trim()) {
+    res.status(400).json({ error: "issueDescription is required when outcome is not 'confirmed'" });
+    return;
+  }
+
+  const validOutcome = outcome as "confirmed" | "issue" | "not_completed";
   const [request] = await db.select().from(customerRequestsTable).where(eq(customerRequestsTable.confirmationToken, req.params.token)).limit(1);
   if (!request) { res.status(404).json({ error: "Not found" }); return; }
   const [job] = await db.select().from(jobsTable).where(eq(jobsTable.requestId, request.id)).limit(1);
   if (!job) { res.status(404).json({ error: "Job not found" }); return; }
 
-  await db.insert(completionConfirmationsTable).values({
-    id: generateId(), jobId: job.id, outcome, issueDescription,
-    confirmedFinalPrice: job.finalPrice, confirmedAt: new Date(),
-  });
+  const newRequestStatus = validOutcome === "confirmed" ? "completed" : "issue_reported";
+  const newJobStatus = validOutcome === "confirmed" ? "completed" : "dispute";
 
-  const newRequestStatus = outcome === "confirmed" ? "completed" : "issue_reported";
-  const newJobStatus = outcome === "confirmed" ? "completed" : "dispute";
-  await db.update(jobsTable).set({ status: newJobStatus, ...(outcome === "confirmed" ? { completedAt: new Date() } : {}) }).where(eq(jobsTable.id, job.id));
-  await db.update(customerRequestsTable).set({ status: newRequestStatus }).where(eq(customerRequestsTable.id, request.id));
-  await db.insert(requestStatusHistoryTable).values({ id: generateId(), requestId: request.id, status: newRequestStatus, changedBy: "customer" });
-
-  if (outcome === "confirmed") {
-    const reviewToken = generateSecureToken();
-    await db.update(customerRequestsTable).set({ reviewToken }).where(eq(customerRequestsTable.id, request.id));
-    const { publicUrl } = await getSettings();
-    const [provider] = await db.select().from(providerProfilesTable).where(eq(providerProfilesTable.id, job.providerId)).limit(1);
-    const lang = request.preferredLanguage as "en" | "es";
-    const reviewUrl = `${publicUrl}/review/${reviewToken}`;
-    const html = reviewInvitationEmail(lang, request.requestNumber, provider?.displayName ?? "Provider", reviewUrl);
-    await sendEmail({ to: request.email, subject: lang === "es" ? "Deja tu reseña" : "Leave your review", html });
+  // Look up fee details before entering the transaction.
+  // amountDueToHasi from the pricing snapshot already accounts for founding-provider
+  // discounts and custom tiers — prefer it over the gross estimatedHasiFee.
+  const [response] = job.responseId
+    ? await db.select({ estimatedHasiFee: providerResponsesTable.estimatedHasiFee, pricingSnapshotJson: providerResponsesTable.pricingSnapshotJson })
+        .from(providerResponsesTable).where(eq(providerResponsesTable.id, job.responseId)).limit(1)
+    : [null];
+  let amountOwedToHasi = response?.estimatedHasiFee ?? 0;
+  if (response?.pricingSnapshotJson) {
+    try {
+      const snap = JSON.parse(response.pricingSnapshotJson) as { amountDueToHasi?: number };
+      if (typeof snap.amountDueToHasi === "number") amountOwedToHasi = snap.amountDueToHasi;
+    } catch { /* fall back to estimatedHasiFee */ }
   }
 
-  res.json({ outcome, message: "Confirmation recorded" });
+  let alreadyProcessed = false;
+  let reviewToken: string | null = null;
+
+  await db.transaction(async (tx) => {
+    // Atomic guard: update the job status only if it is still in "completion_pending".
+    // If 0 rows are updated, a concurrent request already processed this confirmation.
+    const jobUpdated = await tx.update(jobsTable)
+      .set({ status: newJobStatus, ...(validOutcome === "confirmed" ? { completedAt: new Date(), feeConfirmed: true } : {}) })
+      .where(and(eq(jobsTable.id, job.id), eq(jobsTable.status, "completion_pending")))
+      .returning({ id: jobsTable.id });
+
+    if (jobUpdated.length === 0) {
+      alreadyProcessed = true;
+      return; // abort — already handled
+    }
+
+    // All writes in the same transaction — exactly one confirmation row, one fee entry
+    await tx.insert(completionConfirmationsTable).values({
+      id: generateId(), jobId: job.id, outcome: validOutcome, issueDescription: issueDescription?.trim(),
+      confirmedFinalPrice: job.finalPrice, confirmedAt: new Date(),
+    });
+    await tx.update(customerRequestsTable).set({ status: newRequestStatus }).where(eq(customerRequestsTable.id, request.id));
+    await tx.insert(requestStatusHistoryTable).values({ id: generateId(), requestId: request.id, status: newRequestStatus, changedBy: "customer" });
+
+    if (validOutcome === "confirmed") {
+      // Record the fee Hasi retains from this job (estimatedHasiFee, e.g. AWG 15), not provider earnings
+      if (amountOwedToHasi > 0) {
+        await tx.insert(providerFeeEntriesTable).values({
+          id: generateId(), providerId: job.providerId, jobId: job.id,
+          entryType: "hasi_fee", amountAwg: amountOwedToHasi, isBilled: false,
+          description: `Hasi platform fee — job confirmed by customer`,
+        });
+      }
+      // Generate review token inside the transaction so it's committed atomically
+      reviewToken = generateSecureToken();
+      await tx.update(customerRequestsTable).set({ reviewToken }).where(eq(customerRequestsTable.id, request.id));
+    }
+  });
+
+  if (alreadyProcessed) {
+    res.json({ outcome: validOutcome, message: "Confirmation already recorded", alreadyProcessed: true });
+    return;
+  }
+
+  // Post-transaction: send review invitation email (non-fatal — email failure does not roll back)
+  if (validOutcome === "confirmed" && reviewToken) {
+    try {
+      const { publicUrl } = await getSettings();
+      const [provider] = await db.select().from(providerProfilesTable).where(eq(providerProfilesTable.id, job.providerId)).limit(1);
+      const lang = (request.preferredLanguage as "en" | "es") ?? "en";
+      const reviewUrl = `${publicUrl}/review/${reviewToken}`;
+      const html = reviewInvitationEmail(lang, request.requestNumber, provider?.displayName ?? "Provider", reviewUrl);
+      await sendEmail({ to: request.email, subject: lang === "es" ? "Deja tu reseña" : "Leave your review", html });
+    } catch { /* non-fatal */ }
+  }
+
+  res.json({ outcome: validOutcome, message: "Confirmation recorded" });
 });
 
 // GET /api/requests/review/:token

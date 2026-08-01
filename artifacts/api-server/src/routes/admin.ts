@@ -3,7 +3,7 @@ import { db, customerRequestsTable, providerAccountsTable, providerProfilesTable
 import { eq, and, desc, count, sum, sql, gte, lte, like, or, inArray, isNull } from "drizzle-orm";
 import { requireAuth, type AuthenticatedRequest } from "../lib/auth";
 import { generateId, generateSecureToken } from "../lib/tokens";
-import { sendEmail, providerInviteEmail, quotesReadyEmail } from "../lib/email";
+import { sendEmail, providerInviteEmail, quotesReadyEmail, reviewInvitationEmail } from "../lib/email";
 import { logAudit } from "../lib/audit";
 import { calculatePricingBreakdown } from "../lib/pricing";
 
@@ -189,6 +189,14 @@ router.post("/requests/:id/invite", async (req, res) => {
   for (const pid of providerIds) {
     const existing = await db.select().from(requestProviderInvitesTable).where(and(eq(requestProviderInvitesTable.requestId, request.id), eq(requestProviderInvitesTable.providerId, pid))).limit(1);
     if (existing.length > 0) { results.push({ providerId: pid, status: "already_invited" }); continue; }
+
+    // Guard: only active providers may receive invites
+    const [profileCheck] = await db.select({ status: providerProfilesTable.status })
+      .from(providerProfilesTable).where(eq(providerProfilesTable.id, pid)).limit(1);
+    if (!profileCheck || profileCheck.status !== "active") {
+      results.push({ providerId: pid, status: "skipped_not_active" });
+      continue;
+    }
 
     const inviteToken = generateSecureToken();
     const inviteId = generateId();
@@ -436,13 +444,86 @@ router.get("/jobs", async (req, res) => {
 
 // POST /api/admin/jobs/:id/confirm — manual completion confirm
 router.post("/jobs/:id/confirm", async (req, res) => {
-  const { reason } = req.body as { reason: string };
+  const { reason } = req.body as { reason?: string };
   const [job] = await db.select().from(jobsTable).where(eq(jobsTable.id, req.params.id)).limit(1);
   if (!job) { res.status(404).json({ error: "Not found" }); return; }
-  await db.update(jobsTable).set({ status: "completed", completedAt: new Date(), feeConfirmed: true }).where(eq(jobsTable.id, job.id));
-  await db.update(customerRequestsTable).set({ status: "completed" }).where(eq(customerRequestsTable.id, job.requestId));
-  await logAudit({ actor: actorEmail(req), actorRole: "admin", action: "manual_confirm_job", entityType: "job", entityId: job.id, description: `Manual completion: ${reason}` });
-  res.json({ message: "Job confirmed as completed" });
+  const [request] = await db.select().from(customerRequestsTable).where(eq(customerRequestsTable.id, job.requestId)).limit(1);
+  if (!request) { res.status(404).json({ error: "Request not found" }); return; }
+
+  // Look up fee details before the transaction.
+  // Use amountDueToHasi from the pricing snapshot (already applies founding discount
+  // and custom tiers); fall back to gross estimatedHasiFee if snapshot absent.
+  const [response] = job.responseId
+    ? await db.select({ estimatedHasiFee: providerResponsesTable.estimatedHasiFee, pricingSnapshotJson: providerResponsesTable.pricingSnapshotJson })
+        .from(providerResponsesTable).where(eq(providerResponsesTable.id, job.responseId)).limit(1)
+    : [null];
+  let amountOwedToHasi = response?.estimatedHasiFee ?? 0;
+  if (response?.pricingSnapshotJson) {
+    try {
+      const snap = JSON.parse(response.pricingSnapshotJson) as { amountDueToHasi?: number };
+      if (typeof snap.amountDueToHasi === "number") amountOwedToHasi = snap.amountDueToHasi;
+    } catch { /* fall back to estimatedHasiFee */ }
+  }
+
+  let alreadyProcessed = false;
+  let reviewToken: string | null = null;
+
+  await db.transaction(async (tx) => {
+    // Atomic guard: only proceed if job is not already in a terminal state.
+    // Terminal statuses: completed, dispute, cancelled.
+    const TERMINAL = ["completed", "dispute", "cancelled"];
+    if (TERMINAL.includes(job.status)) {
+      alreadyProcessed = true;
+      return;
+    }
+
+    const jobUpdated = await tx.update(jobsTable)
+      .set({ status: "completed", completedAt: new Date(), feeConfirmed: true })
+      .where(and(eq(jobsTable.id, job.id), sql`${jobsTable.status} NOT IN ('completed','dispute','cancelled')`))
+      .returning({ id: jobsTable.id });
+
+    if (jobUpdated.length === 0) {
+      alreadyProcessed = true;
+      return;
+    }
+
+    // Record the platform fee owed to Hasi (estimatedHasiFee, NOT provider earnings)
+    if (amountOwedToHasi > 0) {
+      await tx.insert(providerFeeEntriesTable).values({
+        id: generateId(), providerId: job.providerId, jobId: job.id,
+        entryType: "hasi_fee", amountAwg: amountOwedToHasi, isBilled: false,
+        description: `Hasi platform fee — job confirmed by admin`,
+      });
+    }
+
+    // Generate review token and mark request completed atomically
+    reviewToken = generateSecureToken();
+    await tx.update(customerRequestsTable)
+      .set({ status: "completed", reviewToken })
+      .where(eq(customerRequestsTable.id, job.requestId));
+  });
+
+  if (alreadyProcessed) {
+    res.json({ message: "Job already confirmed", alreadyProcessed: true });
+    return;
+  }
+
+  await logAudit({ actor: actorEmail(req), actorRole: "admin", action: "manual_confirm_job", entityType: "job", entityId: job.id, description: `Manual completion: ${reason ?? "admin confirmed"}` });
+
+  // Send review invitation (non-fatal — email failure does not affect the confirmed state)
+  if (reviewToken) {
+    try {
+      const [provider] = await db.select().from(providerProfilesTable).where(eq(providerProfilesTable.id, job.providerId)).limit(1);
+      const [settings] = await db.select().from(platformSettingsTable).where(eq(platformSettingsTable.id, "singleton")).limit(1).catch(() => [null]);
+      const publicUrl = (settings as any)?.hasiPublicUrl ?? "https://hasiaruba.com";
+      const lang = (request.preferredLanguage as "en" | "es") ?? "en";
+      const reviewUrl = `${publicUrl}/review/${reviewToken}`;
+      const html = reviewInvitationEmail(lang, request.requestNumber, provider?.displayName ?? "Provider", reviewUrl);
+      await sendEmail({ to: request.email, subject: lang === "es" ? "Deja tu reseña" : "Leave your review", html });
+    } catch { /* non-fatal */ }
+  }
+
+  res.json({ message: "Job confirmed as completed", reviewToken });
 });
 
 // GET /api/admin/reviews
