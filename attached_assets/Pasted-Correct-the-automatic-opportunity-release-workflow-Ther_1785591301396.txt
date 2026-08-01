@@ -1,0 +1,120 @@
+Correct the automatic opportunity-release workflow.
+
+There must not be a 30-minute admin-only review period.
+
+FIRST 30 MINUTES — EARLY ACCESS
+
+Immediately after a customer submits a request:
+
+1. The admin can see and manage the request.
+2. Approved matching providers marked “Hasi Preferred Provider” can also see the opportunity immediately.
+3. Both the admin and Hasi Preferred Providers have access during the same first 30-minute period.
+
+Matching Hasi Preferred Providers may:
+
+- Submit a quote
+- Request an inspection
+- Ask Hasi for clarification
+- Decline the opportunity
+
+The admin may:
+
+- Review or correct the request
+- Change its category or area
+- Put it on hold
+- Cancel or flag it
+- Invite additional providers manually
+- Stop automatic release
+- Release it to all matching providers immediately
+
+REGULAR PROVIDERS
+
+Regular approved providers should not see the request during the first 30 minutes unless the admin manually invites them.
+
+Release the opportunity to regular matching providers when:
+
+- The 30-minute Preferred Provider period expires, or
+- Every matching Preferred Provider declines before the 30 minutes expire, or
+- The admin releases it manually
+
+When all Preferred Providers decline, release it immediately. Do not wait for the timer to finish.
+
+CUSTOMER OPTIONS
+
+Simply viewing the request does not make a provider visible to the customer.
+
+A provider appears as a customer option only after submitting:
+
+- A valid quotation, or
+- A valid inspection option
+
+Providers who decline, ignore, or only request clarification must not appear on the comparison page.
+
+The customer then chooses among the providers who actively responded.
+
+The system must never automatically assign a provider to the customer.
+
+TIMELINE EXAMPLE
+
+At 10:00 AM:
+- Customer submits request
+- Admin sees it
+- Matching Hasi Preferred Providers see it
+
+Between 10:00 and 10:30 AM:
+- Preferred Providers may respond
+- Admin may manage the request
+
+At 10:30 AM:
+- If more responses are needed, release it to regular matching providers
+
+If all Preferred Providers decline at 10:08 AM:
+- Release it to regular matching providers at 10:08 AM
+
+MATCHING RULES
+
+Preferred and regular providers must be:
+
+- Approved
+- Active
+- Matched to the service category
+- Matched to the service area or marked “All Aruba”
+- Eligible to receive new opportunities
+- Not suspended
+- Not blocked because of overdue balances
+- Not previously declined for the same request
+
+NOTIFICATIONS
+
+At submission:
+
+- Notify the admin immediately
+- Notify matching Hasi Preferred Providers immediately
+
+At general release:
+
+- Notify only the newly eligible regular providers
+- Do not send duplicate notifications to Preferred Providers who already received it
+
+Show Preferred Providers:
+
+“Preferred Provider early access”
+
+Show regular providers after release:
+
+“New matching opportunity”
+
+ADMIN VISIBILITY
+
+The admin must be able to see:
+
+- Which Preferred Providers received early access
+- Who viewed the opportunity
+- Who submitted a quote
+- Who requested an inspection
+- Who asked for clarification
+- Who declined
+- When the request will open to regular providers
+- Whether automatic release is paused
+
+Keep all timing configurable in admin settings, with 30 minutes as the default Preferred Provider early-access period.
