@@ -1,11 +1,11 @@
 import { useState } from 'react';
 import { useLocation } from 'wouter';
 import { useAuth } from '@/contexts/auth-context';
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { useToast } from '@/hooks/use-toast';
+import { Loader2, Shield } from 'lucide-react';
 
 export default function AdminLoginPage() {
   const [, setLocation] = useLocation();
@@ -33,15 +33,15 @@ export default function AdminLoginPage() {
         setLocation('/admin');
       } else {
         toast({
-          title: 'Login Failed',
-          description: 'Invalid credentials',
+          title: 'Login failed',
+          description: 'Invalid email or password.',
           variant: 'destructive',
         });
       }
-    } catch (error) {
+    } catch {
       toast({
-        title: 'Error',
-        description: 'Something went wrong',
+        title: 'Connection error',
+        description: 'Could not reach the server. Please try again.',
         variant: 'destructive',
       });
     } finally {
@@ -50,46 +50,62 @@ export default function AdminLoginPage() {
   };
 
   return (
-    <div className="min-h-screen flex items-center justify-center bg-gradient-to-br from-background via-background to-primary/5 p-4">
-      <Card className="w-full max-w-md">
-        <CardHeader className="text-center">
-          <div className="flex items-center justify-center gap-2 mb-4">
-            <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-primary">
-              <span className="font-display text-xl font-bold text-primary-foreground">H</span>
+    <div className="min-h-screen flex items-center justify-center bg-sidebar p-4">
+      {/* Card */}
+      <div className="w-full max-w-sm bg-card rounded-2xl shadow-xl border border-border overflow-hidden">
+        {/* Brand header */}
+        <div className="bg-sidebar px-8 py-7 flex flex-col items-center gap-3">
+          <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-sidebar-primary shadow-lg">
+            <span className="font-display text-2xl font-bold text-sidebar-primary-foreground">H</span>
+          </div>
+          <div className="text-center">
+            <div className="font-display text-lg font-bold text-sidebar-foreground">Hasi Aruba</div>
+            <div className="flex items-center justify-center gap-1.5 mt-0.5">
+              <Shield className="h-3 w-3 text-sidebar-foreground/50" />
+              <span className="text-xs text-sidebar-foreground/50 font-medium uppercase tracking-widest">
+                Admin Portal
+              </span>
             </div>
           </div>
-          <CardTitle className="text-2xl">Admin Login</CardTitle>
-          <CardDescription>Sign in to access the admin dashboard</CardDescription>
-        </CardHeader>
-        <CardContent>
-          <form onSubmit={handleSubmit} className="space-y-4">
-            <div className="space-y-2">
-              <Label htmlFor="email">Email</Label>
+        </div>
+
+        {/* Form */}
+        <div className="px-8 py-7">
+          <form onSubmit={handleSubmit} className="space-y-5">
+            <div className="space-y-1.5">
+              <Label htmlFor="email" className="text-sm font-medium">Email address</Label>
               <Input
                 id="email"
                 type="email"
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
                 placeholder="admin@hasiaruba.com"
+                autoComplete="email"
                 required
               />
             </div>
-            <div className="space-y-2">
-              <Label htmlFor="password">Password</Label>
+            <div className="space-y-1.5">
+              <Label htmlFor="password" className="text-sm font-medium">Password</Label>
               <Input
                 id="password"
                 type="password"
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
+                autoComplete="current-password"
                 required
               />
             </div>
-            <Button type="submit" className="w-full" disabled={isLoading}>
-              {isLoading ? 'Signing in...' : 'Sign In'}
+            <Button
+              type="submit"
+              className="w-full gap-2"
+              disabled={isLoading}
+            >
+              {isLoading && <Loader2 className="h-4 w-4 animate-spin" />}
+              {isLoading ? 'Signing in…' : 'Sign in'}
             </Button>
           </form>
-        </CardContent>
-      </Card>
+        </div>
+      </div>
     </div>
   );
 }

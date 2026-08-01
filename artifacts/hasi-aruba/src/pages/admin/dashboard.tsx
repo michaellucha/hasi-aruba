@@ -1,84 +1,204 @@
 import { AdminLayout } from '@/components/admin-layout';
 import { useGetAdminOverview } from '@workspace/api-client-react';
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Link } from 'wouter';
 import {
-  FileText,
-  FileCheck,
-  MessageSquare,
-  Users,
-  Briefcase,
-  Clock,
-  AlertTriangle,
-  MessagesSquare,
-  DollarSign,
-  AlertCircle,
-  CheckCircle2,
-  Star,
+  FileText, FileCheck, MessageSquare, Users, Briefcase, Clock,
+  AlertTriangle, MessagesSquare, DollarSign, AlertCircle,
+  CheckCircle2, Star, ArrowRight,
 } from 'lucide-react';
+
+interface MetricCard {
+  label: string;
+  value: string | number;
+  icon: React.ElementType;
+  href?: string | null;
+  variant?: 'default' | 'warning' | 'danger' | 'success' | 'muted';
+}
+
+function MetricTile({ label, value, icon: Icon, href, variant = 'default' }: MetricCard) {
+  const variantStyles: Record<string, string> = {
+    default: 'border-border',
+    warning: 'border-amber-200 bg-amber-50/50',
+    danger:  'border-red-200 bg-red-50/40',
+    success: 'border-green-200 bg-green-50/40',
+    muted:   'border-border bg-muted/30',
+  };
+  const iconStyles: Record<string, string> = {
+    default: 'text-primary',
+    warning: 'text-amber-600',
+    danger:  'text-red-600',
+    success: 'text-green-600',
+    muted:   'text-muted-foreground',
+  };
+
+  const inner = (
+    <div className={`rounded-xl border p-4 flex flex-col gap-3 transition-all ${variantStyles[variant]} ${href ? 'hover:shadow-md hover:border-primary/30 cursor-pointer group' : ''}`}>
+      <div className="flex items-start justify-between gap-2">
+        <p className="text-xs font-medium text-muted-foreground leading-tight">{label}</p>
+        <Icon className={`h-4 w-4 shrink-0 mt-0.5 ${iconStyles[variant]}`} />
+      </div>
+      <div className="flex items-end justify-between gap-2">
+        <span className="text-2xl font-bold font-display leading-none">{value}</span>
+        {href && (
+          <ArrowRight className="h-3.5 w-3.5 text-muted-foreground group-hover:text-primary group-hover:translate-x-0.5 transition-all shrink-0" />
+        )}
+      </div>
+    </div>
+  );
+
+  return href ? <Link href={href}>{inner}</Link> : inner;
+}
+
+function SectionHeader({ title, description }: { title: string; description?: string }) {
+  return (
+    <div className="mb-3">
+      <h2 className="text-xs font-semibold uppercase tracking-widest text-muted-foreground">{title}</h2>
+      {description && <p className="text-xs text-muted-foreground/70 mt-0.5">{description}</p>}
+    </div>
+  );
+}
+
+function SkeletonTile() {
+  return (
+    <div className="rounded-xl border border-border p-4 space-y-3 animate-pulse">
+      <div className="h-3 bg-muted rounded w-2/3" />
+      <div className="h-7 bg-muted rounded w-1/2" />
+    </div>
+  );
+}
 
 export default function AdminDashboardPage() {
   const { data: overview, isLoading } = useGetAdminOverview();
 
-  const metrics = overview
-    ? [
-        { label: 'New Requests',             value: overview.newRequests,                                      icon: FileText,      color: 'text-accent',            href: '/admin/requests?status=received' },
-        { label: 'Awaiting Review',           value: overview.requestsAwaitingReview,                           icon: FileCheck,     color: 'text-primary',           href: '/admin/requests?status=under_review' },
-        { label: 'Provider Responses',        value: overview.providerResponses,                                icon: MessageSquare, color: 'text-secondary',         href: '/admin/requests?status=responses_received' },
-        { label: 'Options Awaiting Client',   value: overview.optionsAwaitingClient,                           icon: Users,         color: 'text-chart-1',           href: '/admin/requests?status=options_available' },
-        { label: 'Active Jobs',               value: overview.activeJobs,                                       icon: Briefcase,     color: 'text-chart-2',           href: null },
-        { label: 'Confirmations Pending',     value: overview.confirmationsPending,                             icon: Clock,         color: 'text-muted-foreground',  href: null },
-        { label: 'Disputes',                  value: overview.disputes,                                         icon: AlertTriangle, color: 'text-destructive',       href: null },
-        { label: 'WhatsApp Pending',          value: overview.whatsappPending,                                  icon: MessagesSquare,color: 'text-accent',            href: null },
-        { label: 'Pending Provider Balance',  value: `AWG ${overview.pendingProviderBalanceAwg.toFixed(0)}`,   icon: DollarSign,   color: 'text-destructive',       href: null },
-        { label: 'Overdue Statements',        value: overview.overdueStatements,                                icon: AlertCircle,   color: 'text-destructive',       href: null },
-        { label: 'Completed Jobs',            value: overview.completedJobs,                                    icon: CheckCircle2,  color: 'text-chart-5',           href: null },
-        { label: 'Verified Reviews',          value: overview.verifiedReviews,                                  icon: Star,          color: 'text-accent',            href: null },
-      ]
-    : [];
+  if (isLoading) {
+    return (
+      <AdminLayout>
+        <div className="space-y-8">
+          <div>
+            <h1 className="font-display text-2xl font-bold">Dashboard</h1>
+            <p className="text-muted-foreground text-sm mt-1">Platform overview</p>
+          </div>
+          {([4, 4, 4] as const).map((count, gi) => (
+            <div key={gi}>
+              <div className="h-3 bg-muted rounded w-24 mb-3 animate-pulse" />
+              <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                {Array.from({ length: count }).map((_, i) => <SkeletonTile key={i} />)}
+              </div>
+            </div>
+          ))}
+        </div>
+      </AdminLayout>
+    );
+  }
+
+  const o = overview;
 
   return (
     <AdminLayout>
-      <div className="space-y-6">
+      <div className="space-y-8">
+        {/* Page header */}
         <div>
-          <h1 className="font-display text-3xl font-bold mb-2">Admin Dashboard</h1>
-          <p className="text-muted-foreground">Platform overview and metrics</p>
+          <h1 className="font-display text-2xl font-bold">Dashboard</h1>
+          <p className="text-muted-foreground text-sm mt-1">Platform overview</p>
         </div>
 
-        {isLoading ? (
-          <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-4">
-            {Array.from({ length: 12 }).map((_, i) => (
-              <Card key={i} className="animate-pulse">
-                <CardContent className="p-6">
-                  <div className="h-4 bg-muted rounded w-1/2 mb-3"></div>
-                  <div className="h-8 bg-muted rounded w-3/4"></div>
-                </CardContent>
-              </Card>
-            ))}
+        {/* ── Requests pipeline ─────────────────────────────────── */}
+        <section>
+          <SectionHeader title="Requests pipeline" description="Active customer requests by stage" />
+          <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-3">
+            <MetricTile
+              label="New Requests"
+              value={o?.newRequests ?? 0}
+              icon={FileText}
+              href="/admin/requests?status=received"
+              variant={(o?.newRequests ?? 0) > 0 ? 'warning' : 'default'}
+            />
+            <MetricTile
+              label="Awaiting Review"
+              value={o?.requestsAwaitingReview ?? 0}
+              icon={FileCheck}
+              href="/admin/requests?status=under_review"
+              variant={(o?.requestsAwaitingReview ?? 0) > 0 ? 'warning' : 'default'}
+            />
+            <MetricTile
+              label="Provider Responses"
+              value={o?.providerResponses ?? 0}
+              icon={MessageSquare}
+              href="/admin/requests?status=responses_received"
+              variant={(o?.providerResponses ?? 0) > 0 ? 'warning' : 'default'}
+            />
+            <MetricTile
+              label="Options Awaiting Client"
+              value={o?.optionsAwaitingClient ?? 0}
+              icon={Users}
+              href="/admin/requests?status=options_available"
+            />
           </div>
-        ) : (
-          <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-4">
-            {metrics.map((metric) => {
-              const Icon = metric.icon;
-              const card = (
-                <Card key={metric.label} className={metric.href ? 'hover:shadow-md hover:border-primary/30 transition-all cursor-pointer' : ''}>
-                  <CardHeader className="flex flex-row items-center justify-between pb-2">
-                    <CardTitle className="text-sm font-medium text-muted-foreground">
-                      {metric.label}
-                    </CardTitle>
-                    <Icon className={`h-4 w-4 ${metric.color}`} />
-                  </CardHeader>
-                  <CardContent>
-                    <div className="text-2xl font-bold">{metric.value}</div>
-                  </CardContent>
-                </Card>
-              );
-              return metric.href ? (
-                <Link key={metric.label} href={metric.href}>{card}</Link>
-              ) : card;
-            })}
+        </section>
+
+        {/* ── Jobs & activity ───────────────────────────────────── */}
+        <section>
+          <SectionHeader title="Jobs & activity" />
+          <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-3">
+            <MetricTile
+              label="Active Jobs"
+              value={o?.activeJobs ?? 0}
+              icon={Briefcase}
+              variant="default"
+            />
+            <MetricTile
+              label="Confirmations Pending"
+              value={o?.confirmationsPending ?? 0}
+              icon={Clock}
+              variant={(o?.confirmationsPending ?? 0) > 0 ? 'warning' : 'default'}
+            />
+            <MetricTile
+              label="Completed Jobs"
+              value={o?.completedJobs ?? 0}
+              icon={CheckCircle2}
+              variant="success"
+            />
+            <MetricTile
+              label="Disputes"
+              value={o?.disputes ?? 0}
+              icon={AlertTriangle}
+              variant={(o?.disputes ?? 0) > 0 ? 'danger' : 'muted'}
+            />
           </div>
-        )}
+        </section>
+
+        {/* ── Financial & communication ─────────────────────────── */}
+        <section>
+          <SectionHeader title="Financial & communications" />
+          <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-3">
+            <MetricTile
+              label="Pending Provider Balance"
+              value={`AWG ${(o?.pendingProviderBalanceAwg ?? 0).toFixed(0)}`}
+              icon={DollarSign}
+              variant={(o?.pendingProviderBalanceAwg ?? 0) > 0 ? 'warning' : 'muted'}
+            />
+            <MetricTile
+              label="Overdue Statements"
+              value={o?.overdueStatements ?? 0}
+              icon={AlertCircle}
+              variant={(o?.overdueStatements ?? 0) > 0 ? 'danger' : 'muted'}
+            />
+            <MetricTile
+              label="WhatsApp Pending"
+              value={o?.whatsappPending ?? 0}
+              icon={MessagesSquare}
+              href="/admin/whatsapp-queue"
+              variant={(o?.whatsappPending ?? 0) > 0 ? 'warning' : 'muted'}
+            />
+            <MetricTile
+              label="Verified Reviews"
+              value={o?.verifiedReviews ?? 0}
+              icon={Star}
+              href="/admin/reviews"
+              variant="default"
+            />
+          </div>
+        </section>
       </div>
     </AdminLayout>
   );
