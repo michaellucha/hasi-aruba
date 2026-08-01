@@ -1,11 +1,12 @@
 import { Router } from "express";
-import { db, customerRequestsTable, providerAccountsTable, providerProfilesTable, providerServicesTable, providerAreasTable, requestProviderInvitesTable, providerResponsesTable, jobsTable, reviewsTable, monthlyStatementsTable, statementItemsTable, providerFeeEntriesTable, auditLogsTable, requestStatusHistoryTable, jobStatusHistoryTable, serviceCategoriesTable, arubaAreasTable, platformSettingsTable, requestMediaTable, requestOpportunityEventsTable, jobOriginRecordsTable } from "@workspace/db";
+import { db, customerRequestsTable, providerAccountsTable, providerProfilesTable, providerServicesTable, providerAreasTable, requestProviderInvitesTable, providerResponsesTable, jobsTable, reviewsTable, monthlyStatementsTable, statementItemsTable, providerFeeEntriesTable, auditLogsTable, requestStatusHistoryTable, jobStatusHistoryTable, serviceCategoriesTable, arubaAreasTable, platformSettingsTable, requestMediaTable, requestOpportunityEventsTable, jobOriginRecordsTable, providerAgreementsTable } from "@workspace/db";
 import { eq, and, desc, count, sum, sql, gte, lte, like, or, inArray, isNull } from "drizzle-orm";
 import { requireAuth, type AuthenticatedRequest } from "../lib/auth";
 import { generateId, generateSecureToken } from "../lib/tokens";
 import { sendEmail, providerInviteEmail, quotesReadyEmail, reviewInvitationEmail } from "../lib/email";
 import { logAudit } from "../lib/audit";
 import { calculatePricingBreakdown } from "../lib/pricing";
+import { AGREEMENT_VERSION } from "../lib/agreement";
 
 const router = Router();
 router.use(requireAuth("admin", "staff"));
@@ -246,6 +247,13 @@ router.post("/requests/:id/invite", async (req, res) => {
       results.push({ providerId: pid, status: "skipped_not_active" });
       continue;
     }
+
+    // Skip providers who have not accepted the current platform-use agreement
+    const [agr] = await db.select({ id: providerAgreementsTable.id })
+      .from(providerAgreementsTable)
+      .where(and(eq(providerAgreementsTable.providerId, pid), eq(providerAgreementsTable.agreementVersion, AGREEMENT_VERSION)))
+      .limit(1);
+    if (!agr) { results.push({ providerId: pid, status: "skipped_no_agreement" }); continue; }
 
     const inviteToken = generateSecureToken();
     const inviteId = generateId();

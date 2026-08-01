@@ -13,6 +13,7 @@ import { useI18n } from '@/contexts/i18n-context';
 import { useAuth } from '@/contexts/auth-context';
 import { CheckCircle2, ChevronLeft, ChevronRight, Eye, EyeOff } from 'lucide-react';
 import { useQuery } from '@tanstack/react-query';
+import { AGREEMENT_VERSION, AGREEMENT_TEXT } from '@/lib/agreement';
 
 function GoogleIcon() {
   return (
@@ -220,6 +221,7 @@ export default function ProviderRegisterPage() {
             minimumCallout: form.minimumCallout ? parseFloat(form.minimumCallout) : undefined,
             quotesFromPhotos: form.quotesFromPhotos,
             inspectionRequired: form.inspectionRequired,
+            agreementVersion: AGREEMENT_VERSION,
           }),
         });
       } else {
@@ -240,6 +242,8 @@ export default function ProviderRegisterPage() {
             minimumCallout: form.minimumCallout ? parseFloat(form.minimumCallout) : undefined,
             quotesFromPhotos: form.quotesFromPhotos,
             inspectionRequired: form.inspectionRequired,
+            agreementVersion: AGREEMENT_VERSION,
+            agreementLanguage: form.preferredLanguage,
           }),
         });
       }
@@ -748,21 +752,36 @@ export default function ProviderRegisterPage() {
                       </div>
                     </div>
 
-                    {/* Terms */}
-                    <label className="flex items-start gap-3 cursor-pointer group rounded-md p-3 hover:bg-muted/30 transition-colors border border-transparent hover:border-border/50">
-                      <Checkbox
-                        className="mt-0.5 shrink-0"
-                        checked={form.acceptTerms}
-                        onCheckedChange={v => set('acceptTerms', !!v)}
-                      />
-                      <span className="text-sm leading-relaxed">
-                        {lang === 'es' ? 'He leído y acepto los ' : 'I have read and accept the '}
-                        <Link href="/terms" className="text-primary hover:underline font-medium">
-                          {lang === 'es' ? 'Términos y Condiciones del Proveedor' : 'Provider Terms & Conditions'}
-                        </Link>
-                        {' *'}
-                      </span>
-                    </label>
+                    {/* Platform-use agreement — full text shown inline, must be accepted before submit */}
+                    <div className="space-y-3">
+                      <div>
+                        <p className="text-sm font-semibold mb-1">
+                          {lang === 'es' ? 'Acuerdo de Proveedor *' : 'Provider Agreement *'}
+                        </p>
+                        <p className="text-xs text-muted-foreground">
+                          {lang === 'es'
+                            ? 'Lee el acuerdo completo antes de aceptar.'
+                            : 'Please read the full agreement before accepting.'}
+                        </p>
+                      </div>
+                      <div className="border rounded-md bg-muted/30 p-4 max-h-48 overflow-y-auto">
+                        <pre className="text-xs text-muted-foreground whitespace-pre-wrap leading-relaxed font-sans">
+                          {AGREEMENT_TEXT[lang === 'es' ? 'es' : 'en']}
+                        </pre>
+                      </div>
+                      <label className="flex items-start gap-3 cursor-pointer group rounded-md p-3 hover:bg-muted/30 transition-colors border border-transparent hover:border-border/50">
+                        <Checkbox
+                          className="mt-0.5 shrink-0"
+                          checked={form.acceptTerms}
+                          onCheckedChange={v => set('acceptTerms', !!v)}
+                        />
+                        <span className="text-sm leading-relaxed">
+                          {lang === 'es'
+                            ? 'He leído y acepto el Acuerdo de Proveedor de Hasi Aruba (v' + AGREEMENT_VERSION + ') *'
+                            : 'I have read and accept the Hasi Aruba Provider Agreement (v' + AGREEMENT_VERSION + ') *'}
+                        </span>
+                      </label>
+                    </div>
                   </>
                 )}
 

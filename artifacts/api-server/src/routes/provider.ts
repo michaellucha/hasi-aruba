@@ -1,5 +1,6 @@
 import { Router } from "express";
-import { db, providerProfilesTable, providerServicesTable, providerAreasTable, requestProviderInvitesTable, providerResponsesTable, customerRequestsTable, jobsTable, jobStatusHistoryTable, reviewsTable, invoicesTable, invoiceSequenceTable, monthlyStatementsTable, statementItemsTable, providerFeeEntriesTable, requestStatusHistoryTable, platformSettingsTable, pricingTiersTable, serviceCategoriesTable, arubaAreasTable, requestMediaTable, providerWorkPhotosTable, mediaUploadTokensTable } from "@workspace/db";
+import { db, providerProfilesTable, providerServicesTable, providerAreasTable, requestProviderInvitesTable, providerResponsesTable, customerRequestsTable, jobsTable, jobStatusHistoryTable, reviewsTable, invoicesTable, invoiceSequenceTable, monthlyStatementsTable, statementItemsTable, providerFeeEntriesTable, requestStatusHistoryTable, platformSettingsTable, pricingTiersTable, serviceCategoriesTable, arubaAreasTable, requestMediaTable, providerWorkPhotosTable, mediaUploadTokensTable, providerAgreementsTable } from "@workspace/db";
+import { AGREEMENT_VERSION } from "../lib/agreement";
 import { eq, and, desc, sql, avg, count, sum, isNull, gt, or } from "drizzle-orm";
 import { requireAuth, type AuthenticatedRequest } from "../lib/auth";
 import { generateId, generateSecureToken } from "../lib/tokens";
@@ -237,6 +238,47 @@ router.delete("/me/work-photos/:photoId", async (req, res) => {
   if (!photo) { res.status(404).json({ error: "Photo not found" }); return; }
   await db.delete(providerWorkPhotosTable).where(eq(providerWorkPhotosTable.id, photoId));
   res.json({ ok: true });
+});
+
+// GET /api/provider/me/agreement-status — check whether the current provider has accepted the agreement
+router.get("/me/agreement-status", async (req, res) => {
+  const pid = providerId(req);
+  const [agreement] = await db.select()
+    .from(providerAgreementsTable)
+    .where(eq(providerAgreementsTable.providerId, pid))
+    .orderBy(desc(providerAgreementsTable.acceptedAt))
+    .limit(1);
+  res.json({
+    accepted: !!agreement,
+    version: agreement?.agreementVersion ?? null,
+    currentVersion: AGREEMENT_VERSION,
+    needsUpdate: !agreement || agreement.agreementVersion !== AGREEMENT_VERSION,
+  });
+});
+
+// POST /api/provider/accept-agreement — record agreement acceptance (idempotent for same version)
+router.post("/accept-agreement", async (req, res) => {
+  const pid = providerId(req);
+  const { language } = req.body as { language?: string };
+  const [existing] = await db.select({ id: providerAgreementsTable.id })
+    .from(providerAgreementsTable)
+    .where(and(
+      eq(providerAgreementsTable.providerId, pid),
+      eq(providerAgreementsTable.agreementVersion, AGREEMENT_VERSION),
+    ))
+    .limit(1);
+  if (existing) {
+    res.json({ ok: true, version: AGREEMENT_VERSION, alreadyAccepted: true });
+    return;
+  }
+  await db.insert(providerAgreementsTable).values({
+    id: generateId(),
+    providerId: pid,
+    agreementVersion: AGREEMENT_VERSION,
+    language: language === "es" ? "es" : "en",
+    ipAddress: req.ip ?? null,
+  });
+  res.json({ ok: true, version: AGREEMENT_VERSION });
 });
 
 // GET /api/provider/invites — enriched with request context

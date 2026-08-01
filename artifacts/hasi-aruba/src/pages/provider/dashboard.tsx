@@ -1,9 +1,12 @@
+import React, { useState, useEffect } from 'react';
 import { ProviderLayout } from '@/components/provider-layout';
 import { useGetProviderDashboardOverview, useGetMyProviderProfile } from '@workspace/api-client-react';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Link } from 'wouter';
 import { useI18n } from '@/contexts/i18n-context';
+import { useAuth } from '@/contexts/auth-context';
+import { AGREEMENT_TEXT, AGREEMENT_VERSION } from '@/lib/agreement';
 import {
   Mail,
   TrendingUp,
@@ -18,6 +21,86 @@ import {
   Clock,
   User,
 } from 'lucide-react';
+
+// ─── Agreement gate modal ─────────────────────────────────────────────────────
+// Renders as a fixed overlay; cannot be dismissed — provider must accept before proceeding.
+
+function AgreementModal({
+  onAccept,
+  lang,
+  token,
+}: {
+  onAccept: () => void;
+  lang: 'en' | 'es';
+  token: string | null;
+}) {
+  const [accepting, setAccepting] = useState(false);
+  const [agreed, setAgreed] = useState(false);
+
+  const handleAccept = async () => {
+    if (!agreed) return;
+    setAccepting(true);
+    try {
+      await fetch('/api/provider/accept-agreement', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
+        body: JSON.stringify({ language: lang }),
+      });
+      onAccept();
+    } finally {
+      setAccepting(false);
+    }
+  };
+
+  return (
+    <div className="fixed inset-0 z-50 bg-background/95 backdrop-blur-sm flex items-center justify-center p-4">
+      <div className="w-full max-w-lg bg-card border border-border rounded-xl shadow-xl flex flex-col max-h-[88vh]">
+        <div className="p-6 border-b border-border shrink-0">
+          <h2 className="font-display text-xl font-bold mb-1">
+            {lang === 'es' ? 'Acuerdo de Proveedor' : 'Provider Agreement'}
+          </h2>
+          <p className="text-sm text-muted-foreground">
+            {lang === 'es'
+              ? 'Debes aceptar este acuerdo antes de recibir oportunidades de trabajo a través de Hasi Aruba.'
+              : 'You must accept this agreement before receiving job opportunities through Hasi Aruba.'}
+          </p>
+        </div>
+        <div className="flex-1 overflow-y-auto p-6">
+          <pre className="text-xs text-muted-foreground whitespace-pre-wrap leading-relaxed font-sans">
+            {AGREEMENT_TEXT[lang]}
+          </pre>
+        </div>
+        <div className="p-6 border-t border-border shrink-0 space-y-4">
+          <label className="flex items-start gap-3 cursor-pointer">
+            <input
+              type="checkbox"
+              className="mt-0.5 shrink-0 h-4 w-4 rounded border border-input"
+              checked={agreed}
+              onChange={e => setAgreed(e.target.checked)}
+            />
+            <span className="text-sm leading-relaxed">
+              {lang === 'es'
+                ? `He leído y acepto el Acuerdo de Proveedor de Hasi Aruba (v${AGREEMENT_VERSION})`
+                : `I have read and accept the Hasi Aruba Provider Agreement (v${AGREEMENT_VERSION})`}
+            </span>
+          </label>
+          <Button
+            onClick={handleAccept}
+            disabled={!agreed || accepting}
+            className="w-full h-11"
+          >
+            {accepting
+              ? (lang === 'es' ? 'Aceptando...' : 'Accepting...')
+              : (lang === 'es' ? 'Aceptar y continuar' : 'Accept and Continue')}
+          </Button>
+        </div>
+      </div>
+    </div>
+  );
+}
 
 // ─── Skeleton helpers ─────────────────────────────────────────────────────────
 
@@ -141,7 +224,19 @@ function ImportantActions({ newInvites }: { newInvites: number }) {
 export default function ProviderDashboardPage() {
   const { data: overview, isLoading } = useGetProviderDashboardOverview();
   const { data: profile, isLoading: profileLoading } = useGetMyProviderProfile();
-  const { t } = useI18n();
+  const { t, lang } = useI18n();
+  const { token } = useAuth();
+  const [agreementStatus, setAgreementStatus] = useState<{ accepted: boolean; needsUpdate: boolean } | null>(null);
+
+  useEffect(() => {
+    if (!token) return;
+    fetch('/api/provider/me/agreement-status', {
+      headers: { Authorization: `Bearer ${token}` },
+    })
+      .then(r => r.json())
+      .then((data: { accepted: boolean; needsUpdate: boolean }) => setAgreementStatus(data))
+      .catch(() => setAgreementStatus({ accepted: true, needsUpdate: false })); // fail-open: don't block on network error
+  }, [token]);
 
   const providerName = profile?.displayName ?? '';
 
@@ -200,7 +295,16 @@ export default function ProviderDashboardPage() {
 
   return (
     <ProviderLayout>
-      <div className="space-y-6">
+      <>
+        {/* Agreement gate — blocks access until provider accepts the current version */}
+        {agreementStatus?.needsUpdate && (
+          <AgreementModal
+            onAccept={() => setAgreementStatus({ accepted: true, needsUpdate: false })}
+            lang={lang as 'en' | 'es'}
+            token={token}
+          />
+        )}
+        <div className="space-y-6">
         {/* Welcome banner */}
         <div>
           {(isLoading || profileLoading) ? (
@@ -299,7 +403,8 @@ export default function ProviderDashboardPage() {
             </Link>
           </div>
         )}
-      </div>
+        </div>
+      </>
     </ProviderLayout>
   );
 }

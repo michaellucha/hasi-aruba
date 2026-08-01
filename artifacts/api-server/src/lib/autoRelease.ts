@@ -2,11 +2,12 @@
  * Auto-release helper: finds requests whose early-access window has expired
  * and releases them to all regular matching providers.
  */
-import { db, customerRequestsTable, requestProviderInvitesTable, requestOpportunityEventsTable, providerProfilesTable, providerServicesTable, providerAreasTable, providerAccountsTable, serviceCategoriesTable, arubaAreasTable, platformSettingsTable, providerResponsesTable } from "@workspace/db";
+import { db, customerRequestsTable, requestProviderInvitesTable, requestOpportunityEventsTable, providerProfilesTable, providerServicesTable, providerAreasTable, providerAccountsTable, serviceCategoriesTable, arubaAreasTable, platformSettingsTable, providerResponsesTable, providerAgreementsTable } from "@workspace/db";
 import { eq, and, lt, isNotNull, isNull, count, sql } from "drizzle-orm";
 import { generateId, generateSecureToken } from "./tokens";
 import { sendEmail, generalReleaseOpportunityEmail } from "./email";
 import { logger } from "./logger";
+import { AGREEMENT_VERSION } from "./agreement";
 
 /**
  * Release a specific request to all regular matching providers (not already invited).
@@ -92,6 +93,13 @@ export async function triggerGeneralRelease(requestId: string): Promise<void> {
       const [profile] = await db.select({ status: providerProfilesTable.status, accountId: providerProfilesTable.accountId, badgeHasiPreferred: providerProfilesTable.badgeHasiPreferred, isPaused: providerProfilesTable.isPaused })
         .from(providerProfilesTable).where(eq(providerProfilesTable.id, pid)).limit(1);
       if (!profile || profile.status !== "active" || profile.isPaused || profile.badgeHasiPreferred) continue;
+
+      // Skip providers who have not accepted the current platform-use agreement
+      const [agr] = await db.select({ id: providerAgreementsTable.id })
+        .from(providerAgreementsTable)
+        .where(and(eq(providerAgreementsTable.providerId, pid), eq(providerAgreementsTable.agreementVersion, AGREEMENT_VERSION)))
+        .limit(1);
+      if (!agr) continue;
 
       const inviteToken = generateSecureToken();
       await db.insert(requestProviderInvitesTable).values({

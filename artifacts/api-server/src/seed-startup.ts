@@ -121,6 +121,19 @@ async function runSchemaMigrations(): Promise<void> {
   `);
   await db.execute(sql`CREATE INDEX IF NOT EXISTS job_origin_records_request_id_idx ON job_origin_records(request_id)`);
   await db.execute(sql`CREATE INDEX IF NOT EXISTS job_origin_records_provider_id_idx ON job_origin_records(provider_id)`);
+
+  // Migration: Provider agreement acceptance records
+  await db.execute(sql`
+    CREATE TABLE IF NOT EXISTS provider_agreements (
+      id text PRIMARY KEY,
+      provider_id text NOT NULL REFERENCES provider_profiles(id),
+      agreement_version text NOT NULL,
+      language text NOT NULL DEFAULT 'en',
+      ip_address text,
+      accepted_at timestamptz NOT NULL DEFAULT now()
+    )
+  `);
+  await db.execute(sql`CREATE INDEX IF NOT EXISTS provider_agreements_provider_id_idx ON provider_agreements(provider_id)`);
   logger.info("Schema migration applied: Preferred Provider early-access columns");
 }
 

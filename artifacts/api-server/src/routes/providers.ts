@@ -1,6 +1,7 @@
 import { Router } from "express";
 import { Readable } from "stream";
-import { db, providerProfilesTable, providerServicesTable, providerAreasTable, reviewsTable, serviceCategoriesTable, arubaAreasTable, providerWorkPhotosTable } from "@workspace/db";
+import { db, providerProfilesTable, providerServicesTable, providerAreasTable, reviewsTable, serviceCategoriesTable, arubaAreasTable, providerWorkPhotosTable, providerAgreementsTable } from "@workspace/db";
+import { AGREEMENT_VERSION } from "../lib/agreement";
 import { eq, and, avg, count, sql } from "drizzle-orm";
 import { requireAuth, type AuthenticatedRequest } from "../lib/auth";
 import { generateId } from "../lib/tokens";
@@ -194,6 +195,7 @@ router.post("/apply", async (req, res) => {
     preferredLanguage?: string;
     categoriesServed?: string[]; areasServed?: string[];
     minimumCallout?: number; quotesFromPhotos?: boolean; inspectionRequired?: boolean;
+    agreementVersion?: string; agreementLanguage?: string;
   };
 
   if (!body.email || !body.displayName || !body.password) {
@@ -202,6 +204,10 @@ router.post("/apply", async (req, res) => {
   }
   if (body.password.length < 8) {
     res.status(400).json({ error: "Password must be at least 8 characters" });
+    return;
+  }
+  if (body.agreementVersion !== AGREEMENT_VERSION) {
+    res.status(400).json({ error: "Agreement acceptance is required to register", currentVersion: AGREEMENT_VERSION });
     return;
   }
 
@@ -252,6 +258,15 @@ router.post("/apply", async (req, res) => {
     );
   }
 
+  // Record immutable agreement acceptance
+  await db.insert(providerAgreementsTable).values({
+    id: generateId(),
+    providerId: profileId,
+    agreementVersion: body.agreementVersion ?? AGREEMENT_VERSION,
+    language: lang,
+    ipAddress: req.ip ?? null,
+  });
+
   await logAudit({ actor: body.email, action: "provider_apply", entityType: "provider", entityId: profileId, description: `New provider application: ${body.displayName}` });
 
   // Send emails (non-fatal)
@@ -289,6 +304,7 @@ router.post("/complete-application", requireAuth("provider"), async (req, res) =
     preferredLanguage?: string;
     categoriesServed?: string[]; areasServed?: string[];
     minimumCallout?: number; quotesFromPhotos?: boolean; inspectionRequired?: boolean;
+    agreementVersion?: string;
   };
 
   // Find existing profile in application_incomplete status
@@ -304,6 +320,10 @@ router.post("/complete-application", requireAuth("provider"), async (req, res) =
   }
   if (profile.status !== "application_incomplete") {
     res.status(409).json({ error: "Application already submitted" });
+    return;
+  }
+  if (body.agreementVersion !== AGREEMENT_VERSION) {
+    res.status(400).json({ error: "Agreement acceptance is required to register", currentVersion: AGREEMENT_VERSION });
     return;
   }
 
@@ -345,6 +365,15 @@ router.post("/complete-application", requireAuth("provider"), async (req, res) =
       body.areasServed.map((areaId) => ({ id: generateId(), providerId: profile.id, areaId }))
     );
   }
+
+  // Record immutable agreement acceptance
+  await db.insert(providerAgreementsTable).values({
+    id: generateId(),
+    providerId: profile.id,
+    agreementVersion: body.agreementVersion ?? AGREEMENT_VERSION,
+    language: lang,
+    ipAddress: req.ip ?? null,
+  });
 
   await logAudit({
     actor: auth.email,

@@ -78,9 +78,19 @@ export const providerWorkPhotosTable = pgTable("provider_work_photos", {
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 });
 
+export const providerAgreementsTable = pgTable("provider_agreements", {
+  id: text("id").primaryKey(),
+  providerId: text("provider_id").notNull().references(() => providerProfilesTable.id),
+  agreementVersion: text("agreement_version").notNull(),
+  language: text("language").notNull().default("en"),
+  ipAddress: text("ip_address"),
+  acceptedAt: timestamp("accepted_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
 export const insertProviderAccountSchema = createInsertSchema(providerAccountsTable).omit({ createdAt: true });
 export const insertProviderProfileSchema = createInsertSchema(providerProfilesTable).omit({ createdAt: true, updatedAt: true });
 export type ProviderAccount = typeof providerAccountsTable.$inferSelect;
 export type ProviderProfile = typeof providerProfilesTable.$inferSelect;
 export type InsertProviderProfile = z.infer<typeof insertProviderProfileSchema>;
 export type AdminAccount = typeof adminAccountsTable.$inferSelect;
+export type ProviderAgreement = typeof providerAgreementsTable.$inferSelect;
