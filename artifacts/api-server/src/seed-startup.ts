@@ -96,6 +96,31 @@ async function runSchemaMigrations(): Promise<void> {
     await db.execute(sql`ALTER TABLE platform_settings ADD COLUMN IF NOT EXISTS target_valid_options integer NOT NULL DEFAULT 3`);
     await db.execute(sql`ALTER TABLE customer_requests ADD COLUMN IF NOT EXISTS inspection_scheduled_at timestamptz`);
     await db.execute(sql`ALTER TABLE customer_requests ADD COLUMN IF NOT EXISTS inspection_provider_id text REFERENCES provider_profiles(id) ON DELETE SET NULL`);
+
+  // Migration: Job origin records and contact-reveal timestamps
+  await db.execute(sql`ALTER TABLE jobs ADD COLUMN IF NOT EXISTS contact_revealed_at timestamptz`);
+  await db.execute(sql`
+    CREATE TABLE IF NOT EXISTS job_origin_records (
+      id text PRIMARY KEY,
+      request_id text NOT NULL REFERENCES customer_requests(id),
+      request_number text NOT NULL,
+      customer_reference text NOT NULL,
+      provider_id text NOT NULL REFERENCES provider_profiles(id),
+      invitation_date timestamptz,
+      response_date timestamptz,
+      response_type text NOT NULL,
+      customer_selection_date timestamptz NOT NULL,
+      contact_revealed_at timestamptz NOT NULL,
+      quoted_price real,
+      final_price real,
+      completion_status text,
+      cancellation_status boolean NOT NULL DEFAULT false,
+      job_id text,
+      created_at timestamptz NOT NULL DEFAULT now()
+    )
+  `);
+  await db.execute(sql`CREATE INDEX IF NOT EXISTS job_origin_records_request_id_idx ON job_origin_records(request_id)`);
+  await db.execute(sql`CREATE INDEX IF NOT EXISTS job_origin_records_provider_id_idx ON job_origin_records(provider_id)`);
   logger.info("Schema migration applied: Preferred Provider early-access columns");
 }
 

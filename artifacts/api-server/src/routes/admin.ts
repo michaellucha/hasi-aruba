@@ -1,5 +1,5 @@
 import { Router } from "express";
-import { db, customerRequestsTable, providerAccountsTable, providerProfilesTable, providerServicesTable, providerAreasTable, requestProviderInvitesTable, providerResponsesTable, jobsTable, reviewsTable, monthlyStatementsTable, statementItemsTable, providerFeeEntriesTable, auditLogsTable, requestStatusHistoryTable, jobStatusHistoryTable, serviceCategoriesTable, arubaAreasTable, platformSettingsTable, requestMediaTable, requestOpportunityEventsTable } from "@workspace/db";
+import { db, customerRequestsTable, providerAccountsTable, providerProfilesTable, providerServicesTable, providerAreasTable, requestProviderInvitesTable, providerResponsesTable, jobsTable, reviewsTable, monthlyStatementsTable, statementItemsTable, providerFeeEntriesTable, auditLogsTable, requestStatusHistoryTable, jobStatusHistoryTable, serviceCategoriesTable, arubaAreasTable, platformSettingsTable, requestMediaTable, requestOpportunityEventsTable, jobOriginRecordsTable } from "@workspace/db";
 import { eq, and, desc, count, sum, sql, gte, lte, like, or, inArray, isNull } from "drizzle-orm";
 import { requireAuth, type AuthenticatedRequest } from "../lib/auth";
 import { generateId, generateSecureToken } from "../lib/tokens";
@@ -685,6 +685,41 @@ router.patch("/whatsapp-queue/:id/mark-sent", async (req, res) => {
     .returning();
   if (!inv) { res.status(404).json({ error: "Invite not found" }); return; }
   res.json({ status: "sent" });
+});
+
+// GET /api/admin/origin-records — immutable job introduction audit trail
+router.get("/origin-records", async (req, res) => {
+  const { providerId, requestId, page = "1", limit = "20" } = req.query as { providerId?: string; requestId?: string; page?: string; limit?: string };
+  const pageNum = Math.max(1, parseInt(page));
+  const limitNum = Math.min(100, Math.max(1, parseInt(limit)));
+  const offset = (pageNum - 1) * limitNum;
+
+  const conditions: ReturnType<typeof eq>[] = [];
+  if (providerId) conditions.push(eq(jobOriginRecordsTable.providerId, providerId));
+  if (requestId) conditions.push(eq(jobOriginRecordsTable.requestId, requestId));
+
+  const whereClause = conditions.length > 0 ? and(...conditions) : undefined;
+
+  const [records, [totalRow]] = await Promise.all([
+    db.select()
+      .from(jobOriginRecordsTable)
+      .where(whereClause)
+      .orderBy(desc(jobOriginRecordsTable.createdAt))
+      .limit(limitNum)
+      .offset(offset),
+    db.select({ count: count() })
+      .from(jobOriginRecordsTable)
+      .where(whereClause),
+  ]);
+
+  // Enrich with provider display names
+  const enriched = await Promise.all(records.map(async (r) => {
+    const [p] = await db.select({ displayName: providerProfilesTable.displayName })
+      .from(providerProfilesTable).where(eq(providerProfilesTable.id, r.providerId)).limit(1);
+    return { ...r, providerName: p?.displayName ?? null };
+  }));
+
+  res.json({ records: enriched, total: totalRow.count, page: pageNum, limit: limitNum });
 });
 
 // GET /api/admin/audit-logs

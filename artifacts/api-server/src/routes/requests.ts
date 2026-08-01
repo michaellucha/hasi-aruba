@@ -1,5 +1,5 @@
 import { Router } from "express";
-import { db, customerRequestsTable, requestStatusHistoryTable, requestSequenceTable, requestProviderInvitesTable, providerResponsesTable, providerProfilesTable, jobsTable, completionConfirmationsTable, reviewsTable, platformSettingsTable, requestMediaTable, mediaUploadTokensTable, providerFeeEntriesTable, requestOpportunityEventsTable, providerServicesTable, providerAreasTable, providerAccountsTable, serviceCategoriesTable, arubaAreasTable } from "@workspace/db";
+import { db, customerRequestsTable, requestStatusHistoryTable, requestSequenceTable, requestProviderInvitesTable, providerResponsesTable, providerProfilesTable, jobsTable, jobOriginRecordsTable, completionConfirmationsTable, reviewsTable, platformSettingsTable, requestMediaTable, mediaUploadTokensTable, providerFeeEntriesTable, requestOpportunityEventsTable, providerServicesTable, providerAreasTable, providerAccountsTable, serviceCategoriesTable, arubaAreasTable } from "@workspace/db";
 import { eq, and, sql, avg, count, or } from "drizzle-orm";
 import { ObjectStorageService, ObjectNotFoundError } from "../lib/objectStorage";
 
@@ -403,6 +403,11 @@ router.post("/comparison/:token/select", async (req, res) => {
   // Fetch provider info before transaction (read-only, safe outside)
   const [provider] = await db.select().from(providerProfilesTable).where(eq(providerProfilesTable.id, response.providerId)).limit(1);
 
+  // Pre-fetch invite for origin record (read-only, safe outside transaction)
+  const [quoteInvite] = response.inviteId
+    ? await db.select().from(requestProviderInvitesTable).where(eq(requestProviderInvitesTable.id, response.inviteId)).limit(1)
+    : [null];
+
   // Atomic selection: conditional UPDATE prevents concurrent double-selection under READ COMMITTED.
   // If the request was already transitioned by another request, the conditional WHERE matches zero
   // rows and .returning() returns an empty array — we detect this and return 409 without any writes.
@@ -434,13 +439,30 @@ router.post("/comparison/:token/select", async (req, res) => {
       if (respUpdated.length === 0) throw new SelectConflict("response_conflict");
 
       // Job and history inside the same transaction — atomically coupled to status change
+      const now = new Date();
       await tx.insert(jobsTable).values({
         id: jobId, jobNumber, requestId: request.id,
         providerId: response.providerId, responseId: response.id,
         status: "selected", finalPrice: response.totalClientPrice,
+        contactRevealedAt: now,
       });
       await tx.insert(requestStatusHistoryTable).values({
         id: generateId(), requestId: request.id, status: "provider_selected", changedBy: "customer",
+      });
+      // Immutable introduction record — providers cannot edit or delete this row
+      await tx.insert(jobOriginRecordsTable).values({
+        id: generateId(),
+        requestId: request.id,
+        requestNumber: request.requestNumber,
+        customerReference: request.email,
+        providerId: response.providerId,
+        invitationDate: quoteInvite?.sentAt ?? quoteInvite?.createdAt ?? null,
+        responseDate: response.createdAt,
+        responseType: "quote",
+        customerSelectionDate: now,
+        contactRevealedAt: now,
+        quotedPrice: response.totalClientPrice ?? null,
+        jobId,
       });
     });
   } catch (err) {
@@ -497,6 +519,13 @@ router.post("/comparison/:token/select", async (req, res) => {
     const [provider] = await db.select().from(providerProfilesTable)
       .where(eq(providerProfilesTable.id, response.providerId)).limit(1);
 
+    // Pre-generate job identifiers and pre-fetch invite before transaction (read-only, safe outside)
+    const inspectionJobId = generateId();
+    const inspectionJobNumber = `JOB-${generateId()}`;
+    const [inspectionInvite] = response.inviteId
+      ? await db.select().from(requestProviderInvitesTable).where(eq(requestProviderInvitesTable.id, response.inviteId)).limit(1)
+      : [null];
+
     class AcceptConflict extends Error {}
     let conflictOccurred = false;
 
@@ -514,6 +543,32 @@ router.post("/comparison/:token/select", async (req, res) => {
         await tx.insert(requestStatusHistoryTable).values({
           id: generateId(), requestId: request.id,
           status: "inspection_scheduled", changedBy: "customer",
+        });
+        // Create job row so inspection is tracked and contactRevealedAt is recorded
+        const inspectionNow = new Date();
+        await tx.insert(jobsTable).values({
+          id: inspectionJobId,
+          jobNumber: inspectionJobNumber,
+          requestId: request.id,
+          providerId: response.providerId,
+          responseId: response.id,
+          status: "inspection_scheduled",
+          contactRevealedAt: inspectionNow,
+        });
+        // Immutable introduction record — providers cannot edit or delete this row
+        await tx.insert(jobOriginRecordsTable).values({
+          id: generateId(),
+          requestId: request.id,
+          requestNumber: request.requestNumber,
+          customerReference: request.email,
+          providerId: response.providerId,
+          invitationDate: inspectionInvite?.sentAt ?? inspectionInvite?.createdAt ?? null,
+          responseDate: response.createdAt,
+          responseType: "inspection",
+          customerSelectionDate: inspectionNow,
+          contactRevealedAt: inspectionNow,
+          quotedPrice: response.inspectionFee ?? null,
+          jobId: inspectionJobId,
         });
       });
     } catch (err) {

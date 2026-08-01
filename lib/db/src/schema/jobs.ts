@@ -23,8 +23,30 @@ export const jobsTable = pgTable("jobs", {
   feeConfirmed: boolean("fee_confirmed").notNull().default(false),
   selectionReversedReason: text("selection_reversed_reason"),
   completedAt: timestamp("completed_at", { withTimezone: true }),
+  contactRevealedAt: timestamp("contact_revealed_at", { withTimezone: true }),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow().$onUpdate(() => new Date()),
+});
+
+// Permanent, append-only record of every Hasi-introduced job.
+// Providers cannot edit or delete these rows; written server-side only.
+export const jobOriginRecordsTable = pgTable("job_origin_records", {
+  id: text("id").primaryKey(),
+  requestId: text("request_id").notNull().references(() => customerRequestsTable.id),
+  requestNumber: text("request_number").notNull(),
+  customerReference: text("customer_reference").notNull(), // customer email used as stable ref
+  providerId: text("provider_id").notNull().references(() => providerProfilesTable.id),
+  invitationDate: timestamp("invitation_date", { withTimezone: true }),
+  responseDate: timestamp("response_date", { withTimezone: true }),
+  responseType: text("response_type").notNull(), // 'quote' | 'inspection'
+  customerSelectionDate: timestamp("customer_selection_date", { withTimezone: true }).notNull(),
+  contactRevealedAt: timestamp("contact_revealed_at", { withTimezone: true }).notNull(),
+  quotedPrice: real("quoted_price"),
+  finalPrice: real("final_price"),
+  completionStatus: text("completion_status"), // filled when job completes
+  cancellationStatus: boolean("cancellation_status").notNull().default(false),
+  jobId: text("job_id"), // nullable FK — filled at insert for quotes; null initially for inspections
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 });
 
 export const jobStatusHistoryTable = pgTable("job_status_history", {
@@ -75,3 +97,4 @@ export const insertJobSchema = createInsertSchema(jobsTable).omit({ createdAt: t
 export type Job = typeof jobsTable.$inferSelect;
 export type InsertJob = z.infer<typeof insertJobSchema>;
 export type CompletionConfirmation = typeof completionConfirmationsTable.$inferSelect;
+export type JobOriginRecord = typeof jobOriginRecordsTable.$inferSelect;
