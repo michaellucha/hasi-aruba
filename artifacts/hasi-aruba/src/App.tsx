@@ -54,6 +54,7 @@ import MyRequestsPage from '@/pages/my-requests';
 import FindRequestPage from '@/pages/find-request';
 import ConfirmPage from '@/pages/confirm';
 import GoogleCallbackPage from '@/pages/provider/google-callback';
+import DesignSystemPage from '@/pages/design-system';
 import NotFound from '@/pages/not-found';
 
 const queryClient = new QueryClient({
@@ -86,6 +87,8 @@ function Router() {
       <Route path="/find-request" component={FindRequestPage} />
       <Route path="/confirm/:token" component={ConfirmPage} />
       <Route path="/provider/google-callback" component={GoogleCallbackPage} />
+      {/* Private design-system preview — not linked in any nav */}
+      <Route path="/design-system" component={DesignSystemPage} />
 
       {/* Provider portal */}
       <Route path="/provider/login" component={ProviderLoginPage} />

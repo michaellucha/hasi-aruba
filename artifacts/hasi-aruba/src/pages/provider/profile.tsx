@@ -3,9 +3,12 @@ import { useLocation } from 'wouter';
 import { ProviderLayout } from '@/components/provider-layout';
 import { useGetMyProviderProfile } from '@workspace/api-client-react';
 import { useAuth } from '@/contexts/auth-context';
+import { useI18n } from '@/contexts/i18n-context';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Avatar, AvatarImage, AvatarFallback } from '@/components/ui/avatar';
 import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
 import { VerificationBadges } from '@/components/verification-badges';
 import { useToast } from '@/hooks/use-toast';
 
@@ -42,10 +45,55 @@ function useGoogleStatus(token: string | null) {
 export default function ProviderProfilePage() {
   const { data: profile, isLoading } = useGetMyProviderProfile();
   const { token } = useAuth();
+  const { t } = useI18n();
   const { status: googleStatus, refetch: refetchGoogle } = useGoogleStatus(token);
   const { toast } = useToast();
   const [, setLocation] = useLocation();
   const [disconnecting, setDisconnecting] = useState(false);
+
+  // Password change state
+  const [showPasswordForm, setShowPasswordForm] = useState(false);
+  const [currentPassword, setCurrentPassword] = useState('');
+  const [newPassword, setNewPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
+  const [passwordSaving, setPasswordSaving] = useState(false);
+
+  const handleChangePassword = async () => {
+    if (newPassword.length < 8) {
+      toast({ title: t('profile.password.error.short'), variant: 'destructive' });
+      return;
+    }
+    if (newPassword !== confirmPassword) {
+      toast({ title: t('profile.password.error.mismatch'), variant: 'destructive' });
+      return;
+    }
+    if (!token) return;
+    setPasswordSaving(true);
+    try {
+      const body: Record<string, string> = { newPassword };
+      if (googleStatus?.hasPassword) body.currentPassword = currentPassword;
+      const res = await fetch('/api/auth/change-password', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify(body),
+      });
+      if (res.ok) {
+        toast({ title: t('profile.password.success') });
+        setShowPasswordForm(false);
+        setCurrentPassword('');
+        setNewPassword('');
+        setConfirmPassword('');
+        refetchGoogle(); // hasPassword flag may have changed
+      } else {
+        const data = await res.json().catch(() => ({})) as { error?: string };
+        toast({ title: data.error ?? t('common.error'), variant: 'destructive' });
+      }
+    } catch {
+      toast({ title: t('common.error'), variant: 'destructive' });
+    } finally {
+      setPasswordSaving(false);
+    }
+  };
 
   // Handle success/error from Google OAuth redirect
   useEffect(() => {
@@ -180,27 +228,72 @@ export default function ProviderProfilePage() {
           </CardHeader>
           <CardContent className="space-y-4">
             {/* Password */}
-            <div className="flex items-center justify-between py-3 border-b last:border-0">
-              <div className="flex items-center gap-3">
-                <div className="h-9 w-9 rounded-lg bg-muted flex items-center justify-center text-muted-foreground text-sm font-bold">
-                  🔑
-                </div>
-                <div>
-                  <div className="text-sm font-medium">Password</div>
-                  <div className="text-xs text-muted-foreground">
-                    {googleStatus?.hasPassword ? 'Enabled' : 'Not set'}
+            <div className="border-b last:border-0 pb-4">
+              <div className="flex items-center justify-between py-3">
+                <div className="flex items-center gap-3">
+                  <div className="h-9 w-9 rounded-lg bg-muted flex items-center justify-center text-muted-foreground text-sm font-bold">
+                    🔑
+                  </div>
+                  <div>
+                    <div className="text-sm font-medium">{t('google.signInMethods').includes('Methods') ? 'Password' : 'Contraseña'}</div>
+                    <div className="text-xs text-muted-foreground">
+                      {googleStatus?.hasPassword ? t('profile.password.enabled') : t('profile.password.notSet')}
+                    </div>
                   </div>
                 </div>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => setShowPasswordForm((v) => !v)}
+                >
+                  {googleStatus?.hasPassword ? t('profile.password.change') : t('profile.password.set')}
+                </Button>
               </div>
-              <span
-                className={`text-xs font-medium px-2.5 py-1 rounded-full ${
-                  googleStatus?.hasPassword
-                    ? 'bg-secondary/10 text-secondary'
-                    : 'bg-muted text-muted-foreground'
-                }`}
-              >
-                {googleStatus?.hasPassword ? 'Active' : 'Not set'}
-              </span>
+
+              {showPasswordForm && (
+                <div className="mt-2 rounded-lg border border-border bg-muted/30 p-4 space-y-3">
+                  {googleStatus?.hasPassword && (
+                    <div className="space-y-1.5">
+                      <Label htmlFor="current-pw">{t('profile.password.current')}</Label>
+                      <Input
+                        id="current-pw"
+                        type="password"
+                        value={currentPassword}
+                        onChange={(e) => setCurrentPassword(e.target.value)}
+                        autoComplete="current-password"
+                      />
+                    </div>
+                  )}
+                  <div className="space-y-1.5">
+                    <Label htmlFor="new-pw">{t('profile.password.new')}</Label>
+                    <Input
+                      id="new-pw"
+                      type="password"
+                      value={newPassword}
+                      onChange={(e) => setNewPassword(e.target.value)}
+                      autoComplete="new-password"
+                    />
+                  </div>
+                  <div className="space-y-1.5">
+                    <Label htmlFor="confirm-pw">{t('profile.password.confirm')}</Label>
+                    <Input
+                      id="confirm-pw"
+                      type="password"
+                      value={confirmPassword}
+                      onChange={(e) => setConfirmPassword(e.target.value)}
+                      autoComplete="new-password"
+                    />
+                  </div>
+                  <div className="flex gap-2 pt-1">
+                    <Button size="sm" onClick={handleChangePassword} disabled={passwordSaving}>
+                      {passwordSaving ? t('common.loading') : t('profile.password.save')}
+                    </Button>
+                    <Button size="sm" variant="ghost" onClick={() => setShowPasswordForm(false)}>
+                      {t('common.cancel')}
+                    </Button>
+                  </div>
+                </div>
+              )}
             </div>
 
             {/* Google */}
@@ -252,7 +345,7 @@ export default function ProviderProfilePage() {
 
             {googleStatus && !googleStatus.hasPassword && googleStatus.googleConnected && (
               <p className="text-xs text-muted-foreground bg-muted/40 rounded-md px-3 py-2">
-                Google is your only sign-in method. Set a password in Account Settings before disconnecting it.
+                {t('profile.password.notSet')}. {t('profile.password.set')} above before disconnecting Google.
               </p>
             )}
           </CardContent>

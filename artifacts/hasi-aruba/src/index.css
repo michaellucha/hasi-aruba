@@ -67,6 +67,23 @@
   --radius-xl: calc(var(--radius) + 4px);
 }
 
+/* =====================================================
+   HASI ARUBA — Named Palette
+   Raw hex values for use in SVG fill="" and non-Tailwind contexts.
+   ===================================================== */
+:root {
+  /* Named brand palette */
+  --hasi-navy:        #062B4F;
+  --hasi-deep-blue:   #084C74;
+  --hasi-turquoise:   #10A6A6;
+  --hasi-light-aqua:  #EAF9F7;
+  --hasi-warm-yellow: #FFB51B;
+  --hasi-sand:        #F6F1E8;
+  --hasi-off-white:   #FCFBF8;
+  --hasi-main-text:   #102A43;
+  --hasi-muted-text:  #60758A;
+}
+
 /* LIGHT MODE */
 :root {
   --button-outline: rgba(0, 0, 0, 0.1);

@@ -377,8 +377,59 @@ router.post("/register", async (req, res) => {
 });
 
 // POST /api/auth/change-password
-router.post("/change-password", (_req, res) => {
-  res.status(501).json({ error: "Not implemented" });
+// - Google-only accounts (hasPassword=false): currentPassword may be omitted;
+//   sets an initial password so the provider can later disconnect Google.
+// - Accounts with an existing password: currentPassword is required and verified.
+router.post("/change-password", requireAuth("provider"), async (req, res) => {
+  const auth = (req as AuthenticatedRequest).auth;
+  const { currentPassword, newPassword } = req.body as {
+    currentPassword?: string;
+    newPassword?: string;
+  };
+
+  if (!newPassword || newPassword.length < 8) {
+    res.status(400).json({ error: "New password must be at least 8 characters" });
+    return;
+  }
+
+  const [account] = await db
+    .select()
+    .from(providerAccountsTable)
+    .where(eq(providerAccountsTable.id, auth.sub))
+    .limit(1);
+
+  if (!account) {
+    res.status(404).json({ error: "Account not found" });
+    return;
+  }
+
+  // If they already have a password, verify the current one before changing.
+  if (account.hasPassword) {
+    if (!currentPassword) {
+      res.status(400).json({ error: "Current password is required" });
+      return;
+    }
+    if (!account.passwordHash || !verifyPassword(currentPassword, account.passwordHash)) {
+      res.status(401).json({ error: "Current password is incorrect" });
+      return;
+    }
+  }
+
+  await db
+    .update(providerAccountsTable)
+    .set({ passwordHash: hashPassword(newPassword), hasPassword: true })
+    .where(eq(providerAccountsTable.id, auth.sub));
+
+  await logAudit({
+    actor: account.email,
+    actorRole: "provider",
+    action: account.hasPassword ? "password_changed" : "password_set",
+    entityType: "provider_account",
+    entityId: auth.sub,
+    description: account.hasPassword ? "Provider changed their password" : "Provider set a password (Google-only account)",
+  });
+
+  res.json({ success: true });
 });
 
 // ── Google OAuth ──────────────────────────────────────────────────────────────

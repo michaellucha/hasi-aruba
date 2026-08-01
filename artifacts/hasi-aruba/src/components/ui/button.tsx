@@ -22,6 +22,9 @@ const buttonVariants = cva(
         secondary:
           // @replit border, no hover, no shadow, secondary border.
           'border bg-secondary text-secondary-foreground border border-secondary-border ',
+        // Warm yellow accent button — dark text for contrast
+        accent:
+          'bg-accent text-accent-foreground border border-accent-border font-semibold',
         // @replit no hover, transparent border
         ghost: 'border border-transparent',
         link: 'text-primary underline-offset-4 hover:underline',
