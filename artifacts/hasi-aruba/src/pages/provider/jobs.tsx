@@ -1,9 +1,10 @@
+import { useLocation } from 'wouter';
 import { ProviderLayout } from '@/components/provider-layout';
 import { useListMyJobs } from '@workspace/api-client-react';
 import { Card, CardContent } from '@/components/ui/card';
 import { EmptyState } from '@/components/empty-state';
 import { useI18n } from '@/contexts/i18n-context';
-import { Briefcase, MapPin, Tag, DollarSign, Clock, ChevronRight, CheckCircle2, AlertTriangle, X } from 'lucide-react';
+import { Briefcase, MapPin, Tag, DollarSign, Clock, ChevronRight, CheckCircle2, AlertTriangle, X, Search } from 'lucide-react';
 
 // ─── Status helpers ───────────────────────────────────────────────────────────
 
@@ -24,24 +25,29 @@ interface StatusConfig {
 
 function useStatusConfig(t: (k: string) => string): Record<string, StatusConfig> {
   return {
-    selected:              { label: t('jobs.status.selected'),             badgeClass: 'bg-[#EAF9F7] text-secondary border-secondary/30',          icon: Briefcase },
-    scheduled:             { label: t('jobs.status.scheduled'),            badgeClass: 'bg-blue-50 text-blue-700 border-blue-200',                   icon: Clock },
-    in_progress:           { label: t('jobs.status.inProgress'),           badgeClass: 'bg-secondary/15 text-secondary border-secondary/30',         icon: Briefcase },
-    awaiting_confirmation: { label: t('jobs.status.awaitingConfirmation'), badgeClass: 'bg-amber-50 text-amber-700 border-amber-200',                icon: Clock },
-    completion_pending:    { label: t('jobs.status.awaitingConfirmation'), badgeClass: 'bg-amber-50 text-amber-700 border-amber-200',                icon: Clock },
-    completed:             { label: t('jobs.status.completed'),            badgeClass: 'bg-green-50 text-green-700 border-green-200',                icon: CheckCircle2 },
-    issue:                 { label: t('jobs.status.issue'),                badgeClass: 'bg-red-50 text-red-700 border-red-200',                     icon: AlertTriangle },
-    issue_reported:        { label: t('jobs.status.issue'),                badgeClass: 'bg-red-50 text-red-700 border-red-200',                     icon: AlertTriangle },
-    cancelled:             { label: t('jobs.status.cancelled'),            badgeClass: 'bg-muted text-muted-foreground/70 border-border',            icon: X },
+    selected:              { label: t('jobs.status.selected'),              badgeClass: 'bg-[#EAF9F7] text-secondary border-secondary/30',          icon: Briefcase },
+    scheduled:             { label: t('jobs.status.scheduled'),             badgeClass: 'bg-blue-50 text-blue-700 border-blue-200',                  icon: Clock },
+    in_progress:           { label: t('jobs.status.inProgress'),            badgeClass: 'bg-secondary/15 text-secondary border-secondary/30',        icon: Briefcase },
+    awaiting_confirmation: { label: t('jobs.status.awaitingConfirmation'),  badgeClass: 'bg-amber-50 text-amber-700 border-amber-200',               icon: Clock },
+    completion_pending:    { label: t('jobs.status.awaitingConfirmation'),  badgeClass: 'bg-amber-50 text-amber-700 border-amber-200',               icon: Clock },
+    completed:             { label: t('jobs.status.completed'),             badgeClass: 'bg-green-50 text-green-700 border-green-200',               icon: CheckCircle2 },
+    issue:                 { label: t('jobs.status.issue'),                 badgeClass: 'bg-red-50 text-red-700 border-red-200',                    icon: AlertTriangle },
+    issue_reported:        { label: t('jobs.status.issue'),                 badgeClass: 'bg-red-50 text-red-700 border-red-200',                    icon: AlertTriangle },
+    cancelled:             { label: t('jobs.status.cancelled'),             badgeClass: 'bg-muted text-muted-foreground/70 border-border',           icon: X },
+    // Inspection statuses
+    inspection_scheduled:  { label: t('jobs.status.inspectionScheduled'),   badgeClass: 'bg-amber-50 text-amber-700 border-amber-200',               icon: Search },
+    inspection_completed:  { label: t('jobs.status.inspectionCompleted'),   badgeClass: 'bg-blue-50 text-blue-700 border-blue-200',                  icon: CheckCircle2 },
+    provider_declined_by_customer: { label: t('jobs.status.providerDeclined'), badgeClass: 'bg-muted text-muted-foreground/70 border-border',        icon: X },
   };
 }
 
 const PIPELINE_SEGMENTS: { key: string; statusKeys: string[] }[] = [
+  { key: 'inspection', statusKeys: ['inspection_scheduled', 'inspection_completed'] },
   { key: 'active',     statusKeys: ['selected', 'scheduled', 'in_progress'] },
   { key: 'awaiting',   statusKeys: ['awaiting_confirmation', 'completion_pending'] },
   { key: 'completed',  statusKeys: ['completed'] },
   { key: 'issue',      statusKeys: ['issue', 'issue_reported'] },
-  { key: 'cancelled',  statusKeys: ['cancelled'] },
+  { key: 'cancelled',  statusKeys: ['cancelled', 'provider_declined_by_customer'] },
 ];
 
 // ─── Job card ─────────────────────────────────────────────────────────────────
@@ -58,10 +64,14 @@ interface Job {
 }
 
 function JobCard({ job, config }: { job: Job; config: StatusConfig }) {
+  const [, navigate] = useLocation();
   const Icon = config.icon;
 
   return (
-    <Card className="hover:border-secondary/30 hover:shadow-sm transition-all group">
+    <Card
+      className="hover:border-secondary/30 hover:shadow-sm transition-all group cursor-pointer"
+      onClick={() => navigate(`/provider/jobs/${job.id}`)}
+    >
       <CardContent className="p-4">
         <div className="flex items-start gap-3">
           <div className={`h-9 w-9 rounded-xl flex items-center justify-center shrink-0 mt-0.5 ${config.badgeClass}`}>

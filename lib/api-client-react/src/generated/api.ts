@@ -5319,6 +5319,62 @@ export function useListEmailOutbox<TData = Awaited<ReturnType<typeof listEmailOu
   return withQueryKey(query, queryOptions.queryKey);
 }
 
+// ── Inspection workflow mutations ────────────────────────────────────────────
+
+/** POST /api/requests/comparison/:token/decline-inspection-provider */
+export const declineInspectionProvider = async (
+  token: string,
+  options?: Parameters<typeof customFetch>[1],
+): Promise<{ message: string; nextStatus: string }> =>
+  customFetch<{ message: string; nextStatus: string }>(
+    `/api/requests/comparison/${token}/decline-inspection-provider`,
+    { ...options, method: 'POST', headers: { 'Content-Type': 'application/json', ...options?.headers } },
+  );
+
+export const useDeclineInspectionProvider = <TError = ErrorType<unknown>, TContext = unknown>(
+  options?: { mutation?: UseMutationOptions<Awaited<ReturnType<typeof declineInspectionProvider>>, TError, { token: string }, TContext> }
+): UseMutationResult<Awaited<ReturnType<typeof declineInspectionProvider>>, TError, { token: string }, TContext> => {
+  const mutationFn: MutationFunction<Awaited<ReturnType<typeof declineInspectionProvider>>, { token: string }> = ({ token }) =>
+    declineInspectionProvider(token);
+  return useMutation({ mutationFn, ...options?.mutation });
+};
+
+/** POST /api/requests/comparison/:token/request-more-providers */
+export const requestMoreProviders = async (
+  token: string,
+  options?: Parameters<typeof customFetch>[1],
+): Promise<{ message: string; invited: number }> =>
+  customFetch<{ message: string; invited: number }>(
+    `/api/requests/comparison/${token}/request-more-providers`,
+    { ...options, method: 'POST', headers: { 'Content-Type': 'application/json', ...options?.headers } },
+  );
+
+export const useRequestMoreProviders = <TError = ErrorType<unknown>, TContext = unknown>(
+  options?: { mutation?: UseMutationOptions<Awaited<ReturnType<typeof requestMoreProviders>>, TError, { token: string }, TContext> }
+): UseMutationResult<Awaited<ReturnType<typeof requestMoreProviders>>, TError, { token: string }, TContext> => {
+  const mutationFn: MutationFunction<Awaited<ReturnType<typeof requestMoreProviders>>, { token: string }> = ({ token }) =>
+    requestMoreProviders(token);
+  return useMutation({ mutationFn, ...options?.mutation });
+};
+
+/** POST /api/provider/jobs/:id/mark-inspection-complete */
+export const markInspectionComplete = async (
+  id: string,
+  options?: Parameters<typeof customFetch>[1],
+): Promise<{ message: string }> =>
+  customFetch<{ message: string }>(
+    `/api/provider/jobs/${id}/mark-inspection-complete`,
+    { ...options, method: 'POST', headers: { 'Content-Type': 'application/json', ...options?.headers } },
+  );
+
+export const useMarkInspectionComplete = <TError = ErrorType<unknown>, TContext = unknown>(
+  options?: { mutation?: UseMutationOptions<Awaited<ReturnType<typeof markInspectionComplete>>, TError, { id: string }, TContext> }
+): UseMutationResult<Awaited<ReturnType<typeof markInspectionComplete>>, TError, { id: string }, TContext> => {
+  const mutationFn: MutationFunction<Awaited<ReturnType<typeof markInspectionComplete>>, { id: string }> = ({ id }) =>
+    markInspectionComplete(id);
+  return useMutation({ mutationFn, ...options?.mutation });
+};
+
 
 
 

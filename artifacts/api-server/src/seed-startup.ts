@@ -171,6 +171,11 @@ async function runSchemaMigrations(): Promise<void> {
     )
   `);
   await db.execute(sql`CREATE INDEX IF NOT EXISTS circumvention_flags_job_id_idx ON circumvention_flags(job_id)`);
+
+  // Migration: Inspection completion workflow
+  await db.execute(sql`ALTER TABLE jobs ADD COLUMN IF NOT EXISTS inspection_completed_at timestamptz`);
+  await db.execute(sql`ALTER TABLE jobs ADD COLUMN IF NOT EXISTS inspection_outcome text`);
+
   logger.info("Schema migration applied: Preferred Provider early-access columns");
 }
 

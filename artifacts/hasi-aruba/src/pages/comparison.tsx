@@ -1,7 +1,7 @@
 import React from 'react';
 import { useParams, Link } from 'wouter';
 import { useI18n } from '@/contexts/i18n-context';
-import { useGetComparisonPage, useSelectProvider } from '@workspace/api-client-react';
+import { useGetComparisonPage, useSelectProvider, useDeclineInspectionProvider, useRequestMoreProviders } from '@workspace/api-client-react';
 import { Header } from '@/components/header';
 import { Footer } from '@/components/footer';
 import { Card, CardContent } from '@/components/ui/card';
@@ -18,6 +18,9 @@ import {
   MessageSquare,
   Shield,
   Loader2,
+  UserX,
+  Users,
+  Search,
 } from 'lucide-react';
 
 interface LineItem {
@@ -104,20 +107,29 @@ export default function ComparisonPage() {
   const { t } = useI18n();
   const { data: comparison, isLoading, isError } = useGetComparisonPage(token!);
   const selectProvider = useSelectProvider();
-    const [acceptingInspectionId, setAcceptingInspectionId] = React.useState<string | null>(null);
-    const [inspectionError, setInspectionError] = React.useState<string | null>(null);
+  const declineInspectionMutation = useDeclineInspectionProvider();
+  const requestMoreMutation = useRequestMoreProviders();
+  const [acceptingInspectionId, setAcceptingInspectionId] = React.useState<string | null>(null);
+  const [inspectionError, setInspectionError] = React.useState<string | null>(null);
+  const [actionError, setActionError] = React.useState<string | null>(null);
+  const [moreProvidersRequested, setMoreProvidersRequested] = React.useState(false);
 
-    const handleAcceptInspection = async (responseId: string) => {
-      setAcceptingInspectionId(responseId);
-      setInspectionError(null);
-      try {
-        const res = await fetch(`/api/requests/comparison/${token}/accept-inspection`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ responseId }),
-        });
-        if (res.ok) {
-          window.location.reload();
+  // Derived state about inspection
+  const requestStatus = (comparison as any)?.requestStatus as string | undefined;
+  const isInspectionState = requestStatus === 'inspection_scheduled';
+  const isLookingForMore = requestStatus === 'looking_for_more_providers';
+
+  const handleAcceptInspection = async (responseId: string) => {
+    setAcceptingInspectionId(responseId);
+    setInspectionError(null);
+    try {
+      const res = await fetch(`/api/requests/comparison/${token}/accept-inspection`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ responseId }),
+      });
+      if (res.ok) {
+        window.location.reload();
         } else {
           const d = await res.json().catch(() => ({}));
           setInspectionError((d as any).error ?? 'Failed to accept inspection');
@@ -215,8 +227,72 @@ export default function ComparisonPage() {
             )}
           </div>
 
-          {/* Selected provider banner */}
-          {comparison.selectedProviderId && comparison.selectedProvider && (
+          {/* Inspection in progress banner */}
+          {isInspectionState && comparison.selectedProviderId && comparison.selectedProvider && (
+            <Card className="border-2 border-amber-400 mb-8 bg-amber-50">
+              <CardContent className="p-5">
+                <div className="flex items-start gap-3">
+                  <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-amber-100 text-amber-700">
+                    <Search className="h-5 w-5" />
+                  </div>
+                  <div className="flex-1 min-w-0">
+                    <p className="font-semibold text-lg leading-tight text-amber-900">
+                      {t('comparison.inspectionInProgress')} — {comparison.selectedProvider.providerName}
+                    </p>
+                    <p className="text-sm text-amber-800 mt-0.5">
+                      {t('comparison.inspectionProviderBanner')}
+                    </p>
+                    <div className="mt-3 flex flex-wrap gap-2">
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        className="gap-1.5 border-amber-300 text-amber-800 hover:bg-amber-100"
+                        disabled={declineInspectionMutation.isPending}
+                        onClick={() => {
+                          if (!confirm(t('comparison.declineConfirm'))) return;
+                          setActionError(null);
+                          declineInspectionMutation.mutate({ token: token! }, {
+                            onSuccess: () => window.location.reload(),
+                            onError: () => setActionError('Failed to decline provider. Please try again.'),
+                          });
+                        }}
+                      >
+                        {declineInspectionMutation.isPending
+                          ? <><Loader2 className="h-3.5 w-3.5 animate-spin" />Declining…</>
+                          : <><UserX className="h-3.5 w-3.5" />{t('comparison.declineInspectionProvider')}</>
+                        }
+                      </Button>
+                    </div>
+                    {actionError && <p className="text-xs text-red-700 mt-2">{actionError}</p>}
+                  </div>
+                </div>
+              </CardContent>
+            </Card>
+          )}
+
+          {/* Looking for more providers banner */}
+          {isLookingForMore && (
+            <Card className="border-2 border-cyan-300 mb-8 bg-cyan-50">
+              <CardContent className="p-5">
+                <div className="flex items-start gap-3">
+                  <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-cyan-100 text-cyan-700">
+                    <Users className="h-5 w-5" />
+                  </div>
+                  <div>
+                    <p className="font-semibold text-lg leading-tight text-cyan-900">
+                      {t('comparison.lookingForMore')}
+                    </p>
+                    <p className="text-sm text-cyan-800 mt-0.5">
+                      {t('comparison.moreProvidersInvited')}
+                    </p>
+                  </div>
+                </div>
+              </CardContent>
+            </Card>
+          )}
+
+          {/* Selected provider banner (post-selection, non-inspection) */}
+          {!isInspectionState && !isLookingForMore && comparison.selectedProviderId && comparison.selectedProvider && (
             <Card className="border-2 border-secondary mb-8 bg-secondary/5">
               <CardContent className="p-5">
                 <div className="flex items-start gap-3">
@@ -444,31 +520,36 @@ export default function ComparisonPage() {
 
                     {/* ── CTA ── */}
                     <div className="mt-auto pt-2">
-                      {!comparison.selectedProviderId && !isSelected && hasInspection && !hasQuote && (
-                        <Button
-                          onClick={() => handleAcceptInspection(option.responseId)}
-                          disabled={acceptingInspectionId === option.responseId}
-                          className="w-full"
-                          size="lg"
-                        >
-                          {acceptingInspectionId === option.responseId
-                            ? <><Loader2 className="h-4 w-4 animate-spin mr-2" />Accepting…</>
-                            : 'Accept Inspection'}
+                      {/* Inspection in progress — inspection provider shows status badge */}
+                      {isInspectionState && isSelected && (
+                        <div className="flex items-center justify-center gap-2 text-amber-700 font-semibold py-2.5 rounded-xl bg-amber-50 border border-amber-200">
+                          <Search className="h-5 w-5" />
+                          {t('comparison.inspectionInProgress')}
+                        </div>
+                      )}
+                      {/* Inspection in progress — other providers can still be accepted/selected */}
+                      {isInspectionState && !isSelected && hasInspection && !hasQuote && (
+                        <Button onClick={() => handleAcceptInspection(option.responseId)} disabled={acceptingInspectionId === option.responseId} className="w-full" size="lg">
+                          {acceptingInspectionId === option.responseId ? <><Loader2 className="h-4 w-4 animate-spin mr-2" />Accepting…</> : 'Accept Inspection'}
                         </Button>
                       )}
-                      {!comparison.selectedProviderId && !isSelected && (!hasInspection || hasQuote) && (
-                        <Button
-                          onClick={() => handleSelectProvider(option.responseId)}
-                          disabled={selectProvider.isPending}
-                          className="w-full"
-                          size="lg"
-                        >
-                          {selectProvider.isPending
-                            ? <><Loader2 className="h-4 w-4 animate-spin mr-2" />{t('comparison.selecting')}</>
-                            : t('comparison.selectProvider')}
+                      {isInspectionState && !isSelected && (!hasInspection || hasQuote) && (
+                        <Button onClick={() => handleSelectProvider(option.responseId)} disabled={selectProvider.isPending} className="w-full" size="lg">
+                          {selectProvider.isPending ? <><Loader2 className="h-4 w-4 animate-spin mr-2" />{t('comparison.selecting')}</> : t('comparison.selectProvider')}
                         </Button>
                       )}
-                      {isSelected && (
+                      {/* Normal state (no inspection in progress) */}
+                      {!isInspectionState && !comparison.selectedProviderId && !isSelected && hasInspection && !hasQuote && (
+                        <Button onClick={() => handleAcceptInspection(option.responseId)} disabled={acceptingInspectionId === option.responseId} className="w-full" size="lg">
+                          {acceptingInspectionId === option.responseId ? <><Loader2 className="h-4 w-4 animate-spin mr-2" />Accepting…</> : 'Accept Inspection'}
+                        </Button>
+                      )}
+                      {!isInspectionState && !comparison.selectedProviderId && !isSelected && (!hasInspection || hasQuote) && (
+                        <Button onClick={() => handleSelectProvider(option.responseId)} disabled={selectProvider.isPending} className="w-full" size="lg">
+                          {selectProvider.isPending ? <><Loader2 className="h-4 w-4 animate-spin mr-2" />{t('comparison.selecting')}</> : t('comparison.selectProvider')}
+                        </Button>
+                      )}
+                      {!isInspectionState && isSelected && (
                         <div className="flex items-center justify-center gap-2 text-secondary font-semibold py-2.5 rounded-xl bg-secondary/10">
                           <CheckCircle2 className="h-5 w-5" />
                           {hasInspection && !hasQuote ? 'Inspection accepted' : t('comparison.selected')}
@@ -483,6 +564,43 @@ export default function ComparisonPage() {
               );
             })}
           </div>
+
+          {/* Request more providers */}
+          {!isLookingForMore && !['provider_selected', 'work_in_progress', 'completion_pending', 'completed'].includes(requestStatus ?? '') && (
+            <div className="mt-10 text-center">
+              {moreProvidersRequested ? (
+                <div className="inline-flex items-center gap-2 text-sm text-cyan-700 bg-cyan-50 border border-cyan-200 rounded-lg px-4 py-2.5">
+                  <Users className="h-4 w-4" />
+                  {t('comparison.moreProvidersInvited')}
+                </div>
+              ) : (
+                <>
+                  <p className="text-sm text-muted-foreground mb-3">
+                    {t('comparison.requestMoreProviders')} — more options may be available.
+                  </p>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    className="gap-2"
+                    disabled={requestMoreMutation.isPending}
+                    onClick={() => {
+                      setActionError(null);
+                      requestMoreMutation.mutate({ token: token! }, {
+                        onSuccess: () => setMoreProvidersRequested(true),
+                        onError: () => setActionError('Failed to request more providers. Please try again.'),
+                      });
+                    }}
+                  >
+                    {requestMoreMutation.isPending
+                      ? <><Loader2 className="h-4 w-4 animate-spin" />Requesting…</>
+                      : <><Users className="h-4 w-4" />{t('comparison.requestMoreProviders')}</>
+                    }
+                  </Button>
+                  {actionError && <p className="text-xs text-destructive mt-2">{actionError}</p>}
+                </>
+              )}
+            </div>
+          )}
         </div>
       </main>
       <Footer />

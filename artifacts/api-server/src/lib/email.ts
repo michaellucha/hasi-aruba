@@ -402,6 +402,65 @@ export function antiBypassQuestionEmail(lang: "en" | "es", requestNumber: string
   return buildEmail(lang, subject, content);
 }
 
+export function inspectionCompletedEmail(
+  lang: "en" | "es",
+  recipientName: string,
+  requestNumber: string,
+  otherPartyName: string,
+  isCustomer: boolean,
+): string {
+  const enCustomer = `
+    <h2>Inspection Completed — ${requestNumber}</h2>
+    <p>Hi ${recipientName},</p>
+    <p>The provider <strong>${otherPartyName}</strong> has marked the inspection as completed for request <strong>${requestNumber}</strong>.</p>
+    <p>They will now prepare a final quote for your approval. You should see it on your comparison page shortly.</p>
+    <p>Once you've reviewed the final quote, you can accept it to proceed with the work — or you may decline and explore other options.</p>`;
+  const enProvider = `
+    <h2>Inspection Marked Complete — ${requestNumber}</h2>
+    <p>Hi ${recipientName},</p>
+    <p>You have marked the inspection for request <strong>${requestNumber}</strong> as completed.</p>
+    <p>The customer <strong>${otherPartyName}</strong> is waiting for your final quote. Please submit it as soon as possible using your invite link so the customer can approve it.</p>`;
+  const esCustomer = `
+    <h2>Inspección Completada — ${requestNumber}</h2>
+    <p>Hola ${recipientName},</p>
+    <p>El proveedor <strong>${otherPartyName}</strong> ha marcado la inspección como completada para la solicitud <strong>${requestNumber}</strong>.</p>
+    <p>Pronto preparará una cotización final para tu aprobación.</p>
+    <p>Una vez que hayas revisado la cotización, puedes aceptarla para continuar o rechazarla y explorar otras opciones.</p>`;
+  const esProvider = `
+    <h2>Inspección Marcada como Completada — ${requestNumber}</h2>
+    <p>Hola ${recipientName},</p>
+    <p>Has marcado la inspección para la solicitud <strong>${requestNumber}</strong> como completada.</p>
+    <p>El cliente <strong>${otherPartyName}</strong> espera tu cotización final. Por favor envíala a la brevedad usando tu enlace de invitación.</p>`;
+  const content = lang === "es"
+    ? (isCustomer ? esCustomer : esProvider)
+    : (isCustomer ? enCustomer : enProvider);
+  const subject = lang === "es"
+    ? (isCustomer ? `Inspección completada — ${requestNumber}` : `Inspección marcada como completada — ${requestNumber}`)
+    : (isCustomer ? `Inspection completed — ${requestNumber}` : `Inspection marked complete — ${requestNumber}`);
+  return buildEmail(lang, subject, content);
+}
+
+export function providerDeclinedByCustomerEmail(
+  lang: "en" | "es",
+  providerName: string,
+  requestNumber: string,
+): string {
+  const en = `
+    <h2>Provider Declined — ${requestNumber}</h2>
+    <p>Hi ${providerName},</p>
+    <p>The customer has decided not to proceed with you for request <strong>${requestNumber}</strong>.</p>
+    <p>Thank you for your time and effort. We hope to connect you with new opportunities soon.</p>`;
+  const es = `
+    <h2>Proveedor Rechazado — ${requestNumber}</h2>
+    <p>Hola ${providerName},</p>
+    <p>El cliente ha decidido no continuar contigo para la solicitud <strong>${requestNumber}</strong>.</p>
+    <p>Gracias por tu tiempo y esfuerzo. Esperamos conectarte con nuevas oportunidades pronto.</p>`;
+  const subject = lang === "es"
+    ? `Solicitud no aceptada — ${requestNumber}`
+    : `Request not accepted — ${requestNumber}`;
+  return buildEmail(lang, subject, lang === "es" ? es : en);
+}
+
     export function inspectionScheduledEmail(
     lang: "en" | "es",
     recipientName: string,

@@ -7,7 +7,7 @@ import { generateId, generateSecureToken } from "../lib/tokens";
 import { calculatePricingBreakdown } from "../lib/pricing";
 import { autoPublishResponse } from "../lib/autoPublish";
 import { triggerGeneralRelease } from "../lib/autoRelease";
-import { sendEmail, completionConfirmationEmail, antiBypassQuestionEmail } from "../lib/email";
+import { sendEmail, completionConfirmationEmail, antiBypassQuestionEmail, inspectionCompletedEmail } from "../lib/email";
 import { logAudit } from "../lib/audit";
 
 const router = Router();
@@ -703,7 +703,25 @@ router.get("/jobs/:id", async (req, res) => {
   if (!job) { res.status(404).json({ error: "Job not found" }); return; }
   const [request] = await db.select().from(customerRequestsTable).where(eq(customerRequestsTable.id, job.requestId)).limit(1);
   const history = await db.select().from(jobStatusHistoryTable).where(eq(jobStatusHistoryTable.jobId, job.id)).orderBy(jobStatusHistoryTable.createdAt);
-  res.json({ ...job, request: request ? { requestNumber: request.requestNumber, title: request.title, categoryId: request.categoryId, areaId: request.areaId } : null, statusHistory: history });
+  const [cat] = request?.categoryId ? await db.select({ name: serviceCategoriesTable.name }).from(serviceCategoriesTable).where(eq(serviceCategoriesTable.id, request.categoryId)).limit(1) : [null];
+  const [area] = request?.areaId ? await db.select({ name: arubaAreasTable.name }).from(arubaAreasTable).where(eq(arubaAreasTable.id, request.areaId)).limit(1) : [null];
+  // Customer contact details are revealed when contactRevealedAt is set (inspection accepted / provider selected)
+  const revealContact = !!job.contactRevealedAt;
+  res.json({
+    ...job,
+    request: request ? {
+      requestNumber: request.requestNumber,
+      title: request.title,
+      categoryId: request.categoryId,
+      areaId: request.areaId,
+      categoryName: cat?.name ?? null,
+      areaName: area?.name ?? null,
+      customerName: revealContact ? request.fullName : null,
+      customerWhatsapp: revealContact ? request.whatsapp : null,
+      customerEmail: revealContact ? request.email : null,
+    } : null,
+    statusHistory: history,
+  });
 });
 
 // PATCH /api/provider/jobs/:id/status
@@ -784,6 +802,38 @@ router.post("/jobs/:id/complete", async (req, res) => {
   await sendEmail({ to: request.email, subject: lang === "es" ? "Confirma que el trabajo fue completado" : "Confirm work completion", html });
 
   res.json({ message: "Completion submitted, customer notified", confirmationToken });
+});
+
+// POST /api/provider/jobs/:id/mark-inspection-complete
+router.post("/jobs/:id/mark-inspection-complete", async (req, res) => {
+  const pid = providerId(req);
+  const [job] = await db.select().from(jobsTable)
+    .where(and(eq(jobsTable.id, req.params.id), eq(jobsTable.providerId, pid))).limit(1);
+  if (!job) { res.status(404).json({ error: "Job not found" }); return; }
+  if (job.status !== "inspection_scheduled") {
+    res.status(409).json({ error: "Inspection is not in scheduled state" }); return;
+  }
+  const [request] = await db.select().from(customerRequestsTable)
+    .where(eq(customerRequestsTable.id, job.requestId)).limit(1);
+  if (!request) { res.status(404).json({ error: "Request not found" }); return; }
+  const [profile] = await db.select().from(providerProfilesTable).where(eq(providerProfilesTable.id, pid)).limit(1);
+
+  const now = new Date();
+  await db.update(jobsTable)
+    .set({ status: "inspection_completed", inspectionCompletedAt: now })
+    .where(eq(jobsTable.id, job.id));
+  await db.insert(jobStatusHistoryTable).values({ id: generateId(), jobId: job.id, status: "inspection_completed", changedBy: pid });
+
+  // Email customer: inspection complete, final quote coming
+  const lang = (request.preferredLanguage as "en" | "es") ?? "en";
+  if (request.email) {
+    try {
+      const html = inspectionCompletedEmail(lang, request.fullName, request.requestNumber, profile?.displayName ?? "Your provider", true);
+      await sendEmail({ to: request.email, subject: lang === "es" ? `Inspección completada — ${request.requestNumber}` : `Inspection completed — ${request.requestNumber}`, html });
+    } catch { /* non-fatal */ }
+  }
+
+  res.json({ message: "Inspection marked as completed" });
 });
 
 // GET /api/provider/reviews

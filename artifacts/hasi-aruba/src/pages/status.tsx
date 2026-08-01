@@ -34,7 +34,7 @@ const JOURNEY_STEPS = [
   {
     id: 'quotes',
     labelKey: 'status.step.quotes',
-    statuses: ['providers_contacted', 'responses_received', 'options_available'],
+    statuses: ['providers_contacted', 'responses_received', 'options_available', 'looking_for_more_providers'],
   },
   {
     id: 'selected',
@@ -70,6 +70,7 @@ function StatusBadge({ label, statusCode }: { label: string; statusCode: string 
     options_available: 'bg-primary/10 text-primary border-primary/20',
     provider_selected: 'bg-secondary/10 text-secondary border-secondary/20',
     inspection_scheduled: 'bg-amber-50 text-amber-700 border-amber-200',
+    looking_for_more_providers: 'bg-cyan-50 text-cyan-700 border-cyan-200',
     work_in_progress: 'bg-cyan-50 text-cyan-700 border-cyan-200',
     completion_awaiting_confirmation: 'bg-amber-50 text-amber-700 border-amber-200',
     completed: 'bg-green-50 text-green-700 border-green-200',

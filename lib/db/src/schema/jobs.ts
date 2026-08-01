@@ -29,6 +29,9 @@ export const jobsTable = pgTable("jobs", {
   antiBypassToken: text("anti_bypass_token"),
   antiBypassSentAt: timestamp("anti_bypass_sent_at", { withTimezone: true }),
   antiBypassReminderSentAt: timestamp("anti_bypass_reminder_sent_at", { withTimezone: true }),
+  // Inspection completion tracking
+  inspectionCompletedAt: timestamp("inspection_completed_at", { withTimezone: true }),
+  inspectionOutcome: text("inspection_outcome"), // 'final_quote_submitted' | 'final_quote_accepted' | 'declined_by_customer' | 'provider_declined_work'
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow().$onUpdate(() => new Date()),
 });

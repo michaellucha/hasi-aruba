@@ -28,6 +28,7 @@ import ProviderInvitesPage from '@/pages/provider/invites';
 import ProviderInviteDetailPage from '@/pages/provider/invite-detail';
 import ProviderResponsesPage from '@/pages/provider/responses';
 import ProviderJobsPage from '@/pages/provider/jobs';
+import ProviderJobDetailPage from '@/pages/provider/job-detail';
 import ProviderInvoicesPage from '@/pages/provider/invoices';
 import ProviderBalancePage from '@/pages/provider/balance';
 import ProviderStatementsPage from '@/pages/provider/statements';
@@ -113,6 +114,11 @@ function Router() {
       <Route path="/provider/responses">
         <ProtectedRoute requiredRole="provider" redirectTo="/provider/login">
           <ProviderResponsesPage />
+        </ProtectedRoute>
+      </Route>
+      <Route path="/provider/jobs/:id">
+        <ProtectedRoute requiredRole="provider" redirectTo="/provider/login">
+          <ProviderJobDetailPage />
         </ProtectedRoute>
       </Route>
       <Route path="/provider/jobs">

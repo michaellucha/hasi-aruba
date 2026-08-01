@@ -1,0 +1,322 @@
+Fix the provider inspection workflow and the missing inspection job on the provider Jobs page.
+
+Keep this focused. Do not redesign unrelated pages, change the general pricing system, or rebuild working request, matching, quote, job, email, or notification flows.
+
+PART 1 — SHOW INSPECTION JOBS ON PROVIDER JOBS PAGE
+
+The backend already creates a job with status inspection_scheduled when a customer accepts an inspection offer, but the provider Jobs page currently hides that status.
+
+Make these minimum fixes:
+
+1. Add inspection_scheduled to the provider Jobs page status configuration.
+2. Display inspection_scheduled jobs under the Active section.
+3. Add readable bilingual labels:
+   - English: Inspection scheduled
+   - Spanish: Inspección programada
+4. Use the same general badge style and icon as the existing scheduled status.
+5. Confirm no other existing job statuses are accidentally hidden.
+
+Do not change backend job creation logic for this part.
+
+PART 2 — INSPECTION DOES NOT AWARD THE FINAL WORK
+
+Accepting an inspection only means the customer agrees to let that provider inspect the work.
+
+It must not mean:
+
+- The customer hired that provider for the final repair or service
+- Other provider offers disappear
+- The request is permanently closed
+- A final Hasi fee is created
+- The provider automatically receives the final job
+
+The final work is awarded only when the customer accepts a final quote.
+
+INSPECTION FLOW
+
+When the customer accepts an inspection offer:
+
+1. Save the inspection appointment.
+2. Set the inspection engagement to inspection_scheduled.
+3. Show it in the provider’s Active Jobs section.
+4. Reveal the customer’s required contact details and service address only to that inspection provider.
+5. Reveal that provider’s identity and contact details to the customer.
+6. Notify both sides.
+7. Keep the original customer request open.
+8. Keep all other valid provider quotes and inspection offers available.
+9. Do not mark other provider responses as not selected merely because one inspection was accepted.
+
+The customer may accept only one inspection appointment at a time by default, but the architecture may allow another inspection later if the first provider is declined.
+
+INSPECTION COMPLETION
+
+Add an action for the provider:
+
+“Mark inspection completed”
+
+When selected:
+
+1. Record the inspection completion date and time.
+2. Change the inspection status to inspection_completed.
+3. Ask the provider whether they want to:
+   - Submit final quote
+   - No longer continue with the work
+4. Notify the customer that the inspection is complete.
+5. Keep the request open until the customer accepts a final quote or closes the request.
+
+FINAL QUOTE AFTER INSPECTION
+
+After completing the inspection, the provider may submit a final quote.
+
+The final quote should automatically appear on the customer’s secure request page without admin publishing.
+
+Show:
+
+- Anonymous or appropriate provider label based on the existing privacy rules
+- Final price
+- Included work
+- Excluded work
+- Materials
+- Availability
+- Estimated duration
+- Deposit requirement
+- Warranty
+- Accept Final Quote
+- Decline This Provider
+
+Because the customer already accepted an inspection and knows that provider’s identity, that inspected provider does not need to become anonymous again.
+
+Other providers must remain anonymous until the customer accepts their own quote or inspection offer.
+
+CUSTOMER DECISIONS AFTER INSPECTION
+
+After the inspection or after receiving the final quote, the customer must be able to choose:
+
+1. Accept final quote
+2. Decline this provider
+3. View other available options
+4. Request more provider options
+
+ACCEPT FINAL QUOTE
+
+When the customer accepts the inspected provider’s final quote:
+
+1. Create or convert to the final work job.
+2. Set the selected provider.
+3. Save the accepted final price.
+4. Mark competing responses as not selected only at this point.
+5. Notify the selected provider and customer.
+6. Move the job into the normal selected/scheduled/in-progress workflow.
+7. Apply the normal Hasi completion and fee process only after the final work is completed and customer-confirmed.
+
+DECLINE PROVIDER AFTER INSPECTION
+
+When the customer selects “Decline this provider”:
+
+1. Do not award the final work to that provider.
+2. Mark that provider’s final quote or post-inspection opportunity as declined by customer.
+3. Preserve the inspection history.
+4. Do not delete the inspection record.
+5. Do not hide or remove other valid provider responses.
+6. Keep the customer request open.
+7. Allow the customer to choose another existing quote or inspection offer.
+8. Do not require admin approval.
+
+If the inspection was paid:
+
+- Preserve the inspection fee as a valid completed inspection charge.
+- Clearly explain that declining the final work does not cancel a completed paid inspection.
+- Do not charge the provider a final-job Hasi commission unless the applicable inspection-fee rules require a separate configured fee.
+
+OTHER PROVIDER OPTIONS
+
+Other valid provider options must remain visible after an inspection is accepted, completed, or declined.
+
+The customer should still be able to:
+
+- View existing quotes
+- Accept another provider’s inspection offer
+- Choose another provider’s quote
+- Request more provider options
+
+Do not remove all other responses when the first inspection is accepted.
+
+Anonymous labels should remain consistent:
+
+- Provider A
+- Provider B
+- Provider C
+
+Do not randomly rename providers when the page reloads or when another response is added.
+
+REQUEST MORE PROVIDER OPTIONS
+
+Add a customer action:
+
+English:
+“Request more provider options”
+
+Spanish:
+“Solicitar más opciones de proveedores”
+
+When selected:
+
+1. Keep all still-valid existing options visible.
+2. Set the request status to looking_for_more_providers.
+3. Automatically reopen matching for additional eligible providers.
+4. Invite providers who:
+   - Are approved and active
+   - Match the service
+   - Match the area or serve All Aruba
+   - Have not already declined
+   - Have not already submitted an active response
+   - Have not already been declined by this customer for this request
+   - Have not already received an active duplicate invitation
+5. Respect existing invitation limits and duplicate protections.
+6. Notify newly invited providers.
+7. Update the customer status page to say that additional providers are reviewing the request.
+8. Do not require admin action.
+
+If every eligible matching provider was already contacted, show:
+
+English:
+“We’re looking for additional options. Hasi Aruba will update you when another provider responds.”
+
+Spanish:
+“Estamos buscando opciones adicionales. Hasi Aruba le avisará cuando otro proveedor responda.”
+
+The admin may still manually invite another provider as an exception.
+
+STATUS SUPPORT
+
+Support readable bilingual labels for these statuses where needed:
+
+- inspection_scheduled
+  - English: Inspection scheduled
+  - Spanish: Inspección programada
+
+- inspection_completed
+  - English: Inspection completed
+  - Spanish: Inspección completada
+
+- final_quote_pending
+  - English: Final quote pending
+  - Spanish: Cotización final pendiente
+
+- final_quote_available
+  - English: Final quote available
+  - Spanish: Cotización final disponible
+
+- provider_declined_by_customer
+  - English: Provider declined
+  - Spanish: Proveedor rechazado
+
+- looking_for_more_providers
+  - English: Looking for more providers
+  - Spanish: Buscando más proveedores
+
+Do not expose raw database status strings to customers or providers.
+
+CUSTOMER STATUS PAGE
+
+The secure customer status page should clearly separate:
+
+- Current inspection appointment
+- Final quote from inspected provider
+- Other available quotes
+- Other inspection offers
+- Request more options
+
+The page must not imply that the inspection provider was already hired for the final work.
+
+PROVIDER JOBS PAGE
+
+The provider Jobs page should show inspection engagements clearly.
+
+For inspection_scheduled:
+
+- Show under Active
+- Show appointment date and time
+- Show general job information
+- Show customer contact details because the inspection was accepted
+- Show “Mark inspection completed”
+
+For inspection_completed:
+
+- Show whether:
+  - Final quote is pending
+  - Final quote was submitted
+  - Customer accepted
+  - Customer declined
+- Keep the inspection record available in job history.
+
+NOTIFICATIONS
+
+Notify the customer when:
+
+- Inspection is scheduled
+- Inspection is completed
+- Final quote is available
+- More providers are reviewing the request
+
+Notify the provider when:
+
+- Customer accepts inspection
+- Customer accepts final quote
+- Customer declines final quote
+
+Use the existing email, in-app, and WhatsApp notification systems where configured.
+
+Do not create duplicate notifications.
+
+IMPORTANT RULES
+
+- Inspection acceptance is not final provider selection.
+- Final work starts only after the customer accepts a final quote.
+- Existing provider offers remain available until they expire, are declined, or another quote is finally selected.
+- Customer contact details revealed for an inspection cannot be hidden again from that inspection provider.
+- The inspection provider must not receive unrelated future customer information.
+- No admin approval should be required for normal inspection completion, final quote submission, customer decline, or reopening matching.
+- Preserve audit history for every decision.
+- Prevent duplicate jobs, invitations, final quotes, and notifications.
+
+TESTING
+
+Test this complete flow:
+
+1. Customer submits a request.
+2. Provider submits an inspection offer.
+3. Customer accepts the inspection.
+4. inspection_scheduled appears in the provider Active Jobs section.
+5. Other provider offers remain visible.
+6. Provider marks inspection completed.
+7. Provider submits final quote.
+8. Final quote appears automatically to customer.
+9. Customer declines the inspected provider.
+10. No final work job is awarded to that provider.
+11. Inspection history remains saved.
+12. Other existing options remain visible.
+13. Customer selects another provider quote.
+14. Correct final job is created for the newly selected provider.
+15. Test again with no remaining options.
+16. Customer selects Request more provider options.
+17. Matching automatically reopens.
+18. Additional eligible providers receive invitations.
+19. No duplicate invitations or jobs are created.
+20. English and Spanish labels work.
+21. Existing non-inspection job statuses remain visible.
+
+Make only the changes necessary for this workflow.
+
+After completion, report:
+
+- Files changed
+- Statuses added
+- Inspection Jobs page fix
+- Post-inspection customer options implemented
+- Automatic reopening behavior
+- Tests passed
+- Tests failed
+- Any remaining admin-only exceptions
+
+Create a checkpoint and stop.

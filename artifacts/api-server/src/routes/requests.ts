@@ -13,9 +13,9 @@ const ALLOWED_IMAGE_CONTENT_TYPES = new Set([
 const MAX_FILE_SIZE_BYTES = 10 * 1024 * 1024;
 import { generateId, generateSecureToken, formatRequestNumber } from "../lib/tokens";
 import { logAudit } from "../lib/audit";
-import { sendEmail, customerRequestConfirmation, completionConfirmationEmail, reviewInvitationEmail, providerSelectedEmail, customerSelectionConfirmationEmail, preferredProviderOpportunityEmail, inspectionScheduledEmail, antiBypassQuestionEmail } from "../lib/email";
+import { sendEmail, customerRequestConfirmation, completionConfirmationEmail, reviewInvitationEmail, providerSelectedEmail, customerSelectionConfirmationEmail, preferredProviderOpportunityEmail, inspectionScheduledEmail, antiBypassQuestionEmail, inspectionCompletedEmail, providerDeclinedByCustomerEmail } from "../lib/email";
 import { logger } from "../lib/logger";
-import { triggerGeneralRelease } from "../lib/autoRelease";
+import { triggerGeneralRelease, inviteMoreProviders } from "../lib/autoRelease";
 import { autoPublishResponse } from "../lib/autoPublish";
 
 const router = Router();
@@ -26,8 +26,10 @@ const STATUS_LABELS: Record<string, { en: string; es: string }> = {
   providers_contacted: { en: "Providers contacted", es: "Proveedores contactados" },
   responses_received: { en: "Responses received", es: "Respuestas recibidas" },
   options_available: { en: "Options available", es: "Opciones disponibles" },
+  looking_for_more_providers: { en: "Looking for more providers", es: "Buscando más proveedores" },
   provider_selected: { en: "Provider selected", es: "Proveedor seleccionado" },
   inspection_scheduled: { en: "Inspection scheduled", es: "Inspección programada" },
+  inspection_completed: { en: "Inspection completed", es: "Inspección completada" },
   work_in_progress: { en: "Work in progress", es: "Trabajo en progreso" },
   completion_pending: { en: "Awaiting your confirmation", es: "Confirmación pendiente" },
   completed: { en: "Completed", es: "Completado" },
@@ -331,9 +333,9 @@ router.get("/comparison/:token", async (req, res) => {
   const [request] = await db.select().from(customerRequestsTable).where(eq(customerRequestsTable.comparisonToken, req.params.token)).limit(1);
   if (!request) { res.status(404).json({ error: "Comparison page not found" }); return; }
   // All statuses after options_available can view the comparison; earlier statuses return isPublished:false
-  const COMPARISON_VISIBLE_STATUSES = ["options_available", "provider_selected", "inspection_scheduled", "work_in_progress", "completion_pending", "completed", "issue_reported"];
+  const COMPARISON_VISIBLE_STATUSES = ["options_available", "looking_for_more_providers", "provider_selected", "inspection_scheduled", "work_in_progress", "completion_pending", "completed", "issue_reported"];
   if (!COMPARISON_VISIBLE_STATUSES.includes(request.status)) {
-    res.json({ requestNumber: request.requestNumber, title: request.title, isPublished: false, selectedProviderId: null, selectedProvider: null, options: [] }); return;
+    res.json({ requestNumber: request.requestNumber, title: request.title, isPublished: false, selectedProviderId: null, selectedProvider: null, options: [], requestStatus: request.status }); return;
   }
 
   // Approved responses are shown; selected response keeps its "selected" status.
@@ -413,7 +415,7 @@ router.get("/comparison/:token", async (req, res) => {
     if (selProv) selectedProvider = { providerName: selProv.displayName ?? "Provider" };
   }
 
-  res.json({ requestNumber: request.requestNumber, title: request.title, isPublished: true, selectedProviderId, selectedProvider, options });
+  res.json({ requestNumber: request.requestNumber, title: request.title, isPublished: true, selectedProviderId, selectedProvider, options, requestStatus: request.status });
 });
 
 // POST /api/requests/comparison/:token/select
@@ -422,7 +424,8 @@ router.post("/comparison/:token/select", async (req, res) => {
   const [request] = await db.select().from(customerRequestsTable).where(eq(customerRequestsTable.comparisonToken, req.params.token)).limit(1);
   if (!request) { res.status(404).json({ error: "Not found" }); return; }
   // Block if already past selection — conditional UPDATE in transaction also guards this atomically
-  const SELECTION_BLOCKED = new Set(["provider_selected", "inspection_scheduled", "work_in_progress", "completion_pending", "completed", "issue_reported", "cancelled"]);
+  // Note: inspection_scheduled is NOT blocked — customers can accept a final quote after an inspection
+  const SELECTION_BLOCKED = new Set(["provider_selected", "work_in_progress", "completion_pending", "completed", "issue_reported", "cancelled"]);
   if (SELECTION_BLOCKED.has(request.status)) { res.status(409).json({ error: "A provider has already been selected for this request" }); return; }
 
   // Only allow selecting an admin-approved quote response
@@ -454,54 +457,76 @@ router.post("/comparison/:token/select", async (req, res) => {
   // Sentinel errors for expected conflicts — thrown inside the transaction to guarantee rollback
   class SelectConflict extends Error { constructor(public reason: "already_selected" | "response_conflict") { super(reason); } }
 
+  // For final-quote selection after an inspection: find any existing inspection job for same provider
+  // so we can convert it instead of creating a duplicate job record.
+  const isInspectionState = request.status === "inspection_scheduled";
+  const inspectionProviderId = (request as any).inspectionProviderId as string | null;
+  const isSameProviderFinalQuote = isInspectionState && response.providerId === inspectionProviderId;
+
+  // If converting an inspection job, find it now (read-only, safe outside transaction)
+  const [existingInspectionJob] = isSameProviderFinalQuote
+    ? await db.select().from(jobsTable).where(and(
+        eq(jobsTable.requestId, request.id),
+        eq(jobsTable.providerId, response.providerId),
+        sql`${jobsTable.status} IN ('inspection_scheduled','inspection_completed')`,
+      )).limit(1)
+    : [null];
+
   let conflictReason: "already_selected" | "response_conflict" | null = null;
   try {
     await db.transaction(async (tx) => {
-      // Conditional UPDATE: transitions unless the request is already past selection.
-      // Throwing on 0 rows rolls back ALL prior writes in this transaction.
+      // Conditional UPDATE: transitions unless the request is already hard-blocked.
+      // inspection_scheduled is allowed through — customer can accept a final quote.
       const updated = await tx.update(customerRequestsTable)
         .set({ status: "provider_selected", confirmationToken })
         .where(and(
           eq(customerRequestsTable.id, request.id),
-          sql`${customerRequestsTable.status} NOT IN ('provider_selected','inspection_scheduled','work_in_progress','completion_pending','completed','issue_reported','cancelled')`,
+          sql`${customerRequestsTable.status} NOT IN ('provider_selected','work_in_progress','completion_pending','completed','issue_reported','cancelled')`,
         ))
         .returning({ id: customerRequestsTable.id });
       if (updated.length === 0) throw new SelectConflict("already_selected");
 
       // Mark the approved-quote response as selected.
-      // Throws if concurrent publish reset it to 'submitted' between our pre-check and here.
       const respUpdated = await tx.update(providerResponsesTable)
         .set({ status: "selected" })
         .where(and(eq(providerResponsesTable.id, response.id), eq(providerResponsesTable.status, "approved")))
         .returning({ id: providerResponsesTable.id });
       if (respUpdated.length === 0) throw new SelectConflict("response_conflict");
 
-      // Job and history inside the same transaction — atomically coupled to status change
       const now = new Date();
-      await tx.insert(jobsTable).values({
-        id: jobId, jobNumber, requestId: request.id,
-        providerId: response.providerId, responseId: response.id,
-        status: "selected", finalPrice: response.totalClientPrice,
-        contactRevealedAt: now,
-      });
       await tx.insert(requestStatusHistoryTable).values({
         id: generateId(), requestId: request.id, status: "provider_selected", changedBy: "customer",
       });
-      // Immutable introduction record — providers cannot edit or delete this row
-      await tx.insert(jobOriginRecordsTable).values({
-        id: generateId(),
-        requestId: request.id,
-        requestNumber: request.requestNumber,
-        customerReference: request.email,
-        providerId: response.providerId,
-        invitationDate: quoteInvite?.sentAt ?? quoteInvite?.createdAt ?? null,
-        responseDate: response.createdAt,
-        responseType: "quote",
-        customerSelectionDate: now,
-        contactRevealedAt: now,
-        quotedPrice: response.totalClientPrice ?? null,
-        jobId,
-      });
+
+      if (existingInspectionJob) {
+        // Convert the existing inspection job to the final selected job
+        await tx.update(jobsTable)
+          .set({ status: "selected", finalPrice: response.totalClientPrice, responseId: response.id, inspectionOutcome: "final_quote_accepted" })
+          .where(eq(jobsTable.id, existingInspectionJob.id));
+      } else {
+        // Normal path: create a new job record
+        await tx.insert(jobsTable).values({
+          id: jobId, jobNumber, requestId: request.id,
+          providerId: response.providerId, responseId: response.id,
+          status: "selected", finalPrice: response.totalClientPrice,
+          contactRevealedAt: now,
+        });
+        // Immutable introduction record
+        await tx.insert(jobOriginRecordsTable).values({
+          id: generateId(),
+          requestId: request.id,
+          requestNumber: request.requestNumber,
+          customerReference: request.email,
+          providerId: response.providerId,
+          invitationDate: quoteInvite?.sentAt ?? quoteInvite?.createdAt ?? null,
+          responseDate: response.createdAt,
+          responseType: "quote",
+          customerSelectionDate: now,
+          contactRevealedAt: now,
+          quotedPrice: response.totalClientPrice ?? null,
+          jobId,
+        });
+      }
     });
   } catch (err) {
     if (err instanceof SelectConflict) {
@@ -532,7 +557,8 @@ router.post("/comparison/:token/select", async (req, res) => {
   }
 
   await logAudit({ actor: request.email, action: "select_provider", entityType: "request", entityId: request.id, description: `Selected provider ${provider?.displayName}` });
-  res.json({ message: "Provider selected", jobId, confirmationToken });
+  const returnedJobId = existingInspectionJob ? existingInspectionJob.id : jobId;
+  res.json({ message: "Provider selected", jobId: returnedJobId, confirmationToken });
 });
 
     // POST /api/requests/comparison/:token/accept-inspection
@@ -652,7 +678,125 @@ router.post("/comparison/:token/select", async (req, res) => {
     res.json({ message: "Inspection accepted" });
     });
 
-    
+
+
+// POST /api/requests/comparison/:token/decline-inspection-provider
+// Customer declines the inspection provider — reopens the request for other options
+router.post("/comparison/:token/decline-inspection-provider", async (req, res) => {
+  const [request] = await db.select().from(customerRequestsTable)
+    .where(eq(customerRequestsTable.comparisonToken, req.params.token)).limit(1);
+  if (!request) { res.status(404).json({ error: "Not found" }); return; }
+  if (request.status !== "inspection_scheduled") {
+    res.status(409).json({ error: "Request is not in inspection_scheduled state" }); return;
+  }
+
+  const inspectionProviderId = (request as any).inspectionProviderId as string | null;
+  if (!inspectionProviderId) { res.status(400).json({ error: "No inspection provider found" }); return; }
+
+  // Find the inspection job
+  const [inspectionJob] = await db.select().from(jobsTable)
+    .where(and(
+      eq(jobsTable.requestId, request.id),
+      eq(jobsTable.providerId, inspectionProviderId),
+      sql`${jobsTable.status} IN ('inspection_scheduled','inspection_completed')`,
+    )).limit(1);
+  if (!inspectionJob) { res.status(400).json({ error: "Inspection job not found" }); return; }
+
+  // Find the inspection response (selected)
+  const [inspectionResponse] = await db.select().from(providerResponsesTable)
+    .where(and(
+      eq(providerResponsesTable.requestId, request.id),
+      eq(providerResponsesTable.providerId, inspectionProviderId),
+      eq(providerResponsesTable.status, "selected"),
+      eq(providerResponsesTable.responseType, "inspection"),
+    )).limit(1);
+
+  // Mark inspection job as declined
+  await db.update(jobsTable)
+    .set({ status: "cancelled", inspectionOutcome: "declined_by_customer" })
+    .where(eq(jobsTable.id, inspectionJob.id));
+
+  // Mark inspection response as declined so it disappears from comparison page
+  if (inspectionResponse) {
+    await db.update(providerResponsesTable)
+      .set({ status: "declined" })
+      .where(eq(providerResponsesTable.id, inspectionResponse.id));
+  }
+
+  // Also mark any final quotes from this provider as declined
+  await db.update(providerResponsesTable)
+    .set({ status: "declined" })
+    .where(and(
+      eq(providerResponsesTable.requestId, request.id),
+      eq(providerResponsesTable.providerId, inspectionProviderId),
+      eq(providerResponsesTable.status, "approved"),
+    ));
+
+  // Check if other approved responses still exist to determine next status
+  const [approvedCount] = await db.select({ cnt: count(providerResponsesTable.id) })
+    .from(providerResponsesTable)
+    .where(and(
+      eq(providerResponsesTable.requestId, request.id),
+      eq(providerResponsesTable.status, "approved"),
+    ));
+  const hasOtherOptions = Number(approvedCount?.cnt ?? 0) > 0;
+  const nextStatus = hasOtherOptions ? "options_available" : "responses_received";
+
+  await db.update(customerRequestsTable)
+    .set({ status: nextStatus, ...({"inspectionScheduledAt": null, "inspectionProviderId": null} as any) })
+    .where(eq(customerRequestsTable.id, request.id));
+
+  await db.insert(requestStatusHistoryTable).values({
+    id: generateId(), requestId: request.id, status: nextStatus, changedBy: "customer",
+    notes: `Customer declined inspection provider ${inspectionProviderId}`,
+  });
+
+  // Email the inspection provider
+  const [provider] = await db.select().from(providerProfilesTable)
+    .where(eq(providerProfilesTable.id, inspectionProviderId)).limit(1);
+  if (provider?.accountId) {
+    const [acct] = await db.select({ email: providerAccountsTable.email, preferredLanguage: providerAccountsTable.preferredLanguage })
+      .from(providerAccountsTable).where(eq(providerAccountsTable.id, provider.accountId)).limit(1);
+    if (acct?.email) {
+      try {
+        const provLang = (acct.preferredLanguage === "es" ? "es" : "en") as "en" | "es";
+        const html = providerDeclinedByCustomerEmail(provLang, provider.displayName ?? "Provider", request.requestNumber);
+        await sendEmail({ to: acct.email, subject: provLang === "es" ? `Solicitud no aceptada — ${request.requestNumber}` : `Request not accepted — ${request.requestNumber}`, html });
+      } catch { /* non-fatal */ }
+    }
+  }
+
+  await logAudit({ actor: request.email ?? "customer", action: "decline_inspection_provider", entityType: "request", entityId: request.id, description: `Customer declined inspection from ${provider?.displayName}` });
+  res.json({ message: "Inspection provider declined", nextStatus });
+});
+
+// POST /api/requests/comparison/:token/request-more-providers
+// Customer requests that more providers be invited for this request
+router.post("/comparison/:token/request-more-providers", async (req, res) => {
+  const [request] = await db.select().from(customerRequestsTable)
+    .where(eq(customerRequestsTable.comparisonToken, req.params.token)).limit(1);
+  if (!request) { res.status(404).json({ error: "Not found" }); return; }
+
+  const VALID_STATUSES = ["options_available", "inspection_scheduled", "looking_for_more_providers", "responses_received"];
+  if (!VALID_STATUSES.includes(request.status)) {
+    res.status(409).json({ error: "Cannot request more providers in the current state" }); return;
+  }
+
+  await db.update(customerRequestsTable)
+    .set({ status: "looking_for_more_providers" })
+    .where(eq(customerRequestsTable.id, request.id));
+
+  await db.insert(requestStatusHistoryTable).values({
+    id: generateId(), requestId: request.id, status: "looking_for_more_providers", changedBy: "customer",
+  });
+
+  // Invite additional matching providers (non-blocking)
+  const invited = await inviteMoreProviders(request.id).catch(() => 0);
+
+  await logAudit({ actor: request.email ?? "customer", action: "request_more_providers", entityType: "request", entityId: request.id, description: `Customer requested more providers; ${invited} new invites sent` });
+  res.json({ message: "More providers are being invited", invited });
+});
+
 // GET /api/requests/confirm/:token
 router.get("/confirm/:token", async (req, res) => {
   const [request] = await db.select().from(customerRequestsTable).where(eq(customerRequestsTable.confirmationToken, req.params.token)).limit(1);

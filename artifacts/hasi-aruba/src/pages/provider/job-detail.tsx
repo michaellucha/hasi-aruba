@@ -1,0 +1,253 @@
+import React from 'react';
+import { useParams, useLocation } from 'wouter';
+import { ProviderLayout } from '@/components/provider-layout';
+import { useGetMyJob, useMarkInspectionComplete } from '@workspace/api-client-react';
+import { Card, CardContent } from '@/components/ui/card';
+import { Button } from '@/components/ui/button';
+import { useI18n } from '@/contexts/i18n-context';
+import {
+  ArrowLeft, Briefcase, MapPin, Tag, DollarSign, Clock, Phone, Mail,
+  CheckCircle2, AlertTriangle, Loader2, Search, User, FileText,
+} from 'lucide-react';
+import { format } from 'date-fns';
+
+interface JobRequest {
+  requestNumber?: string | null;
+  title?: string | null;
+  categoryId?: string | null;
+  areaId?: string | null;
+  categoryName?: string | null;
+  areaName?: string | null;
+  customerName?: string | null;
+  customerWhatsapp?: string | null;
+  customerEmail?: string | null;
+}
+
+interface Job {
+  id: string;
+  jobNumber: string;
+  status: string;
+  finalPrice?: number | null;
+  scheduledDate?: string | null;
+  createdAt?: string;
+  contactRevealedAt?: string | null;
+  inspectionCompletedAt?: string | null;
+  completionNotes?: string | null;
+  request?: JobRequest | null;
+}
+
+const STATUS_BADGE: Record<string, { label: string; cls: string }> = {
+  selected:              { label: 'Selected',            cls: 'bg-[#EAF9F7] text-secondary border-secondary/30' },
+  inspection_scheduled:  { label: 'Inspection Scheduled', cls: 'bg-amber-50 text-amber-700 border-amber-200' },
+  inspection_completed:  { label: 'Inspection Completed', cls: 'bg-blue-50 text-blue-700 border-blue-200' },
+  in_progress:           { label: 'In Progress',          cls: 'bg-secondary/15 text-secondary border-secondary/30' },
+  awaiting_confirmation: { label: 'Awaiting Confirmation',cls: 'bg-amber-50 text-amber-700 border-amber-200' },
+  completion_pending:    { label: 'Awaiting Confirmation',cls: 'bg-amber-50 text-amber-700 border-amber-200' },
+  completed:             { label: 'Completed',            cls: 'bg-green-50 text-green-700 border-green-200' },
+  cancelled:             { label: 'Cancelled',            cls: 'bg-muted text-muted-foreground/70 border-border' },
+};
+
+export default function ProviderJobDetailPage() {
+  const { id } = useParams<{ id: string }>();
+  const [, navigate] = useLocation();
+  const { t } = useI18n();
+  const { data: job, isLoading, isError, refetch } = useGetMyJob(id!);
+  const markComplete = useMarkInspectionComplete();
+  const [markSuccess, setMarkSuccess] = React.useState(false);
+
+  if (isLoading) {
+    return (
+      <ProviderLayout>
+        <div className="flex items-center justify-center py-20 text-muted-foreground">
+          <Loader2 className="h-5 w-5 animate-spin mr-2" />
+          <span>{t('common.loading')}</span>
+        </div>
+      </ProviderLayout>
+    );
+  }
+
+  if (isError || !job) {
+    return (
+      <ProviderLayout>
+        <div className="flex flex-col items-center justify-center py-20 gap-4">
+          <AlertTriangle className="h-10 w-10 text-muted-foreground/40" />
+          <p className="text-muted-foreground">Job not found.</p>
+          <Button variant="outline" onClick={() => navigate('/provider/jobs')}>
+            <ArrowLeft className="h-4 w-4 mr-2" />{t('jobs.detail.back')}
+          </Button>
+        </div>
+      </ProviderLayout>
+    );
+  }
+
+  const typedJob = job as unknown as Job;
+  const statusBadge = STATUS_BADGE[typedJob.status] ?? { label: typedJob.status, cls: 'bg-muted text-muted-foreground border-border' };
+  const request = typedJob.request;
+
+  const isInspectionScheduled = typedJob.status === 'inspection_scheduled';
+  const isInspectionCompleted = typedJob.status === 'inspection_completed';
+
+  const handleMarkComplete = () => {
+    markComplete.mutate({ id: id! }, {
+      onSuccess: () => {
+        setMarkSuccess(true);
+        refetch();
+      },
+    });
+  };
+
+  return (
+    <ProviderLayout>
+      <div className="space-y-6 max-w-xl">
+        {/* Back button */}
+        <button
+          onClick={() => navigate('/provider/jobs')}
+          className="inline-flex items-center gap-1.5 text-sm text-muted-foreground hover:text-foreground transition-colors"
+        >
+          <ArrowLeft className="h-4 w-4" />
+          {t('jobs.detail.back')}
+        </button>
+
+        {/* Header */}
+        <div>
+          <div className="flex items-center gap-3 mb-1 flex-wrap">
+            <span className="font-mono text-sm text-muted-foreground">{typedJob.jobNumber}</span>
+            <span className={`text-xs font-semibold px-2 py-0.5 rounded-full border ${statusBadge.cls}`}>
+              {statusBadge.label}
+            </span>
+          </div>
+          {request?.title && (
+            <h1 className="font-display text-xl sm:text-2xl font-bold">{request.title}</h1>
+          )}
+        </div>
+
+        {/* Request info */}
+        {request && (
+          <Card>
+            <CardContent className="p-5 space-y-3">
+              <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wide flex items-center gap-1.5">
+                <FileText className="h-3.5 w-3.5" />{t('jobs.detail.requestInfo')}
+              </p>
+              {request.requestNumber && (
+                <p className="text-sm"><span className="text-muted-foreground">Request: </span>
+                  <span className="font-mono font-semibold">{request.requestNumber}</span>
+                </p>
+              )}
+              {(request.categoryName || request.areaName) && (
+                <div className="flex flex-wrap gap-3 text-sm text-muted-foreground">
+                  {request.categoryName && (
+                    <span className="flex items-center gap-1.5">
+                      <Tag className="h-3.5 w-3.5" />{request.categoryName}
+                    </span>
+                  )}
+                  {request.areaName && (
+                    <span className="flex items-center gap-1.5">
+                      <MapPin className="h-3.5 w-3.5" />{request.areaName}
+                    </span>
+                  )}
+                </div>
+              )}
+              {typedJob.finalPrice != null && (
+                <p className="text-sm flex items-center gap-1.5">
+                  <DollarSign className="h-3.5 w-3.5 text-muted-foreground" />
+                  <span className="text-muted-foreground">Quoted price: </span>
+                  <span className="font-semibold">AWG {typedJob.finalPrice.toFixed(2)}</span>
+                </p>
+              )}
+              {typedJob.createdAt && (
+                <p className="text-xs text-muted-foreground flex items-center gap-1.5">
+                  <Clock className="h-3 w-3" />
+                  {format(new Date(typedJob.createdAt), 'MMM d, yyyy')}
+                </p>
+              )}
+            </CardContent>
+          </Card>
+        )}
+
+        {/* Customer contact (revealed after inspection acceptance) */}
+        {typedJob.contactRevealedAt && request && (request.customerWhatsapp || request.customerEmail) && (
+          <Card className="border-secondary/30 bg-secondary/5">
+            <CardContent className="p-5 space-y-3">
+              <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wide flex items-center gap-1.5">
+                <User className="h-3.5 w-3.5" />{t('jobs.detail.customerContact')}
+              </p>
+              {request.customerName && (
+                <p className="font-semibold">{request.customerName}</p>
+              )}
+              {request.customerWhatsapp && (
+                <a
+                  href={`https://wa.me/${request.customerWhatsapp.replace(/\D/g, '')}`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="flex items-center gap-2 text-sm text-secondary hover:underline"
+                >
+                  <Phone className="h-4 w-4" />
+                  {request.customerWhatsapp}
+                </a>
+              )}
+              {request.customerEmail && (
+                <a
+                  href={`mailto:${request.customerEmail}`}
+                  className="flex items-center gap-2 text-sm text-secondary hover:underline"
+                >
+                  <Mail className="h-4 w-4" />
+                  {request.customerEmail}
+                </a>
+              )}
+            </CardContent>
+          </Card>
+        )}
+
+        {/* Inspection actions */}
+        {(isInspectionScheduled || isInspectionCompleted) && (
+          <Card className="border-amber-200 bg-amber-50/50">
+            <CardContent className="p-5 space-y-4">
+              <p className="text-xs font-semibold text-amber-700 uppercase tracking-wide flex items-center gap-1.5">
+                <Search className="h-3.5 w-3.5" />Inspection
+              </p>
+
+              {isInspectionCompleted && (
+                <div className="flex items-center gap-2 text-sm text-blue-700">
+                  <CheckCircle2 className="h-4 w-4 shrink-0" />
+                  <span>{t('jobs.detail.inspectionDone')}{typedJob.inspectionCompletedAt ? ` — ${format(new Date(typedJob.inspectionCompletedAt), 'MMM d, yyyy')}` : ''}</span>
+                </div>
+              )}
+
+              {markSuccess && (
+                <div className="flex items-start gap-2 text-sm text-blue-800 bg-blue-50 border border-blue-200 rounded-lg p-3">
+                  <CheckCircle2 className="h-4 w-4 shrink-0 mt-0.5" />
+                  <p>{t('jobs.detail.markCompleteSuccess')}</p>
+                </div>
+              )}
+
+              {isInspectionScheduled && !markSuccess && (
+                <>
+                  <p className="text-sm text-amber-800">
+                    After completing the on-site inspection, mark it as done and submit your final quote so the customer can approve it.
+                  </p>
+                  <Button
+                    onClick={handleMarkComplete}
+                    disabled={markComplete.isPending}
+                    className="w-full gap-2"
+                  >
+                    {markComplete.isPending ? (
+                      <><Loader2 className="h-4 w-4 animate-spin" />Marking complete…</>
+                    ) : (
+                      <><CheckCircle2 className="h-4 w-4" />{t('jobs.detail.markComplete')}</>
+                    )}
+                  </Button>
+                </>
+              )}
+
+              {isInspectionCompleted && !markSuccess && (
+                <p className="text-sm text-blue-800">
+                  Now submit your final quote using your original invite link so the customer can accept it.
+                </p>
+              )}
+            </CardContent>
+          </Card>
+        )}
+      </div>
+    </ProviderLayout>
+  );
+}

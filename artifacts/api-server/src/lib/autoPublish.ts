@@ -23,12 +23,19 @@ import { sendEmail, quotesReadyEmail } from "./email";
 import { logAudit } from "./audit";
 import { logger } from "./logger";
 
-// Statuses that can be upgraded to options_available when a first valid response arrives
+// Statuses that get upgraded to options_available when a first valid response arrives
 const UPGRADEABLE_STATUSES = new Set([
   "received",
   "under_review",
   "providers_contacted",
   "responses_received",
+]);
+
+// Statuses where a new response can be auto-approved and shown on the comparison page,
+// but the request status is NOT changed (the customer is already past options_available).
+const APPROVE_ONLY_STATUSES = new Set([
+  "inspection_scheduled",  // final quote arrives after an inspection
+  "looking_for_more_providers", // customer asked for more options
 ]);
 
 /**
@@ -73,18 +80,21 @@ export async function autoPublishResponse(
 
     const comparisonToken = request.comparisonToken ?? generateSecureToken();
 
+    const shouldUpgrade = UPGRADEABLE_STATUSES.has(request.status);
+    const approveOnly = APPROVE_ONLY_STATUSES.has(request.status);
+
     // Update comparison token and optionally upgrade status
-    if (!request.comparisonToken || UPGRADEABLE_STATUSES.has(request.status)) {
+    if (!request.comparisonToken || shouldUpgrade || approveOnly) {
       await db
         .update(customerRequestsTable)
         .set({
           comparisonToken,
-          ...(UPGRADEABLE_STATUSES.has(request.status) ? { status: "options_available" } : {}),
+          ...(shouldUpgrade ? { status: "options_available" } : {}),
         })
         .where(eq(customerRequestsTable.id, requestId));
 
       // Record status change in history when we actually upgrade status
-      if (UPGRADEABLE_STATUSES.has(request.status)) {
+      if (shouldUpgrade) {
         await db.insert(requestStatusHistoryTable).values({
           id: generateId(),
           requestId,

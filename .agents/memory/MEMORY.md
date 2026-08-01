@@ -3,3 +3,5 @@
 - [Orval params collision pattern](orval-params-collision.md) — endpoints with BOTH path params AND query params generate duplicate *Params name in api.ts + types/; remove the query param to fix
 - [DB build requirement](db-build.md) — after adding schema files, run `cd lib/db && npx tsc -p tsconfig.json` to regenerate dist/ before api-server typecheck works
 - [Hasi Aruba credentials and seed](hasi-aruba-setup.md) — admin login, password scheme, seed-on-startup pattern
+- [API client build requirement](api-client-build.md) — after manually editing lib/api-client-react/src/generated/api.ts, run `cd lib/api-client-react && npx tsc -p tsconfig.json` to regenerate dist/ .d.ts files before hasi-aruba typecheck works
+- [Inspection workflow implementation](inspection-workflow.md) — full inspection flow: accept → mark complete → final quote → accept/decline, including schema columns and route changes

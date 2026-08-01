@@ -195,6 +195,111 @@ export async function checkAndReleaseExpiredRequests(): Promise<void> {
   }
 }
 
+/**
+ * Invite additional matching providers for a request that already has some responses.
+ * Unlike triggerGeneralRelease, this does NOT require earlyAccessReleased=false — it is
+ * safe to call at any point when the customer wants more options.
+ * Returns the count of newly invited providers.
+ */
+export async function inviteMoreProviders(requestId: string): Promise<number> {
+  const [request] = await db.select()
+    .from(customerRequestsTable)
+    .where(eq(customerRequestsTable.id, requestId))
+    .limit(1);
+  if (!request) return 0;
+
+  try {
+    const [settings] = await db.select().from(platformSettingsTable).where(eq(platformSettingsTable.id, "singleton")).limit(1).catch(() => [null]);
+    const publicUrl = (settings as any)?.hasiPublicUrl ?? "https://hasiaruba.com";
+    const maxActiveInvitations: number = (settings as any)?.maxActiveInvitations ?? 6;
+
+    const [categoryRow] = await db.select({ name: serviceCategoriesTable.name })
+      .from(serviceCategoriesTable).where(eq(serviceCategoriesTable.id, request.categoryId)).limit(1).catch(() => []);
+    const [areaRow] = await db.select({ name: arubaAreasTable.name })
+      .from(arubaAreasTable).where(eq(arubaAreasTable.id, request.areaId)).limit(1).catch(() => []);
+
+    // Providers already invited (any status — avoids re-inviting decliners)
+    const alreadyInvited = await db.select({ pid: requestProviderInvitesTable.providerId })
+      .from(requestProviderInvitesTable)
+      .where(eq(requestProviderInvitesTable.requestId, requestId));
+    const alreadyInvitedIds = new Set(alreadyInvited.map(r => r.pid));
+
+    // Check current active invitation count
+    const [inviteCount] = await db.select({ cnt: count(requestProviderInvitesTable.id) })
+      .from(requestProviderInvitesTable)
+      .where(and(eq(requestProviderInvitesTable.requestId, requestId), eq(requestProviderInvitesTable.status, "pending")));
+    const activeCount = Number(inviteCount?.cnt ?? 0);
+    const slotsAvailable = Math.max(0, maxActiveInvitations - activeCount);
+    if (slotsAvailable === 0) {
+      logger.info({ requestId, maxActiveInvitations, activeCount }, "inviteMoreProviders: invitation cap reached — no new invites sent");
+      return 0;
+    }
+
+    // Category-matching providers
+    const catProviders = await db.select({ pid: providerServicesTable.providerId })
+      .from(providerServicesTable)
+      .where(eq(providerServicesTable.categoryId, request.categoryId));
+    const catIds = new Set(catProviders.map(r => r.pid));
+
+    // Area-matching providers
+    const areaProviders = await db.select({ pid: providerAreasTable.providerId })
+      .from(providerAreasTable)
+      .where(eq(providerAreasTable.areaId, request.areaId));
+    const areaIds = new Set(areaProviders.map(r => r.pid));
+
+    // All-Aruba providers in the category
+    const allAruba = await db.select({ id: providerProfilesTable.id })
+      .from(providerProfilesTable)
+      .where(and(eq(providerProfilesTable.servesAllAruba, true), eq(providerProfilesTable.status, "active"), eq(providerProfilesTable.isPaused, false)));
+    const allArubaIds = new Set(allAruba.map(r => r.id));
+
+    const candidateIds = [...catIds].filter(id => areaIds.has(id) && !alreadyInvitedIds.has(id));
+    const catAllAruba = [...catIds].filter(id => allArubaIds.has(id) && !alreadyInvitedIds.has(id));
+    const allCandidates = [...new Set([...candidateIds, ...catAllAruba])];
+
+    let invited = 0;
+    for (const pid of allCandidates) {
+      if (invited >= slotsAvailable) break;
+
+      const [profile] = await db.select({ status: providerProfilesTable.status, accountId: providerProfilesTable.accountId, isPaused: providerProfilesTable.isPaused })
+        .from(providerProfilesTable).where(eq(providerProfilesTable.id, pid)).limit(1);
+      if (!profile || profile.status !== "active" || profile.isPaused) continue;
+
+      // Must have accepted the current platform agreement
+      const [agr] = await db.select({ id: providerAgreementsTable.id })
+        .from(providerAgreementsTable)
+        .where(and(eq(providerAgreementsTable.providerId, pid), eq(providerAgreementsTable.agreementVersion, AGREEMENT_VERSION)))
+        .limit(1);
+      if (!agr) continue;
+
+      const inviteToken = generateSecureToken();
+      await db.insert(requestProviderInvitesTable).values({
+        id: generateId(), requestId, providerId: pid, inviteToken,
+        expiresAt: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000),
+        sentAt: new Date(), isEarlyAccess: false,
+      }).catch(() => {}); // ignore unique constraint violations (race condition)
+
+      if (profile.accountId) {
+        const [acct] = await db.select({ email: providerAccountsTable.email, preferredLanguage: providerAccountsTable.preferredLanguage })
+          .from(providerAccountsTable).where(eq(providerAccountsTable.id, profile.accountId)).limit(1);
+        if (acct?.email) {
+          const lang = (acct.preferredLanguage === "es" ? "es" : "en") as "en" | "es";
+          const responseUrl = `${publicUrl}/provider/invites/${inviteToken}`;
+          const html = generalReleaseOpportunityEmail(lang, request.requestNumber, categoryRow?.name ?? "", areaRow?.name ?? "", responseUrl);
+          sendEmail({ to: acct.email, subject: lang === "es" ? `Nueva oportunidad — ${request.requestNumber}` : `New opportunity — ${request.requestNumber}`, html }).catch(() => {});
+        }
+      }
+      invited++;
+    }
+
+    logger.info({ requestId, invited }, "inviteMoreProviders: completed");
+    return invited;
+  } catch (err) {
+    logger.error({ err, requestId }, "inviteMoreProviders: unexpected failure");
+    return 0;
+  }
+}
+
 /** Start the background auto-release job (call once on server startup). */
 export function startAutoReleaseJob(): void {
   // Run an immediate first check on startup so requests that expired or stalled
