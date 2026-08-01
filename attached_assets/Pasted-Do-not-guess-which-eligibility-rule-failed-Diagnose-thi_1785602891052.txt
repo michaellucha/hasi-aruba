@@ -1,0 +1,95 @@
+Do not guess which eligibility rule failed. Diagnose this exact test case:
+
+- Provider: Arepa Construction
+- Service request: Plumbing
+- Request submitted as a guest
+
+Show the exact reason Arepa did not receive or see the opportunity.
+
+Check and report each eligibility condition separately:
+
+- Provider approved and active
+- Provider account not paused
+- Plumbing category active
+- Requested area matches or servesAllAruba is enabled
+- Hasi Preferred Provider badge status
+- Provider agreement version 1.0 accepted
+- Provider eligible for new opportunities
+- Invitation already created or not created
+- Early-access release executed
+- General release scheduled or executed
+
+Then fix the workflow as follows:
+
+1. ELIGIBILITY DIAGNOSTICS
+
+Add an admin-visible “Matching diagnostics” section for every request.
+
+For every provider in the correct category, show:
+
+- Eligible
+- Not eligible
+- Exact reason
+
+Examples:
+
+- Agreement not accepted
+- Area does not match
+- Provider inactive
+- Opportunities paused
+- Not approved
+- Already invited
+- Already declined
+- Waiting for general release
+
+Do not silently skip providers without recording the reason.
+
+2. PROVIDER AGREEMENT
+
+If an existing provider account was created before agreement version 1.0:
+
+- Show a clear blocking notice immediately after login
+- Allow the provider to accept the agreement
+- Explain that job opportunities remain paused until it is accepted
+- After acceptance, immediately re-evaluate active matching opportunities
+
+Do not leave the provider wondering why no jobs appear.
+
+3. PREFERRED PROVIDER LOGIC
+
+Hasi Preferred Providers who match the category and area must receive the opportunity immediately during the first 30 minutes.
+
+Preferred Provider status gives early access. It must not permanently exclude the provider from later release.
+
+At general release:
+
+- Invite all eligible matching providers who have not already been invited
+- This includes Preferred Providers when an early invitation was missed or failed
+- Prevent duplicate invitations
+
+4. PROVIDER DASHBOARD
+
+If a provider is not eligible for opportunities, show the actual reason on the dashboard.
+
+Examples:
+
+- Accept the provider agreement to receive opportunities
+- Complete your service areas
+- Your account is awaiting approval
+- New opportunities are currently paused
+
+5. TEST THIS EXACT FLOW
+
+- Mark Arepa as approved and active
+- Add Plumbing as an active service
+- Add the requested area or enable All Aruba
+- Accept agreement version 1.0
+- Mark Arepa as Hasi Preferred Provider
+- Submit a new plumbing request
+- Confirm it appears immediately for Arepa
+- Remove Preferred status
+- Submit another matching request
+- Confirm it appears after the 30-minute release
+- Confirm no duplicate invitations are created
+
+Fix the actual cause and provide the exact failed eligibility rule from the original test.
