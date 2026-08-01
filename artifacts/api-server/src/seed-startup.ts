@@ -90,6 +90,12 @@ async function runSchemaMigrations(): Promise<void> {
   // earlyAccessGrantAttempted: set before any distribution attempt so the background job
   // can durably retry requests whose initial distribution failed before setting an expiry.
   await db.execute(sql`ALTER TABLE customer_requests ADD COLUMN IF NOT EXISTS early_access_grant_attempted boolean NOT NULL DEFAULT false`);
+
+    // Migration: Auto-publish workflow — invitation limits + inspection scheduling
+    await db.execute(sql`ALTER TABLE platform_settings ADD COLUMN IF NOT EXISTS max_active_invitations integer NOT NULL DEFAULT 6`);
+    await db.execute(sql`ALTER TABLE platform_settings ADD COLUMN IF NOT EXISTS target_valid_options integer NOT NULL DEFAULT 3`);
+    await db.execute(sql`ALTER TABLE customer_requests ADD COLUMN IF NOT EXISTS inspection_scheduled_at timestamptz`);
+    await db.execute(sql`ALTER TABLE customer_requests ADD COLUMN IF NOT EXISTS inspection_provider_id text REFERENCES provider_profiles(id) ON DELETE SET NULL`);
   logger.info("Schema migration applied: Preferred Provider early-access columns");
 }
 

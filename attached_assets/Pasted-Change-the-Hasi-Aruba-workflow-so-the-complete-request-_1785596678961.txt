@@ -1,0 +1,328 @@
+Change the Hasi Aruba workflow so the complete request process runs automatically after the 30-minute Preferred Provider early-access period.
+
+The admin should monitor the system and handle exceptions only. Normal requests must not depend on an admin clicking approve, publish, assign, or send.
+
+CORE WORKFLOW
+
+1. Customer submits a request.
+2. The request is saved and the customer immediately receives:
+   - Request number
+   - Secure tracking link
+   - Confirmation email
+   - WhatsApp confirmation when enabled
+
+3. During the first 30 minutes:
+   - Admin sees the request immediately.
+   - Matching approved providers marked “Hasi Preferred Provider” see it immediately.
+   - Regular providers do not see it yet unless manually invited.
+   - Admin may correct, pause, cancel, flag, or manually release the request.
+   - Preferred Providers may submit a quote, request an inspection, ask for clarification, or decline.
+
+4. At the end of 30 minutes:
+   - Automatically release the opportunity to all other approved matching providers.
+   - Do not require an admin action.
+   - Notify newly eligible providers automatically.
+
+5. If every matching Preferred Provider declines before 30 minutes:
+   - Release the opportunity to regular matching providers immediately.
+   - Do not wait for the timer to expire.
+
+6. If there are no matching Preferred Providers:
+   - Keep the request visible to admin for the 30-minute period.
+   - Then automatically release it to regular matching providers.
+   - Admin may release it earlier manually.
+
+AUTOMATIC PROVIDER MATCHING
+
+A provider may automatically receive the opportunity only when:
+
+- Provider is approved and active
+- Provider offers the requested service
+- Provider serves the requested area or selected “All Aruba”
+- Provider is allowed to receive new opportunities
+- Provider is not suspended
+- Provider is not blocked because of overdue balances
+- Provider has not already declined this request
+
+Do not automatically send the opportunity to providers outside the requested service area.
+
+The admin may manually invite an outside-area provider when needed.
+
+PROVIDER RESPONSES
+
+Providers may choose:
+
+- Submit Quote
+- Request Inspection
+- Ask Hasi for Clarification
+- Decline Opportunity
+
+A provider does not appear to the customer merely because they viewed the request.
+
+A provider becomes a customer option only after submitting:
+
+- A complete valid quotation, or
+- A complete valid inspection offer
+
+Providers who decline, ignore, or only ask for clarification must not appear as customer options.
+
+AUTOMATIC QUOTE PUBLISHING
+
+When an eligible provider submits a complete and valid quote:
+
+1. Save the quote.
+2. Automatically publish it to the customer comparison page.
+3. Update the customer status page.
+4. Notify the customer by email.
+5. Notify the customer by WhatsApp when enabled and consent exists.
+6. Show the provider that the quote was submitted successfully.
+7. Record the action in the audit log.
+
+Do not require admin approval or a “Send Quotes to Customer” button for normal valid quotes.
+
+The admin may still hide, flag, remove, or request corrections when something is inappropriate.
+
+INSPECTION OFFERS
+
+When an eligible provider submits an inspection offer, automatically show it to the customer.
+
+The inspection card should include:
+
+- Provider name
+- Provider photo or logo
+- Real rating or “New Provider”
+- Verification badges
+- Provider message
+- Inspection type:
+  - Free
+  - Paid
+  - Fee deducted if hired
+- Inspection fee when applicable
+- Proposed dates and times
+- Accept Inspection
+- Decline Inspection
+
+Do not require admin approval.
+
+WHEN CUSTOMER ACCEPTS AN INSPECTION
+
+Automatically:
+
+1. Save the appointment selected.
+2. Notify the provider.
+3. Notify the customer.
+4. Reveal customer contact information and service address to the accepted provider.
+5. Reveal provider contact information to the customer.
+6. Change the request status to “Inspection scheduled.”
+7. Add it to both dashboards and timelines.
+8. Send appointment reminders.
+9. Record all actions in the audit log.
+
+Accepting an inspection does not yet mean the provider has won the final job.
+
+After inspecting the work, the provider submits a final quote. That quote automatically appears to the customer for approval.
+
+CUSTOMER QUOTE SELECTION
+
+When the customer chooses a valid provider quote:
+
+1. Mark that quote selected.
+2. Mark other quote responses as not selected.
+3. Create the job automatically.
+4. Reveal customer contact details and exact service address to the selected provider.
+5. Reveal provider contact details to the customer.
+6. Notify both sides by email.
+7. Notify both sides through WhatsApp when enabled.
+8. Add the job to the provider dashboard.
+9. Update the customer tracking page.
+10. Record everything in the audit log.
+
+The provider already confirmed interest by submitting the quote, so do not require a second admin approval.
+
+CUSTOMER PAGES
+
+The secure customer status page should automatically show:
+
+- Current request status
+- Timeline
+- Quotes received
+- Inspection offers received
+- Selected inspection appointment
+- Selected provider
+- Active job status
+- Completion confirmation
+- Review invitation
+
+Use separate sections:
+
+- Quotes received
+- Inspection offers
+
+Do not show an empty comparison page when only inspection offers exist.
+
+AUTOMATIC NOTIFICATIONS
+
+Automatically notify customers for:
+
+- Request received
+- Provider options available
+- Inspection offer received
+- Inspection scheduled
+- Quote selected
+- Provider contact available
+- Appointment reminder
+- Work marked completed
+- Completion confirmation required
+- Review invitation
+
+Automatically notify providers for:
+
+- Preferred Provider early-access opportunity
+- Regular matching opportunity
+- Customer accepted inspection
+- Customer selected quote
+- Appointment reminder
+- Completion confirmation
+- Monthly statement
+
+Use Resend for email and Twilio WhatsApp when configured.
+
+When either service is missing:
+
+- Do not crash
+- Use the existing development outbox
+- Keep the rest of the workflow functioning
+
+Avoid duplicate notifications.
+
+When several responses arrive close together, group customer notifications where practical.
+
+STOPPING ADDITIONAL INVITES
+
+Use configurable settings.
+
+Default:
+
+- Preferred Provider early access: 30 minutes
+- Maximum active provider invitations: 6
+- Target valid customer options: 3
+
+After three valid quotes or inspection options are available:
+
+- Stop automatically inviting additional providers.
+- Existing invited providers may still finish a response before their deadline.
+- Admin can override this limit.
+
+ADMIN ROLE
+
+The admin is an exception manager, not a required step.
+
+Admin may:
+
+- View all activity
+- Correct category or area
+- Pause automatic release
+- Release immediately
+- Hold a suspicious request
+- Cancel a request
+- Invite additional providers
+- Hide an inappropriate response
+- Request a provider correction
+- Handle disputes
+- Reverse a selection with a required reason
+- Configure timing and invitation limits
+
+Admin should not normally need to:
+
+- Approve every quote
+- Approve every inspection offer
+- Publish options
+- Assign a provider
+- Create the job manually
+- Send every customer update manually
+
+AUTOMATION RELIABILITY
+
+The 30-minute release must run on the server using a reliable scheduled worker, queue, or recurring background process.
+
+It must not depend on:
+
+- An admin being logged in
+- A provider being logged in
+- A browser tab remaining open
+- Someone manually refreshing the page
+
+Use database timestamps and idempotent processing so:
+
+- Requests are not released twice
+- Providers do not receive duplicate invitations
+- Customers do not receive duplicate messages
+- Jobs are not created twice
+
+Store:
+
+- Early-access start time
+- General-release time
+- Automatic-release status
+- Providers notified
+- Responses received
+- Notification history
+- Admin overrides
+
+CUSTOMER-FACING LANGUAGE
+
+Do not expose internal terms such as:
+
+- Admin timeout
+- Preferred Provider window
+- Invitation batch
+- Automatic release
+
+Customer-facing statuses should say:
+
+- Request received
+- Your request is being reviewed
+- Local providers are reviewing your request
+- Provider options are available
+- Inspection scheduled
+- Provider selected
+- Work in progress
+- Completion awaiting confirmation
+- Completed
+
+TEST THE COMPLETE AUTOMATION
+
+Test:
+
+1. Preferred Provider responds during the first 30 minutes.
+2. Preferred Provider quote appears automatically.
+3. Preferred Provider inspection offer appears automatically.
+4. All Preferred Providers decline early.
+5. Thirty minutes expire with no admin action.
+6. Regular matching providers receive the opportunity automatically.
+7. Provider submits a quote after general release.
+8. Customer sees the quote without admin approval.
+9. Customer accepts an inspection.
+10. Provider submits final quote after inspection.
+11. Customer chooses a quote.
+12. Job is created automatically.
+13. Contact details remain private until inspection acceptance or quote selection.
+14. Maximum invitation and response limits work.
+15. Admin pauses automatic release.
+16. Duplicate scheduler executions do not create duplicate invitations.
+17. Email and WhatsApp notifications do not duplicate.
+18. English and Spanish workflows both work.
+19. The process continues while no admin is logged in.
+20. Suspended, unmatched, or blocked providers never receive opportunities.
+
+Do not redesign unrelated pages or rebuild working systems.
+
+After implementation, provide:
+
+- Exact automatic workflow implemented
+- Background scheduler or queue approach used
+- Settings added
+- Database changes
+- Tests passed
+- Tests failed
+- Remaining manual exceptions

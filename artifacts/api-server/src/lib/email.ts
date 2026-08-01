@@ -334,3 +334,63 @@ export function reviewInvitationEmail(lang: "en" | "es", requestNumber: string, 
   const subject = lang === "es" ? `Deja tu reseña — ${requestNumber}` : `Leave your review — ${requestNumber}`;
   return buildEmail(lang, subject, content);
 }
+
+    export function newOptionAvailableEmail(lang: "en" | "es", customerName: string, requestNumber: string, comparisonUrl: string): string {
+    const en = `
+      <h2>New Option Available — ${requestNumber}</h2>
+      <p>Hi ${customerName},</p>
+      <p>A new provider option has been added for your service request <strong>${requestNumber}</strong>.</p>
+      <p>Visit your options page to compare all available quotes and inspection offers:</p>
+      <p><a href="${comparisonUrl}" class="btn">View Your Options</a></p>
+      <p>Your link: <a href="${comparisonUrl}">${comparisonUrl}</a></p>`;
+    const es = `
+      <h2>Nueva Opción Disponible — ${requestNumber}</h2>
+      <p>Hola ${customerName},</p>
+      <p>Se ha agregado una nueva opción de proveedor para tu solicitud <strong>${requestNumber}</strong>.</p>
+      <p>Visita tu página de opciones para comparar todas las cotizaciones y ofertas de inspección disponibles:</p>
+      <p><a href="${comparisonUrl}" class="btn">Ver Tus Opciones</a></p>`;
+    const content = lang === "es" ? es : en;
+    const subject = lang === "es" ? `Nueva opción disponible — ${requestNumber}` : `New option available — ${requestNumber}`;
+    return buildEmail(lang, subject, content);
+    }
+
+    export function inspectionScheduledEmail(
+    lang: "en" | "es",
+    recipientName: string,
+    requestNumber: string,
+    otherPartyName: string,
+    isCustomer: boolean,
+    ): string {
+    const enCustomer = `
+      <h2>Inspection Scheduled — ${requestNumber}</h2>
+      <p>Hi ${recipientName},</p>
+      <p>You've accepted an inspection with <strong>${otherPartyName}</strong> for request <strong>${requestNumber}</strong>.</p>
+      <p>The provider will contact you to confirm the exact date and time. Please ensure access to the property is available.</p>
+      <p>After the inspection, the provider will submit a final quote for your approval.</p>`;
+    const enProvider = `
+      <h2>Inspection Accepted — ${requestNumber}</h2>
+      <p>Hi ${recipientName},</p>
+      <p>The customer <strong>${otherPartyName}</strong> has accepted your inspection offer for request <strong>${requestNumber}</strong>.</p>
+      <p>Please contact the customer to confirm the exact date and time for the inspection.</p>
+      <p>After completing the inspection, submit your final quote through your provider dashboard.</p>`;
+    const esCustomer = `
+      <h2>Inspección Programada — ${requestNumber}</h2>
+      <p>Hola ${recipientName},</p>
+      <p>Has aceptado una inspección con <strong>${otherPartyName}</strong> para la solicitud <strong>${requestNumber}</strong>.</p>
+      <p>El proveedor te contactará para confirmar la fecha y hora exacta.</p>
+      <p>Después de la inspección, el proveedor enviará una cotización final para tu aprobación.</p>`;
+    const esProvider = `
+      <h2>Inspección Aceptada — ${requestNumber}</h2>
+      <p>Hola ${recipientName},</p>
+      <p>El cliente <strong>${otherPartyName}</strong> ha aceptado tu oferta de inspección para la solicitud <strong>${requestNumber}</strong>.</p>
+      <p>Por favor contacta al cliente para confirmar la fecha y hora exacta de la inspección.</p>
+      <p>Después de completar la inspección, envía tu cotización final desde tu panel de proveedor.</p>`;
+    const content = lang === "es"
+      ? (isCustomer ? esCustomer : esProvider)
+      : (isCustomer ? enCustomer : enProvider);
+    const subject = lang === "es"
+      ? (isCustomer ? `Inspección programada — ${requestNumber}` : `Inspección aceptada — ${requestNumber}`)
+      : (isCustomer ? `Inspection scheduled — ${requestNumber}` : `Inspection accepted — ${requestNumber}`);
+    return buildEmail(lang, subject, content);
+    }
+    

@@ -12,9 +12,10 @@ const ALLOWED_IMAGE_CONTENT_TYPES = new Set([
 const MAX_FILE_SIZE_BYTES = 10 * 1024 * 1024;
 import { generateId, generateSecureToken, formatRequestNumber } from "../lib/tokens";
 import { logAudit } from "../lib/audit";
-import { sendEmail, customerRequestConfirmation, completionConfirmationEmail, reviewInvitationEmail, providerSelectedEmail, customerSelectionConfirmationEmail, preferredProviderOpportunityEmail } from "../lib/email";
+import { sendEmail, customerRequestConfirmation, completionConfirmationEmail, reviewInvitationEmail, providerSelectedEmail, customerSelectionConfirmationEmail, preferredProviderOpportunityEmail, inspectionScheduledEmail } from "../lib/email";
 import { logger } from "../lib/logger";
 import { triggerGeneralRelease } from "../lib/autoRelease";
+import { autoPublishResponse } from "../lib/autoPublish";
 
 const router = Router();
 
@@ -474,6 +475,86 @@ router.post("/comparison/:token/select", async (req, res) => {
   res.json({ message: "Provider selected", jobId, confirmationToken });
 });
 
+    // POST /api/requests/comparison/:token/accept-inspection
+    router.post("/comparison/:token/accept-inspection", async (req, res) => {
+    const { responseId } = req.body as { responseId: string };
+    const [request] = await db.select().from(customerRequestsTable)
+      .where(eq(customerRequestsTable.comparisonToken, req.params.token)).limit(1);
+    if (!request) { res.status(404).json({ error: "Not found" }); return; }
+    if (request.status !== "options_available") {
+      res.status(400).json({ error: "Inspection acceptance not available for this request" }); return;
+    }
+
+    const [response] = await db.select().from(providerResponsesTable)
+      .where(and(
+        eq(providerResponsesTable.id, responseId),
+        eq(providerResponsesTable.requestId, request.id),
+        eq(providerResponsesTable.status, "approved"),
+        eq(providerResponsesTable.responseType, "inspection"),
+      )).limit(1);
+    if (!response) { res.status(400).json({ error: "Inspection response not found or not eligible" }); return; }
+
+    const [provider] = await db.select().from(providerProfilesTable)
+      .where(eq(providerProfilesTable.id, response.providerId)).limit(1);
+
+    class AcceptConflict extends Error {}
+    let conflictOccurred = false;
+
+    try {
+      await db.transaction(async (tx) => {
+        const updated = await tx.update(customerRequestsTable)
+          .set({ status: "inspection_scheduled", ...({"inspectionScheduledAt": new Date(), "inspectionProviderId": response.providerId} as any) })
+          .where(and(eq(customerRequestsTable.id, request.id), eq(customerRequestsTable.status, "options_available")))
+          .returning({ id: customerRequestsTable.id });
+        if (updated.length === 0) throw new AcceptConflict("conflict");
+
+        await tx.update(providerResponsesTable).set({ status: "selected" })
+          .where(eq(providerResponsesTable.id, responseId));
+
+        await tx.insert(requestStatusHistoryTable).values({
+          id: generateId(), requestId: request.id,
+          status: "inspection_scheduled", changedBy: "customer",
+        });
+      });
+    } catch (err) {
+      if (err instanceof AcceptConflict) {
+        conflictOccurred = true;
+      } else {
+        throw err;
+      }
+    }
+
+    if (conflictOccurred) {
+      res.status(409).json({ error: "Inspection could not be accepted — please refresh and try again" });
+      return;
+    }
+
+    const lang = (request.preferredLanguage as "en" | "es") ?? "en";
+
+    if (request.email) {
+      try {
+        const html = inspectionScheduledEmail(lang, request.fullName, request.requestNumber, provider?.displayName ?? "the provider", true);
+        await sendEmail({ to: request.email, subject: lang === "es" ? `Inspección programada — ${request.requestNumber}` : `Inspection scheduled — ${request.requestNumber}`, html });
+      } catch { /* non-fatal */ }
+    }
+
+    if (provider?.accountId) {
+      const [acct] = await db.select({ email: providerAccountsTable.email, preferredLanguage: providerAccountsTable.preferredLanguage })
+        .from(providerAccountsTable).where(eq(providerAccountsTable.id, provider.accountId)).limit(1);
+      if (acct?.email) {
+        try {
+          const provLang = (acct.preferredLanguage === "es" ? "es" : "en") as "en" | "es";
+          const html = inspectionScheduledEmail(provLang, provider.displayName ?? "Provider", request.requestNumber, request.fullName, false);
+          await sendEmail({ to: acct.email, subject: provLang === "es" ? `Inspección aceptada — ${request.requestNumber}` : `Inspection accepted — ${request.requestNumber}`, html });
+        } catch { /* non-fatal */ }
+      }
+    }
+
+    await logAudit({ actor: request.email, action: "accept_inspection", entityType: "request", entityId: request.id, description: `Customer accepted inspection from ${provider?.displayName}` });
+    res.json({ message: "Inspection accepted" });
+    });
+
+    
 // GET /api/requests/confirm/:token
 router.get("/confirm/:token", async (req, res) => {
   const [request] = await db.select().from(customerRequestsTable).where(eq(customerRequestsTable.confirmationToken, req.params.token)).limit(1);

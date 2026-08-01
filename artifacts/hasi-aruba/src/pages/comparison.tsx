@@ -1,3 +1,4 @@
+import React from 'react';
 import { useParams, Link } from 'wouter';
 import { useI18n } from '@/contexts/i18n-context';
 import { useGetComparisonPage, useSelectProvider } from '@workspace/api-client-react';
@@ -103,8 +104,32 @@ export default function ComparisonPage() {
   const { t } = useI18n();
   const { data: comparison, isLoading, isError } = useGetComparisonPage(token!);
   const selectProvider = useSelectProvider();
+    const [acceptingInspectionId, setAcceptingInspectionId] = React.useState<string | null>(null);
+    const [inspectionError, setInspectionError] = React.useState<string | null>(null);
 
-  if (isLoading) {
+    const handleAcceptInspection = async (responseId: string) => {
+      setAcceptingInspectionId(responseId);
+      setInspectionError(null);
+      try {
+        const res = await fetch(`/api/requests/comparison/${token}/accept-inspection`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ responseId }),
+        });
+        if (res.ok) {
+          window.location.reload();
+        } else {
+          const d = await res.json().catch(() => ({}));
+          setInspectionError((d as any).error ?? 'Failed to accept inspection');
+        }
+      } catch {
+        setInspectionError('Failed to accept inspection');
+      } finally {
+        setAcceptingInspectionId(null);
+      }
+    };
+
+    if (isLoading) {
     return (
       <div className="min-h-screen flex flex-col bg-background">
         <Header />
@@ -419,28 +444,38 @@ export default function ComparisonPage() {
 
                     {/* ── CTA ── */}
                     <div className="mt-auto pt-2">
-                      {!comparison.selectedProviderId && (
+                      {!comparison.selectedProviderId && !isSelected && hasInspection && !hasQuote && (
+                        <Button
+                          onClick={() => handleAcceptInspection(option.responseId)}
+                          disabled={acceptingInspectionId === option.responseId}
+                          className="w-full"
+                          size="lg"
+                        >
+                          {acceptingInspectionId === option.responseId
+                            ? <><Loader2 className="h-4 w-4 animate-spin mr-2" />Accepting…</>
+                            : 'Accept Inspection'}
+                        </Button>
+                      )}
+                      {!comparison.selectedProviderId && !isSelected && (!hasInspection || hasQuote) && (
                         <Button
                           onClick={() => handleSelectProvider(option.responseId)}
                           disabled={selectProvider.isPending}
                           className="w-full"
                           size="lg"
                         >
-                          {selectProvider.isPending ? (
-                            <>
-                              <Loader2 className="h-4 w-4 animate-spin mr-2" />
-                              {t('comparison.selecting')}
-                            </>
-                          ) : (
-                            t('comparison.selectProvider')
-                          )}
+                          {selectProvider.isPending
+                            ? <><Loader2 className="h-4 w-4 animate-spin mr-2" />{t('comparison.selecting')}</>
+                            : t('comparison.selectProvider')}
                         </Button>
                       )}
                       {isSelected && (
                         <div className="flex items-center justify-center gap-2 text-secondary font-semibold py-2.5 rounded-xl bg-secondary/10">
                           <CheckCircle2 className="h-5 w-5" />
-                          {t('comparison.selected')}
+                          {hasInspection && !hasQuote ? 'Inspection accepted' : t('comparison.selected')}
                         </div>
+                      )}
+                      {inspectionError && (
+                        <p className="text-xs text-destructive mt-2 text-center">{inspectionError}</p>
                       )}
                     </div>
                   </CardContent>

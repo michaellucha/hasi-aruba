@@ -4,6 +4,7 @@ import { eq, and, desc, sql, avg, count, sum, isNull, gt, or } from "drizzle-orm
 import { requireAuth, type AuthenticatedRequest } from "../lib/auth";
 import { generateId, generateSecureToken } from "../lib/tokens";
 import { calculatePricingBreakdown } from "../lib/pricing";
+    import { autoPublishResponse } from "../lib/autoPublish";
 import { sendEmail, completionConfirmationEmail } from "../lib/email";
 import { logAudit } from "../lib/audit";
 
@@ -476,15 +477,20 @@ router.post("/invites/:token/respond", async (req, res) => {
         inspectionFee: strictNum(body.inspectionFee, "inspectionFee"),
         clarificationMessage: toStr(body.clarificationMessage),
         declineReason: toStr(body.declineReason),
+        appointmentOptionsJson: typeof body.appointmentOptionsJson === "string" ? body.appointmentOptionsJson : null,
         estimatedHasiFee,
         estimatedProviderEarnings,
         pricingSnapshotJson,
       });
     });
     res.status(201).json({ responseId, message: "Response submitted" });
-  } catch (e: unknown) {
-    const err = e as { httpStatus?: number; message?: string };
-    if (err.httpStatus === 410) { res.status(410).json({ error: "This invite has expired" }); return; }
+      // Auto-publish valid responses immediately — fire-and-forget, non-fatal
+      if (responseType === "quote" || responseType === "inspection") {
+        autoPublishResponse(responseId, invite.requestId).catch(() => {});
+      }
+    } catch (e: unknown) {
+      const err = e as { httpStatus?: number; message?: string };
+      if (err.httpStatus === 410) { res.status(410).json({ error: "This invite has expired" }); return; }
     if (err.httpStatus === 409) { res.status(409).json({ error: "Invite already responded — concurrent submission rejected" }); return; }
     throw e;
   }

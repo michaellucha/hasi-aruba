@@ -16,6 +16,8 @@ interface PlatformSettings {
   foundingProviderEnabled: boolean;
   foundingProviderFreeJobs: number;
   preferredProviderEarlyAccessMinutes: number;
+  maxActiveInvitations: number;
+  targetValidOptions: number;
 }
 
 export default function AdminSettingsPage() {

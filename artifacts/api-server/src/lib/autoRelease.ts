@@ -2,8 +2,8 @@
  * Auto-release helper: finds requests whose early-access window has expired
  * and releases them to all regular matching providers.
  */
-import { db, customerRequestsTable, requestProviderInvitesTable, requestOpportunityEventsTable, providerProfilesTable, providerServicesTable, providerAreasTable, providerAccountsTable, serviceCategoriesTable, arubaAreasTable, platformSettingsTable } from "@workspace/db";
-import { eq, and, lt, isNotNull, isNull } from "drizzle-orm";
+import { db, customerRequestsTable, requestProviderInvitesTable, requestOpportunityEventsTable, providerProfilesTable, providerServicesTable, providerAreasTable, providerAccountsTable, serviceCategoriesTable, arubaAreasTable, platformSettingsTable, providerResponsesTable } from "@workspace/db";
+import { eq, and, lt, isNotNull, isNull, count, sql } from "drizzle-orm";
 import { generateId, generateSecureToken } from "./tokens";
 import { sendEmail, generalReleaseOpportunityEmail } from "./email";
 import { logger } from "./logger";
@@ -75,6 +75,8 @@ export async function triggerGeneralRelease(requestId: string): Promise<void> {
     // Load category/area names for email (best-effort, no throw)
     const [settings] = await db.select().from(platformSettingsTable).where(eq(platformSettingsTable.id, "singleton")).limit(1).catch(() => [null]);
     const publicUrl = (settings as any)?.hasiPublicUrl ?? "https://hasiaruba.com";
+    const targetValidOptions: number = (settings as any)?.targetValidOptions ?? 3;
+    const maxActiveInvitations: number = (settings as any)?.maxActiveInvitations ?? 6;
     const [categoryRow] = await db.select({ name: serviceCategoriesTable.name }).from(serviceCategoriesTable).where(eq(serviceCategoriesTable.id, request.categoryId)).limit(1).catch(() => []);
     const [areaRow] = await db.select({ name: arubaAreasTable.name }).from(arubaAreasTable).where(eq(arubaAreasTable.id, request.areaId)).limit(1).catch(() => []);
 
