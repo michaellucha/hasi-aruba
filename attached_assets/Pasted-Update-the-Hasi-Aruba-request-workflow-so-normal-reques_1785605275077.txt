@@ -1,0 +1,465 @@
+Update the Hasi Aruba request workflow so normal requests can operate automatically without requiring admin approval at every step.
+
+Do not rebuild working pages, APIs, authentication, database tables, provider registration, customer request forms, quotations, inspections, jobs, invoices, reviews, or notifications. Integrate this automation into the existing system.
+
+CORE PRINCIPLE
+
+The admin should monitor the platform and handle exceptions only.
+
+For normal valid requests, the system should automatically:
+
+- Match providers
+- Release opportunities
+- Display provider interest
+- Publish valid quotes and inspection offers
+- Notify customers and providers
+- Create jobs after customer selection
+- Track completion
+- Request customer confirmation
+- Record the final Hasi fee
+
+The system must never automatically choose a provider for the customer.
+
+FIRST 30 MINUTES
+
+Immediately after a customer submits a request:
+
+1. Save the request.
+2. Generate the request number and secure tracking link.
+3. Send the confirmation email.
+4. Send WhatsApp confirmation when configured and consent was provided.
+5. Show the request to the admin immediately.
+6. Show the opportunity immediately to eligible matching providers marked Hasi Preferred Provider.
+
+During these first 30 minutes:
+
+The admin may:
+
+- Review the request
+- Correct the category
+- Correct the area
+- Pause automatic release
+- Cancel or flag the request
+- Release it to regular providers immediately
+- Invite another provider manually
+
+Hasi Preferred Providers may:
+
+- Mark themselves interested
+- Submit a quote
+- Request an inspection
+- Ask Hasi for clarification
+- Decline the opportunity
+
+Regular providers should not see the request during these first 30 minutes unless the admin manually invites them.
+
+AFTER 30 MINUTES
+
+When the 30-minute Preferred Provider period expires:
+
+- Automatically release the opportunity to all eligible regular matching providers.
+- Do not require the admin to click anything.
+- Notify the newly eligible providers automatically.
+- Do not send duplicate invitations.
+
+If every eligible Preferred Provider declines before the 30 minutes expire:
+
+- Release the request to regular matching providers immediately.
+- Do not wait for the timer.
+
+If no matching Preferred Providers exist:
+
+- Keep the normal 30-minute period.
+- Then automatically release it to regular matching providers.
+- The admin may release it earlier manually.
+
+PREFERRED PROVIDER BUG FIX
+
+Preferred Provider status gives early access only.
+
+It must not permanently exclude a provider from general release.
+
+At general release:
+
+- Include every eligible matching provider who has not already received an invitation.
+- This includes Preferred Providers whose early-access invitation failed or was missed.
+- Prevent duplicate invitations.
+
+PROVIDER ELIGIBILITY
+
+A provider may receive an opportunity only when:
+
+- Provider is approved
+- Provider is active
+- Opportunities are not paused
+- Provider offers the requested service category
+- Provider serves the requested area or has Anywhere in Aruba enabled
+- Provider accepted the current provider agreement
+- Provider is not suspended
+- Provider is not blocked from new opportunities
+- Provider has not already declined the request
+- Provider has not already received the same invitation
+
+Make sure the profile setting Anywhere in Aruba correctly saves and updates the serves_all_aruba database value.
+
+PROVIDER ACTIONS
+
+Providers should have these actions:
+
+1. Interested / Reviewing
+2. Submit Quote
+3. Request Inspection
+4. Ask Hasi for Clarification
+5. Decline Opportunity
+
+A provider does not become a customer option simply by viewing the request.
+
+CUSTOMER VISIBILITY WHILE PROVIDERS REVIEW
+
+Do not show provider names, logos, profile links, or identities when providers only mark themselves Interested or Reviewing.
+
+Show only an anonymous summary such as:
+
+- “1 local provider is reviewing your request.”
+- “2 local providers are interested.”
+
+Do not reveal which providers they are.
+
+Providers who only:
+
+- Viewed the request
+- Asked for clarification
+- Ignored the request
+- Declined
+
+must not appear as customer options.
+
+AUTOMATIC QUOTE PUBLISHING
+
+When an eligible provider submits a complete valid quote:
+
+1. Save the quote.
+2. Automatically make it visible on the customer’s secure status or comparison page.
+3. Update the request status.
+4. Notify the customer by email.
+5. Notify the customer by WhatsApp when enabled.
+6. Record the action in the audit log.
+
+Do not require:
+
+- Admin approval
+- A Send Quotes to Customer button
+- Manual publishing
+
+The admin may still hide, flag, or request corrections for inappropriate responses.
+
+ANONYMOUS CUSTOMER OFFER CARDS
+
+Before the customer selects an offer, do not show:
+
+- Provider business name
+- Provider personal name
+- Logo
+- WhatsApp number
+- Email
+- Website
+- Social-media accounts
+- Exact address
+- External contact buttons
+- Public provider profile link
+
+Display providers anonymously as:
+
+- Provider A
+- Provider B
+- Provider C
+
+Anonymous quote cards may show:
+
+- Real Hasi rating or New Provider
+- Number of verified Hasi reviews
+- Admin-controlled verification badges
+- Main services
+- General experience
+- Availability
+- Quote price
+- Included work
+- Excluded work
+- Estimated duration
+- Deposit requirement
+- Warranty
+- Inspection information when applicable
+
+Do not show work photos containing visible:
+
+- Company logos
+- Phone numbers
+- Websites
+- Social-media handles
+- Vehicle branding
+- Watermarks
+- Other identifying information
+
+Do not attempt complicated automatic image editing during this task. Hide identifying work photos until they are manually approved or until the customer selects the provider.
+
+INSPECTION OFFERS
+
+When an eligible provider submits a complete inspection offer, automatically show it to the customer without admin approval.
+
+Before acceptance, display it anonymously as Provider A, Provider B, or Provider C.
+
+Show:
+
+- Inspection type
+  - Free
+  - Paid
+  - Fee deducted if hired
+- Inspection fee when applicable
+- Provider message
+- Proposed appointment dates and times
+- Accept Inspection
+- Decline Inspection
+
+Do not reveal the provider’s identity or contact information before the customer accepts the inspection.
+
+CUSTOMER ACCEPTS INSPECTION
+
+When the customer accepts an inspection:
+
+1. Save the selected appointment.
+2. Reveal the provider’s name, logo, and contact information to the customer.
+3. Reveal the customer’s necessary contact information and service address to that provider.
+4. Notify both sides.
+5. Change the request status to Inspection Scheduled.
+6. Add the appointment to both timelines and dashboards.
+7. Send appointment reminders.
+8. Record the contact-reveal timestamp.
+9. Create an audit-log entry.
+
+Accepting an inspection does not automatically award the final repair job.
+
+After the inspection, the provider must submit a final quote.
+
+The final quote should automatically appear to the customer.
+
+CUSTOMER SELECTS A QUOTE
+
+When the customer selects a valid quote:
+
+1. Save the selected quote.
+2. Mark the other quotes as not selected.
+3. Create the job automatically.
+4. Reveal the selected provider’s full identity, logo, and contact information.
+5. Reveal the customer’s contact information and exact service address to the selected provider.
+6. Notify the customer.
+7. Notify the provider.
+8. Add the job to the provider dashboard.
+9. Update the customer tracking page.
+10. Record the contact-reveal timestamp.
+11. Create audit-log entries.
+
+The provider already confirmed interest by submitting the quote, so do not require another admin approval.
+
+CUSTOMER STATUS PAGE
+
+The secure customer status page should automatically show:
+
+- Request number
+- Current request status
+- Timeline
+- Number of providers reviewing
+- Anonymous quotes received
+- Anonymous inspection offers received
+- Selected inspection appointment
+- Selected provider after acceptance
+- Active job status
+- Completion confirmation
+- Review invitation
+
+Use sections such as:
+
+- Providers reviewing your request
+- Quotes received
+- Inspection offers
+
+Do not show an empty comparison page when only inspection offers exist.
+
+PROVIDER IDENTITY RULE
+
+Provider identity must remain hidden until:
+
+- The customer selects that provider’s quote, or
+- The customer accepts that provider’s inspection offer
+
+Before that moment, use anonymous provider labels only.
+
+AUTOMATIC NOTIFICATIONS
+
+Automatically notify customers when:
+
+- Request is received
+- Providers are reviewing the request
+- First valid quote becomes available
+- First inspection offer becomes available
+- Additional options become available
+- Inspection is scheduled
+- Quote is selected
+- Provider details are available
+- Appointment reminder is due
+- Provider marks work completed
+- Completion confirmation is required
+- Review can be submitted
+
+Automatically notify providers when:
+
+- Preferred Provider early-access opportunity is available
+- General matching opportunity is available
+- Customer accepts an inspection
+- Customer selects their quote
+- Appointment reminder is due
+- Completion confirmation is received
+- Monthly statement is available
+
+Use:
+
+- Resend for email
+- Twilio WhatsApp when configured
+- Existing development outboxes when credentials are missing
+
+Do not crash when Resend or Twilio is not configured.
+
+Avoid duplicate notifications.
+
+When several provider responses arrive within a short period, group customer notifications when practical.
+
+INVITATION LIMITS
+
+Use configurable settings.
+
+Default:
+
+- Preferred Provider early-access period: 30 minutes
+- Maximum active invitations: 6
+- Target customer options: 3
+
+After three valid quote or inspection options are available:
+
+- Stop automatically inviting additional providers.
+- Providers already invited may still respond before their deadline.
+- Admin may override the limit.
+
+ADMIN ROLE
+
+The admin is an exception manager.
+
+The admin may:
+
+- View all requests
+- Correct service or area
+- Pause automation
+- Release opportunities early
+- Cancel or flag suspicious requests
+- Invite additional providers
+- Hide inappropriate responses
+- Request corrections
+- Handle disputes
+- Reverse a selection with a required reason
+- Configure timing and invitation limits
+
+The admin should not normally need to:
+
+- Approve every quote
+- Approve every inspection
+- Publish provider options
+- Assign a provider
+- Create a job manually
+- Send every update manually
+
+AUTOMATION RELIABILITY
+
+The 30-minute release and automatic workflow must run on the server.
+
+It must not depend on:
+
+- Admin being logged in
+- Provider being logged in
+- Customer keeping a browser open
+- A browser tab remaining active
+- Someone refreshing the page
+
+Use a reliable server worker, scheduler, or queue.
+
+Use database timestamps and idempotent processing so:
+
+- Requests are not released twice
+- Providers do not receive duplicate invitations
+- Quotes are not published twice
+- Notifications are not sent twice
+- Jobs are not created twice
+- Contact details are not revealed incorrectly
+
+CUSTOMER-FACING STATUS WORDING
+
+Do not expose internal terms such as:
+
+- Admin timeout
+- Preferred Provider window
+- Invitation batch
+- Automatic release
+
+Use simple customer statuses:
+
+- Request received
+- Your request is being reviewed
+- Local providers are reviewing your request
+- Provider options are available
+- Inspection scheduled
+- Provider selected
+- Work in progress
+- Completion awaiting confirmation
+- Completed
+
+LANGUAGES
+
+All new text must support:
+
+- English
+- Spanish
+
+Use the existing translation system.
+
+Do not hardcode English-only text.
+
+UNATTENDED TEST
+
+After implementation, run one complete test with no admin action after submission:
+
+1. Submit a Plumbing request as a guest.
+2. Confirm matching Preferred Providers receive it immediately.
+3. Confirm the customer sees only an anonymous provider count while providers are reviewing.
+4. Let the 30-minute release execute automatically.
+5. Confirm eligible regular providers receive the opportunity.
+6. Submit one quote as a provider.
+7. Confirm it appears automatically as Provider A without name or logo.
+8. Submit one inspection offer.
+9. Confirm it appears automatically and anonymously.
+10. Customer accepts the inspection or selects the quote.
+11. Confirm provider identity and contact details are revealed only after acceptance.
+12. Confirm the job is created automatically after quote selection.
+13. Confirm both sides receive notifications.
+14. Confirm no admin approval was required.
+15. Confirm no duplicate invitations, jobs, or notifications were created.
+16. Confirm the flow works in English and Spanish.
+
+Do not add unrelated features or redesigns.
+
+After completing this task, provide only:
+
+- Workflow implemented
+- Files changed
+- Database changes
+- Scheduler or worker used
+- Tests passed
+- Tests failed
+- Remaining situations requiring admin intervention
+- Confirmation whether Hasi is ready for an unattended controlled-beta test
