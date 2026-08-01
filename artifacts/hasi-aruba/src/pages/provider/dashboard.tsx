@@ -1,61 +1,302 @@
 import { ProviderLayout } from '@/components/provider-layout';
-import { useGetProviderDashboardOverview } from '@workspace/api-client-react';
+import { useGetProviderDashboardOverview, useGetMyProviderProfile } from '@workspace/api-client-react';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
-import { Mail, TrendingUp, Briefcase, CheckCircle2, Star, DollarSign, Calendar, Inbox } from 'lucide-react';
+import { Button } from '@/components/ui/button';
+import { Link } from 'wouter';
+import { useI18n } from '@/contexts/i18n-context';
+import {
+  Mail,
+  TrendingUp,
+  Briefcase,
+  CheckCircle2,
+  Star,
+  DollarSign,
+  Calendar,
+  Inbox,
+  ChevronRight,
+  AlertCircle,
+  Clock,
+  User,
+} from 'lucide-react';
+
+// ─── Skeleton helpers ─────────────────────────────────────────────────────────
+
+function SkeletonCard() {
+  return (
+    <Card className="animate-pulse">
+      <CardContent className="p-5">
+        <div className="h-3 bg-muted rounded w-1/2 mb-3" />
+        <div className="h-7 bg-muted rounded w-3/4" />
+      </CardContent>
+    </Card>
+  );
+}
+
+// ─── Stat card ────────────────────────────────────────────────────────────────
+
+function StatCard({
+  label,
+  value,
+  icon: Icon,
+  accent,
+}: {
+  label: string;
+  value: string | number;
+  icon: React.ElementType;
+  accent?: string;
+}) {
+  return (
+    <Card>
+      <CardContent className="p-5">
+        <div className="flex items-start justify-between mb-3">
+          <p className="text-xs font-medium text-muted-foreground">{label}</p>
+          <div className={`h-8 w-8 rounded-lg flex items-center justify-center shrink-0 ${accent ?? 'bg-muted'}`}>
+            <Icon className="h-4 w-4" />
+          </div>
+        </div>
+        <div className="font-display text-2xl font-bold">{value}</div>
+      </CardContent>
+    </Card>
+  );
+}
+
+// ─── Profile completion ────────────────────────────────────────────────────────
+
+function ProfileCompletionBar({ profile }: { profile: { displayName?: string; bio?: string | null; whatsapp?: string | null; logoUrl?: string | null } }) {
+  const { t } = useI18n();
+  const checks = [
+    !!profile.displayName,
+    !!profile.bio,
+    !!profile.whatsapp,
+    !!profile.logoUrl,
+  ];
+  const completed = checks.filter(Boolean).length;
+  const pct = Math.round((completed / checks.length) * 100);
+
+  if (pct === 100) return null;
+
+  return (
+    <Card className="border-secondary/20 bg-[#EAF9F7]">
+      <CardContent className="p-5">
+        <div className="flex items-center justify-between mb-3">
+          <div className="flex items-center gap-2">
+            <div className="h-7 w-7 rounded-lg bg-secondary/20 flex items-center justify-center">
+              <User className="h-3.5 w-3.5 text-secondary" />
+            </div>
+            <p className="text-sm font-semibold text-secondary">{t('dashboard.profileCompletion')}</p>
+          </div>
+          <span className="text-sm font-bold text-secondary">{pct}%</span>
+        </div>
+        <div className="h-2 rounded-full bg-secondary/20 overflow-hidden mb-3">
+          <div
+            className="h-full rounded-full bg-secondary transition-all"
+            style={{ width: `${pct}%` }}
+          />
+        </div>
+        <p className="text-xs text-muted-foreground mb-3">{t('dashboard.profileCompletionHint')}</p>
+        <Link href="/provider/profile">
+          <Button size="sm" variant="outline" className="border-secondary/30 text-secondary hover:bg-secondary/10 h-8 text-xs">
+            {t('dashboard.completeProfile')} <ChevronRight className="h-3 w-3 ml-1" />
+          </Button>
+        </Link>
+      </CardContent>
+    </Card>
+  );
+}
+
+// ─── Important Actions ────────────────────────────────────────────────────────
+
+function ImportantActions({ newInvites }: { newInvites: number }) {
+  const { t } = useI18n();
+  if (newInvites === 0) return null;
+
+  return (
+    <Card className="border-secondary/30 bg-[#EAF9F7]">
+      <CardContent className="p-5">
+        <div className="flex items-start gap-3">
+          <div className="h-9 w-9 rounded-xl bg-secondary/20 flex items-center justify-center shrink-0 mt-0.5">
+            <AlertCircle className="h-4.5 w-4.5 text-secondary" />
+          </div>
+          <div className="flex-1 min-w-0">
+            <p className="font-semibold text-sm text-secondary mb-0.5">{t('dashboard.importantActions')}</p>
+            <p className="text-sm text-muted-foreground">
+              {newInvites === 1
+                ? t('dashboard.pendingInvite')
+                : t('dashboard.pendingInvites').replace('{count}', String(newInvites))}
+            </p>
+          </div>
+          <Link href="/provider/invites">
+            <Button size="sm" className="bg-secondary hover:bg-secondary/90 text-white shrink-0 h-8 text-xs gap-1">
+              {t('dashboard.viewInvites')} <ChevronRight className="h-3 w-3" />
+            </Button>
+          </Link>
+        </div>
+      </CardContent>
+    </Card>
+  );
+}
+
+// ─── Main page ────────────────────────────────────────────────────────────────
 
 export default function ProviderDashboardPage() {
   const { data: overview, isLoading } = useGetProviderDashboardOverview();
+  const { data: profile, isLoading: profileLoading } = useGetMyProviderProfile();
+  const { t } = useI18n();
 
-  const metrics = overview
+  const providerName = profile?.displayName ?? '';
+
+  const stats = overview
     ? [
-        { label: 'New Invites', value: overview.newInvites, icon: Inbox, color: 'text-accent' },
-        { label: 'Requests Received', value: overview.requestsReceived, icon: Mail, color: 'text-primary' },
-        { label: 'Response Rate', value: `${overview.responseRate.toFixed(0)}%`, icon: TrendingUp, color: 'text-secondary' },
-        { label: 'Jobs Selected', value: overview.jobsSelected, icon: Briefcase, color: 'text-chart-1' },
-        { label: 'Completed Jobs', value: overview.completedJobs, icon: CheckCircle2, color: 'text-chart-5' },
-        { label: 'Average Rating', value: overview.averageRating?.toFixed(1) || 'N/A', icon: Star, color: 'text-accent' },
-        { label: 'Pending Balance', value: `AWG ${overview.pendingBalanceAwg.toFixed(2)}`, icon: DollarSign, color: 'text-destructive' },
-        { label: 'Next Statement', value: overview.nextStatementDate || 'TBD', icon: Calendar, color: 'text-muted-foreground' },
+        {
+          label: t('dashboard.stat.newInvites'),
+          value: overview.newInvites,
+          icon: Inbox,
+          accent: 'bg-secondary/15 text-secondary',
+        },
+        {
+          label: t('dashboard.stat.requestsReceived'),
+          value: overview.requestsReceived,
+          icon: Mail,
+          accent: 'bg-primary/10 text-primary',
+        },
+        {
+          label: t('dashboard.stat.responseRate'),
+          value: `${overview.responseRate.toFixed(0)}%`,
+          icon: TrendingUp,
+          accent: 'bg-primary/10 text-primary',
+        },
+        {
+          label: t('dashboard.stat.jobsSelected'),
+          value: overview.jobsSelected,
+          icon: Briefcase,
+          accent: 'bg-amber-100 text-amber-700',
+        },
+        {
+          label: t('dashboard.stat.completedJobs'),
+          value: overview.completedJobs,
+          icon: CheckCircle2,
+          accent: 'bg-green-100 text-green-700',
+        },
+        {
+          label: t('dashboard.stat.averageRating'),
+          value: overview.averageRating?.toFixed(1) ?? '—',
+          icon: Star,
+          accent: 'bg-amber-100 text-amber-700',
+        },
+        {
+          label: t('dashboard.stat.pendingBalance'),
+          value: `AWG ${overview.pendingBalanceAwg.toFixed(2)}`,
+          icon: DollarSign,
+          accent: 'bg-red-50 text-red-600',
+        },
+        {
+          label: t('dashboard.stat.nextStatement'),
+          value: overview.nextStatementDate ?? '—',
+          icon: Calendar,
+          accent: 'bg-muted text-muted-foreground',
+        },
       ]
     : [];
 
   return (
     <ProviderLayout>
       <div className="space-y-6">
+        {/* Welcome banner */}
         <div>
-          <h1 className="font-display text-3xl font-bold mb-2">Dashboard</h1>
-          <p className="text-muted-foreground">Welcome back! Here's your overview.</p>
+          {(isLoading || profileLoading) ? (
+            <div className="animate-pulse">
+              <div className="h-8 bg-muted rounded w-64 mb-2" />
+              <div className="h-4 bg-muted rounded w-48" />
+            </div>
+          ) : (
+            <>
+              <h1 className="font-display text-2xl sm:text-3xl font-bold mb-1">
+                {providerName
+                  ? t('dashboard.welcomeName').replace('{name}', providerName)
+                  : t('dashboard.welcome')}
+              </h1>
+              <p className="text-muted-foreground text-sm">{t('dashboard.subtitle')}</p>
+            </>
+          )}
         </div>
 
-        {isLoading ? (
-          <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-4">
-            {Array.from({ length: 8 }).map((_, i) => (
-              <Card key={i} className="animate-pulse">
-                <CardContent className="p-6">
-                  <div className="h-4 bg-muted rounded w-1/2 mb-3"></div>
-                  <div className="h-8 bg-muted rounded w-3/4"></div>
+        {/* Important actions */}
+        {!isLoading && overview && overview.newInvites > 0 && (
+          <ImportantActions newInvites={overview.newInvites} />
+        )}
+
+        {/* Profile completion */}
+        {!profileLoading && profile && (
+          <ProfileCompletionBar profile={profile} />
+        )}
+
+        {/* Quick stats */}
+        <div>
+          <h2 className="text-sm font-semibold text-muted-foreground mb-3 uppercase tracking-wide">{t('dashboard.quickStats')}</h2>
+          {isLoading ? (
+            <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-3">
+              {Array.from({ length: 8 }).map((_, i) => <SkeletonCard key={i} />)}
+            </div>
+          ) : (
+            <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-3">
+              {stats.map((stat) => (
+                <StatCard
+                  key={stat.label}
+                  label={stat.label}
+                  value={stat.value}
+                  icon={stat.icon}
+                  accent={stat.accent}
+                />
+              ))}
+            </div>
+          )}
+        </div>
+
+        {/* Quick links */}
+        {!isLoading && (
+          <div className="grid sm:grid-cols-3 gap-3">
+            <Link href="/provider/invites">
+              <Card className="cursor-pointer hover:border-secondary/40 hover:shadow-sm transition-all group">
+                <CardContent className="p-4 flex items-center gap-3">
+                  <div className="h-9 w-9 rounded-xl bg-secondary/10 flex items-center justify-center shrink-0 group-hover:bg-secondary/20 transition-colors">
+                    <Mail className="h-4 w-4 text-secondary" />
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <p className="text-sm font-semibold">{t('provider.invites')}</p>
+                    <p className="text-xs text-muted-foreground">{t('dashboard.link.invites')}</p>
+                  </div>
+                  <ChevronRight className="h-4 w-4 text-muted-foreground shrink-0" />
                 </CardContent>
               </Card>
-            ))}
-          </div>
-        ) : (
-          <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-4">
-            {metrics.map((metric) => {
-              const Icon = metric.icon;
-              return (
-                <Card key={metric.label}>
-                  <CardHeader className="flex flex-row items-center justify-between pb-2">
-                    <CardTitle className="text-sm font-medium text-muted-foreground">
-                      {metric.label}
-                    </CardTitle>
-                    <Icon className={`h-4 w-4 ${metric.color}`} />
-                  </CardHeader>
-                  <CardContent>
-                    <div className="text-2xl font-bold">{metric.value}</div>
-                  </CardContent>
-                </Card>
-              );
-            })}
+            </Link>
+            <Link href="/provider/jobs">
+              <Card className="cursor-pointer hover:border-secondary/40 hover:shadow-sm transition-all group">
+                <CardContent className="p-4 flex items-center gap-3">
+                  <div className="h-9 w-9 rounded-xl bg-primary/10 flex items-center justify-center shrink-0 group-hover:bg-primary/15 transition-colors">
+                    <Briefcase className="h-4 w-4 text-primary" />
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <p className="text-sm font-semibold">{t('provider.jobs')}</p>
+                    <p className="text-xs text-muted-foreground">{t('dashboard.link.jobs')}</p>
+                  </div>
+                  <ChevronRight className="h-4 w-4 text-muted-foreground shrink-0" />
+                </CardContent>
+              </Card>
+            </Link>
+            <Link href="/provider/balance">
+              <Card className="cursor-pointer hover:border-secondary/40 hover:shadow-sm transition-all group">
+                <CardContent className="p-4 flex items-center gap-3">
+                  <div className="h-9 w-9 rounded-xl bg-green-50 flex items-center justify-center shrink-0 group-hover:bg-green-100 transition-colors">
+                    <DollarSign className="h-4 w-4 text-green-600" />
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <p className="text-sm font-semibold">{t('provider.balance')}</p>
+                    <p className="text-xs text-muted-foreground">{t('dashboard.link.balance')}</p>
+                  </div>
+                  <ChevronRight className="h-4 w-4 text-muted-foreground shrink-0" />
+                </CardContent>
+              </Card>
+            </Link>
           </div>
         )}
       </div>

@@ -267,10 +267,60 @@ export default function ProviderProfilePage() {
 
   const initials = profile.displayName.split(' ').map((n) => n[0]).join('').toUpperCase().slice(0, 2);
 
+  // Profile completion
+  const completionChecks = [
+    { label: t('profile.completion.displayName'), done: !!profile.displayName },
+    { label: t('profile.completion.bio'), done: !!profile.bio },
+    { label: t('profile.completion.whatsapp'), done: !!profile.whatsapp },
+    { label: t('profile.completion.photo'), done: workPhotos.length > 0 },
+    { label: t('profile.completion.categories'), done: rawCategoriesServed.length > 0 },
+    { label: t('profile.completion.areas'), done: rawAreasServed.length > 0 },
+  ];
+  const completedCount = completionChecks.filter(c => c.done).length;
+  const completionPct = Math.round((completedCount / completionChecks.length) * 100);
+
   return (
     <ProviderLayout>
       <div className="space-y-6">
-        <h1 className="font-display text-3xl font-bold">{t('provider.profile')}</h1>
+        <div className="flex items-start justify-between gap-4 flex-wrap">
+          <div>
+            <h1 className="font-display text-2xl sm:text-3xl font-bold">{t('provider.profile')}</h1>
+            <p className="text-sm text-muted-foreground mt-1">{t('profile.subtitle')}</p>
+          </div>
+          <a
+            href={`/providers/${profile.id}`}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="shrink-0 inline-flex items-center gap-1.5 text-xs font-medium px-3 py-1.5 rounded-lg border border-secondary/30 text-secondary bg-[#EAF9F7] hover:bg-secondary/20 transition-colors"
+          >
+            <svg className="h-3 w-3" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M10 6H6a2 2 0 00-2 2v10a2 2 0 002 2h10a2 2 0 002-2v-4M14 4h6m0 0v6m0-6L10 14" />
+            </svg>
+            {t('profile.viewPublic')}
+          </a>
+        </div>
+
+        {/* Completion bar */}
+        {completionPct < 100 && (
+          <Card className="border-secondary/20 bg-[#EAF9F7]">
+            <CardContent className="p-4">
+              <div className="flex items-center justify-between mb-2">
+                <p className="text-sm font-semibold text-secondary">{t('profile.completion.title')}</p>
+                <span className="text-sm font-bold text-secondary">{completionPct}%</span>
+              </div>
+              <div className="h-2 rounded-full bg-secondary/20 overflow-hidden mb-3">
+                <div className="h-full rounded-full bg-secondary transition-all" style={{ width: `${completionPct}%` }} />
+              </div>
+              <div className="flex flex-wrap gap-x-4 gap-y-1">
+                {completionChecks.map(c => (
+                  <span key={c.label} className={`text-xs flex items-center gap-1 ${c.done ? 'text-secondary' : 'text-muted-foreground'}`}>
+                    {c.done ? '✓' : '○'} {c.label}
+                  </span>
+                ))}
+              </div>
+            </CardContent>
+          </Card>
+        )}
 
         {/* ── Profile Info ── */}
         <Card>
