@@ -47,7 +47,7 @@ interface InviteDetail {
   } | null;
 }
 
-type ResponseType = 'quote' | 'inspection' | 'clarification' | 'decline';
+type ResponseType = 'quote' | 'inspection' | 'clarification' | 'decline' | 'interested';
 
 // ─── Authenticated media component (handles photos + videos) ──────────────────
 
@@ -613,6 +613,23 @@ function DeclineForm({ onSubmit, loading }: { onSubmit: (data: Record<string, un
   );
 }
 
+function InterestedForm({ onSubmit, loading }: { onSubmit: (data: Record<string, unknown>) => void; loading: boolean }) {
+  const { t } = useI18n();
+  return (
+    <div className="space-y-4">
+      <p className="text-sm text-muted-foreground">{t('invite.interested.desc')}</p>
+      <Button
+        className="w-full"
+        onClick={() => onSubmit({ responseType: 'interested' })}
+        disabled={loading}
+      >
+        {loading ? <Loader2 className="h-4 w-4 animate-spin mr-2" /> : null}
+        {t('invite.submit.interested')}
+      </Button>
+    </div>
+  );
+}
+
 // ─── Main page ────────────────────────────────────────────────────────────────
 
 export default function ProviderInviteDetailPage() {
@@ -703,6 +720,7 @@ export default function ProviderInviteDetailPage() {
   const TABS: { key: ResponseType; label: string }[] = [
     { key: 'quote', label: t('invite.response.quote') },
     { key: 'inspection', label: t('invite.response.inspection') },
+    { key: 'interested', label: t('invite.response.interested') },
     { key: 'clarification', label: t('invite.response.clarification') },
     { key: 'decline', label: t('invite.response.decline') },
   ];
@@ -871,6 +889,9 @@ export default function ProviderInviteDetailPage() {
                 )}
                 {responseType === 'clarification' && (
                   <ClarificationForm onSubmit={handleSubmit} loading={submitting} />
+                )}
+                {responseType === 'interested' && (
+                  <InterestedForm onSubmit={handleSubmit} loading={submitting} />
                 )}
                 {responseType === 'decline' && (
                   <DeclineForm onSubmit={handleSubmit} loading={submitting} />

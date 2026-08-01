@@ -698,6 +698,18 @@ const translations: Record<Language, Record<string, string>> = {
     'reviews.replyPlaceholder': 'Write a professional, courteous response...',
     'reviews.submitReply':   'Send Reply',
     'reviews.replySent':     'Response sent',
+
+    // Status page — provider activity counts
+    'status.reviewing.one': '1 local provider is reviewing your request',
+    'status.reviewing.many': 'local providers are reviewing your request',
+    'status.options.one': '1 option available',
+    'status.options.many': 'options available',
+
+    // Invite response — interested
+    'invite.response.interested': 'Mark as Interested',
+    'invite.interested.title': 'Signal Interest',
+    'invite.interested.desc': 'Let Hasi know you\'re reviewing this request. You can still submit a full quote or decline later.',
+    'invite.submit.interested': 'Mark as Interested',
   },
   es: {
     // Header
@@ -1386,6 +1398,18 @@ const translations: Record<Language, Record<string, string>> = {
     'reviews.replyPlaceholder': 'Escribe una respuesta profesional y cortés...',
     'reviews.submitReply':   'Enviar Respuesta',
     'reviews.replySent':     'Respuesta enviada',
+
+    // Status page — provider activity counts (ES)
+    'status.reviewing.one': '1 proveedor local está revisando tu solicitud',
+    'status.reviewing.many': 'proveedores locales están revisando tu solicitud',
+    'status.options.one': '1 opción disponible',
+    'status.options.many': 'opciones disponibles',
+
+    // Invite response — interested (ES)
+    'invite.response.interested': 'Marcar como Interesado',
+    'invite.interested.title': 'Señalar Interés',
+    'invite.interested.desc': 'Informa a Hasi que estás revisando esta solicitud. Puedes enviar una cotización completa o declinar más tarde.',
+    'invite.submit.interested': 'Marcar como Interesado',
   },
 };
 

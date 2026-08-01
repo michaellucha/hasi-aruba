@@ -17,11 +17,11 @@
  */
 import {
   db, jobsTable, customerRequestsTable, providerProfilesTable,
-  antiBypassResponsesTable, platformSettingsTable,
+  antiBypassResponsesTable, platformSettingsTable, providerResponsesTable,
 } from "@workspace/db";
-import { eq, and, isNull, isNotNull, lt } from "drizzle-orm";
+import { eq, and, isNull, isNotNull, lt, gt, sql, or } from "drizzle-orm";
 import { generateId } from "./tokens";
-import { sendEmail, completionReminderEmail, antiBypassQuestionEmail } from "./email";
+import { sendEmail, completionReminderEmail, antiBypassQuestionEmail, newOptionAvailableEmail } from "./email";
 import { logger } from "./logger";
 
 async function getPublicUrl(): Promise<string> {
@@ -213,6 +213,109 @@ export async function sendAntiBypassReminders(): Promise<void> {
   }
 }
 
+// ─── Grouped option notifications ────────────────────────────────────────────
+
+/**
+ * Every 2 minutes, find requests that have new approved responses since the last
+ * grouped notification email was sent, and send a `newOptionAvailableEmail` to the
+ * customer.  Rate-limited to one notification per request per 30 minutes to avoid
+ * spamming customers when multiple providers submit at the same time.
+ *
+ * Only fires after the first "options available" email was sent (firstQuoteNotifiedAt
+ * or firstInspectionNotifiedAt is set), so it never competes with autoPublish.
+ */
+export async function sendGroupedOptionNotifications(): Promise<void> {
+  const [settings] = await db.select().from(platformSettingsTable)
+    .where(eq(platformSettingsTable.id, "singleton")).limit(1).catch(() => [null]);
+  const publicUrl = (settings as any)?.hasiPublicUrl ?? "https://hasiaruba.com";
+
+  // Find requests that have had at least one "options available" notification
+  // and whose comparisonToken is set (required to build the URL)
+  const candidates = await db
+    .select({
+      id: customerRequestsTable.id,
+      email: customerRequestsTable.email,
+      fullName: customerRequestsTable.fullName,
+      requestNumber: customerRequestsTable.requestNumber,
+      comparisonToken: customerRequestsTable.comparisonToken,
+      preferredLanguage: customerRequestsTable.preferredLanguage,
+      firstQuoteNotifiedAt: customerRequestsTable.firstQuoteNotifiedAt,
+      firstInspectionNotifiedAt: customerRequestsTable.firstInspectionNotifiedAt,
+      lastOptionNotifiedAt: customerRequestsTable.lastOptionNotifiedAt,
+    })
+    .from(customerRequestsTable)
+    .where(and(
+      isNotNull(customerRequestsTable.comparisonToken),
+      // At least one "first" notification was sent
+      sql`(${customerRequestsTable.firstQuoteNotifiedAt} IS NOT NULL OR ${customerRequestsTable.firstInspectionNotifiedAt} IS NOT NULL)`,
+      // Request is still in a state where new options are relevant
+      sql`${customerRequestsTable.status} IN ('options_available', 'providers_contacted', 'responses_received')`,
+    ));
+
+  const thirtyMinAgo = new Date(Date.now() - 30 * 60 * 1000);
+
+  for (const req of candidates) {
+    try {
+      if (!req.email || !req.comparisonToken) continue;
+
+      // Skip if we sent a notification within the last 30 min (rate limit)
+      if (req.lastOptionNotifiedAt && new Date(req.lastOptionNotifiedAt) > thirtyMinAgo) continue;
+
+      // Determine the cursor: the latest of firstQuoteNotifiedAt, firstInspectionNotifiedAt, lastOptionNotifiedAt
+      const cursor = [
+        req.firstQuoteNotifiedAt,
+        req.firstInspectionNotifiedAt,
+        req.lastOptionNotifiedAt,
+      ].filter(Boolean).map(d => new Date(d!)).reduce((max, d) => d > max ? d : max, new Date(0));
+
+      // Check if there are new approved responses since the cursor
+      const [newRow] = await db.select({ cnt: sql<number>`count(*)::int` })
+        .from(providerResponsesTable)
+        .where(and(
+          eq(providerResponsesTable.requestId, req.id),
+          sql`${providerResponsesTable.status} IN ('approved', 'selected')`,
+          gt(providerResponsesTable.createdAt, cursor),
+        ));
+
+      if (Number(newRow?.cnt ?? 0) === 0) continue;
+
+      // Re-check to avoid concurrent sends
+      const [freshReq] = await db.select({ lastOptionNotifiedAt: customerRequestsTable.lastOptionNotifiedAt })
+        .from(customerRequestsTable)
+        .where(eq(customerRequestsTable.id, req.id))
+        .limit(1);
+      if (freshReq?.lastOptionNotifiedAt && new Date(freshReq.lastOptionNotifiedAt) > thirtyMinAgo) continue;
+
+      const lang = (req.preferredLanguage as "en" | "es") ?? "en";
+      const comparisonUrl = `${publicUrl}/comparison/${req.comparisonToken}`;
+      const html = newOptionAvailableEmail(lang, req.fullName, req.requestNumber, comparisonUrl);
+
+      await sendEmail({
+        to: req.email,
+        subject: lang === "es"
+          ? `Nueva opción disponible — ${req.requestNumber}`
+          : `New option available — ${req.requestNumber}`,
+        html,
+      });
+
+      // Record notification time AFTER send (atomic claim to avoid double-send)
+      await db.update(customerRequestsTable)
+        .set({ lastOptionNotifiedAt: new Date() })
+        .where(and(
+          eq(customerRequestsTable.id, req.id),
+          or(
+            isNull(customerRequestsTable.lastOptionNotifiedAt),
+            lt(customerRequestsTable.lastOptionNotifiedAt, thirtyMinAgo),
+          ),
+        ));
+
+      logger.info({ requestId: req.id }, "Grouped option notification sent");
+    } catch (err) {
+      logger.error({ err, requestId: req.id }, "Failed to send grouped option notification");
+    }
+  }
+}
+
 /** Start all background jobs (call once on server startup). */
 export function startBackgroundJobs(): void {
   const run = async () => {
@@ -224,6 +327,9 @@ export function startBackgroundJobs(): void {
     );
     await sendAntiBypassReminders().catch(err =>
       logger.error({ err }, "Anti-bypass reminder job failed"),
+    );
+    await sendGroupedOptionNotifications().catch(err =>
+      logger.error({ err }, "Grouped option notifications job failed"),
     );
   };
   run();

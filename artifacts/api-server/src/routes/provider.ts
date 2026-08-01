@@ -5,7 +5,8 @@ import { eq, and, desc, sql, avg, count, sum, isNull, gt, or } from "drizzle-orm
 import { requireAuth, type AuthenticatedRequest } from "../lib/auth";
 import { generateId, generateSecureToken } from "../lib/tokens";
 import { calculatePricingBreakdown } from "../lib/pricing";
-    import { autoPublishResponse } from "../lib/autoPublish";
+import { autoPublishResponse } from "../lib/autoPublish";
+import { triggerGeneralRelease } from "../lib/autoRelease";
 import { sendEmail, completionConfirmationEmail, antiBypassQuestionEmail } from "../lib/email";
 import { logAudit } from "../lib/audit";
 
@@ -381,7 +382,7 @@ router.post("/invites/:token/respond", async (req, res) => {
   const body = req.body as Record<string, unknown>;
 
   // ─── Discriminated validation ──────────────────────────────────────────────
-  const VALID_TYPES = ["quote", "inspection", "decline", "clarification"] as const;
+  const VALID_TYPES = ["quote", "inspection", "decline", "clarification", "interested"] as const;
   type ValidType = typeof VALID_TYPES[number];
   const responseType = body.responseType as ValidType;
 
@@ -451,103 +452,184 @@ router.post("/invites/:token/respond", async (req, res) => {
       if (!toStr(body.clarificationMessage)) { res.status(400).json({ error: "clarificationMessage is required" }); return; }
     } else if (responseType === "decline") {
       if (!toStr(body.declineReason)) { res.status(400).json({ error: "declineReason is required" }); return; }
+    } else if (responseType === "interested") {
+      // No required fields — provider signals interest without committing to quote/inspection
     }
   } catch (e: unknown) {
     const err = e as { httpStatus?: number; message?: string };
     res.status(err.httpStatus ?? 400).json({ error: err.message ?? "Validation error" }); return;
   }
 
-  // ─── Transaction: expiry-qualified claim + response insert ─────────────────
-  // The WHERE predicate includes the expiry check so the transition is atomic
-  // even if the invite expires between our read and the update.
+  // ─── Transaction: two lifecycle paths ────────────────────────────────────────
+  //
+  // "interested" is NON-TERMINAL: the invite stays "pending" so the provider can
+  // later submit a full quote, inspection, clarification, or decline.  We only
+  // upsert the interested-signal row without claiming the invite.
+  //
+  // All other types are TERMINAL: any prior "interested" signal is deleted first,
+  // then the invite is claimed atomically (status → "responded") and the response
+  // is inserted.  The expiry check is included in the WHERE predicate so the
+  // transition is atomic even if the invite expires mid-flight.
   try {
     const responseId = generateId();
-    await db.transaction(async (tx) => {
-      const claimed = await tx.update(requestProviderInvitesTable)
-        .set({ status: "responded" })
-        .where(and(
-          eq(requestProviderInvitesTable.id, invite.id),
-          eq(requestProviderInvitesTable.status, "pending"),
-          or(isNull(requestProviderInvitesTable.expiresAt), gt(requestProviderInvitesTable.expiresAt, new Date())),
-        ))
-        .returning({ id: requestProviderInvitesTable.id });
 
-      if (claimed.length === 0) {
-        // Distinguish expired vs already-responded for a useful error
-        const [check] = await tx.select({ status: requestProviderInvitesTable.status, expiresAt: requestProviderInvitesTable.expiresAt })
+    if (responseType === "interested") {
+      // ── Non-terminal path: signal interest, keep invite pending ──────────
+      await db.transaction(async (tx) => {
+        // Validate invite is still pending (not yet terminally responded) and not expired
+        const [invCheck] = await tx.select({ status: requestProviderInvitesTable.status, expiresAt: requestProviderInvitesTable.expiresAt })
           .from(requestProviderInvitesTable).where(eq(requestProviderInvitesTable.id, invite.id)).limit(1);
-        const expired = check?.expiresAt && new Date(check.expiresAt) < new Date();
-        throw Object.assign(new Error(expired ? "EXPIRED" : "CONFLICT"), { httpStatus: expired ? 410 : 409 });
-      }
+        const nowExpired = invCheck?.expiresAt && new Date(invCheck.expiresAt) < new Date();
+        if (nowExpired) throw Object.assign(new Error("EXPIRED"), { httpStatus: 410 });
+        if (invCheck?.status !== "pending") throw Object.assign(new Error("CONFLICT"), { httpStatus: 409 });
 
-      const { lineItems: validLineItems, total: computedTotal } = validateAndComputeLineItems(body.lineItemsJson);
+        // Upsert: replace any existing interested row (idempotent re-submission)
+        await tx.delete(providerResponsesTable)
+          .where(and(
+            eq(providerResponsesTable.inviteId, invite.id),
+            eq(providerResponsesTable.responseType, "interested"),
+          ));
 
-      // Calculate and snapshot the Hasi platform fee at submission time.
-      // Load configured pricing tiers, platform settings, and the provider's
-      // founding-provider status so the snapshot reflects real configured values.
-      let estimatedHasiFee: number | null = null;
-      let estimatedProviderEarnings: number | null = null;
-      let pricingSnapshotJson: string | null = null;
-      if (responseType === "quote" && computedTotal > 0) {
-        try {
-          const [settings] = await tx.select().from(platformSettingsTable).where(eq(platformSettingsTable.id, "singleton")).limit(1).catch(() => [null]);
-          const configuredTiers = await tx.select().from(pricingTiersTable).catch(() => [] as typeof pricingTiersTable.$inferSelect[]);
-          const useTiers = configuredTiers.length > 0 ? (configuredTiers as import("../lib/pricing").PricingTierConfig[]) : undefined; // undefined → DEFAULT_TIERS in pricing engine
-          const feeCap = (settings as any)?.feeCap2500 ?? 500;
-          const foundingEnabled = (settings as any)?.foundingProviderEnabled ?? true;
-          const foundingFreeJobs = (settings as any)?.foundingProviderFreeJobs ?? 2;
-          const [prov] = await tx.select({ isFoundingProvider: providerProfilesTable.isFoundingProvider, foundingJobsUsed: providerProfilesTable.foundingJobsUsed })
-            .from(providerProfilesTable).where(eq(providerProfilesTable.id, pid)).limit(1);
-          const foundingCtx = {
-            isFoundingProvider: prov?.isFoundingProvider ?? false,
-            foundingJobsUsed: prov?.foundingJobsUsed ?? 0,
-            foundingJobsAllowed: foundingFreeJobs,
-            foundingProviderEnabled: foundingEnabled,
-          };
-          const breakdown = calculatePricingBreakdown(computedTotal, useTiers, feeCap, foundingCtx);
-          estimatedHasiFee = breakdown.hasiFee;
-          estimatedProviderEarnings = breakdown.providerEarnings;
-          pricingSnapshotJson = JSON.stringify(breakdown);
-        } catch {
-          // Non-fatal: store null, snapshot can be recalculated from pricing engine
-        }
-      }
-
-      await tx.insert(providerResponsesTable).values({
-        id: responseId,
-        requestId: invite.requestId,
-        providerId: pid,
-        inviteId: invite.id,
-        responseType,
-        status: "submitted",
-        quoteTitle: toStr(body.quoteTitle),
-        lineItemsJson: validLineItems.length > 0 ? JSON.stringify(validLineItems) : "[]",
-        // totalClientPrice always derived server-side from validated computed line amounts
-        totalClientPrice: computedTotal > 0 ? computedTotal : null,
-        whatsIncluded: toStr(body.whatsIncluded),
-        whatsExcluded: toStr(body.whatsExcluded),
-        earliestAvailability: toStr(body.earliestAvailability),
-        estimatedDuration: toStr(body.estimatedDuration),
-        paymentTerms: toStr(body.paymentTerms),
-        depositRequired: strictNum(body.depositRequired, "depositRequired"),
-        warrantyInfo: toStr(body.warrantyInfo),
-        quoteExpiresAt: toStr(body.quoteExpiresAt),
-        providerNotes: toStr(body.providerNotes),
-        inspectionType: toStr(body.inspectionType),
-        inspectionFee: strictNum(body.inspectionFee, "inspectionFee"),
-        clarificationMessage: toStr(body.clarificationMessage),
-        declineReason: toStr(body.declineReason),
-        appointmentOptionsJson: typeof body.appointmentOptionsJson === "string" ? body.appointmentOptionsJson : null,
-        estimatedHasiFee,
-        estimatedProviderEarnings,
-        pricingSnapshotJson,
+        await tx.insert(providerResponsesTable).values({
+          id: responseId,
+          requestId: invite.requestId,
+          providerId: pid,
+          inviteId: invite.id,
+          responseType: "interested",
+          status: "submitted",
+          quoteTitle: null, lineItemsJson: "[]", totalClientPrice: null,
+          whatsIncluded: null, whatsExcluded: null, earliestAvailability: null,
+          estimatedDuration: null, paymentTerms: null, depositRequired: null,
+          warrantyInfo: null, quoteExpiresAt: null, providerNotes: null,
+          inspectionType: null, inspectionFee: null, clarificationMessage: null,
+          declineReason: null, appointmentOptionsJson: null,
+          estimatedHasiFee: null, estimatedProviderEarnings: null, pricingSnapshotJson: null,
+        });
+        // Invite intentionally left as "pending" — provider can still submit later
       });
-    });
+
+    } else {
+      // ── Terminal path: claim invite + insert response ─────────────────────
+      await db.transaction(async (tx) => {
+        // Delete any prior "interested" signal so we don't leave stale rows
+        await tx.delete(providerResponsesTable)
+          .where(and(
+            eq(providerResponsesTable.inviteId, invite.id),
+            eq(providerResponsesTable.responseType, "interested"),
+          ));
+
+        const claimed = await tx.update(requestProviderInvitesTable)
+          .set({ status: "responded" })
+          .where(and(
+            eq(requestProviderInvitesTable.id, invite.id),
+            eq(requestProviderInvitesTable.status, "pending"),
+            or(isNull(requestProviderInvitesTable.expiresAt), gt(requestProviderInvitesTable.expiresAt, new Date())),
+          ))
+          .returning({ id: requestProviderInvitesTable.id });
+
+        if (claimed.length === 0) {
+          // Distinguish expired vs already-responded for a useful error
+          const [check] = await tx.select({ status: requestProviderInvitesTable.status, expiresAt: requestProviderInvitesTable.expiresAt })
+            .from(requestProviderInvitesTable).where(eq(requestProviderInvitesTable.id, invite.id)).limit(1);
+          const expired = check?.expiresAt && new Date(check.expiresAt) < new Date();
+          throw Object.assign(new Error(expired ? "EXPIRED" : "CONFLICT"), { httpStatus: expired ? 410 : 409 });
+        }
+
+        const { lineItems: validLineItems, total: computedTotal } = validateAndComputeLineItems(body.lineItemsJson);
+
+        // Calculate and snapshot the Hasi platform fee at submission time.
+        let estimatedHasiFee: number | null = null;
+        let estimatedProviderEarnings: number | null = null;
+        let pricingSnapshotJson: string | null = null;
+        if (responseType === "quote" && computedTotal > 0) {
+          try {
+            const [settings] = await tx.select().from(platformSettingsTable).where(eq(platformSettingsTable.id, "singleton")).limit(1).catch(() => [null]);
+            const configuredTiers = await tx.select().from(pricingTiersTable).catch(() => [] as typeof pricingTiersTable.$inferSelect[]);
+            const useTiers = configuredTiers.length > 0 ? (configuredTiers as import("../lib/pricing").PricingTierConfig[]) : undefined;
+            const feeCap = (settings as any)?.feeCap2500 ?? 500;
+            const foundingEnabled = (settings as any)?.foundingProviderEnabled ?? true;
+            const foundingFreeJobs = (settings as any)?.foundingProviderFreeJobs ?? 2;
+            const [prov] = await tx.select({ isFoundingProvider: providerProfilesTable.isFoundingProvider, foundingJobsUsed: providerProfilesTable.foundingJobsUsed })
+              .from(providerProfilesTable).where(eq(providerProfilesTable.id, pid)).limit(1);
+            const foundingCtx = {
+              isFoundingProvider: prov?.isFoundingProvider ?? false,
+              foundingJobsUsed: prov?.foundingJobsUsed ?? 0,
+              foundingJobsAllowed: foundingFreeJobs,
+              foundingProviderEnabled: foundingEnabled,
+            };
+            const breakdown = calculatePricingBreakdown(computedTotal, useTiers, feeCap, foundingCtx);
+            estimatedHasiFee = breakdown.hasiFee;
+            estimatedProviderEarnings = breakdown.providerEarnings;
+            pricingSnapshotJson = JSON.stringify(breakdown);
+          } catch {
+            // Non-fatal: store null, snapshot can be recalculated from pricing engine
+          }
+        }
+
+        await tx.insert(providerResponsesTable).values({
+          id: responseId,
+          requestId: invite.requestId,
+          providerId: pid,
+          inviteId: invite.id,
+          responseType,
+          status: "submitted",
+          quoteTitle: toStr(body.quoteTitle),
+          lineItemsJson: validLineItems.length > 0 ? JSON.stringify(validLineItems) : "[]",
+          totalClientPrice: computedTotal > 0 ? computedTotal : null,
+          whatsIncluded: toStr(body.whatsIncluded),
+          whatsExcluded: toStr(body.whatsExcluded),
+          earliestAvailability: toStr(body.earliestAvailability),
+          estimatedDuration: toStr(body.estimatedDuration),
+          paymentTerms: toStr(body.paymentTerms),
+          depositRequired: strictNum(body.depositRequired, "depositRequired"),
+          warrantyInfo: toStr(body.warrantyInfo),
+          quoteExpiresAt: toStr(body.quoteExpiresAt),
+          providerNotes: toStr(body.providerNotes),
+          inspectionType: toStr(body.inspectionType),
+          inspectionFee: strictNum(body.inspectionFee, "inspectionFee"),
+          clarificationMessage: toStr(body.clarificationMessage),
+          declineReason: toStr(body.declineReason),
+          appointmentOptionsJson: typeof body.appointmentOptionsJson === "string" ? body.appointmentOptionsJson : null,
+          estimatedHasiFee,
+          estimatedProviderEarnings,
+          pricingSnapshotJson,
+        });
+      });
+    }
+
     res.status(201).json({ responseId, message: "Response submitted" });
-      // Auto-publish valid responses immediately — fire-and-forget, non-fatal
-      if (responseType === "quote" || responseType === "inspection") {
-        autoPublishResponse(responseId, invite.requestId).catch(() => {});
-      }
+    // Auto-publish valid responses immediately — fire-and-forget, non-fatal
+    if (responseType === "quote" || responseType === "inspection") {
+      autoPublishResponse(responseId, invite.requestId, responseType).catch(() => {});
+    }
+    // Early-all-decline: if every early-access invite for this request has a decline
+    // response, there's no point waiting for the window to expire — release now.
+    if (responseType === "decline") {
+      (async () => {
+        try {
+          const earlyInvites = await db.select({ id: requestProviderInvitesTable.id })
+            .from(requestProviderInvitesTable)
+            .where(and(
+              eq(requestProviderInvitesTable.requestId, invite.requestId),
+              eq(requestProviderInvitesTable.isEarlyAccess, true),
+            ));
+          if (earlyInvites.length === 0) return;
+          // Check every early-access invite has a decline response
+          for (const earlyInv of earlyInvites) {
+            const [decResp] = await db.select({ id: providerResponsesTable.id })
+              .from(providerResponsesTable)
+              .where(and(
+                eq(providerResponsesTable.inviteId, earlyInv.id),
+                eq(providerResponsesTable.responseType, "decline"),
+              ))
+              .limit(1);
+            if (!decResp) return; // at least one hasn't declined yet
+          }
+          // All preferred providers declined — release immediately
+          await triggerGeneralRelease(invite.requestId);
+        } catch { /* non-fatal */ }
+      })();
+    }
     } catch (e: unknown) {
       const err = e as { httpStatus?: number; message?: string };
       if (err.httpStatus === 410) { res.status(410).json({ error: "This invite has expired" }); return; }

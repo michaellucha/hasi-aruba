@@ -284,6 +284,24 @@ router.get("/status/:token", async (req, res) => {
   // Show comparison link for all statuses where the comparison endpoint will serve content
   const comparisonVisible = ["options_available", "provider_selected", "inspection_scheduled", "work_in_progress", "completion_pending", "completed", "issue_reported"].includes(request.status) && !!request.comparisonToken;
 
+  // Provider activity counts — shown on the status page to give customers confidence.
+  // reviewingCount = pending invites: "interested" responses keep the invite pending,
+  // so this naturally includes both not-yet-responded and interest-signalled providers.
+  const [pendingInvRow] = await db.select({ cnt: count(requestProviderInvitesTable.id) })
+    .from(requestProviderInvitesTable)
+    .where(and(
+      eq(requestProviderInvitesTable.requestId, request.id),
+      eq(requestProviderInvitesTable.status, "pending"),
+    ));
+  const [optionsRow] = await db.select({ cnt: count(providerResponsesTable.id) })
+    .from(providerResponsesTable)
+    .where(and(
+      eq(providerResponsesTable.requestId, request.id),
+      sql`${providerResponsesTable.status} IN ('approved', 'selected')`,
+    ));
+  const reviewingCount = Number(pendingInvRow?.cnt ?? 0);
+  const optionsCount = Number(optionsRow?.cnt ?? 0);
+
   res.json({
     requestNumber: request.requestNumber,
     title: request.title,
@@ -303,6 +321,8 @@ router.get("/status/:token", async (req, res) => {
     selectedProviderName,
     preferredDate: request.preferredDate,
     isUrgent: request.isUrgent,
+    reviewingCount,
+    optionsCount,
   });
 });
 
@@ -316,12 +336,24 @@ router.get("/comparison/:token", async (req, res) => {
     res.json({ requestNumber: request.requestNumber, title: request.title, isPublished: false, selectedProviderId: null, selectedProvider: null, options: [] }); return;
   }
 
-  // Approved responses are shown; selected response keeps its "selected" status
+  // Approved responses are shown; selected response keeps its "selected" status.
+  // Sorted by createdAt so Provider A/B/C labels are stable across requests.
   const responses = await db.select().from(providerResponsesTable)
-    .where(and(eq(providerResponsesTable.requestId, request.id), sql`${providerResponsesTable.status} IN ('approved', 'selected')`));
+    .where(and(eq(providerResponsesTable.requestId, request.id), sql`${providerResponsesTable.status} IN ('approved', 'selected')`))
+    .orderBy(providerResponsesTable.createdAt);
 
-  const options = await Promise.all(responses.map(async (resp) => {
+  // Determine selected provider BEFORE mapping so anonymization logic can use it
+  const selectedProviderId = responses.find(r => r.status === "selected")?.providerId ?? null;
+
+  const options = await Promise.all(responses.map(async (resp, index) => {
     const [provider] = await db.select().from(providerProfilesTable).where(eq(providerProfilesTable.id, resp.providerId)).limit(1);
+
+    // Anonymous labels protect provider identity before the customer selects.
+    // After selection, reveal only the chosen provider's real name and logo.
+    const anonymousLabel = `Provider ${String.fromCharCode(65 + index)}`; // A, B, C…
+    const revealIdentity = !!selectedProviderId && resp.providerId === selectedProviderId;
+    const displayName = revealIdentity ? (provider?.displayName ?? "Provider") : anonymousLabel;
+    const displayLogoUrl: string | null = revealIdentity ? (provider?.logoUrl ?? null) : null;
     // Rating and job count
     const [ratingRow] = await db
       .select({ avg: avg(reviewsTable.overallRating), cnt: count(reviewsTable.id) })
@@ -340,8 +372,8 @@ router.get("/comparison/:token", async (req, res) => {
     return {
       responseId: resp.id,
       providerId: resp.providerId,
-      providerName: provider?.displayName ?? "Provider",
-      providerLogoUrl: provider?.logoUrl,
+      providerName: displayName,
+      providerLogoUrl: displayLogoUrl,
       badges: {
         emailVerified: provider?.badgeEmailVerified,
         phoneVerified: provider?.badgePhoneVerified,
@@ -374,7 +406,7 @@ router.get("/comparison/:token", async (req, res) => {
     };
   }));
 
-  const selectedProviderId = responses.find(r => r.status === "selected")?.providerId ?? null;
+  // selectedProviderId was computed before the map — just resolve the display name for the banner
   let selectedProvider: { providerName: string } | null = null;
   if (selectedProviderId) {
     const [selProv] = await db.select({ displayName: providerProfilesTable.displayName }).from(providerProfilesTable).where(eq(providerProfilesTable.id, selectedProviderId)).limit(1);
@@ -389,7 +421,9 @@ router.post("/comparison/:token/select", async (req, res) => {
   const { responseId } = req.body as { responseId: string };
   const [request] = await db.select().from(customerRequestsTable).where(eq(customerRequestsTable.comparisonToken, req.params.token)).limit(1);
   if (!request) { res.status(404).json({ error: "Not found" }); return; }
-  if (request.status !== "options_available") { res.status(400).json({ error: "Selection not available" }); return; }
+  // Block if already past selection — conditional UPDATE in transaction also guards this atomically
+  const SELECTION_BLOCKED = new Set(["provider_selected", "inspection_scheduled", "work_in_progress", "completion_pending", "completed", "issue_reported", "cancelled"]);
+  if (SELECTION_BLOCKED.has(request.status)) { res.status(409).json({ error: "A provider has already been selected for this request" }); return; }
 
   // Only allow selecting an admin-approved quote response
   const [response] = await db.select().from(providerResponsesTable)
@@ -423,11 +457,14 @@ router.post("/comparison/:token/select", async (req, res) => {
   let conflictReason: "already_selected" | "response_conflict" | null = null;
   try {
     await db.transaction(async (tx) => {
-      // Conditional UPDATE: only transitions if status is still 'options_available'.
+      // Conditional UPDATE: transitions unless the request is already past selection.
       // Throwing on 0 rows rolls back ALL prior writes in this transaction.
       const updated = await tx.update(customerRequestsTable)
         .set({ status: "provider_selected", confirmationToken })
-        .where(and(eq(customerRequestsTable.id, request.id), eq(customerRequestsTable.status, "options_available")))
+        .where(and(
+          eq(customerRequestsTable.id, request.id),
+          sql`${customerRequestsTable.status} NOT IN ('provider_selected','inspection_scheduled','work_in_progress','completion_pending','completed','issue_reported','cancelled')`,
+        ))
         .returning({ id: customerRequestsTable.id });
       if (updated.length === 0) throw new SelectConflict("already_selected");
 
@@ -504,8 +541,10 @@ router.post("/comparison/:token/select", async (req, res) => {
     const [request] = await db.select().from(customerRequestsTable)
       .where(eq(customerRequestsTable.comparisonToken, req.params.token)).limit(1);
     if (!request) { res.status(404).json({ error: "Not found" }); return; }
-    if (request.status !== "options_available") {
-      res.status(400).json({ error: "Inspection acceptance not available for this request" }); return;
+    // Block if already past selection — conditional UPDATE in transaction also guards this atomically
+    const INSPECTION_BLOCKED = new Set(["provider_selected", "inspection_scheduled", "work_in_progress", "completion_pending", "completed", "issue_reported", "cancelled"]);
+    if (INSPECTION_BLOCKED.has(request.status)) {
+      res.status(409).json({ error: "A provider has already been selected for this request" }); return;
     }
 
     const [response] = await db.select().from(providerResponsesTable)
@@ -534,7 +573,10 @@ router.post("/comparison/:token/select", async (req, res) => {
       await db.transaction(async (tx) => {
         const updated = await tx.update(customerRequestsTable)
           .set({ status: "inspection_scheduled", ...({"inspectionScheduledAt": new Date(), "inspectionProviderId": response.providerId} as any) })
-          .where(and(eq(customerRequestsTable.id, request.id), eq(customerRequestsTable.status, "options_available")))
+          .where(and(
+            eq(customerRequestsTable.id, request.id),
+            sql`${customerRequestsTable.status} NOT IN ('provider_selected','inspection_scheduled','work_in_progress','completion_pending','completed','issue_reported','cancelled')`,
+          ))
           .returning({ id: customerRequestsTable.id });
         if (updated.length === 0) throw new AcceptConflict("conflict");
 
@@ -859,7 +901,23 @@ async function grantEarlyAccess({ requestId, requestNumber, categoryId, areaId, 
   const [catRow] = await db.select({ name: serviceCategoriesTable.name }).from(serviceCategoriesTable).where(eq(serviceCategoriesTable.id, categoryId)).limit(1);
   const [areaRow] = await db.select({ name: arubaAreasTable.name }).from(arubaAreasTable).where(eq(arubaAreasTable.id, areaId)).limit(1);
 
+  // Load targetValidOptions for the invitation cap
+  const [earlySettings] = await db.select().from(platformSettingsTable).where(eq(platformSettingsTable.id, "singleton")).limit(1).catch(() => [null]);
+  const earlyTargetOptions: number = (earlySettings as any)?.targetValidOptions ?? 3;
+
   for (const p of eligible) {
+    // Invitation cap: stop inviting if we already have enough approved responses
+    const [capRow] = await db.select({ cnt: count(providerResponsesTable.id) })
+      .from(providerResponsesTable)
+      .where(and(
+        eq(providerResponsesTable.requestId, requestId),
+        sql`${providerResponsesTable.status} IN ('approved', 'selected')`,
+      ));
+    if (Number(capRow?.cnt ?? 0) >= earlyTargetOptions) {
+      logger.info({ requestId, earlyTargetOptions }, "Early-access invitation cap reached — stopping invites");
+      break;
+    }
+
     // Check not already invited
     const existing = await db.select().from(requestProviderInvitesTable)
       .where(and(eq(requestProviderInvitesTable.requestId, requestId), eq(requestProviderInvitesTable.providerId, p.id))).limit(1);

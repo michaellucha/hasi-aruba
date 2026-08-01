@@ -47,6 +47,12 @@ import { pgTable, text, boolean, timestamp, real, integer } from "drizzle-orm/pg
     /** Set when a customer accepts an inspection offer — FK enforced at DB level */
     inspectionScheduledAt: timestamp("inspection_scheduled_at", { withTimezone: true }),
     inspectionProviderId: text("inspection_provider_id"),
+    /** Idempotency guard: set when the first "options available" email is sent for a quote response */
+    firstQuoteNotifiedAt: timestamp("first_quote_notified_at", { withTimezone: true }),
+    /** Idempotency guard: set when the first "options available" email is sent for an inspection response */
+    firstInspectionNotifiedAt: timestamp("first_inspection_notified_at", { withTimezone: true }),
+    /** Set each time the background grouped-notifications job sends a "new option" email */
+    lastOptionNotifiedAt: timestamp("last_option_notified_at", { withTimezone: true }),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow().$onUpdate(() => new Date()),
     });

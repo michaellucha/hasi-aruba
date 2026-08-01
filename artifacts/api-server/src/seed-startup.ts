@@ -154,6 +154,12 @@ async function runSchemaMigrations(): Promise<void> {
     )
   `);
   await db.execute(sql`CREATE UNIQUE INDEX IF NOT EXISTS anti_bypass_responses_job_id_unique ON anti_bypass_responses(job_id)`);
+
+  // Migration: Task #77 — idempotent notification tracking + grouped option notifications
+  await db.execute(sql`ALTER TABLE customer_requests ADD COLUMN IF NOT EXISTS first_quote_notified_at timestamptz`);
+  await db.execute(sql`ALTER TABLE customer_requests ADD COLUMN IF NOT EXISTS first_inspection_notified_at timestamptz`);
+  await db.execute(sql`ALTER TABLE customer_requests ADD COLUMN IF NOT EXISTS last_option_notified_at timestamptz`);
+
   await db.execute(sql`
     CREATE TABLE IF NOT EXISTS circumvention_flags (
       id text PRIMARY KEY,

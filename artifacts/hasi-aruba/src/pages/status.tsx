@@ -286,6 +286,24 @@ export default function StatusPage() {
             </Card>
           )}
 
+          {/* ── Provider activity hint (reviewing count) ── */}
+          {(() => {
+            const rc = (status as any).reviewingCount as number | undefined;
+            const oc = (status as any).optionsCount as number | undefined;
+            if ((rc ?? 0) > 0 && (oc ?? 0) === 0 && !status.comparisonAvailable) {
+              const msg = rc === 1
+                ? t('status.reviewing.one')
+                : `${rc} ${t('status.reviewing.many')}`;
+              return (
+                <div className="flex items-start gap-3 px-4 py-3 rounded-lg bg-cyan-50 border border-cyan-200 mb-6">
+                  <Loader2 className="h-4 w-4 mt-0.5 text-cyan-600 shrink-0 animate-spin" />
+                  <p className="text-sm text-cyan-800">{msg}</p>
+                </div>
+              );
+            }
+            return null;
+          })()}
+
           {/* ── Compare quotes CTA (pre-selection) ── */}
           {status.comparisonAvailable && status.comparisonToken && !status.selectedProviderName && (
             <Card className="mb-6 border-2 border-primary/30 bg-primary/5">
@@ -296,7 +314,15 @@ export default function StatusPage() {
                       {t('status.quotesReady')}
                     </p>
                     <p className="text-sm text-muted-foreground mt-0.5">
-                      {t('status.quotesReadyHint')}
+                      {(() => {
+                        const oc = (status as any).optionsCount as number | undefined;
+                        if ((oc ?? 0) > 1) {
+                          return oc === 1
+                            ? t('status.options.one')
+                            : `${oc} ${t('status.options.many')}`;
+                        }
+                        return t('status.quotesReadyHint');
+                      })()}
                     </p>
                   </div>
                   <Link href={`/comparison/${status.comparisonToken}`}>

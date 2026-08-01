@@ -82,6 +82,18 @@ export async function triggerGeneralRelease(requestId: string): Promise<void> {
     const [areaRow] = await db.select({ name: arubaAreasTable.name }).from(arubaAreasTable).where(eq(arubaAreasTable.id, request.areaId)).limit(1).catch(() => []);
 
     for (const pid of allCandidates) {
+      // Invitation cap: stop inviting if we already have enough approved responses
+      const [capRow] = await db.select({ cnt: count(providerResponsesTable.id) })
+        .from(providerResponsesTable)
+        .where(and(
+          eq(providerResponsesTable.requestId, requestId),
+          sql`${providerResponsesTable.status} IN ('approved', 'selected')`,
+        ));
+      if (Number(capRow?.cnt ?? 0) >= targetValidOptions) {
+        logger.info({ requestId, targetValidOptions }, "Invitation cap reached — stopping general release invites");
+        break;
+      }
+
       // DB unique constraint (request_id, provider_id) prevents true duplicates;
       // this early check avoids a round-trip on the happy path.
       const existing = await db.select({ id: requestProviderInvitesTable.id })
