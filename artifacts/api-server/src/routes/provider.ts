@@ -16,7 +16,47 @@ function providerId(req: Express.Request): string {
   return (req as AuthenticatedRequest).auth.providerId ?? "";
 }
 
-// GET /api/provider/me — dashboard overview
+// GET /api/provider/dashboard/overview — dashboard stats (used by provider dashboard page)
+router.get("/dashboard/overview", async (req, res) => {
+  const pid = providerId(req);
+  const [profile] = await db.select().from(providerProfilesTable).where(eq(providerProfilesTable.id, pid)).limit(1);
+  if (!profile) { res.status(404).json({ error: "Provider not found" }); return; }
+
+  const [ratingRow, jobRow, inviteTotal, inviteResponded, newInvitesRow, unbilledRow] = await Promise.all([
+    db.select({ avg: avg(reviewsTable.overallRating), cnt: count() })
+      .from(reviewsTable).where(and(eq(reviewsTable.providerId, pid), eq(reviewsTable.isHidden, false))),
+    db.select({ total: count(), completed: sql<number>`count(*) filter (where status = 'completed')` })
+      .from(jobsTable).where(eq(jobsTable.providerId, pid)),
+    db.select({ cnt: count() }).from(requestProviderInvitesTable).where(eq(requestProviderInvitesTable.providerId, pid)),
+    db.select({ cnt: count() }).from(providerResponsesTable).where(eq(providerResponsesTable.providerId, pid)),
+    db.select({ cnt: count() }).from(requestProviderInvitesTable)
+      .where(and(eq(requestProviderInvitesTable.providerId, pid), eq(requestProviderInvitesTable.status, "pending"))),
+    db.select({ total: sql<number>`COALESCE(SUM(amount_awg), 0)` })
+      .from(providerFeeEntriesTable).where(and(eq(providerFeeEntriesTable.providerId, pid), eq(providerFeeEntriesTable.isBilled, false))),
+  ]);
+
+  const totalInvites = inviteTotal[0]?.cnt ?? 0;
+  const responded = inviteResponded[0]?.cnt ?? 0;
+  const responseRate = totalInvites > 0 ? Math.round((responded / totalInvites) * 100) : 0;
+
+  // Next statement = 1st of next month
+  const now = new Date();
+  const nextStatement = new Date(now.getFullYear(), now.getMonth() + 1, 1);
+  const nextStatementDate = nextStatement.toISOString().slice(0, 10);
+
+  res.json({
+    requestsReceived: totalInvites,
+    responseRate,
+    jobsSelected: jobRow[0]?.total ?? 0,
+    completedJobs: jobRow[0]?.completed ?? 0,
+    averageRating: ratingRow[0]?.avg ? parseFloat(Number(ratingRow[0].avg).toFixed(2)) : null,
+    pendingBalanceAwg: Math.round(Number(unbilledRow[0]?.total ?? 0) * 100) / 100,
+    nextStatementDate,
+    newInvites: newInvitesRow[0]?.cnt ?? 0,
+  });
+});
+
+// GET /api/provider/me — profile + summary
 router.get("/me", async (req, res) => {
   const pid = providerId(req);
   const [profile] = await db.select().from(providerProfilesTable).where(eq(providerProfilesTable.id, pid)).limit(1);

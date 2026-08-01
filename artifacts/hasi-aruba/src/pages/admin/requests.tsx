@@ -61,6 +61,7 @@ interface MatchSuggestion {
   completedJobs: number;
   areasServed: string[];
   isFoundingProvider: boolean;
+  exactMatch: boolean;
 }
 
 interface RequestSummary {
@@ -293,6 +294,69 @@ function StatusTimeline({ history }: { history: StatusHistoryEntry[] }) {
   );
 }
 
+// ─── Suggestion row ──────────────────────────────────────────────────────────
+
+function SuggestionRow({
+  s,
+  invited,
+  checked,
+  toggle,
+}: {
+  s: MatchSuggestion;
+  invited: boolean;
+  checked: boolean;
+  toggle: (id: string) => void;
+}) {
+  return (
+    <label
+      className={`flex items-start gap-3 p-3 rounded-lg border cursor-pointer transition-all ${
+        invited
+          ? 'opacity-50 cursor-not-allowed bg-muted/40'
+          : checked
+          ? 'border-primary bg-primary/5'
+          : 'hover:border-primary/40'
+      }`}
+    >
+      <input
+        type="checkbox"
+        className="mt-0.5"
+        checked={checked}
+        disabled={invited}
+        onChange={() => !invited && toggle(s.id)}
+      />
+      <div className="flex-1 min-w-0">
+        <div className="flex items-center gap-1.5 flex-wrap">
+          <span className="font-medium text-sm">{s.displayName}</span>
+          {s.isFoundingProvider && (
+            <span className="text-[10px] bg-amber-100 text-amber-700 border border-amber-200 px-1.5 py-0.5 rounded-full font-medium">
+              Founding
+            </span>
+          )}
+          {invited && (
+            <span className="text-[10px] bg-green-100 text-green-700 border border-green-200 px-1.5 py-0.5 rounded-full font-medium">
+              Already invited
+            </span>
+          )}
+        </div>
+        <div className="flex items-center gap-3 mt-0.5 text-xs text-muted-foreground">
+          {s.averageRating !== null && (
+            <span className="flex items-center gap-0.5">
+              <Star className="h-3 w-3 fill-amber-400 text-amber-400" />
+              {s.averageRating}
+            </span>
+          )}
+          <span>{s.completedJobs} jobs done</span>
+        </div>
+        {s.areasServed.length > 0 && (
+          <p className="text-xs text-muted-foreground mt-0.5 truncate">
+            {s.areasServed.join(', ')}
+          </p>
+        )}
+      </div>
+    </label>
+  );
+}
+
 // ─── Provider Matching Panel ─────────────────────────────────────────────────
 
 function ProviderMatchingPanel({
@@ -378,54 +442,28 @@ function ProviderMatchingPanel({
         </div>
       ) : suggestions.length === 0 ? (
         <p className="text-sm text-muted-foreground py-2">
-          No approved providers match this category and area yet.
+          No active providers found for this service category yet.
         </p>
       ) : (
-        <div className="space-y-2">
-          {suggestions.map(s => {
-            const invited = alreadyInvited.has(s.id);
-            const checked = selected.has(s.id);
-            return (
-              <label key={s.id}
-                className={`flex items-start gap-3 p-3 rounded-lg border cursor-pointer transition-all ${
-                  invited ? 'opacity-50 cursor-not-allowed bg-muted/40' :
-                  checked ? 'border-primary bg-primary/5' : 'hover:border-primary/40'
-                }`}>
-                <input
-                  type="checkbox"
-                  className="mt-0.5"
-                  checked={checked}
-                  disabled={invited}
-                  onChange={() => !invited && toggle(s.id)}
-                />
-                <div className="flex-1 min-w-0">
-                  <div className="flex items-center gap-1.5 flex-wrap">
-                    <span className="font-medium text-sm">{s.displayName}</span>
-                    {s.isFoundingProvider && (
-                      <span className="text-[10px] bg-amber-100 text-amber-700 border border-amber-200 px-1.5 py-0.5 rounded-full font-medium">Founding</span>
-                    )}
-                    {invited && (
-                      <span className="text-[10px] bg-green-100 text-green-700 border border-green-200 px-1.5 py-0.5 rounded-full font-medium">Already invited</span>
-                    )}
-                  </div>
-                  <div className="flex items-center gap-3 mt-0.5 text-xs text-muted-foreground">
-                    {s.averageRating !== null && (
-                      <span className="flex items-center gap-0.5">
-                        <Star className="h-3 w-3 fill-amber-400 text-amber-400" />
-                        {s.averageRating}
-                      </span>
-                    )}
-                    <span>{s.completedJobs} jobs done</span>
-                  </div>
-                  {s.areasServed.length > 0 && (
-                    <p className="text-xs text-muted-foreground mt-0.5 truncate">
-                      {s.areasServed.join(', ')}
-                    </p>
-                  )}
-                </div>
-              </label>
-            );
-          })}
+        <div className="space-y-4">
+          {/* Exact matches: category + area */}
+          {suggestions.filter(s => s.exactMatch).length > 0 && (
+            <div className="space-y-2">
+              <p className="text-[10px] font-semibold text-muted-foreground uppercase tracking-wider">Exact match — category &amp; area</p>
+              {suggestions.filter(s => s.exactMatch).map(s => <SuggestionRow key={s.id} s={s} invited={alreadyInvited.has(s.id)} checked={selected.has(s.id)} toggle={toggle} />)}
+            </div>
+          )}
+          {/* Category-only matches */}
+          {suggestions.filter(s => !s.exactMatch).length > 0 && (
+            <div className="space-y-2">
+              <p className="text-[10px] font-semibold text-muted-foreground uppercase tracking-wider">
+                {suggestions.filter(s => s.exactMatch).length === 0
+                  ? 'Covers this category — different area'
+                  : 'Also covers this category — different area'}
+              </p>
+              {suggestions.filter(s => !s.exactMatch).map(s => <SuggestionRow key={s.id} s={s} invited={alreadyInvited.has(s.id)} checked={selected.has(s.id)} toggle={toggle} />)}
+            </div>
+          )}
         </div>
       )}
 

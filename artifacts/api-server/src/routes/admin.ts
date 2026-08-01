@@ -125,22 +125,25 @@ router.get("/requests/:id/match-suggestions", async (req, res) => {
   const [request] = await db.select().from(customerRequestsTable).where(eq(customerRequestsTable.id, req.params.id)).limit(1);
   if (!request) { res.status(404).json({ error: "Not found" }); return; }
 
-  // Find providers who serve this category AND this area
+  // All providers in this category; separately track who also covers the area
   const [catProviders, areaProviders] = await Promise.all([
     db.select({ pid: providerServicesTable.providerId }).from(providerServicesTable).where(eq(providerServicesTable.categoryId, request.categoryId)),
     db.select({ pid: providerAreasTable.providerId }).from(providerAreasTable).where(eq(providerAreasTable.areaId, request.areaId)),
   ]);
-  const catIds = new Set(catProviders.map(r => r.pid));
+  const catIds = [...new Set(catProviders.map(r => r.pid))];
   const areaIds = new Set(areaProviders.map(r => r.pid));
-  const matchIds = [...catIds].filter(id => areaIds.has(id));
+  // Exact matches (category + area) first, then category-only — cap at 20
+  const sorted = [
+    ...catIds.filter(id => areaIds.has(id)),
+    ...catIds.filter(id => !areaIds.has(id)),
+  ].slice(0, 20);
 
-  const suggestions = await Promise.all(matchIds.slice(0, 10).map(async (pid) => {
+  const suggestions = await Promise.all(sorted.map(async (pid) => {
     const [p] = await db.select().from(providerProfilesTable)
       .where(and(eq(providerProfilesTable.id, pid), eq(providerProfilesTable.status, "active")))
       .limit(1);
     if (!p) return null;
 
-    // Fetch rating, completed jobs, and areas served in parallel
     const [ratingRow, jobRow, providerAreas] = await Promise.all([
       db.select({ avg: sql<string>`AVG(${reviewsTable.overallRating})`, cnt: count() }).from(reviewsTable)
         .where(and(eq(reviewsTable.providerId, pid), eq(reviewsTable.isHidden, false))),
@@ -150,7 +153,6 @@ router.get("/requests/:id/match-suggestions", async (req, res) => {
         .where(eq(providerAreasTable.providerId, pid)),
     ]);
 
-    // Resolve area names
     const areaNames = await Promise.all(
       providerAreas.map(async a => {
         const [ar] = await db.select({ name: arubaAreasTable.name }).from(arubaAreasTable)
@@ -163,6 +165,7 @@ router.get("/requests/:id/match-suggestions", async (req, res) => {
       id: p.id,
       displayName: p.displayName,
       isFoundingProvider: p.isFoundingProvider,
+      exactMatch: areaIds.has(pid),
       averageRating: ratingRow[0]?.avg ? parseFloat(Number(ratingRow[0].avg).toFixed(1)) : null,
       completedJobs: jobRow[0]?.cnt ?? 0,
       areasServed: areaNames.filter((n): n is string => n !== null),
