@@ -50,6 +50,8 @@ import AdminWhatsAppQueuePage from '@/pages/admin/whatsapp-queue';
 import AdminAuditLogsPage from '@/pages/admin/audit-logs';
 import AdminEmailOutboxPage from '@/pages/admin/email-outbox';
 
+import MyRequestsPage from '@/pages/my-requests';
+import FindRequestPage from '@/pages/find-request';
 import NotFound from '@/pages/not-found';
 
 const queryClient = new QueryClient({
@@ -78,6 +80,8 @@ function Router() {
       <Route path="/contact" component={ContactPage} />
       <Route path="/terms" component={TermsPage} />
       <Route path="/privacy" component={PrivacyPage} />
+      <Route path="/my-requests" component={MyRequestsPage} />
+      <Route path="/find-request" component={FindRequestPage} />
 
       {/* Provider portal */}
       <Route path="/provider/login" component={ProviderLoginPage} />

@@ -59,6 +59,15 @@ export default function StatusPage() {
               )}
             </div>
             {status.title && <p className="text-lg text-muted-foreground">{status.title}</p>}
+            <p className="mt-2 text-xs text-muted-foreground">
+              <Link href="/find-request" className="underline hover:text-foreground">
+                {lang === 'es' ? '¿Perdiste tu enlace de seguimiento?' : 'Lost your tracking link?'}
+              </Link>
+              {' · '}
+              <Link href="/my-requests" className="underline hover:text-foreground">
+                {lang === 'es' ? 'Mis Solicitudes' : 'My Requests'}
+              </Link>
+            </p>
           </div>
 
           <div className="grid md:grid-cols-3 gap-6 mb-8">

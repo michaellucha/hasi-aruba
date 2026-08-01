@@ -284,6 +284,25 @@ const translations: Record<Language, Record<string, string>> = {
     'admin.categories': 'Categories',
     'admin.areas': 'Areas',
     'admin.emails': 'Email Outbox',
+
+    // My Requests & Find Request
+    'myRequests.title': 'My Requests',
+    'myRequests.subtitle': 'Requests you\'ve submitted from this device',
+    'myRequests.empty': 'No saved requests on this device.',
+    'myRequests.emptyHint': 'Requests are saved automatically when you submit from this device.',
+    'myRequests.trackLink': 'Track an existing request →',
+    'myRequests.submitted': 'Submitted',
+    'myRequests.expired': 'Expired or removed',
+    'myRequests.trackStatus': 'Track Status',
+    'findRequest.title': 'Find Your Request',
+    'findRequest.subtitle': 'Enter your email and request number — we\'ll send your tracking link.',
+    'findRequest.email': 'Email Address',
+    'findRequest.requestNumber': 'Request Number',
+    'findRequest.requestNumber.placeholder': 'e.g. HA-1001',
+    'findRequest.submit': 'Send Tracking Link',
+    'findRequest.success': 'If the information matches a request, we\'ve sent the tracking link to your email.',
+    'findRequest.sending': 'Sending...',
+    'lostLink': 'Lost your tracking link?',
   },
   es: {
     // Header
@@ -558,6 +577,25 @@ const translations: Record<Language, Record<string, string>> = {
     'admin.categories': 'Categorías',
     'admin.areas': 'Áreas',
     'admin.emails': 'Bandeja de Correo',
+
+    // My Requests & Find Request (ES)
+    'myRequests.title': 'Mis Solicitudes',
+    'myRequests.subtitle': 'Solicitudes que has enviado desde este dispositivo',
+    'myRequests.empty': 'No se encontraron solicitudes guardadas en este dispositivo.',
+    'myRequests.emptyHint': 'Las solicitudes se guardan automáticamente cuando las envías desde este dispositivo.',
+    'myRequests.trackLink': 'Seguir una solicitud existente →',
+    'myRequests.submitted': 'Enviada',
+    'myRequests.expired': 'Vencida o eliminada',
+    'myRequests.trackStatus': 'Ver Estado',
+    'findRequest.title': 'Encontrar Tu Solicitud',
+    'findRequest.subtitle': 'Ingresa tu correo y número de solicitud — te enviaremos tu enlace de seguimiento.',
+    'findRequest.email': 'Correo Electrónico',
+    'findRequest.requestNumber': 'Número de Solicitud',
+    'findRequest.requestNumber.placeholder': 'ej. HA-1001',
+    'findRequest.submit': 'Enviar Enlace de Seguimiento',
+    'findRequest.success': 'Si la información coincide con una solicitud, hemos enviado el enlace de seguimiento a tu correo.',
+    'findRequest.sending': 'Enviando...',
+    'lostLink': '¿Perdiste tu enlace de seguimiento?',
   },
 };
 

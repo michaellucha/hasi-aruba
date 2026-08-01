@@ -70,6 +70,18 @@ export function Header() {
               >
                 {t('nav.about')}
               </Link>
+              {!isAuthenticated && (
+                <Link
+                  href="/my-requests"
+                  className={`px-3 py-2 text-sm font-medium rounded-md transition-colors ${
+                    isActive('/my-requests')
+                      ? 'text-foreground bg-muted'
+                      : 'text-muted-foreground hover:text-foreground hover:bg-muted/50'
+                  }`}
+                >
+                  {t('myRequests.trackLink').replace(' →', '')}
+                </Link>
+              )}
             </nav>
           </div>
 

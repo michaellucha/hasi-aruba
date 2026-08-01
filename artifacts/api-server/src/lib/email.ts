@@ -96,19 +96,22 @@ body { font-family: Arial, sans-serif; background: #f5f5f5; margin: 0; padding: 
 }
 
 export function customerRequestConfirmation(lang: "en" | "es", requestNumber: string, statusUrl: string, whatsapp: string): string {
+  const findRequestUrl = statusUrl.replace(/\/status\/[^?#/]+$/, '/find-request');
   const en = `
     <h2>Request Received!</h2>
     <p>Your service request <strong>${requestNumber}</strong> has been received. Our team will review it and contact matching providers.</p>
     <p><a href="${statusUrl}" class="btn">View Your Request Status</a></p>
     <p>You can also reach us via WhatsApp: <a href="https://wa.me/${whatsapp.replace(/\D/g, '')}">${whatsapp}</a></p>
     <p>Request number: <strong>${requestNumber}</strong></p>
-    <p>Save this email — your request link is unique to you.</p>`;
+    <p>Save this email — your request link is unique to you.</p>
+    <p style="font-size:12px;color:#999;margin-top:16px;">Lost your tracking link? Visit <a href="${findRequestUrl}" style="color:#999;">${findRequestUrl}</a></p>`;
   const es = `
     <h2>¡Solicitud Recibida!</h2>
     <p>Tu solicitud de servicio <strong>${requestNumber}</strong> ha sido recibida. Nuestro equipo la revisará y contactará a los proveedores.</p>
     <p><a href="${statusUrl}" class="btn">Ver Estado de tu Solicitud</a></p>
     <p>También puedes contactarnos por WhatsApp: <a href="https://wa.me/${whatsapp.replace(/\D/g, '')}">${whatsapp}</a></p>
-    <p>Número de solicitud: <strong>${requestNumber}</strong></p>`;
+    <p>Número de solicitud: <strong>${requestNumber}</strong></p>
+    <p style="font-size:12px;color:#999;margin-top:16px;">¿Perdiste tu enlace? Visita <a href="${findRequestUrl}" style="color:#999;">${findRequestUrl}</a></p>`;
 
   const content = lang === "es" ? es : en;
   const subject = lang === "es" ? `Solicitud recibida — ${requestNumber}` : `Request received — ${requestNumber}`;

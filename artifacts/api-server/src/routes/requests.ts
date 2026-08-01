@@ -162,6 +162,76 @@ router.post("/", async (req, res) => {
   res.status(201).json({ requestNumber, requestId, statusToken, statusUrl });
 });
 
+// Simple in-memory rate limiter for POST /find (max 5 per IP per 15 min)
+const findRateLimits = new Map<string, { count: number; resetAt: number }>();
+function checkFindRateLimit(ip: string): boolean {
+  const now = Date.now();
+  const entry = findRateLimits.get(ip);
+  if (!entry || now > entry.resetAt) {
+    findRateLimits.set(ip, { count: 1, resetAt: now + 15 * 60 * 1000 });
+    return true;
+  }
+  if (entry.count >= 5) return false;
+  entry.count++;
+  return true;
+}
+
+// POST /api/requests/find — cross-device recovery: sends tracking link to email
+router.post("/find", async (req, res) => {
+  const ip =
+    (req.headers["x-forwarded-for"] as string)?.split(",")[0]?.trim() ??
+    req.socket?.remoteAddress ??
+    "unknown";
+
+  const GENERIC = "If the information matches a request, we've sent the tracking link to your email.";
+
+  if (!checkFindRateLimit(ip)) {
+    res.status(429).json({ message: GENERIC });
+    return;
+  }
+
+  const { email, requestNumber } = req.body as { email?: string; requestNumber?: string };
+
+  // Always respond generically — never reveal whether a request/email exists
+  try {
+    if (email && requestNumber) {
+      const [request] = await db
+        .select()
+        .from(customerRequestsTable)
+        .where(
+          and(
+            eq(customerRequestsTable.email, email.trim().toLowerCase()),
+            eq(customerRequestsTable.requestNumber, requestNumber.trim().toUpperCase())
+          )
+        )
+        .limit(1);
+
+      if (request) {
+        const { hasiWhatsapp, publicUrl } = await getSettings();
+        const statusUrl = `${publicUrl}/status/${request.statusToken}`;
+        const lang = (request.preferredLanguage as "en" | "es") ?? "en";
+        const html = customerRequestConfirmation(lang, request.requestNumber, statusUrl, hasiWhatsapp);
+        const subject =
+          lang === "es"
+            ? `Tu enlace de seguimiento — ${request.requestNumber}`
+            : `Your tracking link — ${request.requestNumber}`;
+        await sendEmail({ to: request.email, subject, html });
+        await logAudit({
+          actor: request.email,
+          action: "request_link_recovery",
+          entityType: "request",
+          entityId: request.id,
+          description: `Customer requested tracking link recovery for ${request.requestNumber}`,
+        });
+      }
+    }
+  } catch {
+    // Swallow all errors — always return generic message
+  }
+
+  res.json({ message: GENERIC });
+});
+
 // GET /api/requests/status/:token
 router.get("/status/:token", async (req, res) => {
   const [request] = await db.select().from(customerRequestsTable).where(eq(customerRequestsTable.statusToken, req.params.token)).limit(1);

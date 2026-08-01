@@ -15,6 +15,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Checkbox } from '@/components/ui/checkbox';
 import { ArrowRight, ArrowLeft, CheckCircle2, MessageCircle, ImagePlus, X, Loader2, AlertCircle, BadgeCheck } from 'lucide-react';
 import { Link } from 'wouter';
+import { saveRequest } from '@/hooks/useRequestHistory';
 
 // ── Schema ─────────────────────────────────────────────────────────────────
 const requestSchema = z.object({
@@ -234,6 +235,11 @@ export default function RequestPage() {
             requestNumber: response.requestNumber,
             statusToken: response.statusToken,
           });
+          saveRequest({
+            requestNumber: response.requestNumber,
+            statusToken: response.statusToken,
+            submittedAt: new Date().toISOString(),
+          });
         },
       }
     );
@@ -281,6 +287,11 @@ export default function RequestPage() {
                     </Button>
                   </a>
                 </div>
+                <p className="mt-6 text-xs text-muted-foreground">
+                  <Link href="/find-request" className="underline hover:text-foreground">
+                    {t('lostLink')}
+                  </Link>
+                </p>
               </CardContent>
             </Card>
           </div>
@@ -298,15 +309,23 @@ export default function RequestPage() {
         <div className="container mx-auto px-4 sm:px-6 lg:px-8 max-w-xl">
 
           {/* Page heading */}
-          <div className="mb-6">
-            <h1 className="font-display text-3xl sm:text-4xl font-bold mb-1">
-              {t('request.title')}
-            </h1>
-            {/* "It's free" trust badge */}
-            <div className="inline-flex items-center gap-1.5 mt-2 px-3 py-1 rounded-full bg-secondary/10 text-secondary text-sm font-medium">
-              <BadgeCheck className="h-4 w-4 shrink-0" />
-              {t('request.free')}
+          <div className="mb-6 flex items-start justify-between gap-4">
+            <div>
+              <h1 className="font-display text-3xl sm:text-4xl font-bold mb-1">
+                {t('request.title')}
+              </h1>
+              {/* "It's free" trust badge */}
+              <div className="inline-flex items-center gap-1.5 mt-2 px-3 py-1 rounded-full bg-secondary/10 text-secondary text-sm font-medium">
+                <BadgeCheck className="h-4 w-4 shrink-0" />
+                {t('request.free')}
+              </div>
             </div>
+            <Link
+              href="/my-requests"
+              className="shrink-0 text-xs text-muted-foreground hover:text-foreground underline underline-offset-2 mt-1 whitespace-nowrap"
+            >
+              {t('myRequests.trackLink')}
+            </Link>
           </div>
 
           {/* Step indicator */}
