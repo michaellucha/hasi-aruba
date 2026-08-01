@@ -1,28 +1,43 @@
 import { Link } from 'wouter';
 import { Button } from '@/components/ui/button';
-import { Card, CardContent } from '@/components/ui/card';
-import { Home, AlertCircle } from 'lucide-react';
+import { Home } from 'lucide-react';
+import { Header } from '@/components/header';
+import { Footer } from '@/components/footer';
+import { useI18n } from '@/contexts/i18n-context';
 
 export default function NotFound() {
+  const { t } = useI18n();
+
   return (
-    <div className="min-h-screen flex items-center justify-center bg-background p-4">
-      <Card className="max-w-md w-full">
-        <CardContent className="p-12 text-center">
-          <div className="inline-flex items-center justify-center w-16 h-16 rounded-full bg-destructive/10 mb-6">
-            <AlertCircle className="h-8 w-8 text-destructive" />
+    <div className="min-h-screen flex flex-col" style={{ background: '#FCFBF8' }}>
+      <Header />
+      <main className="flex-1 flex items-center justify-center py-20 px-4">
+        <div className="text-center max-w-md">
+          <div
+            className="font-display text-[8rem] font-bold leading-none mb-2"
+            style={{ color: '#EAF9F7', WebkitTextStroke: '2px #10A6A6' }}
+          >
+            404
           </div>
-          <h1 className="font-display text-3xl font-bold mb-3">Page Not Found</h1>
-          <p className="text-muted-foreground mb-8">
-            The page you're looking for doesn't exist or has been moved.
+          <h1 className="font-display text-3xl font-bold mb-3" style={{ color: '#062B4F' }}>
+            {t('notFound.title')}
+          </h1>
+          <p className="text-base mb-8" style={{ color: '#60758A' }}>
+            {t('notFound.description')}
           </p>
           <Link href="/">
-            <Button className="gap-2">
+            <Button
+              size="lg"
+              className="gap-2 h-12 px-8 font-semibold"
+              style={{ background: '#10A6A6' }}
+            >
               <Home className="h-4 w-4" />
-              Back to Home
+              {t('notFound.backHome')}
             </Button>
           </Link>
-        </CardContent>
-      </Card>
+        </div>
+      </main>
+      <Footer />
     </div>
   );
 }

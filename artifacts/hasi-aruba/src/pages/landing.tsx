@@ -5,123 +5,297 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
 import { Header } from '@/components/header';
 import { Footer } from '@/components/footer';
-import { ArrowRight, CheckCircle2, Users, FileText, Calendar, Star, MessageSquare } from 'lucide-react';
+import {
+  ArrowRight,
+  CheckCircle2,
+  Users,
+  FileText,
+  Star,
+  MessageSquare,
+  Shield,
+  Lock,
+  Mail,
+  Eye,
+  ClipboardList,
+  Wrench,
+} from 'lucide-react';
+
+// Category icon map (best-effort by keyword)
+function categoryIcon(name: string) {
+  const n = name.toLowerCase();
+  if (n.includes('clean')) return '🧹';
+  if (n.includes('plumb')) return '🔧';
+  if (n.includes('electr')) return '⚡';
+  if (n.includes('paint')) return '🎨';
+  if (n.includes('garden') || n.includes('lawn')) return '🌿';
+  if (n.includes('ac') || n.includes('air') || n.includes('cool')) return '❄️';
+  if (n.includes('moving') || n.includes('transport')) return '📦';
+  if (n.includes('pest')) return '🐛';
+  if (n.includes('tile') || n.includes('floor')) return '🏠';
+  if (n.includes('security') || n.includes('camera')) return '🔒';
+  if (n.includes('it') || n.includes('computer') || n.includes('tech')) return '💻';
+  if (n.includes('car') || n.includes('auto')) return '🚗';
+  return '🛠️';
+}
+
+// Illustrated mockup of the Hasi flow
+function HeroMockup({ t }: { t: (key: string) => string }) {
+  return (
+    <div className="relative w-full max-w-md mx-auto">
+      {/* Card stack visual */}
+      <div className="relative space-y-3">
+        {/* Step 1 — request card */}
+        <div
+          className="rounded-2xl p-4 shadow-lg border"
+          style={{ background: 'white', borderColor: '#e2e8f0' }}
+        >
+          <div className="flex items-center gap-3 mb-3">
+            <div className="w-8 h-8 rounded-full flex items-center justify-center text-xs font-bold text-white flex-shrink-0" style={{ background: '#062B4F' }}>1</div>
+            <div>
+              <p className="text-xs font-semibold" style={{ color: '#062B4F' }}>{t('landing.hero.mockup.requestTitle')}</p>
+              <p className="text-xs" style={{ color: '#60758A' }}>{t('landing.hero.mockup.submitted')}</p>
+            </div>
+            <span className="ml-auto text-xs px-2 py-0.5 rounded-full font-medium" style={{ background: '#EAF9F7', color: '#10A6A6' }}>{t('status.under_review')}</span>
+          </div>
+          <div className="flex gap-2">
+            <div className="h-2 rounded-full flex-1" style={{ background: '#EAF9F7' }} />
+            <div className="h-2 rounded-full flex-1" style={{ background: '#EAF9F7' }} />
+            <div className="h-2 rounded-full w-1/2" style={{ background: '#EAF9F7' }} />
+          </div>
+        </div>
+
+        {/* Step 2 — quotes received */}
+        <div
+          className="rounded-2xl p-4 shadow-lg border"
+          style={{ background: 'white', borderColor: '#e2e8f0' }}
+        >
+          <p className="text-xs font-semibold mb-3" style={{ color: '#062B4F' }}>{t('landing.hero.mockup.quotesReceived')}</p>
+          {[
+            { name: 'CoolTech Aruba', price: 'AWG 285', rating: '4.9' },
+            { name: 'Island AC Pro', price: 'AWG 310', rating: '4.7' },
+            { name: 'QuickFix Services', price: 'AWG 260', rating: '4.5' },
+          ].map((q, i) => (
+            <div key={i} className="flex items-center gap-2 py-1.5" style={{ borderTop: i > 0 ? '1px solid #f1f5f9' : undefined }}>
+              <div className="w-6 h-6 rounded-full flex items-center justify-center text-xs font-bold text-white flex-shrink-0" style={{ background: i === 0 ? '#10A6A6' : '#084C74' }}>
+                {q.name[0]}
+              </div>
+              <span className="text-xs font-medium flex-1" style={{ color: '#062B4F' }}>{q.name}</span>
+              <div className="flex items-center gap-1">
+                <Star className="h-3 w-3 fill-[#FFB51B] text-[#FFB51B]" />
+                <span className="text-xs" style={{ color: '#60758A' }}>{q.rating}</span>
+              </div>
+              <span className="text-xs font-bold" style={{ color: '#062B4F' }}>{q.price}</span>
+            </div>
+          ))}
+        </div>
+
+        {/* Step 3 — chosen */}
+        <div
+          className="rounded-2xl p-4 shadow-lg border-2"
+          style={{ background: '#EAF9F7', borderColor: '#10A6A6' }}
+        >
+          <div className="flex items-center gap-3">
+            <CheckCircle2 className="h-5 w-5 flex-shrink-0" style={{ color: '#10A6A6' }} />
+            <div>
+              <p className="text-xs font-bold" style={{ color: '#062B4F' }}>{t('landing.hero.mockup.selected')}</p>
+              <p className="text-xs" style={{ color: '#60758A' }}>{t('landing.hero.mockup.selectedSub')}</p>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {/* Floating badge */}
+      <div
+        className="absolute -top-3 -right-3 rounded-xl px-3 py-2 shadow-lg text-xs font-bold"
+        style={{ background: '#FFB51B', color: '#062B4F' }}
+      >
+        {t('landing.hero.mockup.free')}
+      </div>
+    </div>
+  );
+}
+
+// Step connector element
+function StepPath({
+  number,
+  icon: Icon,
+  title,
+  description,
+  isLast,
+}: {
+  number: number;
+  icon: React.ElementType;
+  title: string;
+  description: string;
+  isLast?: boolean;
+}) {
+  return (
+    <div className="flex flex-col items-center text-center relative">
+      <div
+        className="w-16 h-16 rounded-2xl flex items-center justify-center mb-4 shadow-sm"
+        style={{ background: '#EAF9F7' }}
+      >
+        <Icon className="h-7 w-7" style={{ color: '#10A6A6' }} />
+      </div>
+      <div
+        className="w-9 h-9 rounded-full flex items-center justify-center text-sm font-bold text-white mb-4 -mt-1"
+        style={{ background: '#062B4F' }}
+      >
+        {number}
+      </div>
+      <h3 className="font-display text-lg font-bold mb-2" style={{ color: '#062B4F' }}>{title}</h3>
+      <p className="text-sm leading-relaxed max-w-[200px]" style={{ color: '#60758A' }}>{description}</p>
+
+      {/* Connector line (hidden on last step and on small screens) */}
+      {!isLast && (
+        <div
+          className="hidden md:block absolute top-8 left-[calc(50%+2.5rem)] w-[calc(100%-5rem)] h-px"
+          style={{
+            background: 'linear-gradient(to right, #10A6A6, #EAF9F7)',
+          }}
+        />
+      )}
+    </div>
+  );
+}
 
 export default function LandingPage() {
   const { t, lang } = useI18n();
   const { data: categories, isLoading } = useListCategories();
 
   return (
-    <div className="min-h-screen flex flex-col bg-background">
+    <div className="min-h-screen flex flex-col" style={{ background: '#FCFBF8' }}>
       <Header />
 
       <main className="flex-1">
-        {/* Hero Section */}
-        <section className="relative overflow-hidden border-b bg-gradient-to-br from-background via-background to-secondary/5">
-          <div className="container mx-auto px-4 sm:px-6 lg:px-8 py-20 sm:py-28 lg:py-36">
-            <div className="max-w-3xl mx-auto text-center">
-              <h1 className="font-display text-4xl sm:text-5xl lg:text-6xl font-bold tracking-tight mb-6 animate-in fade-in slide-in-from-bottom-4 duration-700">
-                {t('landing.hero.title')}
-              </h1>
-              <p className="text-lg sm:text-xl text-muted-foreground mb-10 animate-in fade-in slide-in-from-bottom-4 duration-700 delay-100 leading-relaxed">
-                {t('landing.hero.subtitle')}
-              </p>
-              <div className="flex flex-col sm:flex-row gap-4 justify-center animate-in fade-in slide-in-from-bottom-4 duration-700 delay-200">
-                <Link href="/request">
-                  <Button size="lg" className="w-full sm:w-auto gap-2 text-base h-12 px-8">
-                    {t('cta.requestService')}
-                    <ArrowRight className="h-5 w-5" />
-                  </Button>
-                </Link>
-                <Link href="/apply">
-                  <Button size="lg" variant="outline" className="w-full sm:w-auto text-base h-12 px-8">
-                    {t('cta.applyProvider')}
-                  </Button>
-                </Link>
+        {/* ── Hero ── */}
+        <section style={{ background: 'linear-gradient(135deg, #F6F1E8 0%, #EAF9F7 60%, #FCFBF8 100%)' }} className="relative overflow-hidden">
+          <div className="container mx-auto px-4 sm:px-6 lg:px-8 py-16 sm:py-24 lg:py-32">
+            <div className="grid lg:grid-cols-2 gap-12 lg:gap-16 items-center">
+              {/* Left copy */}
+              <div>
+                <span
+                  className="inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-semibold mb-6"
+                  style={{ background: '#EAF9F7', color: '#10A6A6' }}
+                >
+                  <span className="w-1.5 h-1.5 rounded-full bg-[#10A6A6]" />
+                  {t('landing.hero.label')}
+                </span>
+
+                <h1 className="font-display text-4xl sm:text-5xl lg:text-6xl font-bold leading-tight mb-4" style={{ color: '#062B4F' }}>
+                  {t('landing.hero.headline')}
+                </h1>
+
+                <p className="text-lg sm:text-xl mb-3 font-semibold" style={{ color: '#10A6A6' }}>
+                  {t('landing.hero.title')}
+                </p>
+
+                <p className="text-base sm:text-lg mb-8 leading-relaxed" style={{ color: '#60758A' }}>
+                  {t('landing.hero.subtitle')}
+                </p>
+
+                <div className="flex flex-col sm:flex-row gap-3 mb-6">
+                  <Link href="/request">
+                    <Button
+                      size="lg"
+                      className="w-full sm:w-auto gap-2 text-base h-12 px-8 font-semibold shadow-md"
+                      style={{ background: '#10A6A6' }}
+                    >
+                      {t('cta.requestService')}
+                      <ArrowRight className="h-5 w-5" />
+                    </Button>
+                  </Link>
+                  <Link href="/apply">
+                    <Button
+                      size="lg"
+                      variant="outline"
+                      className="w-full sm:w-auto text-base h-12 px-8 font-semibold"
+                      style={{ borderColor: '#062B4F', color: '#062B4F' }}
+                    >
+                      {t('cta.applyProvider')}
+                    </Button>
+                  </Link>
+                </div>
+
+                <p className="text-xs" style={{ color: '#60758A' }}>
+                  {t('landing.hero.trustLine')}
+                </p>
+              </div>
+
+              {/* Right — illustrated mockup */}
+              <div className="flex justify-center lg:justify-end">
+                <HeroMockup t={t} />
               </div>
             </div>
           </div>
+
+          {/* Wave transition */}
+          <div className="w-full overflow-hidden leading-none" style={{ marginBottom: '-1px' }}>
+            <svg viewBox="0 0 1440 60" preserveAspectRatio="none" xmlns="http://www.w3.org/2000/svg" className="w-full h-12">
+              <path d="M0,30 C360,60 1080,0 1440,30 L1440,60 L0,60 Z" fill="#FCFBF8" />
+            </svg>
+          </div>
         </section>
 
-        {/* How It Works */}
-        <section className="py-20 sm:py-28 border-b">
+        {/* ── How It Works ── */}
+        <section className="py-20 sm:py-28" style={{ background: '#FCFBF8' }}>
           <div className="container mx-auto px-4 sm:px-6 lg:px-8">
-            <h2 className="font-display text-3xl sm:text-4xl font-bold text-center mb-16">
-              {t('nav.howItWorks')}
-            </h2>
+            <div className="text-center mb-14">
+              <h2 className="font-display text-3xl sm:text-4xl font-bold mb-3" style={{ color: '#062B4F' }}>
+                {t('nav.howItWorks')}
+              </h2>
+              <p className="text-base" style={{ color: '#60758A' }}>{t('landing.howitworks.subtitle')}</p>
+            </div>
 
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-8 lg:gap-12 max-w-5xl mx-auto">
-              <div className="text-center group">
-                <div className="inline-flex items-center justify-center w-16 h-16 rounded-2xl bg-primary/10 mb-6 group-hover:bg-primary/20 transition-colors">
-                  <FileText className="h-8 w-8 text-primary" />
-                </div>
-                <div className="inline-flex items-center justify-center w-8 h-8 rounded-full bg-primary text-primary-foreground font-bold text-sm mb-4">
-                  1
-                </div>
-                <h3 className="font-display text-xl font-semibold mb-3">{t('landing.step1.title')}</h3>
-                <p className="text-muted-foreground leading-relaxed">{t('landing.step1.text')}</p>
-              </div>
-
-              <div className="text-center group">
-                <div className="inline-flex items-center justify-center w-16 h-16 rounded-2xl bg-secondary/10 mb-6 group-hover:bg-secondary/20 transition-colors">
-                  <MessageSquare className="h-8 w-8 text-secondary" />
-                </div>
-                <div className="inline-flex items-center justify-center w-8 h-8 rounded-full bg-primary text-primary-foreground font-bold text-sm mb-4">
-                  2
-                </div>
-                <h3 className="font-display text-xl font-semibold mb-3">{t('landing.step2.title')}</h3>
-                <p className="text-muted-foreground leading-relaxed">{t('landing.step2.text')}</p>
-              </div>
-
-              <div className="text-center group">
-                <div className="inline-flex items-center justify-center w-16 h-16 rounded-2xl bg-accent/10 mb-6 group-hover:bg-accent/20 transition-colors">
-                  <CheckCircle2 className="h-8 w-8 text-accent" />
-                </div>
-                <div className="inline-flex items-center justify-center w-8 h-8 rounded-full bg-primary text-primary-foreground font-bold text-sm mb-4">
-                  3
-                </div>
-                <h3 className="font-display text-xl font-semibold mb-3">{t('landing.step3.title')}</h3>
-                <p className="text-muted-foreground leading-relaxed">{t('landing.step3.text')}</p>
-              </div>
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-10 lg:gap-6 max-w-4xl mx-auto relative">
+              <StepPath number={1} icon={FileText} title={t('landing.step1.title')} description={t('landing.step1.text')} />
+              <StepPath number={2} icon={MessageSquare} title={t('landing.step2.title')} description={t('landing.step2.text')} />
+              <StepPath number={3} icon={CheckCircle2} title={t('landing.step3.title')} description={t('landing.step3.text')} isLast />
             </div>
           </div>
         </section>
 
-        {/* Service Categories */}
-        <section className="py-20 sm:py-28 bg-muted/30 border-b">
+        {/* Wave */}
+        <div className="w-full overflow-hidden leading-none" style={{ background: '#FCFBF8', marginBottom: '-1px' }}>
+          <svg viewBox="0 0 1440 50" preserveAspectRatio="none" xmlns="http://www.w3.org/2000/svg" className="w-full h-10">
+            <path d="M0,0 C480,50 960,0 1440,25 L1440,50 L0,50 Z" fill="#F6F1E8" />
+          </svg>
+        </div>
+
+        {/* ── Service Categories ── */}
+        <section className="py-20 sm:py-28" style={{ background: '#F6F1E8' }}>
           <div className="container mx-auto px-4 sm:px-6 lg:px-8">
             <div className="text-center mb-12">
-              <h2 className="font-display text-3xl sm:text-4xl font-bold mb-4">{t('nav.services')}</h2>
-              <p className="text-lg text-muted-foreground max-w-2xl mx-auto">
-                From home repairs to professional services, find qualified providers for any need.
-              </p>
+              <h2 className="font-display text-3xl sm:text-4xl font-bold mb-3" style={{ color: '#062B4F' }}>
+                {t('nav.services')}
+              </h2>
+              <p className="text-base" style={{ color: '#60758A' }}>{t('landing.services.subtitle')}</p>
             </div>
 
             {isLoading ? (
               <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-4">
                 {Array.from({ length: 8 }).map((_, i) => (
-                  <Card key={i} className="animate-pulse">
-                    <CardContent className="p-6">
-                      <div className="h-4 bg-muted rounded w-3/4 mb-2"></div>
-                      <div className="h-3 bg-muted rounded w-1/2"></div>
-                    </CardContent>
-                  </Card>
+                  <div key={i} className="h-24 rounded-2xl animate-pulse" style={{ background: 'rgba(6,43,79,0.06)' }} />
                 ))}
               </div>
             ) : (
               <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-4">
                 {categories?.slice(0, 8).map((category) => (
-                  <Link key={category.id} href={`/services?category=${category.id}`}>
-                    <Card className="hover:shadow-md transition-shadow cursor-pointer h-full">
-                      <CardContent className="p-6">
-                        <h3 className="font-semibold mb-1">
-                          {lang === 'es' ? category.nameEs : category.name}
-                        </h3>
-                        <p className="text-sm text-muted-foreground">
-                          {category.subcategories?.length || 0} options
-                        </p>
-                      </CardContent>
-                    </Card>
+                  <Link key={category.id} href={`/request?category=${category.id}`}>
+                    <div
+                      className="group rounded-2xl p-5 cursor-pointer transition-all hover:shadow-md hover:-translate-y-0.5 h-full flex flex-col"
+                      style={{ background: 'white', border: '1.5px solid rgba(16,166,166,0.12)' }}
+                    >
+                      <span className="text-2xl mb-2">
+                        {categoryIcon(lang === 'es' ? category.nameEs : category.name)}
+                      </span>
+                      <p className="font-semibold text-sm leading-snug" style={{ color: '#062B4F' }}>
+                        {lang === 'es' ? category.nameEs : category.name}
+                      </p>
+                      <p className="text-xs mt-1" style={{ color: '#60758A' }}>
+                        {category.subcategories?.length || 0} {t('landing.services.options')}
+                      </p>
+                    </div>
                   </Link>
                 ))}
               </div>
@@ -129,97 +303,163 @@ export default function LandingPage() {
 
             <div className="text-center mt-10">
               <Link href="/services">
-                <Button variant="outline" size="lg">
-                  View All Services
+                <Button
+                  variant="outline"
+                  size="lg"
+                  className="font-semibold"
+                  style={{ borderColor: '#062B4F', color: '#062B4F' }}
+                >
+                  {t('landing.services.viewAll')}
                 </Button>
               </Link>
             </div>
           </div>
         </section>
 
-        {/* Trust Section */}
-        <section className="py-20 sm:py-28 border-b">
-          <div className="container mx-auto px-4 sm:px-6 lg:px-8">
-            <div className="max-w-3xl mx-auto">
-              <div className="text-center mb-12">
-                <div className="inline-flex items-center justify-center w-16 h-16 rounded-2xl bg-accent/10 mb-6">
-                  <Users className="h-8 w-8 text-accent" />
-                </div>
-                <h2 className="font-display text-3xl sm:text-4xl font-bold mb-6">
-                  {t('landing.trust.title')}
-                </h2>
-                <p className="text-lg text-muted-foreground leading-relaxed">
-                  {t('landing.trust.text')}
-                </p>
-              </div>
+        {/* Wave */}
+        <div className="w-full overflow-hidden leading-none" style={{ background: '#F6F1E8', marginBottom: '-1px' }}>
+          <svg viewBox="0 0 1440 50" preserveAspectRatio="none" xmlns="http://www.w3.org/2000/svg" className="w-full h-10">
+            <path d="M0,25 C480,0 960,50 1440,0 L1440,50 L0,50 Z" fill="#FCFBF8" />
+          </svg>
+        </div>
 
-              <Card className="border-2">
-                <CardContent className="p-8">
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-8">
-                    <div className="text-center">
-                      <div className="inline-flex items-center justify-center w-12 h-12 rounded-full bg-secondary/10 mb-3">
-                        <CheckCircle2 className="h-6 w-6 text-secondary" />
-                      </div>
-                      <div className="font-display text-2xl font-bold mb-1">Verified</div>
-                      <div className="text-sm text-muted-foreground">Every provider checked</div>
+        {/* ── Trust ── */}
+        <section className="py-20 sm:py-28" style={{ background: '#FCFBF8' }}>
+          <div className="container mx-auto px-4 sm:px-6 lg:px-8 max-w-5xl">
+            <div className="text-center mb-12">
+              <h2 className="font-display text-3xl sm:text-4xl font-bold mb-3" style={{ color: '#062B4F' }}>
+                {t('landing.trust.title')}
+              </h2>
+              <p className="text-base max-w-2xl mx-auto" style={{ color: '#60758A' }}>
+                {t('landing.trust.text')}
+              </p>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
+              {[
+                {
+                  icon: Lock,
+                  title: t('landing.trust.item1.title'),
+                  text: t('landing.trust.item1.text'),
+                },
+                {
+                  icon: Eye,
+                  title: t('landing.trust.item2.title'),
+                  text: t('landing.trust.item2.text'),
+                },
+                {
+                  icon: Mail,
+                  title: t('landing.trust.item3.title'),
+                  text: t('landing.trust.item3.text'),
+                },
+                {
+                  icon: Star,
+                  title: t('landing.trust.item4.title'),
+                  text: t('landing.trust.item4.text'),
+                },
+                {
+                  icon: ClipboardList,
+                  title: t('landing.trust.item5.title'),
+                  text: t('landing.trust.item5.text'),
+                },
+                {
+                  icon: Shield,
+                  title: t('landing.trust.item6.title'),
+                  text: t('landing.trust.item6.text'),
+                },
+              ].map((item, i) => {
+                const Icon = item.icon;
+                return (
+                  <div
+                    key={i}
+                    className="rounded-2xl p-6"
+                    style={{ background: '#EAF9F7', border: '1.5px solid rgba(16,166,166,0.15)' }}
+                  >
+                    <div className="w-10 h-10 rounded-xl flex items-center justify-center mb-3" style={{ background: 'white' }}>
+                      <Icon className="h-5 w-5" style={{ color: '#10A6A6' }} />
                     </div>
-                    <div className="text-center">
-                      <div className="inline-flex items-center justify-center w-12 h-12 rounded-full bg-primary/10 mb-3">
-                        <Star className="h-6 w-6 text-primary" />
-                      </div>
-                      <div className="font-display text-2xl font-bold mb-1">Transparent</div>
-                      <div className="text-sm text-muted-foreground">Real reviews only</div>
-                    </div>
-                    <div className="text-center">
-                      <div className="inline-flex items-center justify-center w-12 h-12 rounded-full bg-accent/10 mb-3">
-                        <Calendar className="h-6 w-6 text-accent" />
-                      </div>
-                      <div className="font-display text-2xl font-bold mb-1">Local</div>
-                      <div className="text-sm text-muted-foreground">Aruba professionals</div>
-                    </div>
+                    <h3 className="font-semibold text-sm mb-1" style={{ color: '#062B4F' }}>{item.title}</h3>
+                    <p className="text-xs leading-relaxed" style={{ color: '#60758A' }}>{item.text}</p>
                   </div>
-                </CardContent>
-              </Card>
+                );
+              })}
             </div>
           </div>
         </section>
 
-        {/* Reviews Section */}
-        <section className="py-20 sm:py-28 bg-muted/30">
+        {/* ── Provider Promotion ── */}
+        <section className="py-20 sm:py-28" style={{ background: '#062B4F' }}>
+          <div className="container mx-auto px-4 sm:px-6 lg:px-8 max-w-4xl text-center">
+            <div className="w-14 h-14 rounded-2xl flex items-center justify-center mx-auto mb-6" style={{ background: 'rgba(16,166,166,0.2)' }}>
+              <Wrench className="h-7 w-7" style={{ color: '#10A6A6' }} />
+            </div>
+            <h2 className="font-display text-3xl sm:text-4xl font-bold mb-4 text-white">
+              {t('landing.provider.title')}
+            </h2>
+            <p className="text-base mb-8 max-w-2xl mx-auto" style={{ color: 'rgba(255,255,255,0.7)' }}>
+              {t('landing.provider.text')}
+            </p>
+            <Link href="/apply">
+              <Button
+                size="lg"
+                className="h-12 px-8 text-base font-semibold"
+                style={{ background: '#10A6A6' }}
+              >
+                {t('landing.provider.cta')}
+                <ArrowRight className="h-5 w-5 ml-2" />
+              </Button>
+            </Link>
+          </div>
+        </section>
+
+        {/* ── Launch Notice ── */}
+        <section className="py-14" style={{ background: '#F6F1E8' }}>
+          <div className="container mx-auto px-4 sm:px-6 lg:px-8 max-w-3xl text-center">
+            <p className="text-sm font-medium" style={{ color: '#60758A' }}>
+              {t('landing.launch.notice')}
+            </p>
+          </div>
+        </section>
+
+        {/* ── Reviews ── */}
+        <section className="py-20 sm:py-28" style={{ background: '#FCFBF8' }}>
           <div className="container mx-auto px-4 sm:px-6 lg:px-8">
-            <h2 className="font-display text-3xl sm:text-4xl font-bold text-center mb-6">
+            <h2 className="font-display text-3xl sm:text-4xl font-bold text-center mb-10" style={{ color: '#062B4F' }}>
               {t('landing.reviews.title')}
             </h2>
-            <div className="max-w-2xl mx-auto">
-              <Card className="border-2 border-dashed">
-                <CardContent className="p-12 text-center">
-                  <Star className="h-12 w-12 text-muted-foreground mx-auto mb-4 opacity-40" />
-                  <p className="text-muted-foreground">
-                    {t('landing.reviews.empty')}
-                  </p>
-                </CardContent>
-              </Card>
+            <div className="max-w-xl mx-auto">
+              <div
+                className="rounded-2xl p-12 text-center border-2 border-dashed"
+                style={{ borderColor: 'rgba(16,166,166,0.25)', background: '#EAF9F7' }}
+              >
+                <Star className="h-10 w-10 mx-auto mb-4 opacity-30" style={{ color: '#10A6A6' }} />
+                <p className="text-sm" style={{ color: '#60758A' }}>
+                  {t('landing.reviews.empty')}
+                </p>
+              </div>
             </div>
           </div>
         </section>
 
-        {/* CTA Section */}
-        <section className="py-20 sm:py-28 border-t">
-          <div className="container mx-auto px-4 sm:px-6 lg:px-8">
-            <div className="max-w-3xl mx-auto text-center">
-              <h2 className="font-display text-3xl sm:text-4xl font-bold mb-6">
-                Ready to get started?
-              </h2>
-              <p className="text-lg text-muted-foreground mb-10">
-                Submit your request in minutes. No account required.
-              </p>
-              <Link href="/request">
-                <Button size="lg" className="gap-2 text-base h-12 px-8">
-                  {t('cta.requestService')}
-                  <ArrowRight className="h-5 w-5" />
-                </Button>
-              </Link>
-            </div>
+        {/* ── Final CTA ── */}
+        <section className="py-20 sm:py-28 border-t" style={{ background: '#FCFBF8' }}>
+          <div className="container mx-auto px-4 sm:px-6 lg:px-8 max-w-3xl text-center">
+            <h2 className="font-display text-3xl sm:text-4xl font-bold mb-4" style={{ color: '#062B4F' }}>
+              {t('landing.cta.title')}
+            </h2>
+            <p className="text-base mb-8" style={{ color: '#60758A' }}>
+              {t('landing.cta.subtitle')}
+            </p>
+            <Link href="/request">
+              <Button
+                size="lg"
+                className="gap-2 text-base h-12 px-8 font-semibold shadow-md"
+                style={{ background: '#10A6A6' }}
+              >
+                {t('cta.requestService')}
+                <ArrowRight className="h-5 w-5" />
+              </Button>
+            </Link>
           </div>
         </section>
       </main>

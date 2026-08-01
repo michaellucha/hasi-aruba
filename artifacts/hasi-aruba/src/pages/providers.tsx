@@ -4,12 +4,12 @@ import { useI18n } from '@/contexts/i18n-context';
 import { useListProviders, useListCategories, useListAreas } from '@workspace/api-client-react';
 import { Header } from '@/components/header';
 import { Footer } from '@/components/footer';
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { Button } from '@/components/ui/button';
 import { Avatar, AvatarImage, AvatarFallback } from '@/components/ui/avatar';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { VerificationBadges } from '@/components/verification-badges';
 import { EmptyState } from '@/components/empty-state';
-import { Star, Users } from 'lucide-react';
+import { Star, Users, ArrowRight, MapPin } from 'lucide-react';
 
 export default function ProvidersPage() {
   const { t, lang } = useI18n();
@@ -26,23 +26,27 @@ export default function ProvidersPage() {
   const providers = providersResponse?.data || [];
 
   return (
-    <div className="min-h-screen flex flex-col bg-background">
+    <div className="min-h-screen flex flex-col" style={{ background: '#FCFBF8' }}>
       <Header />
-      <main className="flex-1 py-12 sm:py-20">
-        <div className="container mx-auto px-4 sm:px-6 lg:px-8 max-w-6xl">
-          <div className="mb-8">
-            <h1 className="font-display text-4xl sm:text-5xl font-bold mb-4">{t('nav.providers')}</h1>
-            <p className="text-lg text-muted-foreground mb-6">
-              Browse our directory of verified service providers
+      <main className="flex-1">
+        {/* Page header */}
+        <div style={{ background: 'linear-gradient(135deg, #F6F1E8 0%, #EAF9F7 100%)' }} className="py-14 sm:py-20">
+          <div className="container mx-auto px-4 sm:px-6 lg:px-8 max-w-6xl">
+            <h1 className="font-display text-4xl sm:text-5xl font-bold mb-3" style={{ color: '#062B4F' }}>
+              {t('nav.providers')}
+            </h1>
+            <p className="text-base mb-8" style={{ color: '#60758A' }}>
+              {t('providers.subtitle')}
             </p>
 
-            <div className="flex flex-col sm:flex-row gap-4">
+            {/* Filters */}
+            <div className="flex flex-col sm:flex-row gap-3">
               <Select value={categoryFilter} onValueChange={setCategoryFilter}>
-                <SelectTrigger className="w-full sm:w-64">
-                  <SelectValue placeholder="All Categories" />
+                <SelectTrigger className="w-full sm:w-64 bg-white" style={{ borderColor: 'rgba(6,43,79,0.15)' }}>
+                  <SelectValue placeholder={t('providers.filter.allCategories')} />
                 </SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="">All Categories</SelectItem>
+                  <SelectItem value="">{t('providers.filter.allCategories')}</SelectItem>
                   {categories?.map((cat) => (
                     <SelectItem key={cat.id} value={cat.id}>
                       {lang === 'es' ? cat.nameEs : cat.name}
@@ -52,11 +56,11 @@ export default function ProvidersPage() {
               </Select>
 
               <Select value={areaFilter} onValueChange={setAreaFilter}>
-                <SelectTrigger className="w-full sm:w-64">
-                  <SelectValue placeholder="All Areas" />
+                <SelectTrigger className="w-full sm:w-64 bg-white" style={{ borderColor: 'rgba(6,43,79,0.15)' }}>
+                  <SelectValue placeholder={t('providers.filter.allAreas')} />
                 </SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="">All Areas</SelectItem>
+                  <SelectItem value="">{t('providers.filter.allAreas')}</SelectItem>
                   {areas?.map((area) => (
                     <SelectItem key={area.id} value={area.id}>
                       {lang === 'es' ? area.nameEs : area.name}
@@ -66,21 +70,17 @@ export default function ProvidersPage() {
               </Select>
             </div>
           </div>
+        </div>
 
+        <div className="container mx-auto px-4 sm:px-6 lg:px-8 max-w-6xl py-10 sm:py-14">
           {isLoading ? (
             <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-6">
               {Array.from({ length: 6 }).map((_, i) => (
-                <Card key={i} className="animate-pulse">
-                  <CardHeader>
-                    <div className="flex items-center gap-4">
-                      <div className="h-16 w-16 rounded-full bg-muted"></div>
-                      <div className="flex-1">
-                        <div className="h-5 bg-muted rounded w-3/4 mb-2"></div>
-                        <div className="h-4 bg-muted rounded w-1/2"></div>
-                      </div>
-                    </div>
-                  </CardHeader>
-                </Card>
+                <div
+                  key={i}
+                  className="rounded-2xl animate-pulse"
+                  style={{ background: 'white', border: '1.5px solid rgba(6,43,79,0.08)', height: 220 }}
+                />
               ))}
             </div>
           ) : providers.length > 0 ? (
@@ -95,36 +95,77 @@ export default function ProvidersPage() {
 
                 return (
                   <Link key={provider.id} href={`/providers/${provider.id}`}>
-                    <Card className="hover:shadow-md transition-shadow cursor-pointer h-full">
-                      <CardHeader>
-                        <div className="flex items-start gap-4 mb-4">
-                          <Avatar className="h-16 w-16">
-                            {provider.logoUrl && <AvatarImage src={provider.logoUrl} />}
-                            <AvatarFallback className="bg-primary text-primary-foreground font-semibold">
-                              {initials}
-                            </AvatarFallback>
-                          </Avatar>
-                          <div className="flex-1">
-                            <CardTitle className="mb-2">{provider.displayName}</CardTitle>
-                            {provider.averageRating ? (
-                              <div className="flex items-center gap-2 text-sm mb-2">
-                                <Star className="h-4 w-4 fill-accent text-accent" />
-                                <span className="font-semibold">{provider.averageRating.toFixed(1)}</span>
-                                <span className="text-muted-foreground">({provider.reviewCount})</span>
-                              </div>
-                            ) : (
-                              <div className="text-sm text-muted-foreground mb-2">New Provider</div>
-                            )}
-                          </div>
+                    <div
+                      className="group rounded-2xl p-6 cursor-pointer transition-all hover:shadow-lg hover:-translate-y-0.5 flex flex-col h-full"
+                      style={{ background: 'white', border: '1.5px solid rgba(6,43,79,0.08)' }}
+                    >
+                      {/* Header row */}
+                      <div className="flex items-start gap-4 mb-4">
+                        <Avatar className="h-14 w-14 flex-shrink-0">
+                          {provider.logoUrl && <AvatarImage src={provider.logoUrl} />}
+                          <AvatarFallback
+                            className="text-sm font-bold text-white"
+                            style={{ background: '#062B4F' }}
+                          >
+                            {initials}
+                          </AvatarFallback>
+                        </Avatar>
+                        <div className="flex-1 min-w-0">
+                          <h3 className="font-display font-bold text-base leading-snug mb-1 truncate" style={{ color: '#062B4F' }}>
+                            {provider.displayName}
+                          </h3>
+                          {provider.averageRating ? (
+                            <div className="flex items-center gap-1.5 text-sm">
+                              <Star className="h-3.5 w-3.5 fill-[#FFB51B] text-[#FFB51B]" />
+                              <span className="font-semibold" style={{ color: '#062B4F' }}>
+                                {provider.averageRating.toFixed(1)}
+                              </span>
+                              <span style={{ color: '#60758A' }}>({provider.reviewCount})</span>
+                            </div>
+                          ) : (
+                            <span
+                              className="text-xs px-2 py-0.5 rounded-full font-medium"
+                              style={{ background: '#EAF9F7', color: '#10A6A6' }}
+                            >
+                              {t('providers.newProvider')}
+                            </span>
+                          )}
                         </div>
-                        <VerificationBadges badges={provider.badges} size="sm" />
-                      </CardHeader>
-                      {provider.bio && (
-                        <CardContent>
-                          <p className="text-sm text-muted-foreground line-clamp-3">{provider.bio}</p>
-                        </CardContent>
+                      </div>
+
+                      {/* Badges */}
+                      {provider.badges && (
+                        <div className="mb-3">
+                          <VerificationBadges badges={provider.badges} size="sm" />
+                        </div>
                       )}
-                    </Card>
+
+                      {/* Bio */}
+                      {provider.bio && (
+                        <p className="text-xs leading-relaxed line-clamp-2 flex-1 mb-4" style={{ color: '#60758A' }}>
+                          {provider.bio}
+                        </p>
+                      )}
+
+                      {/* Areas */}
+                      {provider.areasServed && provider.areasServed.length > 0 && (
+                        <div className="flex items-center gap-1.5 text-xs mb-4" style={{ color: '#60758A' }}>
+                          <MapPin className="h-3 w-3 flex-shrink-0" />
+                          <span className="truncate">
+                            {provider.areasServed.slice(0, 2).map(a => lang === 'es' ? a.nameEs : a.name).join(', ')}
+                            {provider.areasServed.length > 2 && ` +${provider.areasServed.length - 2}`}
+                          </span>
+                        </div>
+                      )}
+
+                      {/* CTA */}
+                      <div className="flex items-center justify-between mt-auto pt-3" style={{ borderTop: '1px solid rgba(6,43,79,0.06)' }}>
+                        <span className="text-xs font-medium" style={{ color: '#10A6A6' }}>
+                          {t('providers.viewProfile')}
+                        </span>
+                        <ArrowRight className="h-4 w-4 transition-transform group-hover:translate-x-1" style={{ color: '#10A6A6' }} />
+                      </div>
+                    </div>
                   </Link>
                 );
               })}
@@ -133,7 +174,7 @@ export default function ProvidersPage() {
             <EmptyState
               icon={Users}
               title={t('common.noResults')}
-              description="Try adjusting your filters"
+              description={t('providers.adjustFilters')}
             />
           )}
         </div>

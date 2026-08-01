@@ -1,86 +1,106 @@
 import { Link } from 'wouter';
 import { useI18n } from '@/contexts/i18n-context';
+import { Logo } from '@/components/hasi/Logo';
 
 export function Footer() {
   const { t } = useI18n();
 
   return (
-    <footer className="border-t bg-card mt-auto">
-      <div className="container mx-auto px-4 sm:px-6 lg:px-8 py-12">
-        <div className="grid grid-cols-1 md:grid-cols-4 gap-8">
-          <div>
-            <div className="flex items-center gap-2 mb-4">
-              <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-primary">
-                <span className="font-display text-base font-bold text-primary-foreground">H</span>
-              </div>
-              <span className="font-display text-lg font-bold">Hasi Aruba</span>
-            </div>
-            <p className="text-sm text-muted-foreground leading-relaxed">
-              {t('landing.hero.subtitle')}
+    <footer style={{ background: '#062B4F' }} className="text-white mt-auto">
+      <div className="container mx-auto px-4 sm:px-6 lg:px-8 py-14">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-10 lg:gap-12">
+          {/* Brand column */}
+          <div className="sm:col-span-2 lg:col-span-1">
+            <Logo variant="white" size="md" />
+            <p className="mt-4 text-sm leading-relaxed" style={{ color: 'rgba(255,255,255,0.65)' }}>
+              {t('footer.tagline.en')}<br />
+              <span className="italic">{t('footer.tagline.es')}</span>
             </p>
           </div>
 
+          {/* Services */}
           <div>
-            <h3 className="font-semibold mb-3 text-sm">{t('nav.services')}</h3>
-            <ul className="space-y-2">
+            <h3 className="text-xs font-bold uppercase tracking-widest mb-4" style={{ color: '#10A6A6' }}>
+              {t('footer.col.services')}
+            </h3>
+            <ul className="space-y-2.5">
               <li>
-                <Link href="/services" className="text-sm text-muted-foreground hover:text-foreground transition-colors">
+                <Link href="/services" className="text-sm transition-colors hover:text-white" style={{ color: 'rgba(255,255,255,0.65)' }}>
                   {t('nav.services')}
                 </Link>
               </li>
               <li>
-                <Link href="/providers" className="text-sm text-muted-foreground hover:text-foreground transition-colors">
+                <Link href="/providers" className="text-sm transition-colors hover:text-white" style={{ color: 'rgba(255,255,255,0.65)' }}>
                   {t('nav.providers')}
                 </Link>
               </li>
               <li>
-                <Link href="/how-it-works" className="text-sm text-muted-foreground hover:text-foreground transition-colors">
+                <Link href="/how-it-works" className="text-sm transition-colors hover:text-white" style={{ color: 'rgba(255,255,255,0.65)' }}>
                   {t('nav.howItWorks')}
+                </Link>
+              </li>
+              <li>
+                <Link href="/request" className="text-sm transition-colors hover:text-white" style={{ color: 'rgba(255,255,255,0.65)' }}>
+                  {t('cta.requestService')}
                 </Link>
               </li>
             </ul>
           </div>
 
+          {/* Company */}
           <div>
-            <h3 className="font-semibold mb-3 text-sm">Company</h3>
-            <ul className="space-y-2">
+            <h3 className="text-xs font-bold uppercase tracking-widest mb-4" style={{ color: '#10A6A6' }}>
+              {t('footer.col.company')}
+            </h3>
+            <ul className="space-y-2.5">
               <li>
-                <Link href="/about" className="text-sm text-muted-foreground hover:text-foreground transition-colors">
+                <Link href="/about" className="text-sm transition-colors hover:text-white" style={{ color: 'rgba(255,255,255,0.65)' }}>
                   {t('nav.about')}
                 </Link>
               </li>
               <li>
-                <Link href="/contact" className="text-sm text-muted-foreground hover:text-foreground transition-colors">
-                  {t('nav.contact')}
+                <Link href="/apply" className="text-sm transition-colors hover:text-white" style={{ color: 'rgba(255,255,255,0.65)' }}>
+                  {t('nav.apply')}
                 </Link>
               </li>
               <li>
-                <Link href="/apply" className="text-sm text-muted-foreground hover:text-foreground transition-colors">
-                  {t('nav.apply')}
+                <Link href="/provider/login" className="text-sm transition-colors hover:text-white" style={{ color: 'rgba(255,255,255,0.65)' }}>
+                  {t('nav.providerLogin')}
                 </Link>
               </li>
             </ul>
           </div>
 
+          {/* Legal */}
           <div>
-            <h3 className="font-semibold mb-3 text-sm">Legal</h3>
-            <ul className="space-y-2">
+            <h3 className="text-xs font-bold uppercase tracking-widest mb-4" style={{ color: '#10A6A6' }}>
+              {t('footer.col.legal')}
+            </h3>
+            <ul className="space-y-2.5">
               <li>
-                <Link href="/terms" className="text-sm text-muted-foreground hover:text-foreground transition-colors">
-                  Terms & Conditions
+                <Link href="/terms" className="text-sm transition-colors hover:text-white" style={{ color: 'rgba(255,255,255,0.65)' }}>
+                  {t('footer.terms')}
                 </Link>
               </li>
               <li>
-                <Link href="/privacy" className="text-sm text-muted-foreground hover:text-foreground transition-colors">
-                  Privacy Policy
+                <Link href="/privacy" className="text-sm transition-colors hover:text-white" style={{ color: 'rgba(255,255,255,0.65)' }}>
+                  {t('footer.privacy')}
                 </Link>
               </li>
             </ul>
           </div>
         </div>
+      </div>
 
-        <div className="border-t mt-8 pt-8 text-center text-sm text-muted-foreground">
-          © {new Date().getFullYear()} Hasi Aruba. All rights reserved.
+      {/* Bottom bar */}
+      <div style={{ borderTop: '1px solid rgba(255,255,255,0.1)' }}>
+        <div className="container mx-auto px-4 sm:px-6 lg:px-8 py-4 flex flex-col sm:flex-row items-center justify-between gap-2">
+          <p className="text-xs" style={{ color: 'rgba(255,255,255,0.45)' }}>
+            © {new Date().getFullYear()} Hasi Aruba. {t('footer.rights')}
+          </p>
+          <p className="text-xs" style={{ color: 'rgba(255,255,255,0.35)' }}>
+            Aruba
+          </p>
         </div>
       </div>
     </footer>

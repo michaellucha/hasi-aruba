@@ -330,6 +330,129 @@ const translations: Record<Language, Record<string, string>> = {
     'profile.password.error.short':    'Password must be at least 8 characters',
     'profile.password.error.mismatch': 'Passwords do not match',
 
+    // Navigation extras
+    'nav.trackRequest': 'Track Request',
+    'nav.providerLogin': 'Provider Login',
+    'nav.logout': 'Logout',
+    'nav.language': 'Language',
+
+    // 404 page
+    'notFound.title': 'Page Not Found',
+    'notFound.description': "The page you're looking for doesn't exist or has been moved.",
+    'notFound.backHome': 'Back to Home',
+
+    // Hero mockup (illustrative demo content)
+    'landing.hero.mockup.requestTitle': 'AC Repair – Noord',
+    'landing.hero.mockup.submitted': 'Submitted just now',
+    'landing.hero.mockup.quotesReceived': '3 quotes received',
+    'landing.hero.mockup.selected': 'CoolTech Aruba selected!',
+    'landing.hero.mockup.selectedSub': "They'll contact you within 24 hours",
+    'landing.hero.mockup.free': 'Free to request',
+
+    // Footer
+    'footer.tagline.en': 'Request. Compare. Choose.',
+    'footer.tagline.es': 'Solicita. Compara. Elige.',
+    'footer.col.services': 'Services',
+    'footer.col.company': 'Company',
+    'footer.col.legal': 'Legal',
+    'footer.terms': 'Terms & Conditions',
+    'footer.privacy': 'Privacy Policy',
+    'footer.rights': 'All rights reserved.',
+
+    // Landing hero
+    'landing.hero.label': 'Local service marketplace — Aruba',
+    'landing.hero.headline': 'Need something done?',
+    'landing.hero.trustLine': 'Free to request · No account required · Local providers',
+
+    // Landing sections
+    'landing.howitworks.subtitle': 'Submit one request and let qualified providers come to you.',
+    'landing.services.subtitle': 'From home repairs to professional services — find qualified providers for any need.',
+    'landing.services.options': 'options',
+    'landing.services.viewAll': 'View All Services',
+    'landing.provider.title': 'Grow your business with Hasi Aruba',
+    'landing.provider.text': 'Join our network of trusted local providers. Receive qualified leads directly and only pay when you win jobs.',
+    'landing.provider.cta': 'Apply as Provider',
+    'landing.launch.notice': 'Hasi Aruba is launching with a selected group of local service providers. New providers are reviewed before joining.',
+
+    // Trust items
+    'landing.trust.item1.title': 'Free to request',
+    'landing.trust.item1.text': 'Submitting a service request costs nothing. No hidden fees.',
+    'landing.trust.item2.title': 'No account required',
+    'landing.trust.item2.text': 'You get a secure tracking link by email — no sign-up needed.',
+    'landing.trust.item3.title': 'Updates by email',
+    'landing.trust.item3.text': 'We email you when your request moves forward.',
+    'landing.trust.item4.title': 'Real reviews only',
+    'landing.trust.item4.text': 'Reviews come from verified completed Hasi jobs — nothing fabricated.',
+    'landing.trust.item5.title': 'Requests reviewed first',
+    'landing.trust.item5.text': 'Your request is reviewed by our team before providers are contacted.',
+    'landing.trust.item6.title': 'Your contact stays private',
+    'landing.trust.item6.text': 'Providers don\'t see your contact details until you select one.',
+
+    // Final CTA
+    'landing.cta.title': 'Ready to get started?',
+    'landing.cta.subtitle': 'Submit your request in minutes. No account required.',
+
+    // Providers page
+    'providers.subtitle': 'Browse our directory of local service providers.',
+    'providers.filter.allCategories': 'All Categories',
+    'providers.filter.allAreas': 'All Areas',
+    'providers.newProvider': 'New Provider',
+    'providers.viewProfile': 'View Profile',
+    'providers.adjustFilters': 'Try adjusting your filters',
+
+    // Provider profile
+    'providerProfile.notFound': 'Provider not found',
+    'providerProfile.backToProviders': 'Back to Providers',
+    'providerProfile.reviews': 'reviews',
+    'providerProfile.about': 'About',
+    'providerProfile.services': 'Services Offered',
+    'providerProfile.areas': 'Service Areas',
+    'providerProfile.service': 'Service',
+    'providerProfile.providerResponse': 'Provider Response',
+    'providerProfile.requestCta': 'Request this service',
+    'providerProfile.ctaTitle': 'Ready to hire this provider?',
+    'providerProfile.ctaText': 'Submit a request and this provider may be matched to your job.',
+
+    // How It Works page
+    'howItWorks.subtitle': 'Getting the service you need is simple. Submit one request and let qualified providers come to you.',
+    'howItWorks.step1.details': 'Fill out our simple request form with details about the service you need. Include photos if helpful. No account required.',
+    'howItWorks.step2.details': 'We match your request with qualified providers in your area. They compete to offer you the best value and service.',
+    'howItWorks.step3.details': 'Compare quotes, check provider profiles and reviews, then choose the best fit. We facilitate the connection.',
+    'howItWorks.faq.title': 'Frequently Asked Questions',
+    'howItWorks.faq.q1': 'Is it really free to submit a request?',
+    'howItWorks.faq.a1': 'Yes — submitting a request costs nothing. Providers pay a fee only when they win a job.',
+    'howItWorks.faq.q2': 'Do I need to create an account?',
+    'howItWorks.faq.a2': 'No. You receive a secure tracking link by email. You can check your request status anytime with that link.',
+    'howItWorks.faq.q3': 'When will providers see my contact details?',
+    'howItWorks.faq.a3': 'Your contact information is only shared with the provider you select. Other providers never see it.',
+    'howItWorks.faq.q4': 'How are providers verified?',
+    'howItWorks.faq.a4': 'Every provider is reviewed by our team before they can respond to requests. We check identity and business registration where applicable.',
+
+    // Services page
+    'services.subtitle': 'Browse all available service categories and request directly.',
+    'services.searchPlaceholder': 'Search services...',
+    'services.subcategories': 'subcategories',
+    'services.more': 'more',
+    'services.requestThis': 'Request this service',
+
+    // About page
+    'about.title': 'About Hasi Aruba',
+    'about.subtitle': 'Aruba\'s local service marketplace — connecting residents with trusted professionals.',
+    'about.mission.title': 'Our Mission',
+    'about.mission.text': 'To make finding and hiring service providers transparent, simple, and fair for everyone in Aruba. One request, multiple quotes — you decide.',
+    'about.story.title': 'How We Started',
+    'about.story.text1': 'Hasi Aruba began with a carefully selected group of founding providers. We\'re growing thoughtfully to maintain quality and trust.',
+    'about.story.text2': 'We believe residents deserve a straightforward way to find reliable professionals, and providers deserve qualified leads without expensive advertising.',
+    'about.values.title': 'What Makes Us Different',
+    'about.value1.title': 'Transparent',
+    'about.value1.text': 'One request, multiple quotes — you decide. No hidden fees or surprise charges.',
+    'about.value2.title': 'Local Focus',
+    'about.value2.text': 'Built for Aruba. We know the island and the providers who serve it.',
+    'about.value3.title': 'Bilingual',
+    'about.value3.text': 'Full English and Spanish support throughout the platform.',
+    'about.value4.title': 'Real Reviews',
+    'about.value4.text': 'Only reviews from verified completed Hasi jobs — nothing fake.',
+
     // Design system / Hasi components
     'ds.badge.turquoise': 'In Progress',
     'ds.badge.yellow':    'Action Needed',
@@ -666,6 +789,129 @@ const translations: Record<Language, Record<string, string>> = {
     'profile.password.success':  'Contraseña guardada correctamente',
     'profile.password.error.short':    'La contraseña debe tener al menos 8 caracteres',
     'profile.password.error.mismatch': 'Las contraseñas no coinciden',
+
+    // Navigation extras (ES)
+    'nav.trackRequest': 'Seguir Solicitud',
+    'nav.providerLogin': 'Acceso Proveedores',
+    'nav.logout': 'Cerrar Sesión',
+    'nav.language': 'Idioma',
+
+    // 404 page (ES)
+    'notFound.title': 'Página No Encontrada',
+    'notFound.description': 'La página que buscas no existe o ha sido movida.',
+    'notFound.backHome': 'Volver al Inicio',
+
+    // Hero mockup (ES — illustrative demo content)
+    'landing.hero.mockup.requestTitle': 'Reparación de AC – Noord',
+    'landing.hero.mockup.submitted': 'Enviado ahora mismo',
+    'landing.hero.mockup.quotesReceived': '3 cotizaciones recibidas',
+    'landing.hero.mockup.selected': '¡CoolTech Aruba seleccionado!',
+    'landing.hero.mockup.selectedSub': 'Te contactarán en las próximas 24 horas',
+    'landing.hero.mockup.free': 'Gratis solicitar',
+
+    // Footer (ES)
+    'footer.tagline.en': 'Request. Compare. Choose.',
+    'footer.tagline.es': 'Solicita. Compara. Elige.',
+    'footer.col.services': 'Servicios',
+    'footer.col.company': 'Empresa',
+    'footer.col.legal': 'Legal',
+    'footer.terms': 'Términos y Condiciones',
+    'footer.privacy': 'Política de Privacidad',
+    'footer.rights': 'Todos los derechos reservados.',
+
+    // Landing hero (ES)
+    'landing.hero.label': 'Marketplace de servicios locales — Aruba',
+    'landing.hero.headline': '¿Necesitas algo hecho?',
+    'landing.hero.trustLine': 'Gratis solicitar · Sin cuenta · Proveedores locales',
+
+    // Landing sections (ES)
+    'landing.howitworks.subtitle': 'Envía una solicitud y deja que los proveedores calificados vengan a ti.',
+    'landing.services.subtitle': 'Desde reparaciones del hogar hasta servicios profesionales — encuentra proveedores para cualquier necesidad.',
+    'landing.services.options': 'opciones',
+    'landing.services.viewAll': 'Ver Todos los Servicios',
+    'landing.provider.title': 'Haz crecer tu negocio con Hasi Aruba',
+    'landing.provider.text': 'Únete a nuestra red de proveedores locales de confianza. Recibe clientes potenciales calificados directamente y paga solo cuando ganes trabajos.',
+    'landing.provider.cta': 'Aplicar como Proveedor',
+    'landing.launch.notice': 'Hasi Aruba está lanzando con un grupo seleccionado de proveedores de servicios locales. Los nuevos proveedores son revisados antes de unirse.',
+
+    // Trust items (ES)
+    'landing.trust.item1.title': 'Gratis solicitar',
+    'landing.trust.item1.text': 'Enviar una solicitud de servicio no cuesta nada. Sin cargos ocultos.',
+    'landing.trust.item2.title': 'Sin cuenta requerida',
+    'landing.trust.item2.text': 'Recibes un enlace de seguimiento seguro por correo — sin registro.',
+    'landing.trust.item3.title': 'Actualizaciones por correo',
+    'landing.trust.item3.text': 'Te enviamos correos cuando tu solicitud avanza.',
+    'landing.trust.item4.title': 'Reseñas reales únicamente',
+    'landing.trust.item4.text': 'Las reseñas provienen de trabajos Hasi completados y verificados.',
+    'landing.trust.item5.title': 'Solicitudes revisadas primero',
+    'landing.trust.item5.text': 'Nuestro equipo revisa tu solicitud antes de contactar proveedores.',
+    'landing.trust.item6.title': 'Tu contacto es privado',
+    'landing.trust.item6.text': 'Los proveedores no ven tus datos de contacto hasta que selecciones uno.',
+
+    // Final CTA (ES)
+    'landing.cta.title': '¿Listo para comenzar?',
+    'landing.cta.subtitle': 'Envía tu solicitud en minutos. Sin cuenta requerida.',
+
+    // Providers page (ES)
+    'providers.subtitle': 'Explora nuestro directorio de proveedores de servicios locales.',
+    'providers.filter.allCategories': 'Todas las Categorías',
+    'providers.filter.allAreas': 'Todas las Áreas',
+    'providers.newProvider': 'Nuevo Proveedor',
+    'providers.viewProfile': 'Ver Perfil',
+    'providers.adjustFilters': 'Intenta ajustar tus filtros',
+
+    // Provider profile (ES)
+    'providerProfile.notFound': 'Proveedor no encontrado',
+    'providerProfile.backToProviders': 'Volver a Proveedores',
+    'providerProfile.reviews': 'reseñas',
+    'providerProfile.about': 'Acerca de',
+    'providerProfile.services': 'Servicios Ofrecidos',
+    'providerProfile.areas': 'Áreas de Servicio',
+    'providerProfile.service': 'Servicio',
+    'providerProfile.providerResponse': 'Respuesta del Proveedor',
+    'providerProfile.requestCta': 'Solicitar este servicio',
+    'providerProfile.ctaTitle': '¿Listo para contratar a este proveedor?',
+    'providerProfile.ctaText': 'Envía una solicitud y este proveedor podría ser asignado a tu trabajo.',
+
+    // How It Works page (ES)
+    'howItWorks.subtitle': 'Obtener el servicio que necesitas es simple. Envía una solicitud y deja que los proveedores vengan a ti.',
+    'howItWorks.step1.details': 'Completa nuestro sencillo formulario con detalles sobre el servicio que necesitas. Incluye fotos si es útil. Sin cuenta requerida.',
+    'howItWorks.step2.details': 'Relacionamos tu solicitud con proveedores calificados en tu área. Compiten para ofrecerte el mejor valor y servicio.',
+    'howItWorks.step3.details': 'Compara cotizaciones, revisa perfiles y reseñas de proveedores, luego elige el que mejor se adapte. Nosotros facilitamos la conexión.',
+    'howItWorks.faq.title': 'Preguntas Frecuentes',
+    'howItWorks.faq.q1': '¿Es realmente gratis enviar una solicitud?',
+    'howItWorks.faq.a1': 'Sí — enviar una solicitud no cuesta nada. Los proveedores pagan una tarifa solo cuando ganan un trabajo.',
+    'howItWorks.faq.q2': '¿Necesito crear una cuenta?',
+    'howItWorks.faq.a2': 'No. Recibes un enlace de seguimiento seguro por correo. Puedes verificar el estado de tu solicitud en cualquier momento con ese enlace.',
+    'howItWorks.faq.q3': '¿Cuándo verán los proveedores mis datos de contacto?',
+    'howItWorks.faq.a3': 'Tu información de contacto solo se comparte con el proveedor que selecciones. Los demás proveedores nunca la ven.',
+    'howItWorks.faq.q4': '¿Cómo se verifican los proveedores?',
+    'howItWorks.faq.a4': 'Cada proveedor es revisado por nuestro equipo antes de poder responder solicitudes. Verificamos identidad y registro comercial cuando corresponde.',
+
+    // Services page (ES)
+    'services.subtitle': 'Explora todas las categorías de servicios disponibles y solicita directamente.',
+    'services.searchPlaceholder': 'Buscar servicios...',
+    'services.subcategories': 'subcategorías',
+    'services.more': 'más',
+    'services.requestThis': 'Solicitar este servicio',
+
+    // About page (ES)
+    'about.title': 'Sobre Hasi Aruba',
+    'about.subtitle': 'El marketplace de servicios local de Aruba — conectando residentes con profesionales de confianza.',
+    'about.mission.title': 'Nuestra Misión',
+    'about.mission.text': 'Hacer que encontrar y contratar proveedores de servicios sea transparente, simple y justo para todos en Aruba. Una solicitud, múltiples cotizaciones — tú decides.',
+    'about.story.title': 'Cómo Comenzamos',
+    'about.story.text1': 'Hasi Aruba comenzó con un grupo cuidadosamente seleccionado de proveedores fundadores. Estamos creciendo con cuidado para mantener la calidad y la confianza.',
+    'about.story.text2': 'Creemos que los residentes merecen una forma sencilla de encontrar profesionales confiables, y los proveedores merecen clientes potenciales calificados sin publicidad costosa.',
+    'about.values.title': 'Lo Que Nos Hace Diferentes',
+    'about.value1.title': 'Transparente',
+    'about.value1.text': 'Una solicitud, múltiples cotizaciones — tú decides. Sin cargos ocultos ni sorpresas.',
+    'about.value2.title': 'Enfoque Local',
+    'about.value2.text': 'Construido para Aruba. Conocemos la isla y los proveedores que la sirven.',
+    'about.value3.title': 'Bilingüe',
+    'about.value3.text': 'Soporte completo en inglés y español en toda la plataforma.',
+    'about.value4.title': 'Reseñas Reales',
+    'about.value4.text': 'Solo reseñas de trabajos Hasi completados y verificados — nada falso.',
 
     // Design system / Hasi components (ES)
     'ds.badge.turquoise': 'En Progreso',

@@ -1,27 +1,27 @@
-import { useParams } from 'wouter';
+import { Link, useParams } from 'wouter';
 import { useI18n } from '@/contexts/i18n-context';
 import { useGetProvider, useListProviderReviews } from '@workspace/api-client-react';
 import { Header } from '@/components/header';
 import { Footer } from '@/components/footer';
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { Button } from '@/components/ui/button';
 import { Avatar, AvatarImage, AvatarFallback } from '@/components/ui/avatar';
 import { VerificationBadges } from '@/components/verification-badges';
 import { Separator } from '@/components/ui/separator';
-import { Star, MapPin, Briefcase, Award } from 'lucide-react';
+import { Star, MapPin, Briefcase, ArrowRight, ArrowLeft, Award } from 'lucide-react';
 import { format } from 'date-fns';
 
 export default function ProviderProfilePage() {
   const { id } = useParams<{ id: string }>();
-  const { lang } = useI18n();
+  const { lang, t } = useI18n();
   const { data: provider, isLoading } = useGetProvider(id!);
   const { data: reviewsData } = useListProviderReviews(id!);
 
   if (isLoading) {
     return (
-      <div className="min-h-screen flex flex-col bg-background">
+      <div className="min-h-screen flex flex-col" style={{ background: '#FCFBF8' }}>
         <Header />
         <main className="flex-1 flex items-center justify-center">
-          <p className="text-muted-foreground">Loading...</p>
+          <p style={{ color: '#60758A' }}>{t('common.loading')}</p>
         </main>
         <Footer />
       </div>
@@ -30,10 +30,10 @@ export default function ProviderProfilePage() {
 
   if (!provider) {
     return (
-      <div className="min-h-screen flex flex-col bg-background">
+      <div className="min-h-screen flex flex-col" style={{ background: '#FCFBF8' }}>
         <Header />
         <main className="flex-1 flex items-center justify-center">
-          <p className="text-muted-foreground">Provider not found</p>
+          <p style={{ color: '#60758A' }}>{t('providerProfile.notFound')}</p>
         </main>
         <Footer />
       </div>
@@ -50,135 +50,215 @@ export default function ProviderProfilePage() {
   const reviews = reviewsData?.data || [];
 
   return (
-    <div className="min-h-screen flex flex-col bg-background">
+    <div className="min-h-screen flex flex-col" style={{ background: '#FCFBF8' }}>
       <Header />
-      <main className="flex-1 py-12 sm:py-20">
-        <div className="container mx-auto px-4 sm:px-6 lg:px-8 max-w-5xl">
-          <Card className="mb-8">
-            <CardContent className="p-8 sm:p-12">
-              <div className="flex flex-col md:flex-row gap-8">
-                <Avatar className="h-32 w-32">
-                  {provider.logoUrl && <AvatarImage src={provider.logoUrl} />}
-                  <AvatarFallback className="bg-primary text-primary-foreground font-semibold text-3xl">
-                    {initials}
-                  </AvatarFallback>
-                </Avatar>
+      <main className="flex-1">
+        {/* Hero header */}
+        <div style={{ background: 'linear-gradient(135deg, #062B4F 0%, #084C74 100%)' }} className="py-12 sm:py-16">
+          <div className="container mx-auto px-4 sm:px-6 lg:px-8 max-w-5xl">
+            {/* Back */}
+            <Link href="/providers">
+              <button className="flex items-center gap-1.5 text-sm mb-8 transition-colors hover:text-white" style={{ color: 'rgba(255,255,255,0.65)' }}>
+                <ArrowLeft className="h-4 w-4" />
+                {t('providerProfile.backToProviders')}
+              </button>
+            </Link>
 
-                <div className="flex-1">
-                  <h1 className="font-display text-3xl sm:text-4xl font-bold mb-4">
-                    {provider.displayName}
-                  </h1>
+            <div className="flex flex-col sm:flex-row gap-6 sm:gap-8 items-start sm:items-center">
+              <Avatar className="h-24 w-24 sm:h-28 sm:w-28 flex-shrink-0 ring-4 ring-white/20">
+                {provider.logoUrl && <AvatarImage src={provider.logoUrl} />}
+                <AvatarFallback
+                  className="text-2xl font-bold text-white"
+                  style={{ background: '#10A6A6' }}
+                >
+                  {initials}
+                </AvatarFallback>
+              </Avatar>
 
-                  {provider.averageRating && (
-                    <div className="flex items-center gap-3 mb-4">
-                      <Star className="h-5 w-5 fill-accent text-accent" />
-                      <span className="font-semibold text-lg">{provider.averageRating.toFixed(1)}</span>
-                      <span className="text-muted-foreground">({provider.reviewCount} reviews)</span>
-                    </div>
-                  )}
+              <div className="flex-1">
+                <h1 className="font-display text-3xl sm:text-4xl font-bold text-white mb-2">
+                  {provider.displayName}
+                </h1>
 
-                  <VerificationBadges badges={provider.badges} size="md" />
-                </div>
-              </div>
-
-              {provider.bio && (
-                <>
-                  <Separator className="my-8" />
-                  <div>
-                    <h3 className="font-semibold text-lg mb-3">About</h3>
-                    <p className="text-muted-foreground leading-relaxed">{provider.bio}</p>
-                  </div>
-                </>
-              )}
-            </CardContent>
-          </Card>
-
-          <div className="grid md:grid-cols-2 gap-6 mb-8">
-            {provider.categoriesServed && provider.categoriesServed.length > 0 && (
-              <Card>
-                <CardHeader>
-                  <CardTitle className="flex items-center gap-2">
-                    <Briefcase className="h-5 w-5" />
-                    Services
-                  </CardTitle>
-                </CardHeader>
-                <CardContent>
-                  <ul className="space-y-2">
-                    {provider.categoriesServed.map((cat) => (
-                      <li key={cat.id} className="text-sm">
-                        • {lang === 'es' ? cat.nameEs : cat.name}
-                      </li>
-                    ))}
-                  </ul>
-                </CardContent>
-              </Card>
-            )}
-
-            {provider.areasServed && provider.areasServed.length > 0 && (
-              <Card>
-                <CardHeader>
-                  <CardTitle className="flex items-center gap-2">
-                    <MapPin className="h-5 w-5" />
-                    Service Areas
-                  </CardTitle>
-                </CardHeader>
-                <CardContent>
-                  <ul className="space-y-2">
-                    {provider.areasServed.map((area) => (
-                      <li key={area.id} className="text-sm">
-                        • {lang === 'es' ? area.nameEs : area.name}
-                      </li>
-                    ))}
-                  </ul>
-                </CardContent>
-              </Card>
-            )}
-          </div>
-
-          {reviews.length > 0 && (
-            <Card>
-              <CardHeader>
-                <CardTitle className="flex items-center gap-2">
-                  <Award className="h-5 w-5" />
-                  Reviews
-                </CardTitle>
-              </CardHeader>
-              <CardContent className="space-y-6">
-                {reviews.map((review) => (
-                  <div key={review.id}>
-                    <div className="flex items-center gap-2 mb-2">
+                {provider.averageRating ? (
+                  <div className="flex items-center gap-2 mb-3">
+                    <div className="flex">
                       {Array.from({ length: 5 }).map((_, i) => (
                         <Star
                           key={i}
-                          className={`h-4 w-4 ${
-                            i < review.overallRating
-                              ? 'fill-accent text-accent'
-                              : 'text-muted-foreground'
-                          }`}
+                          className="h-4 w-4"
+                          style={{
+                            fill: i < Math.round(provider.averageRating!) ? '#FFB51B' : 'transparent',
+                            color: i < Math.round(provider.averageRating!) ? '#FFB51B' : 'rgba(255,255,255,0.3)',
+                          }}
                         />
                       ))}
-                      <span className="text-sm text-muted-foreground ml-2">
+                    </div>
+                    <span className="font-semibold text-white">{provider.averageRating.toFixed(1)}</span>
+                    <span style={{ color: 'rgba(255,255,255,0.65)' }}>({provider.reviewCount} {t('providerProfile.reviews')})</span>
+                  </div>
+                ) : (
+                  <span
+                    className="inline-block text-xs px-3 py-1 rounded-full font-medium mb-3"
+                    style={{ background: 'rgba(16,166,166,0.25)', color: '#10A6A6' }}
+                  >
+                    {t('providers.newProvider')}
+                  </span>
+                )}
+
+                <VerificationBadges badges={provider.badges} size="md" />
+              </div>
+
+              {/* CTA */}
+              <div className="flex-shrink-0">
+                <Link href="/request">
+                  <Button
+                    size="lg"
+                    className="gap-2 h-12 px-6 font-semibold shadow-lg"
+                    style={{ background: '#10A6A6' }}
+                  >
+                    {t('providerProfile.requestCta')}
+                    <ArrowRight className="h-4 w-4" />
+                  </Button>
+                </Link>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        {/* Body */}
+        <div className="container mx-auto px-4 sm:px-6 lg:px-8 max-w-5xl py-10 sm:py-14 space-y-8">
+          {/* About */}
+          {provider.bio && (
+            <div
+              className="rounded-2xl p-8"
+              style={{ background: 'white', border: '1.5px solid rgba(6,43,79,0.08)' }}
+            >
+              <h2 className="font-display text-xl font-bold mb-4" style={{ color: '#062B4F' }}>
+                {t('providerProfile.about')}
+              </h2>
+              <p className="leading-relaxed" style={{ color: '#60758A' }}>{provider.bio}</p>
+            </div>
+          )}
+
+          {/* Services & Areas */}
+          <div className="grid md:grid-cols-2 gap-6">
+            {provider.categoriesServed && provider.categoriesServed.length > 0 && (
+              <div
+                className="rounded-2xl p-6"
+                style={{ background: 'white', border: '1.5px solid rgba(6,43,79,0.08)' }}
+              >
+                <h2 className="font-display text-lg font-bold mb-4 flex items-center gap-2" style={{ color: '#062B4F' }}>
+                  <Briefcase className="h-5 w-5" style={{ color: '#10A6A6' }} />
+                  {t('providerProfile.services')}
+                </h2>
+                <ul className="space-y-2">
+                  {provider.categoriesServed.map((cat) => (
+                    <li key={cat.id} className="flex items-center gap-2 text-sm" style={{ color: '#60758A' }}>
+                      <span className="w-1.5 h-1.5 rounded-full flex-shrink-0" style={{ background: '#10A6A6' }} />
+                      {lang === 'es' ? cat.nameEs : cat.name}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+
+            {provider.areasServed && provider.areasServed.length > 0 && (
+              <div
+                className="rounded-2xl p-6"
+                style={{ background: 'white', border: '1.5px solid rgba(6,43,79,0.08)' }}
+              >
+                <h2 className="font-display text-lg font-bold mb-4 flex items-center gap-2" style={{ color: '#062B4F' }}>
+                  <MapPin className="h-5 w-5" style={{ color: '#10A6A6' }} />
+                  {t('providerProfile.areas')}
+                </h2>
+                <ul className="space-y-2">
+                  {provider.areasServed.map((area) => (
+                    <li key={area.id} className="flex items-center gap-2 text-sm" style={{ color: '#60758A' }}>
+                      <span className="w-1.5 h-1.5 rounded-full flex-shrink-0" style={{ background: '#10A6A6' }} />
+                      {lang === 'es' ? area.nameEs : area.name}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+          </div>
+
+          {/* Reviews */}
+          {reviews.length > 0 && (
+            <div
+              className="rounded-2xl p-8"
+              style={{ background: 'white', border: '1.5px solid rgba(6,43,79,0.08)' }}
+            >
+              <h2 className="font-display text-xl font-bold mb-6 flex items-center gap-2" style={{ color: '#062B4F' }}>
+                <Award className="h-5 w-5" style={{ color: '#FFB51B' }} />
+                {t('providerProfile.reviews')}
+              </h2>
+              <div className="space-y-6">
+                {reviews.map((review, idx) => (
+                  <div key={review.id}>
+                    <div className="flex items-center gap-2 mb-2">
+                      <div className="flex">
+                        {Array.from({ length: 5 }).map((_, i) => (
+                          <Star
+                            key={i}
+                            className="h-4 w-4"
+                            style={{
+                              fill: i < review.overallRating ? '#FFB51B' : 'transparent',
+                              color: i < review.overallRating ? '#FFB51B' : '#CBD5E1',
+                            }}
+                          />
+                        ))}
+                      </div>
+                      <span className="text-xs" style={{ color: '#60758A' }}>
                         {review.monthYear && format(new Date(review.monthYear), 'MMM yyyy')}
                       </span>
                     </div>
                     {review.reviewText && (
-                      <p className="text-muted-foreground mb-2">{review.reviewText}</p>
+                      <p className="text-sm leading-relaxed mb-2" style={{ color: '#60758A' }}>{review.reviewText}</p>
                     )}
                     {review.categoryName && (
-                      <p className="text-sm text-muted-foreground">Service: {review.categoryName}</p>
+                      <p className="text-xs" style={{ color: '#60758A' }}>
+                        {t('providerProfile.service')}: {review.categoryName}
+                      </p>
                     )}
                     {review.providerResponse && (
-                      <div className="mt-3 pl-4 border-l-2 border-muted">
-                        <p className="text-sm font-medium mb-1">Provider Response</p>
-                        <p className="text-sm text-muted-foreground">{review.providerResponse}</p>
+                      <div className="mt-3 pl-4 rounded-r-lg py-2" style={{ borderLeft: '3px solid #10A6A6' }}>
+                        <p className="text-xs font-semibold mb-1" style={{ color: '#062B4F' }}>
+                          {t('providerProfile.providerResponse')}
+                        </p>
+                        <p className="text-xs" style={{ color: '#60758A' }}>{review.providerResponse}</p>
                       </div>
                     )}
-                    <Separator className="mt-6" />
+                    {idx < reviews.length - 1 && <Separator className="mt-6" />}
                   </div>
                 ))}
-              </CardContent>
-            </Card>
+              </div>
+            </div>
           )}
+
+          {/* CTA */}
+          <div
+            className="rounded-2xl p-8 text-center"
+            style={{ background: '#EAF9F7', border: '1.5px solid rgba(16,166,166,0.2)' }}
+          >
+            <h3 className="font-display text-xl font-bold mb-2" style={{ color: '#062B4F' }}>
+              {t('providerProfile.ctaTitle')}
+            </h3>
+            <p className="text-sm mb-6" style={{ color: '#60758A' }}>
+              {t('providerProfile.ctaText')}
+            </p>
+            <Link href="/request">
+              <Button
+                size="lg"
+                className="gap-2 h-12 px-8 font-semibold shadow-md"
+                style={{ background: '#10A6A6' }}
+              >
+                {t('providerProfile.requestCta')}
+                <ArrowRight className="h-4 w-4" />
+              </Button>
+            </Link>
+          </div>
         </div>
       </main>
       <Footer />
