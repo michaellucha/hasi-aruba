@@ -213,4 +213,114 @@ router.post("/apply", async (req, res) => {
   res.status(201).json({ token, role: "provider", providerId: profileId, displayName: body.displayName });
 });
 
+// POST /api/providers/complete-application — for Google-registered providers completing the form
+router.post("/complete-application", requireAuth("provider"), async (req, res) => {
+  const auth = (req as AuthenticatedRequest).auth;
+  const body = req.body as {
+    whatsapp?: string; bio?: string;
+    isCompany?: boolean; legalName?: string;
+    preferredLanguage?: string;
+    categoriesServed?: string[]; areasServed?: string[];
+    minimumCallout?: number; quotesFromPhotos?: boolean; inspectionRequired?: boolean;
+  };
+
+  // Find existing profile in application_incomplete status
+  const [profile] = await db
+    .select()
+    .from(providerProfilesTable)
+    .where(eq(providerProfilesTable.accountId, auth.sub))
+    .limit(1);
+
+  if (!profile) {
+    res.status(404).json({ error: "Provider profile not found" });
+    return;
+  }
+  if (profile.status !== "application_incomplete") {
+    res.status(409).json({ error: "Application already submitted" });
+    return;
+  }
+
+  const lang = (body.preferredLanguage === "es" ? "es" : "en") as "en" | "es";
+
+  await db
+    .update(providerProfilesTable)
+    .set({
+      bio: body.bio ?? null,
+      whatsapp: body.whatsapp ?? null,
+      isCompany: body.isCompany ?? false,
+      legalName: body.legalName ?? null,
+      minimumCallout: body.minimumCallout ?? null,
+      quotesFromPhotos: body.quotesFromPhotos ?? false,
+      inspectionPolicy: body.inspectionRequired ? "required" : "not_required",
+      status: "application_submitted",
+    })
+    .where(eq(providerProfilesTable.id, profile.id));
+
+  // Update preferred language on account
+  const { providerAccountsTable: acctTable } = await import("@workspace/db");
+  await db.update(acctTable).set({ preferredLanguage: lang }).where(eq(acctTable.id, auth.sub));
+
+  if (body.categoriesServed?.length) {
+    await db
+      .delete(providerServicesTable)
+      .where(eq(providerServicesTable.providerId, profile.id));
+    await db.insert(providerServicesTable).values(
+      body.categoriesServed.map((categoryId) => ({
+        id: generateId(),
+        providerId: profile.id,
+        categoryId,
+      }))
+    );
+  }
+  if (body.areasServed?.length) {
+    await db.delete(providerAreasTable).where(eq(providerAreasTable.providerId, profile.id));
+    await db.insert(providerAreasTable).values(
+      body.areasServed.map((areaId) => ({ id: generateId(), providerId: profile.id, areaId }))
+    );
+  }
+
+  await logAudit({
+    actor: auth.email,
+    actorRole: "provider",
+    action: "provider_apply",
+    entityType: "provider",
+    entityId: profile.id,
+    description: `Provider application completed (Google sign-in): ${profile.displayName}`,
+  });
+
+  // Send confirmation emails (non-fatal)
+  const { sendEmail, providerApplicationConfirmation, adminNewApplicationNotification } =
+    await import("../lib/email");
+  const { platformSettingsTable } = await import("@workspace/db");
+  const [settings] = await db
+    .select()
+    .from(platformSettingsTable)
+    .where(eq(platformSettingsTable.id, "singleton"))
+    .limit(1)
+    .catch(() => [null]);
+  const publicUrl = (settings as Record<string, unknown>)?.hasiPublicUrl ?? "https://hasiaruba.com";
+  const adminEmail = process.env.ADMIN_EMAIL ?? "admin@hasiaruba.com";
+
+  sendEmail({
+    to: auth.email,
+    subject:
+      lang === "es"
+        ? "Solicitud de proveedor recibida — Hasi Aruba"
+        : "Provider application received — Hasi Aruba",
+    html: providerApplicationConfirmation(lang, profile.displayName),
+  }).catch(() => {});
+
+  sendEmail({
+    to: adminEmail,
+    subject: `New provider application: ${profile.displayName}`,
+    html: adminNewApplicationNotification(
+      profile.displayName,
+      auth.email,
+      `${publicUrl}/admin/providers`
+    ),
+  }).catch(() => {});
+
+  res.json({ success: true, providerId: profile.id, displayName: profile.displayName });
+});
+
 export default router;

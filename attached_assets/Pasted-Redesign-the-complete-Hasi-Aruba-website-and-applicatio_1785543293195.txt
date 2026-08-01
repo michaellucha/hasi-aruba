@@ -1,0 +1,862 @@
+Redesign the complete Hasi Aruba website and application so it feels unique, premium, trustworthy, modern, and clearly connected to Aruba.
+
+The current design is clean but too generic. Most pages use the same basic white background, rectangular cards, and standard SaaS layout. Create a distinctive Hasi Aruba visual identity and apply it consistently across the entire application.
+
+IMPORTANT
+
+Do not rebuild or break any working functionality.
+
+Preserve:
+
+- Customer request flow
+- Secure tracking pages
+- Provider registration and login
+- Provider dashboard
+- Provider invitations and quotation flow
+- Admin dashboard
+- Jobs
+- Reviews
+- Invoices
+- Statements
+- Email workflows
+- Authentication
+- APIs
+- Database logic
+- English and Spanish translations
+- Existing routes
+
+This is a complete visual redesign and user-experience improvement, not a backend rebuild.
+
+DESIGN GOAL
+
+Hasi Aruba should feel like:
+
+- A trustworthy local service platform
+- Modern and premium
+- Friendly and easy to use
+- Clearly inspired by Aruba
+- More polished than local competitors
+- Different from a generic SaaS template
+- Professional enough for homeowners, property managers, businesses, and service providers
+
+The site must not look like:
+
+- A crowded handyman advertisement
+- A basic AI-generated template
+- A corporate banking website
+- A generic dashboard theme
+- A copy of TaskRabbit, Fiverr, Thumbtack, or another marketplace
+
+Create an original design identity specifically for Hasi Aruba.
+
+BRAND PERSONALITY
+
+Hasi Aruba should communicate:
+
+- Simplicity
+- Trust
+- Local connection
+- Organization
+- Fast communication
+- Professional service
+- Customer choice
+
+Main brand idea:
+
+“One request. Local provider options. You choose.”
+
+English slogan:
+
+“Request. Compare. Choose.”
+
+Spanish slogan:
+
+“Solicita. Compara. Elige.”
+
+VISUAL IDENTITY
+
+Use a distinctive Aruba-inspired visual system.
+
+Primary colors:
+
+- Deep Caribbean navy
+- Bright turquoise
+- Clean white
+- Soft warm sand
+- Warm yellow or sunset-orange accents
+
+Suggested palette:
+
+- Navy: #062B4F
+- Deep blue: #084C74
+- Turquoise: #10A6A6
+- Light aqua: #EAF9F7
+- Warm yellow: #FFB51B
+- Sand: #F6F1E8
+- Off-white: #FCFBF8
+- Main text: #102A43
+- Muted text: #60758A
+
+You may refine the exact shades, but preserve this overall identity.
+
+Use color intentionally:
+
+- Navy for trust and primary actions
+- Turquoise for progress, selection, and successful actions
+- Yellow for highlights and important attention
+- Sand and off-white to make the website feel warmer and more local
+
+Do not use plain white backgrounds everywhere.
+
+UNIQUE HASI DESIGN ELEMENTS
+
+Create reusable visual elements inspired by Aruba without making the design touristy.
+
+Possible elements:
+
+- Flowing wave shapes
+- Curved coastline-inspired section dividers
+- Soft wind-line patterns inspired by Aruba’s trade winds
+- Subtle divi-divi tree shapes
+- Rounded island-like card corners
+- House, tool, service, and connection symbols
+- Small sun or warm-yellow accent circles
+- Abstract turquoise water patterns
+- Subtle arch shapes inspired by Caribbean homes
+
+Use these elements consistently but carefully.
+
+Do not place palm trees on every page.
+
+Do not use excessive beach photography.
+
+The design should feel local through its shapes, colors, wording, and details—not through obvious tourist clichés.
+
+LOGO
+
+Improve the temporary Hasi Aruba logo.
+
+Create a clean temporary logo using:
+
+- A simple house or service symbol
+- A subtle wave or connection element
+- Dark navy
+- Turquoise
+- Small warm-yellow accent
+
+The logo should work in:
+
+- Full horizontal version
+- Small square app icon
+- White version for dark backgrounds
+- Navigation header
+- Invoice footer
+- Email header
+- Mobile interface
+
+Keep it easy to replace later with the final official logo.
+
+TYPOGRAPHY
+
+Use a modern, friendly, highly readable font system.
+
+Headings should feel confident and distinctive.
+
+Body text should remain simple and readable.
+
+Use:
+
+- Bold rounded or geometric headings
+- Clean readable body text
+- Strong hierarchy
+- Larger mobile-friendly field labels
+- Comfortable spacing
+
+Avoid overly corporate or extremely thin fonts.
+
+GLOBAL LAYOUT SYSTEM
+
+Create a consistent application-wide system for:
+
+- Page headers
+- Section spacing
+- Buttons
+- Cards
+- Forms
+- Empty states
+- Tables
+- Status badges
+- Alerts
+- Modals
+- Sidebars
+- Mobile menus
+- Loading states
+- Success states
+- Error states
+- Upload areas
+- Profile cards
+- Provider cards
+- Quote cards
+- Timeline components
+
+Build reusable components rather than designing each page independently.
+
+PUBLIC HEADER
+
+Create a polished public navigation bar.
+
+Include:
+
+- Hasi Aruba logo
+- Services
+- Providers
+- How It Works
+- About
+- Track Request
+- Provider Login
+- EN / ES language selector
+- Request a Service button
+
+Remove the visible Admin button from the public navigation.
+
+Admin access should remain available through its private route.
+
+On mobile:
+
+- Use a clean animated menu
+- Keep Request a Service highly visible
+- Keep language switching easy
+- Avoid overcrowding
+
+PUBLIC HOMEPAGE
+
+Create a distinctive, premium homepage.
+
+HERO
+
+Use a two-column desktop layout.
+
+Left side:
+
+Small label:
+
+“Local services made easier”
+
+Main headline:
+
+“Need something done?”
+
+Supporting text:
+
+“Send one request, receive options from local providers, and choose what works best for you.”
+
+Slogan:
+
+“Request. Compare. Choose.”
+
+Buttons:
+
+- Request a Service
+- Become a Provider
+
+Trust line:
+
+“Free to request • No account required • Local providers”
+
+Right side:
+
+Create a custom Hasi interface illustration or polished phone mockup showing:
+
+- Customer request
+- Provider responses
+- Quote comparison
+- Provider selected
+
+Do not show fake ratings or fake completed-job totals.
+
+Use clearly labeled sample or demonstration content.
+
+The first desktop screen should feel complete and balanced. Do not leave a huge empty white area.
+
+HOW IT WORKS
+
+Show three visually connected steps:
+
+1. Submit your request
+2. Receive provider options
+3. Choose your provider
+
+Use a flowing visual path, connection line, or Aruba-inspired wave connecting the three steps.
+
+SERVICES
+
+Load real service categories from the database.
+
+Display them with unique icons and polished cards.
+
+Examples:
+
+- Handyman
+- Cleaning
+- Air Conditioning
+- Plumbing
+- Painting
+- Landscaping
+- Trash Removal
+- Moving and Delivery
+
+Category cards should feel interactive and link to the request form with the service preselected when possible.
+
+TRUST SECTION
+
+Explain clearly:
+
+- Requesting is free
+- No customer account is required
+- Customer contact details remain private until selection
+- Reviews come from completed Hasi jobs
+- Updates are sent by email
+- Hasi reviews requests before contacting providers
+
+Do not claim all providers are verified.
+
+Show only actual verification badges controlled by admin.
+
+PROVIDER PROMOTION SECTION
+
+Headline:
+
+“Grow your business with Hasi Aruba”
+
+Text:
+
+“Receive service requests that match your work, choose which opportunities to respond to, send professional quotes, and manage jobs in one place.”
+
+Button:
+
+“Apply as a Provider”
+
+LAUNCH NOTICE
+
+Include an honest launch message:
+
+“Hasi Aruba is launching with a selected group of local service providers. Every request is reviewed before providers are contacted.”
+
+CUSTOMER REQUEST EXPERIENCE
+
+Keep the customer form simple and fast.
+
+Do not make it visually intimidating.
+
+Required fields:
+
+- Service
+- General area
+- Brief description
+- First name
+- WhatsApp
+- Email
+
+Optional:
+
+- Photos
+- Preferred date
+- Budget
+
+Design requirements:
+
+- Maximum two steps
+- Clear progress indicator
+- Large mobile fields
+- Friendly field descriptions
+- Easy photo upload from phone
+- Warm, encouraging language
+- Show that submission is free
+- Show estimated completion time such as “Takes about 2 minutes”
+- Avoid long legal text inside the form
+- Use simple success animation after submission
+
+The form should feel closer to sending a quick service request than filling out an official application.
+
+CUSTOMER STATUS PAGE
+
+Redesign the tracking page to feel reassuring and organized.
+
+Include:
+
+- Request number
+- Current status
+- Visual timeline
+- Last update
+- Next expected step
+- Provider information when selected
+- Comparison link when available
+- Contact Hasi button
+- Lost tracking link option
+
+Use a clear step-based visual timeline rather than plain text.
+
+CUSTOMER COMPARISON PAGE
+
+Make provider comparison easy on mobile.
+
+Provider cards should show:
+
+- Provider name
+- Profile photo or logo
+- New Provider or real rating
+- Verification badges
+- Price
+- Availability
+- What is included
+- What is excluded
+- Inspection details
+- Warranty
+- View Profile
+- Choose Provider
+
+Highlight important differences without overwhelming the customer.
+
+Do not create a large complicated comparison table on mobile.
+
+Use stacked comparison cards.
+
+PROVIDER DIRECTORY
+
+Create premium provider cards.
+
+Use:
+
+- Real logo or profile photo
+- Provider name
+- Main services
+- Areas served
+- Real verified rating
+- New Provider status
+- Verification badges
+- Work-photo preview
+- View Profile button
+
+Never display fake information.
+
+PROVIDER PROFILE PAGE
+
+Create a professional public provider profile.
+
+Sections:
+
+- Provider introduction
+- Services
+- Areas served
+- Availability
+- Work gallery
+- Verification badges
+- Verified Hasi reviews
+- Provider response to reviews
+- Request this service button
+
+Use a strong visual header with provider branding.
+
+PROVIDER REGISTRATION
+
+Keep provider registration simple, welcoming, and professional.
+
+Use three sections maximum:
+
+1. Account and contact
+2. Services and work details
+3. Optional photos and agreement
+
+Include:
+
+- Progress indicator
+- Save-and-continue behavior where available
+- Clear photo upload areas
+- Simple service and area selection
+- Confirmation screen after submission
+
+Do not make the application feel like a government form.
+
+PROVIDER LOGIN
+
+Create a polished login experience.
+
+Show:
+
+- Continue with Google when configured
+- Divider
+- Email
+- Password
+- Forgot password
+- Login button
+- Apply as Provider link
+
+Use a branded side panel or subtle Hasi illustration on desktop.
+
+Keep mobile login simple.
+
+PROVIDER DASHBOARD
+
+Redesign the full provider portal.
+
+It should feel like a professional work-management application, not a collection of basic cards.
+
+Create:
+
+- Clear sidebar or mobile navigation
+- Strong dashboard header
+- Welcome message
+- Important-action section
+- Upcoming work
+- New invitations
+- Recent quotes
+- Pending balance
+- Review summary
+- Profile-completion status
+
+Use status colors consistently.
+
+Examples:
+
+- New opportunity: turquoise
+- Action required: yellow
+- Confirmed: blue
+- Completed: green
+- Declined or cancelled: muted red
+- Awaiting review: neutral amber
+
+INVITES PAGE
+
+Make new job opportunities highly visible.
+
+Each invite card should show:
+
+- Service
+- Area
+- Request summary
+- Preferred date
+- Deadline
+- Urgency
+- Quote button
+- Inspection button
+- Decline button
+
+Use a polished detail view when the provider opens an invitation.
+
+QUOTE EDITOR
+
+Make the quote builder feel simple and professional.
+
+Include:
+
+- Clear line items
+- Live totals
+- Hasi fee explanation
+- Provider earnings
+- Save draft
+- Preview
+- Submit quote
+
+Do not make the fee calculator feel hidden or confusing.
+
+Use a sticky summary panel on desktop and a collapsible summary on mobile.
+
+JOBS PAGE
+
+Use a clear job pipeline.
+
+Possible statuses:
+
+- Selected
+- Scheduled
+- In progress
+- Awaiting confirmation
+- Completed
+- Issue reported
+- Cancelled
+
+Use timeline or segmented status cards.
+
+PROFILE EDITING
+
+Create a polished provider profile editor with:
+
+- Profile-completion indicator
+- Live public-profile preview
+- Service selection
+- Area selection
+- Work gallery management
+- Availability
+- Contact details
+- Minimum price
+- Inspection settings
+
+INVOICES
+
+Make invoice generation feel like a premium built-in tool.
+
+Use:
+
+- Simple editable form
+- Live invoice preview
+- Clear Generate Invoice button
+- Delivery options after generation
+- Email
+- Hasi WhatsApp delivery request
+- Download PDF
+
+Show clearly:
+
+“AWG 1 is charged only when the final invoice is generated.”
+
+BALANCE AND STATEMENTS
+
+Use clean financial cards and transaction lists.
+
+Show:
+
+- Pending Hasi balance
+- Unbilled fees
+- Invoice-generation fees
+- Discounts
+- Credits
+- Next statement date
+- Previous statements
+- Payment status
+
+Do not make it look like a banking application.
+
+ADMIN DASHBOARD
+
+The admin portal should remain highly practical.
+
+It may use the same Hasi design language, but prioritize efficiency over decorative visuals.
+
+Create:
+
+- Clear sidebar navigation
+- Search
+- Filters
+- Status badges
+- Compact tables
+- Useful empty states
+- Quick actions
+- Mobile-responsive cards where tables do not fit
+
+Dashboard overview should show:
+
+- New requests
+- Requests awaiting review
+- Provider responses
+- Quotes awaiting approval
+- Active jobs
+- Completion confirmations
+- Issues
+- New provider applications
+- Email failures
+- Pending WhatsApp deliveries
+- Provider balances
+- Overdue statements
+
+Do not use excessive decorative elements inside admin pages.
+
+ADMIN REQUEST DETAIL
+
+Create an organized request workspace.
+
+Sections:
+
+- Customer
+- Request details
+- Photos
+- Timeline
+- Suggested providers
+- Invited providers
+- Responses
+- Comparison page
+- Job
+- Notes
+- Audit history
+
+Keep primary actions visible.
+
+EMAIL OUTBOX
+
+Design the development email outbox as a useful preview tool.
+
+Show:
+
+- Recipient
+- Subject
+- Language
+- Template
+- Status
+- Created date
+- Preview button
+- Resend button when appropriate
+
+EMPTY STATES
+
+Replace generic blank pages with helpful branded empty states.
+
+Examples:
+
+“No new opportunities yet”
+
+“We’ll show matching service requests here once they are available.”
+
+Include one useful action when relevant.
+
+Do not use childish cartoons.
+
+MICROINTERACTIONS
+
+Use subtle animation only where it improves clarity:
+
+- Button hover
+- Card lift
+- Step progress
+- Success confirmation
+- Timeline updates
+- Menu transitions
+- Loading skeletons
+- Status changes
+
+Avoid:
+
+- Excessive motion
+- Bouncing elements
+- Large video backgrounds
+- Slow page transitions
+- Decorative animation on every page
+
+RESPONSIVE DESIGN
+
+Fully optimize for:
+
+- 320px mobile
+- Common Android phones
+- iPhone sizes
+- Tablets
+- Laptop
+- Large desktop
+
+No horizontal scrolling.
+
+Forms, dashboards, cards, tables, and navigation must remain usable on mobile.
+
+ACCESSIBILITY
+
+Maintain:
+
+- Readable contrast
+- Proper labels
+- Keyboard navigation
+- Visible focus states
+- Alt text
+- Semantic headings
+- Accessible error messages
+- Touch-friendly controls
+- Clear loading and success feedback
+
+LANGUAGES
+
+All visible content must support:
+
+- English
+- Spanish
+
+Use the existing translation system.
+
+Do not hardcode new English-only text.
+
+Ensure Spanish layouts do not break when labels are longer.
+
+DESIGN SYSTEM PAGE
+
+Create a private development-only design-system page showing:
+
+- Colors
+- Typography
+- Buttons
+- Form fields
+- Cards
+- Status badges
+- Alerts
+- Modals
+- Tables
+- Empty states
+- Provider cards
+- Request cards
+- Timeline
+- Invoice components
+- Mobile navigation
+
+This page should help keep the whole product consistent.
+
+IMPLEMENTATION ORDER
+
+Apply the redesign in this order:
+
+1. Global design tokens and reusable components
+2. Public header and footer
+3. Homepage
+4. Customer request and tracking pages
+5. Provider directory and profiles
+6. Provider registration and login
+7. Provider dashboard and all provider pages
+8. Admin dashboard and all admin pages
+9. Invoice and statement interfaces
+10. Final mobile and bilingual review
+
+Do not redesign one isolated page and leave the rest unchanged.
+
+TESTING
+
+After implementation, verify:
+
+- Existing routes still work
+- Existing forms still submit
+- Authentication still works
+- Customer request flow still works
+- Provider quote flow still works
+- Admin operations still work
+- English and Spanish both work
+- Mobile layouts work
+- No horizontal overflow
+- No fake data was introduced
+- No public Admin button
+- No broken API calls
+- No accessibility regression
+
+Provide screenshots of:
+
+- Homepage desktop English
+- Homepage desktop Spanish
+- Homepage mobile English
+- Customer request mobile
+- Customer status page
+- Provider directory
+- Provider dashboard desktop
+- Provider dashboard mobile
+- Quote editor
+- Admin dashboard
+- Admin request detail
+- Invoice editor
+
+FINAL RESULT
+
+The entire Hasi Aruba platform should feel like one complete, recognizable product.
+
+A user should immediately understand:
+
+- What Hasi Aruba does
+- Why it is useful
+- What they should do next
+- That it is local
+- That it is professional
+- That it is safe and organized
+
+Do not stop after making a visual plan.
+
+Implement the complete design system and apply it throughout the real working application.

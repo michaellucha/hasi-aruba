@@ -52,6 +52,7 @@ import AdminEmailOutboxPage from '@/pages/admin/email-outbox';
 
 import MyRequestsPage from '@/pages/my-requests';
 import FindRequestPage from '@/pages/find-request';
+import GoogleCallbackPage from '@/pages/provider/google-callback';
 import NotFound from '@/pages/not-found';
 
 const queryClient = new QueryClient({
@@ -82,6 +83,7 @@ function Router() {
       <Route path="/privacy" component={PrivacyPage} />
       <Route path="/my-requests" component={MyRequestsPage} />
       <Route path="/find-request" component={FindRequestPage} />
+      <Route path="/provider/google-callback" component={GoogleCallbackPage} />
 
       {/* Provider portal */}
       <Route path="/provider/login" component={ProviderLoginPage} />

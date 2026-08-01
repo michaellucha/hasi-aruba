@@ -303,6 +303,19 @@ const translations: Record<Language, Record<string, string>> = {
     'findRequest.success': 'If the information matches a request, we\'ve sent the tracking link to your email.',
     'findRequest.sending': 'Sending...',
     'lostLink': 'Lost your tracking link?',
+
+    // Google OAuth (EN)
+    'google.continueWith': 'Continue with Google',
+    'google.orEmail': 'or register with email',
+    'google.orLogin': 'or sign in with email',
+    'google.signedIn': 'Signed in with Google',
+    'google.signedIn.hint': 'Your name and email are verified. Complete the rest to finish your application.',
+    'google.connect': 'Connect Google',
+    'google.disconnect': 'Disconnect',
+    'google.connected': 'Connected',
+    'google.notConnected': 'Not connected',
+    'google.cannotDisconnect': 'Set a password before disconnecting Google.',
+    'google.signInMethods': 'Sign-in Methods',
   },
   es: {
     // Header
@@ -596,6 +609,19 @@ const translations: Record<Language, Record<string, string>> = {
     'findRequest.success': 'Si la información coincide con una solicitud, hemos enviado el enlace de seguimiento a tu correo.',
     'findRequest.sending': 'Enviando...',
     'lostLink': '¿Perdiste tu enlace de seguimiento?',
+
+    // Google OAuth (ES)
+    'google.continueWith': 'Continuar con Google',
+    'google.orEmail': 'o regístrate con correo',
+    'google.orLogin': 'o inicia sesión con correo',
+    'google.signedIn': 'Conectado con Google',
+    'google.signedIn.hint': 'Tu nombre y correo están verificados. Completa el resto para finalizar tu solicitud.',
+    'google.connect': 'Conectar Google',
+    'google.disconnect': 'Desconectar',
+    'google.connected': 'Conectado',
+    'google.notConnected': 'No conectado',
+    'google.cannotDisconnect': 'Configura una contraseña antes de desconectar Google.',
+    'google.signInMethods': 'Métodos de inicio de sesión',
   },
 };
 

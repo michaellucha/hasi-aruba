@@ -18,7 +18,9 @@ export const adminAccountsTable = pgTable("admin_accounts", {
 export const providerAccountsTable = pgTable("provider_accounts", {
   id: text("id").primaryKey(),
   email: text("email").notNull().unique(),
-  passwordHash: text("password_hash").notNull(),
+  passwordHash: text("password_hash"), // nullable — Google-only providers have no password
+  hasPassword: boolean("has_password").notNull().default(true),
+  googleId: text("google_id").unique(), // nullable — Google OAuth sub
   preferredLanguage: text("preferred_language").notNull().default("en"),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 });

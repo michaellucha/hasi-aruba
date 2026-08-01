@@ -3,9 +3,39 @@
  * Only inserts if tables are empty.
  */
 import { db, serviceCategoriesTable, arubaAreasTable, adminAccountsTable, platformSettingsTable, pricingTiersTable } from "@workspace/db";
-import { eq } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import { createHash } from "crypto";
 import { logger } from "./lib/logger";
+
+// ── Idempotent schema migrations ─────────────────────────────────────────────
+// These run on every boot and are safe to re-run (IF NOT EXISTS / IF column
+// is nullable checks). Add new migrations here in chronological order.
+
+async function runSchemaMigrations(): Promise<void> {
+  // Migration: Google OAuth columns on provider_accounts
+  // Added alongside the Google login feature.
+  try {
+    // Check whether google_id column already exists
+    const col = await db.execute(sql`
+      SELECT column_name FROM information_schema.columns
+      WHERE table_name = 'provider_accounts' AND column_name = 'google_id'
+      LIMIT 1
+    `);
+    if ((col.rows ?? []).length === 0) {
+      await db.execute(sql`ALTER TABLE provider_accounts ADD COLUMN IF NOT EXISTS has_password boolean NOT NULL DEFAULT true`);
+      await db.execute(sql`ALTER TABLE provider_accounts ADD COLUMN IF NOT EXISTS google_id text`);
+      await db.execute(sql`ALTER TABLE provider_accounts ALTER COLUMN password_hash DROP NOT NULL`);
+      await db.execute(sql`
+        CREATE UNIQUE INDEX IF NOT EXISTS provider_accounts_google_id_unique
+        ON provider_accounts(google_id) WHERE google_id IS NOT NULL
+      `);
+      logger.info("Schema migration applied: Google OAuth columns on provider_accounts");
+    }
+  } catch (err) {
+    // Log but don't crash — schema may already be correct
+    logger.warn({ err }, "Schema migration check failed (may already be applied)");
+  }
+}
 
 const SALT = process.env.PASSWORD_SALT ?? "hasi-aruba-salt";
 
@@ -54,6 +84,9 @@ const AREAS = [
 ];
 
 export async function runSeed(): Promise<void> {
+  // Run schema migrations first (idempotent)
+  await runSchemaMigrations();
+
   const existingCats = await db.select({ id: serviceCategoriesTable.id }).from(serviceCategoriesTable).limit(1);
   if (existingCats.length === 0) {
     await db.insert(serviceCategoriesTable).values(CATEGORIES);
