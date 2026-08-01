@@ -13,7 +13,7 @@ import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Checkbox } from '@/components/ui/checkbox';
-import { ArrowRight, ArrowLeft, CheckCircle2, MessageCircle, ImagePlus, X, Loader2, AlertCircle, BadgeCheck } from 'lucide-react';
+import { ArrowRight, ArrowLeft, CheckCircle2, MessageCircle, ImagePlus, X, Loader2, AlertCircle, BadgeCheck, Clock } from 'lucide-react';
 import { Link } from 'wouter';
 import { saveRequest } from '@/hooks/useRequestHistory';
 
@@ -118,7 +118,7 @@ function PhotoUpload({
     <div className="space-y-3">
       <div className="grid grid-cols-3 sm:grid-cols-5 gap-2">
         {photos.map((photo) => (
-          <div key={photo.id} className="relative aspect-square rounded-lg overflow-hidden bg-muted border">
+          <div key={photo.id} className="relative aspect-square rounded-xl overflow-hidden bg-muted border-2">
             <img src={photo.previewUrl} alt="" className="w-full h-full object-cover" />
             {photo.uploading && (
               <div className="absolute inset-0 bg-black/50 flex items-center justify-center">
@@ -134,9 +134,9 @@ function PhotoUpload({
               <button
                 type="button"
                 onClick={() => remove(photo.id)}
-                className="absolute top-1 right-1 w-5 h-5 bg-black/70 rounded-full flex items-center justify-center hover:bg-black"
+                className="absolute top-1.5 right-1.5 w-6 h-6 bg-black/70 rounded-full flex items-center justify-center hover:bg-black active:scale-95"
               >
-                <X className="h-3 w-3 text-white" />
+                <X className="h-3.5 w-3.5 text-white" />
               </button>
             )}
           </div>
@@ -146,10 +146,10 @@ function PhotoUpload({
           <button
             type="button"
             onClick={() => inputRef.current?.click()}
-            className="aspect-square rounded-lg border-2 border-dashed border-muted-foreground/30 hover:border-primary/50 hover:bg-muted/50 flex flex-col items-center justify-center gap-1 transition-colors"
+            className="aspect-square rounded-xl border-2 border-dashed border-muted-foreground/30 hover:border-primary/50 hover:bg-muted/50 active:scale-95 flex flex-col items-center justify-center gap-1.5 transition-all touch-manipulation"
           >
-            <ImagePlus className="h-5 w-5 text-muted-foreground" />
-            <span className="text-xs text-muted-foreground">{t('request.photos.add')}</span>
+            <ImagePlus className="h-6 w-6 text-muted-foreground" />
+            <span className="text-xs font-medium text-muted-foreground">{t('request.photos.add')}</span>
           </button>
         )}
       </div>
@@ -256,44 +256,50 @@ export default function RequestPage() {
       <div className="min-h-screen flex flex-col bg-background">
         <Header />
         <main className="flex-1 py-12 sm:py-20">
-          <div className="container mx-auto px-4 sm:px-6 lg:px-8 max-w-2xl">
-            <Card className="border-2 border-secondary/30">
-              <CardContent className="p-8 sm:p-12 text-center">
-                <div className="inline-flex items-center justify-center w-16 h-16 rounded-full bg-secondary/10 mb-6">
-                  <CheckCircle2 className="h-8 w-8 text-secondary" />
+          <div className="container mx-auto px-4 sm:px-6 lg:px-8 max-w-lg">
+            <div className="text-center">
+              {/* Animated success ring */}
+              <div className="relative inline-flex items-center justify-center mb-6">
+                <div className="absolute h-24 w-24 rounded-full bg-secondary/10 animate-ping opacity-30" />
+                <div className="relative flex h-20 w-20 items-center justify-center rounded-full bg-secondary/15">
+                  <CheckCircle2 className="h-10 w-10 text-secondary" />
                 </div>
-                <h1 className="font-display text-3xl font-bold mb-4">{t('request.success.title')}</h1>
-                <div className="mb-6">
-                  <p className="text-sm text-muted-foreground mb-2">{t('request.success.number')}</p>
-                  <div className="inline-block px-4 py-2 bg-muted rounded-lg font-mono text-lg font-semibold">
-                    {submittedRequest.requestNumber}
-                  </div>
-                </div>
-                <p className="text-muted-foreground mb-8">{t('request.success.text')}</p>
-                <div className="flex flex-col sm:flex-row gap-4 justify-center">
-                  <Link href={`/status/${submittedRequest.statusToken}`}>
-                    <Button variant="default" className="w-full sm:w-auto">
-                      {t('request.success.trackStatus')}
-                    </Button>
-                  </Link>
-                  <a
-                    href={`https://wa.me/${hasiWhatsapp.replace(/\D/g, '')}?text=${whatsappMsg}`}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                  >
-                    <Button variant="outline" className="w-full sm:w-auto gap-2">
-                      <MessageCircle className="h-4 w-4" />
-                      {t('request.success.whatsapp')}
-                    </Button>
-                  </a>
-                </div>
-                <p className="mt-6 text-xs text-muted-foreground">
-                  <Link href="/find-request" className="underline hover:text-foreground">
-                    {t('lostLink')}
-                  </Link>
-                </p>
-              </CardContent>
-            </Card>
+              </div>
+
+              <h1 className="font-display text-3xl font-bold mb-3">{t('request.success.title')}</h1>
+              <p className="text-muted-foreground mb-6 leading-relaxed">{t('request.success.text')}</p>
+
+              {/* Request number chip */}
+              <div className="inline-flex flex-col items-center gap-1 px-6 py-4 bg-muted rounded-2xl mb-8">
+                <span className="text-xs text-muted-foreground">{t('request.success.number')}</span>
+                <span className="font-mono text-2xl font-bold tracking-wide">{submittedRequest.requestNumber}</span>
+              </div>
+
+              <div className="flex flex-col sm:flex-row gap-3 justify-center">
+                <Link href={`/status/${submittedRequest.statusToken}`}>
+                  <Button size="lg" className="w-full sm:w-auto gap-2">
+                    {t('request.success.trackStatus')}
+                    <ArrowRight className="h-4 w-4" />
+                  </Button>
+                </Link>
+                <a
+                  href={`https://wa.me/${hasiWhatsapp.replace(/\D/g, '')}?text=${whatsappMsg}`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                >
+                  <Button variant="outline" size="lg" className="w-full sm:w-auto gap-2">
+                    <MessageCircle className="h-4 w-4" />
+                    {t('request.success.whatsapp')}
+                  </Button>
+                </a>
+              </div>
+
+              <p className="mt-6 text-xs text-muted-foreground">
+                <Link href="/find-request" className="underline hover:text-foreground">
+                  {t('lostLink')}
+                </Link>
+              </p>
+            </div>
           </div>
         </main>
         <Footer />
@@ -305,39 +311,50 @@ export default function RequestPage() {
   return (
     <div className="min-h-screen flex flex-col bg-background">
       <Header />
-      <main className="flex-1 py-10 sm:py-16">
+      <main className="flex-1 py-8 sm:py-14">
         <div className="container mx-auto px-4 sm:px-6 lg:px-8 max-w-xl">
 
           {/* Page heading */}
-          <div className="mb-6 flex items-start justify-between gap-4">
-            <div>
-              <h1 className="font-display text-3xl sm:text-4xl font-bold mb-1">
-                {t('request.title')}
-              </h1>
-              {/* "It's free" trust badge */}
-              <div className="inline-flex items-center gap-1.5 mt-2 px-3 py-1 rounded-full bg-secondary/10 text-secondary text-sm font-medium">
+          <div className="mb-5">
+            <h1 className="font-display text-3xl sm:text-4xl font-bold mb-3">
+              {t('request.title')}
+            </h1>
+            {/* Trust badges row */}
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-secondary/10 text-secondary text-sm font-medium">
                 <BadgeCheck className="h-4 w-4 shrink-0" />
                 {t('request.free')}
               </div>
+              <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-muted text-muted-foreground text-sm">
+                <Clock className="h-3.5 w-3.5 shrink-0" />
+                {t('request.takesMinutes')}
+              </div>
             </div>
-            <Link
-              href="/my-requests"
-              className="shrink-0 text-xs text-muted-foreground hover:text-foreground underline underline-offset-2 mt-1 whitespace-nowrap"
-            >
-              {t('myRequests.trackLink')}
-            </Link>
           </div>
 
           {/* Step indicator */}
-          <div className="flex items-center gap-2 mb-6">
-            {[1, 2].map((n) => (
-              <div
-                key={n}
-                className={`h-1.5 flex-1 rounded-full transition-colors ${
-                  n <= step ? 'bg-primary' : 'bg-muted'
-                }`}
-              />
-            ))}
+          <div className="mb-6">
+            <div className="flex items-center justify-between mb-2">
+              <span className="text-xs font-medium text-muted-foreground">
+                {step === 1 ? t('request.step1.label') : t('request.step2.label')}
+              </span>
+              <Link
+                href="/my-requests"
+                className="text-xs text-muted-foreground hover:text-foreground underline underline-offset-2 whitespace-nowrap"
+              >
+                {t('myRequests.trackLink')}
+              </Link>
+            </div>
+            <div className="flex items-center gap-1.5">
+              {[1, 2].map((n) => (
+                <div
+                  key={n}
+                  className={`h-2 flex-1 rounded-full transition-all duration-300 ${
+                    n <= step ? 'bg-primary' : 'bg-muted'
+                  }`}
+                />
+              ))}
+            </div>
           </div>
 
           <Form {...form}>
@@ -361,7 +378,7 @@ export default function RequestPage() {
                           <FormLabel>{t('request.category')}</FormLabel>
                           <Select onValueChange={field.onChange} value={field.value}>
                             <FormControl>
-                              <SelectTrigger>
+                              <SelectTrigger className="h-12 text-base">
                                 <SelectValue placeholder={t('request.category.placeholder')} />
                               </SelectTrigger>
                             </FormControl>
@@ -387,7 +404,7 @@ export default function RequestPage() {
                           <FormLabel>{t('request.area')}</FormLabel>
                           <Select onValueChange={field.onChange} value={field.value}>
                             <FormControl>
-                              <SelectTrigger>
+                              <SelectTrigger className="h-12 text-base">
                                 <SelectValue placeholder={t('request.area.placeholder')} />
                               </SelectTrigger>
                             </FormControl>
@@ -416,9 +433,12 @@ export default function RequestPage() {
                               {...field}
                               rows={4}
                               placeholder={t('request.description.placeholder')}
-                              className="resize-none"
+                              className="resize-none text-base"
                             />
                           </FormControl>
+                          <FormDescription className="text-xs">
+                            {t('request.description.helper')}
+                          </FormDescription>
                           <FormMessage />
                         </FormItem>
                       )}
@@ -450,7 +470,12 @@ export default function RequestPage() {
                         <FormItem>
                           <FormLabel>{t('request.firstName')}</FormLabel>
                           <FormControl>
-                            <Input {...field} placeholder="Juan" autoComplete="given-name" />
+                            <Input
+                              {...field}
+                              placeholder="Juan"
+                              autoComplete="given-name"
+                              className="h-12 text-base"
+                            />
                           </FormControl>
                           <FormMessage />
                         </FormItem>
@@ -471,8 +496,12 @@ export default function RequestPage() {
                               type="tel"
                               autoComplete="tel"
                               inputMode="tel"
+                              className="h-12 text-base"
                             />
                           </FormControl>
+                          <FormDescription className="text-xs">
+                            {t('request.whatsapp.helper')}
+                          </FormDescription>
                           <FormMessage />
                         </FormItem>
                       )}
@@ -492,6 +521,7 @@ export default function RequestPage() {
                               placeholder="email@example.com"
                               autoComplete="email"
                               inputMode="email"
+                              className="h-12 text-base"
                             />
                           </FormControl>
                           <FormDescription className="text-xs">
@@ -510,7 +540,7 @@ export default function RequestPage() {
                         <FormItem>
                           <FormLabel>{t('request.preferredDate')}</FormLabel>
                           <FormControl>
-                            <Input {...field} type="date" />
+                            <Input {...field} type="date" className="h-12 text-base" />
                           </FormControl>
                           <FormMessage />
                         </FormItem>
@@ -531,6 +561,7 @@ export default function RequestPage() {
                               min="0"
                               placeholder="500"
                               inputMode="numeric"
+                              className="h-12 text-base"
                             />
                           </FormControl>
                           <FormDescription className="text-xs">
@@ -546,11 +577,12 @@ export default function RequestPage() {
                       control={form.control}
                       name="agreeToTerms"
                       render={({ field }) => (
-                        <FormItem className="flex items-start space-x-3 space-y-0 rounded-lg border p-4">
+                        <FormItem className="flex items-start space-x-3 space-y-0 rounded-xl border bg-muted/30 p-4">
                           <FormControl>
                             <Checkbox
                               checked={field.value}
                               onCheckedChange={field.onChange}
+                              className="mt-0.5"
                             />
                           </FormControl>
                           <div className="space-y-1 leading-none">
@@ -571,7 +603,7 @@ export default function RequestPage() {
                     />
 
                     {submitRequest.isError && (
-                      <div className="flex items-center gap-2 p-3 rounded-lg bg-destructive/10 text-destructive text-sm">
+                      <div className="flex items-center gap-2 p-3 rounded-xl bg-destructive/10 text-destructive text-sm">
                         <AlertCircle className="h-4 w-4 flex-shrink-0" />
                         {t('request.error.generic')}
                       </div>
@@ -581,13 +613,13 @@ export default function RequestPage() {
               )}
 
               {/* Navigation */}
-              <div className="mt-5 flex gap-3">
+              <div className="mt-4 flex gap-3">
                 {step === 2 && (
                   <Button
                     type="button"
                     variant="outline"
                     onClick={() => setStep(1)}
-                    className="gap-2"
+                    className="gap-2 h-12"
                   >
                     <ArrowLeft className="h-4 w-4" />
                     {t('common.back')}
@@ -595,14 +627,14 @@ export default function RequestPage() {
                 )}
 
                 {step === 1 ? (
-                  <Button type="button" onClick={handleNext} className="ml-auto gap-2">
+                  <Button type="button" onClick={handleNext} className="ml-auto gap-2 h-12 px-6">
                     {t('common.next')}
                     <ArrowRight className="h-4 w-4" />
                   </Button>
                 ) : (
                   <Button
                     type="submit"
-                    className="ml-auto min-w-[140px]"
+                    className="ml-auto min-w-[160px] h-12"
                     disabled={submitRequest.isPending || photos.some((p) => p.uploading)}
                   >
                     {submitRequest.isPending ? (

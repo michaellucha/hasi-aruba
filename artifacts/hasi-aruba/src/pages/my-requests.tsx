@@ -7,7 +7,7 @@ import { Footer } from '@/components/footer';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
-import { Clock, ExternalLink, Loader2, AlertCircle, ClipboardList } from 'lucide-react';
+import { Clock, ExternalLink, Loader2, AlertCircle, ClipboardList, ArrowRight } from 'lucide-react';
 import { format } from 'date-fns';
 import { getSavedRequests, type SavedRequest } from '@/hooks/useRequestHistory';
 
@@ -46,10 +46,13 @@ function RequestCard({ saved, lang, t }: { saved: SavedRequest; lang: string; t:
   const statusLabel = lang === 'es' && data.statusLabelEs ? data.statusLabelEs : data.statusLabel;
 
   return (
-    <Card>
+    <Card className="hover:shadow-sm transition-shadow">
       <CardContent className="p-5 flex items-center justify-between gap-4 flex-wrap">
         <div className="min-w-0">
-          <div className="font-mono text-base font-semibold">{saved.requestNumber}</div>
+          <div className="font-mono text-base font-bold">{saved.requestNumber}</div>
+          {data.title && (
+            <div className="text-sm text-muted-foreground mt-0.5 truncate max-w-[220px]">{data.title}</div>
+          )}
           <div className="flex items-center gap-1.5 text-xs text-muted-foreground mt-1">
             <Clock className="h-3 w-3 shrink-0" />
             <span>
@@ -96,12 +99,17 @@ export default function MyRequestsPage() {
           {saved.length === 0 ? (
             <Card>
               <CardContent className="p-12 text-center">
-                <ClipboardList className="h-10 w-10 text-muted-foreground/40 mx-auto mb-4" />
-                <p className="font-medium mb-1">{t('myRequests.empty')}</p>
-                <p className="text-sm text-muted-foreground mb-6">{t('myRequests.emptyHint')}</p>
+                <div className="flex h-16 w-16 items-center justify-center rounded-2xl bg-muted mx-auto mb-4">
+                  <ClipboardList className="h-8 w-8 text-muted-foreground/60" />
+                </div>
+                <p className="font-semibold text-lg mb-1">{t('myRequests.empty')}</p>
+                <p className="text-sm text-muted-foreground mb-6 max-w-xs mx-auto">{t('myRequests.emptyHint')}</p>
                 <div className="flex flex-col sm:flex-row gap-3 justify-center">
                   <Link href="/request">
-                    <Button>{t('cta.requestService')}</Button>
+                    <Button className="gap-2">
+                      {t('cta.requestService')}
+                      <ArrowRight className="h-4 w-4" />
+                    </Button>
                   </Link>
                   <Link href="/find-request">
                     <Button variant="outline">{t('lostLink')}</Button>

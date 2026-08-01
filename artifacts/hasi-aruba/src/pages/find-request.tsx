@@ -39,17 +39,19 @@ export default function FindRequestPage() {
       <main className="flex-1 py-10 sm:py-16">
         <div className="container mx-auto px-4 sm:px-6 lg:px-8 max-w-md">
           <Card>
-            <CardHeader>
-              <CardTitle className="flex items-center gap-2">
-                <Search className="h-5 w-5 text-primary" />
-                {t('findRequest.title')}
-              </CardTitle>
+            <CardHeader className="pb-4">
+              <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-primary/10 text-primary mb-3">
+                <Search className="h-6 w-6" />
+              </div>
+              <CardTitle>{t('findRequest.title')}</CardTitle>
               <CardDescription>{t('findRequest.subtitle')}</CardDescription>
             </CardHeader>
             <CardContent>
               {done ? (
                 <div className="text-center py-6">
-                  <CheckCircle2 className="h-10 w-10 text-secondary mx-auto mb-4" />
+                  <div className="flex h-14 w-14 items-center justify-center rounded-full bg-secondary/10 mx-auto mb-4">
+                    <CheckCircle2 className="h-7 w-7 text-secondary" />
+                  </div>
                   <p className="text-sm text-muted-foreground leading-relaxed">
                     {t('findRequest.success')}
                   </p>
@@ -66,6 +68,7 @@ export default function FindRequestPage() {
                       placeholder="email@example.com"
                       autoComplete="email"
                       inputMode="email"
+                      className="h-12 text-base"
                       required
                     />
                   </div>
@@ -78,12 +81,13 @@ export default function FindRequestPage() {
                       onChange={(e) => setRequestNumber(e.target.value)}
                       placeholder={t('findRequest.requestNumber.placeholder')}
                       autoCapitalize="characters"
+                      className="h-12 text-base font-mono"
                       required
                     />
                   </div>
                   <Button
                     type="submit"
-                    className="w-full"
+                    className="w-full h-12"
                     disabled={submitting || !email.trim() || !requestNumber.trim()}
                   >
                     {submitting ? (
