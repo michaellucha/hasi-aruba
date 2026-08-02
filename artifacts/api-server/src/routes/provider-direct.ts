@@ -12,6 +12,7 @@ import { notify, notifyAdmin } from "../lib/notify";
 import { sendEmail, directChangesRequestedEmail, directCompletionApprovedEmail, directCompletionRejectedEmail } from "../lib/email";
 import { ObjectStorageService } from "../lib/objectStorage";
 import { generateInvoicePdf, generateProofOfWorkPdf } from "../lib/directInvoicePdf";
+import sharp from "sharp";
 
 const router = Router();
 
@@ -1089,20 +1090,50 @@ router.post("/invoices/:id/finalize", async (req, res) => {
   let proofPdfBuffer: Buffer;
   try {
     const proofJobs = await Promise.all(jobSnapshot.map(async r => {
-      const imagesRaw: { url: string; mediaType: string }[] = (() => {
+      // completionImagesJson is stored as a plain string[] of URLs.
+      // Older code typed it as { url, mediaType }[] — normalise both formats.
+      const parsedImages: unknown[] = (() => {
         try { return JSON.parse(r.completionImagesJson ?? "[]"); } catch { return []; }
       })();
+      const photoUrls: string[] = parsedImages.flatMap(entry => {
+        if (typeof entry === "string") return [entry];
+        if (entry && typeof (entry as Record<string, unknown>).url === "string") return [(entry as Record<string, unknown>).url as string];
+        return [];
+      });
+
       const breakdownRaw: { label: string; amount: number }[] = (() => {
         try { return JSON.parse(r.completionBreakdownJson ?? "[]"); } catch { return []; }
       })();
       const photoBuffers: { buffer: Buffer; mimeType: string }[] = [];
-      for (const img of imagesRaw.slice(0, 6)) {
-        if (img.mediaType !== "photo") continue;
+      for (const rawUrl of photoUrls.slice(0, 6)) {
+        // Normalise full GCS URLs (https://storage.googleapis.com/...) to /objects/... paths
+        const normalizedUrl = objectStorageService.normalizeObjectEntityPath(rawUrl);
+
+        if (!normalizedUrl.startsWith("/objects/")) {
+          console.warn(`Direct invoice proof: skipping photo with unexpected path format: ${rawUrl}`);
+          continue;
+        }
+
+        let rawBuffer: Buffer;
         try {
-          const file = await objectStorageService.getObjectEntityFile(img.url);
-          const [buf] = await file.download();
-          photoBuffers.push({ buffer: buf as unknown as Buffer, mimeType: "image/jpeg" });
-        } catch { /* skip unreadable photos */ }
+          const file = await objectStorageService.getObjectEntityFile(normalizedUrl);
+          const [downloaded] = await file.download();
+          rawBuffer = downloaded as unknown as Buffer;
+        } catch (err) {
+          console.warn(`Direct invoice proof: failed to fetch photo ${normalizedUrl} —`, err);
+          continue;
+        }
+
+        // Convert to JPEG so PDFKit can always embed it (WebP, HEIC, PNG all work via sharp)
+        let jpegBuffer: Buffer;
+        try {
+          jpegBuffer = await sharp(rawBuffer).jpeg({ quality: 85 }).toBuffer();
+        } catch (err) {
+          console.warn(`Direct invoice proof: failed to convert photo ${normalizedUrl} to JPEG —`, err);
+          continue;
+        }
+
+        photoBuffers.push({ buffer: jpegBuffer, mimeType: "image/jpeg" });
       }
       return {
         assignmentNumber: r.assignmentNumber ?? "",
