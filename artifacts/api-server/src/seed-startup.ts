@@ -2,8 +2,8 @@
  * Startup seed — runs on every server boot, idempotent.
  * Only inserts if tables are empty.
  */
-import { db, serviceCategoriesTable, arubaAreasTable, adminAccountsTable, platformSettingsTable, pricingTiersTable, directClientOrganizationsTable, directAssignmentSequenceTable } from "@workspace/db";
-import { eq, sql } from "drizzle-orm";
+import { db, serviceCategoriesTable, arubaAreasTable, adminAccountsTable, platformSettingsTable, pricingTiersTable, directClientOrganizationsTable, directAssignmentSequenceTable, directAssignmentsTable, directEligibleJobsTable, directInvoiceJobsTable, directInvoicesTable, providerInvoiceTemplatesTable } from "@workspace/db";
+import { eq, and, isNull, inArray, sql } from "drizzle-orm";
 import { createHash } from "crypto";
 import { logger } from "./lib/logger";
 
@@ -638,5 +638,120 @@ export async function runSeed(): Promise<void> {
     if (err?.code !== "42710") {
       logger.warn({ err }, "direct_invoice_jobs unique constraint migration check failed (may already exist)");
     }
+  }
+
+  // Backfill: Task #132 — include materials cost in direct eligible job approved amount.
+  // Eligible jobs created before this fix stored only the labor amount (completionFinalAmount).
+  // Rules:
+  //  - Only touches uninvoiced rows (invoicedAt IS NULL) so finalized PDFs are unchanged.
+  //  - Skips rows where the admin explicitly overrode the amount (adminApprovedAmountReason IS
+  //    NOT NULL), since the admin made a deliberate all-in decision.
+  //  - For each corrected eligible job that belongs to a draft invoice, also updates the
+  //    junction-row snapshot amount and recomputes the invoice subtotal/tax/total atomically.
+  try {
+    // Step 1: find eligible jobs that need correction (no admin override, uninvoiced)
+    const candidateRows = await db
+      .select({
+        eligibleJobId: directEligibleJobsTable.id,
+        currentApprovedAmount: directEligibleJobsTable.approvedAmount,
+        providerId: directEligibleJobsTable.providerId,
+        labor: directAssignmentsTable.completionFinalAmount,
+        breakdownJson: directAssignmentsTable.completionBreakdownJson,
+      })
+      .from(directEligibleJobsTable)
+      .innerJoin(directAssignmentsTable, eq(directAssignmentsTable.id, directEligibleJobsTable.assignmentId))
+      .where(and(
+        isNull(directEligibleJobsTable.invoicedAt),
+        isNull(directAssignmentsTable.adminApprovedAmountReason), // no admin override
+      ));
+
+    // Filter to jobs with actual materials whose stored amount is not yet correct
+    const jobsToFix = candidateRows.flatMap(row => {
+      let breakdown: Array<{ label: string; amount: number }> = [];
+      try { breakdown = JSON.parse(row.breakdownJson ?? "[]"); } catch { return []; }
+      const materialsTotal = breakdown.reduce((s, item) => s + (Number(item.amount) || 0), 0);
+      if (materialsTotal <= 0) return [];
+      const correctTotal = (Number(row.labor ?? 0)) + materialsTotal;
+      if (Math.abs((row.currentApprovedAmount ?? 0) - correctTotal) < 0.001) return []; // already correct
+      return [{ ...row, correctTotal }];
+    });
+
+    if (jobsToFix.length === 0) return;
+
+    // Step 2: update eligible job approvedAmount for each job
+    for (const job of jobsToFix) {
+      await db.update(directEligibleJobsTable)
+        .set({ approvedAmount: job.correctTotal })
+        .where(and(
+          eq(directEligibleJobsTable.id, job.eligibleJobId),
+          isNull(directEligibleJobsTable.invoicedAt), // safety guard
+        ));
+    }
+
+    // Step 3: find any draft invoices that contain these eligible jobs
+    const fixedIds = jobsToFix.map(j => j.eligibleJobId);
+    const affectedJunctions = await db
+      .select({
+        junctionId: directInvoiceJobsTable.id,
+        invoiceId: directInvoiceJobsTable.invoiceId,
+        eligibleJobId: directInvoiceJobsTable.eligibleJobId,
+      })
+      .from(directInvoiceJobsTable)
+      .innerJoin(directInvoicesTable, eq(directInvoicesTable.id, directInvoiceJobsTable.invoiceId))
+      .where(and(
+        inArray(directInvoiceJobsTable.eligibleJobId, fixedIds),
+        eq(directInvoicesTable.status, "draft"),
+      ));
+
+    const affectedInvoiceIds = [...new Set(affectedJunctions.map(j => j.invoiceId))];
+
+    // Step 4: for each draft invoice, update junction row amounts then recompute totals
+    for (const invoiceId of affectedInvoiceIds) {
+      // Update junction-row snapshots for the jobs being corrected in this invoice
+      for (const junc of affectedJunctions.filter(j => j.invoiceId === invoiceId)) {
+        const fixedJob = jobsToFix.find(j => j.eligibleJobId === junc.eligibleJobId)!;
+        await db.update(directInvoiceJobsTable)
+          .set({ approvedAmount: fixedJob.correctTotal })
+          .where(eq(directInvoiceJobsTable.id, junc.junctionId));
+      }
+
+      // Recompute subtotal from all junction rows in this invoice (not just corrected ones)
+      const allJunctions = await db
+        .select({ approvedAmount: directInvoiceJobsTable.approvedAmount })
+        .from(directInvoiceJobsTable)
+        .where(eq(directInvoiceJobsTable.invoiceId, invoiceId));
+      const newSubtotal = allJunctions.reduce((s, j) => s + (j.approvedAmount ?? 0), 0);
+
+      // Fetch provider's tax settings for this invoice
+      const [inv] = await db
+        .select({ providerId: directInvoicesTable.providerId })
+        .from(directInvoicesTable)
+        .where(eq(directInvoicesTable.id, invoiceId))
+        .limit(1);
+      const [tmpl] = inv
+        ? await db
+            .select({ taxApplicable: providerInvoiceTemplatesTable.taxApplicable, taxPercentage: providerInvoiceTemplatesTable.taxPercentage })
+            .from(providerInvoiceTemplatesTable)
+            .where(eq(providerInvoiceTemplatesTable.providerId, inv.providerId))
+            .limit(1)
+        : [];
+      const newTaxAmount = tmpl?.taxApplicable && tmpl.taxPercentage
+        ? Math.round((newSubtotal * tmpl.taxPercentage / 100) * 100) / 100
+        : 0;
+
+      await db.update(directInvoicesTable)
+        .set({ subtotal: newSubtotal, taxAmount: newTaxAmount, totalAmount: newSubtotal + newTaxAmount })
+        .where(and(
+          eq(directInvoicesTable.id, invoiceId),
+          eq(directInvoicesTable.status, "draft"), // safety guard — never touch finalized invoices
+        ));
+    }
+
+    logger.info(
+      { jobsFixed: jobsToFix.length, draftInvoicesUpdated: affectedInvoiceIds.length },
+      "Backfill: updated eligible job approved amounts to include materials",
+    );
+  } catch (err) {
+    logger.warn({ err }, "Backfill for eligible job materials amounts failed — will retry on next boot");
   }
 }

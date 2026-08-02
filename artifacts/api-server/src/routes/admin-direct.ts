@@ -720,6 +720,7 @@ router.post("/assignments/:id/approve", async (req, res) => {
   const { adjustedAmount, adjustmentReason } = req.body as { adjustedAmount?: number; adjustmentReason?: string };
   let finalApprovedAmount: number | null | undefined;
   if (adjustedAmount !== undefined && adjustedAmount !== null && String(adjustedAmount).trim() !== "") {
+    // Admin explicitly overrode the amount — use it as-is (covers labor + materials at admin's discretion)
     const parsed = Number(adjustedAmount);
     if (!Number.isFinite(parsed) || parsed <= 0) {
       res.status(400).json({ error: "Adjusted amount must be a positive finite number" }); return;
@@ -729,7 +730,16 @@ router.post("/assignments/:id/approve", async (req, res) => {
     }
     finalApprovedAmount = parsed;
   } else {
-    finalApprovedAmount = row.assignment.completionFinalAmount;
+    // No override — compute total as labor + any logged materials
+    const materialBreakdown: Array<{ label: string; amount: number }> = (() => {
+      try { return JSON.parse(row.assignment.completionBreakdownJson ?? "[]"); } catch { return []; }
+    })();
+    const materialsTotal = materialBreakdown.reduce((s, item) => s + (Number(item.amount) || 0), 0);
+    if (row.assignment.completionFinalAmount != null || materialsTotal > 0) {
+      finalApprovedAmount = (row.assignment.completionFinalAmount ?? 0) + materialsTotal;
+    } else {
+      finalApprovedAmount = row.assignment.completionFinalAmount; // null/undefined — no completion data
+    }
   }
   const now = new Date();
   const billingPeriod = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`;
