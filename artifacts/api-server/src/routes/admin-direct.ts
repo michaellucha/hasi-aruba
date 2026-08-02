@@ -4,7 +4,7 @@
  */
 import { Router } from "express";
 import { db, directClientOrganizationsTable, directAssignmentsTable, directAssignmentInvitesTable, directAssignmentAuditTable, directAssignmentSequenceTable, providerProfilesTable, providerAccountsTable } from "@workspace/db";
-import { eq, desc, and, inArray, sql } from "drizzle-orm";
+import { eq, desc, and, inArray, not, sql } from "drizzle-orm";
 import { generateId } from "../lib/tokens";
 import { logAudit } from "../lib/audit";
 import { requireAuth } from "../lib/auth";
@@ -279,42 +279,126 @@ router.get("/assignments/:id", async (req, res) => {
 });
 
 // PATCH /api/admin/direct/assignments/:id
+//
+// Allowed via PATCH:
+//   • Metadata fields: propertyName, title, description, categoryId, areaId, priority,
+//     estimatedBudget, requestedCompletionDate, appointmentDatetime, accessInstructions,
+//     adminNotes, mediaJson
+//   • assignedProviderId — only when status is 'draft' or 'invited' (before any acceptance)
+//   • status — only the transition draft→invited OR anything non-terminal→cancelled
+//     (all other workflow transitions go through their dedicated endpoints)
 router.patch("/assignments/:id", async (req, res) => {
-  const allowed = ["status","propertyName","title","description","categoryId","areaId","priority","estimatedBudget","requestedCompletionDate","appointmentDatetime","accessInstructions","adminNotes","mediaJson","assignedProviderId"];
+  const assignmentId = req.params.id;
+
+  // Read current state first so we can enforce transition rules
+  const [current] = await db.select().from(directAssignmentsTable).where(eq(directAssignmentsTable.id, assignmentId)).limit(1);
+  if (!current) { res.status(404).json({ error: "Not found" }); return; }
+
+  // States that can only be reached through dedicated workflow endpoints (never via PATCH)
+  const WORKFLOW_ONLY_STATES = new Set(["accepted","in_progress","provider_marked_complete","changes_requested","admin_approved","ready_for_invoice","invoiced"]);
+  // States from which no further transitions are allowed
+  const TERMINAL_STATES = new Set(["cancelled","invoiced"]);
+
+  // ── Validate status transition ──────────────────────────────────────────────
+  if (req.body.status !== undefined) {
+    const from = current.status;
+    const to = req.body.status as string;
+    if (TERMINAL_STATES.has(from)) {
+      res.status(409).json({ error: `Cannot change status: assignment is already ${from}` }); return;
+    }
+    if (WORKFLOW_ONLY_STATES.has(to)) {
+      res.status(400).json({ error: `Status '${to}' can only be set through its dedicated endpoint` }); return;
+    }
+    if (to !== "cancelled" && !(from === "draft" && to === "invited")) {
+      res.status(400).json({ error: `Status transition '${from}' → '${to}' is not allowed via PATCH` }); return;
+    }
+  }
+
+  // ── Validate assignedProviderId changes ─────────────────────────────────────
+  if (req.body.assignedProviderId !== undefined) {
+    if (!["draft","invited"].includes(current.status)) {
+      res.status(409).json({ error: "assignedProviderId cannot be changed after the assignment has been accepted" }); return;
+    }
+  }
+
+  const METADATA_FIELDS = ["propertyName","title","description","categoryId","areaId","priority","estimatedBudget","requestedCompletionDate","appointmentDatetime","accessInstructions","adminNotes","mediaJson","assignedProviderId"];
   const updates: Record<string, unknown> = {};
-  for (const k of allowed) { if (req.body[k] !== undefined) updates[k] = req.body[k]; }
+  for (const k of METADATA_FIELDS) { if (req.body[k] !== undefined) updates[k] = req.body[k]; }
 
-  if (Object.keys(updates).length === 0) { res.status(400).json({ error: "No fields to update" }); return; }
+  const isCancellation = req.body.status === "cancelled";
 
-  const [assignment] = await db.update(directAssignmentsTable).set(updates).where(eq(directAssignmentsTable.id, req.params.id)).returning();
-  if (!assignment) { res.status(404).json({ error: "Not found" }); return; }
+  if (Object.keys(updates).length === 0 && !isCancellation) {
+    res.status(400).json({ error: "No valid fields to update" }); return;
+  }
 
-  await db.insert(directAssignmentAuditTable).values({
-    id: generateId(), assignmentId: req.params.id, actor: actorEmail(req), actorRole: "admin", action: "update_assignment",
-    description: `Updated fields: ${Object.keys(updates).join(", ")}`,
-  });
+  let assignment: typeof current;
 
-  // If the assignment was just cancelled, lock out all pending invites, then notify everyone affected
-  if (updates.status === "cancelled") {
+  if (isCancellation) {
+    // ── Cancellation: single transaction (assignment-then-invites lock order) ──
+    // Conditional predicate prevents racing against an accept that is in flight.
+    let lockedOutInTx: Array<{ providerId: string }> = [];
+    let alreadyLockedOutInTx: Array<{ providerId: string }> = [];
+
+    const txResult = await db.transaction(async (tx) => {
+      // Step 1: Conditionally transition assignment to cancelled (assignment lock first)
+      const updated = await tx.update(directAssignmentsTable)
+        .set({ ...updates, status: "cancelled" })
+        .where(and(
+          eq(directAssignmentsTable.id, assignmentId),
+          // Guard: only cancel from a non-terminal, non-workflow-terminal state
+          // (invoiced is terminal too; admin_approved/ready_for_invoice are near-terminal but
+          // the admin may still need to cancel, so we allow it from those states)
+          not(inArray(directAssignmentsTable.status, ["cancelled", "invoiced"] as string[])),
+        ))
+        .returning();
+      if (updated.length === 0) {
+        throw Object.assign(new Error("ALREADY_CANCELLED"), { httpStatus: 409 });
+      }
+
+      // Step 2: Lock out still-invited providers (invite lock second — consistent order)
+      lockedOutInTx = await tx.update(directAssignmentInvitesTable)
+        .set({ status: "locked_out", respondedAt: new Date() })
+        .where(and(
+          eq(directAssignmentInvitesTable.assignmentId, assignmentId),
+          eq(directAssignmentInvitesTable.status, "invited"),
+        ))
+        .returning({ providerId: directAssignmentInvitesTable.providerId });
+
+      // Step 3: Fetch already-locked-out invitees inside the same tx for consistency
+      alreadyLockedOutInTx = await tx
+        .select({ providerId: directAssignmentInvitesTable.providerId })
+        .from(directAssignmentInvitesTable)
+        .where(and(
+          eq(directAssignmentInvitesTable.assignmentId, assignmentId),
+          eq(directAssignmentInvitesTable.status, "locked_out"),
+        ));
+
+      await tx.insert(directAssignmentAuditTable).values({
+        id: generateId(), assignmentId, actor: actorEmail(req), actorRole: "admin", action: "cancel",
+        description: "Admin cancelled the assignment",
+      });
+
+      return updated;
+    }).catch((e: unknown) => {
+      const err = e as { httpStatus?: number };
+      if (err.httpStatus === 409) return null;
+      throw e;
+    });
+
+    if (!txResult) { res.status(409).json({ error: "Assignment is already cancelled" }); return; }
+    assignment = txResult[0];
+
+    // ── Post-commit notifications (fire-and-forget, outside transaction) ──────
     const ts = Date.now();
-    // Lock out still-invited providers and capture who was affected
-    const lockedOut = await db.update(directAssignmentInvitesTable)
-      .set({ status: "locked_out", respondedAt: new Date() })
-      .where(and(
-        eq(directAssignmentInvitesTable.assignmentId, req.params.id),
-        eq(directAssignmentInvitesTable.status, "invited"),
-      ))
-      .returning({ providerId: directAssignmentInvitesTable.providerId });
 
-    // Notify the assigned provider (if already accepted)
     if (assignment.assignedProviderId) {
       notify({
         recipientType: "provider",
         recipientId: assignment.assignedProviderId,
-        eventKey: `direct:${req.params.id}:cancelled:${ts}:assigned`,
+        eventKey: `direct:${assignmentId}:cancelled:${ts}:assigned`,
         title: "Assignment Cancelled",
         body: `${assignment.assignmentNumber} — cancelled`,
-        linkPath: `/provider/direct/${req.params.id}`,
+        linkPath: `/provider/direct/${assignmentId}`,
       }).catch(() => {});
       const [pRow] = await db
         .select({ email: providerProfilesTable.email, accountEmail: providerAccountsTable.email })
@@ -329,16 +413,21 @@ router.patch("/assignments/:id", async (req, res) => {
       }
     }
 
-    // Fan out to all providers who were just locked out (e.g. private_opportunity invitees)
-    for (const { providerId: pid } of lockedOut) {
-      if (pid === assignment.assignedProviderId) continue; // already notified above
+    // Notify ALL locked-out invitees (newly and previously locked out), excluding the assigned provider
+    const allLockedPids = new Set([
+      ...lockedOutInTx.map(r => r.providerId),
+      ...alreadyLockedOutInTx.map(r => r.providerId),
+    ]);
+    if (assignment.assignedProviderId) allLockedPids.delete(assignment.assignedProviderId);
+
+    for (const pid of allLockedPids) {
       notify({
         recipientType: "provider",
         recipientId: pid,
-        eventKey: `direct:${req.params.id}:cancelled:${ts}:${pid}`,
+        eventKey: `direct:${assignmentId}:cancelled:${ts}:${pid}`,
         title: "Assignment Cancelled",
         body: `${assignment.assignmentNumber} — cancelled`,
-        linkPath: `/provider/direct/${req.params.id}`,
+        linkPath: `/provider/direct/${assignmentId}`,
       }).catch(() => {});
       const [pRow] = await db
         .select({ email: providerProfilesTable.email, accountEmail: providerAccountsTable.email })
@@ -352,6 +441,34 @@ router.patch("/assignments/:id", async (req, res) => {
         sendEmail({ to: email, subject: `Assignment cancelled — ${assignment.assignmentNumber}`, html }).catch(() => {});
       }
     }
+
+  } else {
+    // ── Metadata-only or draft→invited transition ────────────────────────────
+    const set: Record<string, unknown> = { ...updates };
+    if (req.body.status !== undefined) set.status = req.body.status;
+
+    // If reassigning the provider, the WHERE must be conditional to prevent a stale
+    // PATCH from overwriting an accepted assignment (avoids race with provider accept).
+    const whereClause = req.body.assignedProviderId !== undefined
+      ? and(
+          eq(directAssignmentsTable.id, assignmentId),
+          inArray(directAssignmentsTable.status, ["draft", "invited"] as string[]),
+        )
+      : eq(directAssignmentsTable.id, assignmentId);
+
+    const [updated] = await db.update(directAssignmentsTable).set(set).where(whereClause).returning();
+    if (!updated) {
+      // Either not found, or the conditional predicate failed (status changed since pre-read)
+      const [exists] = await db.select({ id: directAssignmentsTable.id }).from(directAssignmentsTable).where(eq(directAssignmentsTable.id, assignmentId)).limit(1);
+      res.status(exists ? 409 : 404).json({ error: exists ? "Assignment is no longer in a state where assignedProviderId can be changed" : "Not found" });
+      return;
+    }
+    assignment = updated;
+
+    await db.insert(directAssignmentAuditTable).values({
+      id: generateId(), assignmentId, actor: actorEmail(req), actorRole: "admin", action: "update_assignment",
+      description: `Updated fields: ${Object.keys(set).join(", ")}`,
+    });
   }
 
   res.json(assignment);
@@ -366,6 +483,14 @@ router.post("/assignments/:id/invite", async (req, res) => {
 
   const [assignment] = await db.select().from(directAssignmentsTable).where(eq(directAssignmentsTable.id, req.params.id)).limit(1);
   if (!assignment) { res.status(404).json({ error: "Not found" }); return; }
+
+  // Only allow inviting providers when the assignment is in draft or invited state.
+  // After acceptance, completion, cancellation, or invoicing, adding new invitees
+  // would expose private job data to providers who can never act on the assignment.
+  const INVITE_ALLOWED_STATES = ["draft", "invited"];
+  if (!INVITE_ALLOWED_STATES.includes(assignment.status)) {
+    res.status(409).json({ error: `Cannot add providers to an assignment in '${assignment.status}' state` }); return;
+  }
 
   // Check which providers are already invited
   const existing = await db.select({ pid: directAssignmentInvitesTable.providerId })

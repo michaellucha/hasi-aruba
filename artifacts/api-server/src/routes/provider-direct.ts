@@ -88,29 +88,48 @@ router.get("/assignments", async (req, res) => {
     ))
     .orderBy(desc(directAssignmentsTable.createdAt));
 
-  const result = rows.map(r => ({
-    inviteId: r.invite.id,
-    inviteStatus: r.invite.status,
-    invitedAt: r.invite.invitedAt,
-    respondedAt: r.invite.respondedAt,
-    id: r.assignment.id,
-    assignmentNumber: r.assignment.assignmentNumber,
-    assignmentType: r.assignment.assignmentType,
-    status: r.assignment.status,
-    propertyName: r.assignment.propertyName,
-    title: r.assignment.title,
-    description: r.assignment.description,
-    priority: r.assignment.priority,
-    estimatedBudget: r.assignment.estimatedBudget,
-    requestedCompletionDate: r.assignment.requestedCompletionDate,
-    appointmentDatetime: r.assignment.appointmentDatetime,
-    accessInstructions: ["accepted","in_progress","provider_marked_complete","changes_requested","admin_approved","ready_for_invoice","invoiced"].includes(r.invite.status)
-      ? r.assignment.accessInstructions
-      : null,
-    mediaJson: r.assignment.mediaJson,
-    clientOrg: { id: r.org?.id, name: r.org?.name },
-    createdAt: r.assignment.createdAt,
-  }));
+  // Providers who have been locked out or declined must not see any private job details
+  const TERMINAL_NON_WINNING = ["locked_out", "declined"];
+  const ACTIVE_INVITE_STATUSES = ["accepted","in_progress","provider_marked_complete","changes_requested","admin_approved","ready_for_invoice","invoiced"];
+
+  const result = rows.map(r => {
+    const minimal = TERMINAL_NON_WINNING.includes(r.invite.status);
+    if (minimal) {
+      // Return only outcome metadata — no property, title, budget, org, schedule, or media
+      return {
+        inviteId: r.invite.id,
+        inviteStatus: r.invite.status,
+        invitedAt: r.invite.invitedAt,
+        respondedAt: r.invite.respondedAt,
+        id: r.assignment.id,
+        assignmentNumber: r.assignment.assignmentNumber,
+        assignmentType: r.assignment.assignmentType,
+      };
+    }
+    return {
+      inviteId: r.invite.id,
+      inviteStatus: r.invite.status,
+      invitedAt: r.invite.invitedAt,
+      respondedAt: r.invite.respondedAt,
+      id: r.assignment.id,
+      assignmentNumber: r.assignment.assignmentNumber,
+      assignmentType: r.assignment.assignmentType,
+      status: r.assignment.status,
+      propertyName: r.assignment.propertyName,
+      title: r.assignment.title,
+      description: r.assignment.description,
+      priority: r.assignment.priority,
+      estimatedBudget: r.assignment.estimatedBudget,
+      requestedCompletionDate: r.assignment.requestedCompletionDate,
+      appointmentDatetime: r.assignment.appointmentDatetime,
+      accessInstructions: ACTIVE_INVITE_STATUSES.includes(r.invite.status)
+        ? r.assignment.accessInstructions
+        : null,
+      mediaJson: r.assignment.mediaJson,
+      clientOrg: { id: r.org?.id, name: r.org?.name },
+      createdAt: r.assignment.createdAt,
+    };
+  });
 
   res.json(result);
 });
@@ -123,6 +142,22 @@ router.get("/assignments/:id", async (req, res) => {
   if (!row) { res.status(404).json({ error: "Assignment not found or not accessible" }); return; }
 
   const a = row.assignment;
+  const TERMINAL_NON_WINNING_DETAIL = ["locked_out", "declined"];
+
+  // Locked-out or declined providers must not see any private job data
+  if (TERMINAL_NON_WINNING_DETAIL.includes(row.invite.status)) {
+    res.json({
+      inviteId: row.invite.id,
+      inviteStatus: row.invite.status,
+      invitedAt: row.invite.invitedAt,
+      respondedAt: row.invite.respondedAt,
+      id: a.id,
+      assignmentNumber: a.assignmentNumber,
+      assignmentType: a.assignmentType,
+    });
+    return;
+  }
+
   // Providers who were locked out or declined can see basic info but NOT any workflow data
   // produced by the winning (assigned) provider or admin review decisions.
   const isAssigned = a.assignedProviderId === pid;
@@ -190,7 +225,7 @@ router.post("/assignments/:id/accept", async (req, res) => {
   try {
     await db.transaction(async (tx) => {
       if (row.assignment.assignmentType === "private_opportunity") {
-        // Atomic claim: conditionally set assignedProviderId only if still unclaimed.
+        // Step 1: Atomic claim — conditionally set assignedProviderId only if still unclaimed.
         // If another concurrent accept already set it, 0 rows update → conflict.
         const claimed = await tx.update(directAssignmentsTable)
           .set({ status: "accepted", assignedProviderId: pid })
@@ -203,7 +238,23 @@ router.post("/assignments/:id/accept", async (req, res) => {
         if (claimed.length === 0) {
           throw Object.assign(new Error("ALREADY_CLAIMED"), { httpStatus: 409 });
         }
-        // Lock out all other invited providers
+
+        // Step 2: Accept the winner's invite FIRST (conditional on still being 'invited').
+        // Must happen before the lockout so the lockout WHERE status='invited' doesn't
+        // overwrite the winner's row with 'locked_out' before we can set it to 'accepted'.
+        const inviteAccepted = await tx.update(directAssignmentInvitesTable)
+          .set({ status: "accepted", respondedAt: now })
+          .where(and(
+            eq(directAssignmentInvitesTable.id, row.invite.id),
+            eq(directAssignmentInvitesTable.status, "invited"),
+          ))
+          .returning({ id: directAssignmentInvitesTable.id });
+        if (inviteAccepted.length === 0) {
+          // Concurrent decline won — roll back the assignment claim
+          throw Object.assign(new Error("ALREADY_CLAIMED"), { httpStatus: 409 });
+        }
+
+        // Step 3: Lock out all remaining invited providers (winner's is now 'accepted', safe to skip)
         await tx.update(directAssignmentInvitesTable)
           .set({ status: "locked_out", respondedAt: now })
           .where(and(
@@ -211,7 +262,7 @@ router.post("/assignments/:id/accept", async (req, res) => {
             eq(directAssignmentInvitesTable.status, "invited"),
           ));
       } else {
-        // Direct assignment — require status = 'invited' so cancelled/completed cannot be revived
+        // Direct assignment — require status = 'invited' so cancelled/completed cannot be revived.
         const updated = await tx.update(directAssignmentsTable)
           .set({ status: "accepted" })
           .where(and(
@@ -221,15 +272,21 @@ router.post("/assignments/:id/accept", async (req, res) => {
           ))
           .returning({ id: directAssignmentsTable.id });
         if (updated.length === 0) {
-          // Either assignment is no longer in invited state, or this provider is not the assigned one
+          throw Object.assign(new Error("ALREADY_CLAIMED"), { httpStatus: 409 });
+        }
+
+        // Accept the invite — conditional on still being 'invited' to detect concurrent decline
+        const inviteAccepted = await tx.update(directAssignmentInvitesTable)
+          .set({ status: "accepted", respondedAt: now })
+          .where(and(
+            eq(directAssignmentInvitesTable.id, row.invite.id),
+            eq(directAssignmentInvitesTable.status, "invited"),
+          ))
+          .returning({ id: directAssignmentInvitesTable.id });
+        if (inviteAccepted.length === 0) {
           throw Object.assign(new Error("ALREADY_CLAIMED"), { httpStatus: 409 });
         }
       }
-
-      // Mark this invite accepted
-      await tx.update(directAssignmentInvitesTable)
-        .set({ status: "accepted", respondedAt: now })
-        .where(eq(directAssignmentInvitesTable.id, row.invite.id));
 
       await tx.insert(directAssignmentAuditTable).values({
         id: generateId(), assignmentId, actor: pid, actorRole: "provider",
@@ -271,37 +328,45 @@ router.post("/assignments/:id/decline", async (req, res) => {
 
   try {
     await db.transaction(async (tx) => {
-      // Conditionally mark invite as declined — guard against concurrent accept/decline
-      const inviteUpdated = await tx.update(directAssignmentInvitesTable)
+      // ──────────────────────────────────────────────────────────────────────────
+      // LOCK ORDER: assignment row first, invite row second.
+      // This matches the order used in accept (assignment → invite) and in
+      // admin cancellation (assignment → invites), preventing circular lock waits.
+      // ──────────────────────────────────────────────────────────────────────────
+
+      // Step 1 (direct only): conditionally update the assignment FIRST.
+      // Private-opportunity decline never changes the assignment status (the job
+      // stays open for the remaining invited providers), so we skip this step for
+      // private_opportunity — no assignment lock is acquired, no deadlock risk.
+      if (
+        row.assignment.assignmentType === "direct" &&
+        row.assignment.assignedProviderId === pid
+      ) {
+        const assignmentDeclined = await tx.update(directAssignmentsTable)
+          .set({ status: "declined" })
+          .where(and(
+            eq(directAssignmentsTable.id, assignmentId),
+            eq(directAssignmentsTable.status, "invited"),
+            eq(directAssignmentsTable.assignedProviderId, pid),
+          ))
+          .returning({ id: directAssignmentsTable.id });
+        // 0 rows → assignment was already accepted/cancelled; roll back entirely
+        // so the invite is not left as declined on an accepted/cancelled job.
+        if (assignmentDeclined.length === 0) {
+          throw Object.assign(new Error("STATUS_CHANGED"), { httpStatus: 409 });
+        }
+      }
+
+      // Step 2: conditionally update the invite (after the assignment lock is held).
+      const inviteDeclined = await tx.update(directAssignmentInvitesTable)
         .set({ status: "declined", respondedAt: now, notes: reason ?? null })
         .where(and(
           eq(directAssignmentInvitesTable.id, row.invite.id),
           eq(directAssignmentInvitesTable.status, "invited"),
         ))
         .returning({ id: directAssignmentInvitesTable.id });
-
-      if (inviteUpdated.length === 0) {
+      if (inviteDeclined.length === 0) {
         throw Object.assign(new Error("INVITE_GONE"), { httpStatus: 409 });
-      }
-
-      // Only update the assignment status to 'declined' if:
-      //   1. This is a direct assignment (private_opportunity stays open for others)
-      //   2. AND the caller is the assignedProviderId (unassigned invitees cannot decline the whole job)
-      if (
-        row.assignment.assignmentType === "direct" &&
-        row.assignment.assignedProviderId === pid
-      ) {
-        // Include assignedProviderId in predicate so a reassigned job cannot be declined by
-        // the former invitee, even if its status is still 'invited'
-        await tx.update(directAssignmentsTable)
-          .set({ status: "declined" })
-          .where(and(
-            eq(directAssignmentsTable.id, assignmentId),
-            eq(directAssignmentsTable.status, "invited"),
-            eq(directAssignmentsTable.assignedProviderId, pid),
-          ));
-        // Zero-row update means assignment was reassigned or status changed — that is fine;
-        // we already atomically marked the invite declined, so just continue.
       }
 
       await tx.insert(directAssignmentAuditTable).values({

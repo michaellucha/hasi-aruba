@@ -272,7 +272,23 @@ export default function ProviderDirectDetailPage() {
           </Card>
         )}
 
-        {!loading && !error && data && (
+        {!loading && !error && data && ['locked_out', 'declined'].includes(data.inviteStatus) && (
+          <Card className="border-dashed">
+            <CardContent className="flex flex-col items-center gap-3 py-10 text-muted-foreground text-center">
+              <Lock className="h-6 w-6 shrink-0" />
+              <div>
+                <p className="font-medium text-sm text-foreground">
+                  {data.inviteStatus === 'locked_out'
+                    ? 'This opportunity is no longer available'
+                    : 'You declined this assignment'}
+                </p>
+                <p className="text-xs mt-1">{data.assignmentNumber}</p>
+              </div>
+            </CardContent>
+          </Card>
+        )}
+
+        {!loading && !error && data && !['locked_out', 'declined'].includes(data.inviteStatus) && (
           <div className="space-y-5">
 
             {/* ── Header ── */}

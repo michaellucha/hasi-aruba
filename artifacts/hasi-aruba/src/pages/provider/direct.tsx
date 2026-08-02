@@ -5,10 +5,28 @@ import { useI18n } from '@/contexts/i18n-context';
 import { Card, CardContent } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import { Handshake, ChevronRight, AlertCircle, Building2 } from 'lucide-react';
+import { Handshake, ChevronRight, AlertCircle, Building2, Lock } from 'lucide-react';
 
+// Minimal shape returned for locked_out / declined invites (no private job data)
+interface DirectAssignmentOutcome {
+  id: string;
+  assignmentNumber: string;
+  assignmentType: string;
+  inviteStatus: 'locked_out' | 'declined';
+  invitedAt?: string;
+  respondedAt?: string | null;
+  // Full-detail fields absent for these statuses
+  status?: undefined;
+  propertyName?: undefined;
+  title?: undefined;
+  priority?: undefined;
+  estimatedBudget?: undefined;
+  requestedCompletionDate?: undefined;
+  clientOrg?: undefined;
+}
 
-interface DirectAssignmentSummary {
+// Full shape returned for all other invite statuses
+interface DirectAssignmentFull {
   id: string;
   assignmentNumber: string;
   assignmentType: string;
@@ -23,6 +41,8 @@ interface DirectAssignmentSummary {
   clientOrg: { id: string | undefined; name: string | undefined };
   createdAt: string;
 }
+
+type DirectAssignmentSummary = DirectAssignmentOutcome | DirectAssignmentFull;
 
 function statusBadge(status: string) {
   const map: Record<string, { label: string; variant: 'default' | 'secondary' | 'destructive' | 'outline' }> = {
@@ -42,7 +62,7 @@ function statusBadge(status: string) {
   return <Badge variant={info.variant}>{info.label}</Badge>;
 }
 
-function priorityBadge(priority: string | null) {
+function priorityBadge(priority: string | null | undefined) {
   if (!priority) return null;
   const colours: Record<string, string> = {
     urgent: 'bg-red-100 text-red-700',
@@ -122,6 +142,21 @@ export default function ProviderDirectPage() {
                 onClick={() => navigate(`/provider/direct/${a.id}`)}
               >
                 <CardContent className="p-5">
+                  {/* ── Locked-out / declined outcome card — no private job data ── */}
+                  {(a.inviteStatus === 'locked_out' || a.inviteStatus === 'declined') ? (
+                    <div className="flex items-center gap-3 text-muted-foreground">
+                      <Lock className="h-4 w-4 shrink-0" />
+                      <div className="min-w-0 flex-1">
+                        <span className="text-xs font-mono">{a.assignmentNumber}</span>
+                        <p className="text-sm mt-0.5">
+                          {a.inviteStatus === 'locked_out'
+                            ? 'Opportunity no longer available'
+                            : 'You declined this assignment'}
+                        </p>
+                      </div>
+                      {statusBadge(a.inviteStatus)}
+                    </div>
+                  ) : (
                   <div className="flex items-start justify-between gap-3">
                     <div className="min-w-0 flex-1">
                       {/* Reference + org */}
@@ -157,6 +192,7 @@ export default function ProviderDirectPage() {
                       <ChevronRight className="h-4 w-4" />
                     </Button>
                   </div>
+                  )}
                 </CardContent>
               </Card>
             ))}
