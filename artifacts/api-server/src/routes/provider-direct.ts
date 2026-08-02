@@ -5,7 +5,7 @@
  */
 import { Router } from "express";
 import { db, directAssignmentsTable, directAssignmentInvitesTable, directAssignmentAuditTable, directClientOrganizationsTable, providerProfilesTable, directEligibleJobsTable, directInvoicesTable, directInvoiceJobsTable, invoiceSequenceTable, providerInvoiceTemplatesTable } from "@workspace/db";
-import { eq, desc, and, isNull, inArray, sql } from "drizzle-orm";
+import { eq, desc, and, isNull, inArray, sql, or, ne } from "drizzle-orm";
 import { requireAuth, type AuthenticatedRequest } from "../lib/auth";
 import { generateId } from "../lib/tokens";
 import { notify, notifyAdmin } from "../lib/notify";
@@ -265,12 +265,16 @@ router.post("/assignments/:id/accept", async (req, res) => {
           ));
       } else {
         // Direct assignment — require status = 'invited' so cancelled/completed cannot be revived.
+        // Accept when either this provider was pre-assigned OR no provider is assigned yet (single-invite flow).
         const updated = await tx.update(directAssignmentsTable)
-          .set({ status: "accepted" })
+          .set({ status: "accepted", assignedProviderId: pid })
           .where(and(
             eq(directAssignmentsTable.id, assignmentId),
             eq(directAssignmentsTable.status, "invited"),
-            eq(directAssignmentsTable.assignedProviderId, pid),
+            or(
+              eq(directAssignmentsTable.assignedProviderId, pid),
+              isNull(directAssignmentsTable.assignedProviderId),
+            ),
           ))
           .returning({ id: directAssignmentsTable.id });
         if (updated.length === 0) {
@@ -749,31 +753,48 @@ router.post("/invoices", async (req, res) => {
     : 0;
   const totalAmount = subtotal + taxAmount;
 
-  const invoiceId = generateId();
-  const [invoice] = await db.insert(directInvoicesTable).values({
-    id: invoiceId,
-    providerId: pid,
-    clientOrgId,
-    billingPeriod: billingPeriod ?? null,
-    invoiceDate: invoiceDate ?? null,
-    status: "draft",
-    language: language ?? "en",
-    subtotal,
-    taxAmount,
-    totalAmount,
-    currency,
-  }).returning();
-
-  // Insert junction rows (not yet locking eligible jobs — that happens at finalize)
-  await db.insert(directInvoiceJobsTable).values(
-    jobs.map(j => ({
-      id: generateId(),
-      invoiceId,
-      eligibleJobId: j.id,
-      assignmentId: j.assignmentId,
-      approvedAmount: j.approvedAmount,
-    }))
-  );
+  // Create invoice + junction rows atomically so the DB-level UNIQUE constraint on
+  // eligible_job_id is the race-safe guard: a concurrent draft claiming the same job
+  // will fail with a unique violation, which we translate to 409.
+  let invoice: typeof directInvoicesTable.$inferSelect;
+  try {
+    const invoiceId = generateId();
+    const result = await db.transaction(async (tx) => {
+      const [inv] = await tx.insert(directInvoicesTable).values({
+        id: invoiceId,
+        providerId: pid,
+        clientOrgId,
+        billingPeriod: billingPeriod ?? null,
+        invoiceDate: invoiceDate ?? null,
+        status: "draft",
+        language: language ?? "en",
+        subtotal,
+        taxAmount,
+        totalAmount,
+        currency,
+      }).returning();
+      await tx.insert(directInvoiceJobsTable).values(
+        jobs.map(j => ({
+          id: generateId(),
+          invoiceId,
+          eligibleJobId: j.id,
+          assignmentId: j.assignmentId,
+          approvedAmount: j.approvedAmount,
+        }))
+      );
+      return inv;
+    });
+    invoice = result;
+  } catch (err: any) {
+    // PostgreSQL unique_violation = 23505; Drizzle wraps it, so check both err and err.cause
+    const pgCode = err?.code ?? err?.cause?.code ?? err?.cause?.cause?.code;
+    const pgConstraint = err?.constraint ?? err?.cause?.constraint ?? (err?.message ?? "");
+    if (pgCode === "23505" && String(pgConstraint).includes("eligible_job_id")) {
+      res.status(409).json({ error: "One or more jobs are already included in another invoice" });
+      return;
+    }
+    throw err;
+  }
 
   res.status(201).json(invoice);
 });
@@ -846,17 +867,28 @@ router.patch("/invoices/:id", async (req, res) => {
     // Matching on status='draft' here makes the whole PATCH atomic: if finalization has
     // taken the invoice to 'finalizing' between the top check and now, the UPDATE returns
     // nothing and we 409 without any junction rows having been modified.
-    const updated = await db.transaction(async tx => {
-      await tx.delete(directInvoiceJobsTable).where(eq(directInvoiceJobsTable.invoiceId, inv.id));
-      await tx.insert(directInvoiceJobsTable).values(
-        jobs.map(j => ({ id: generateId(), invoiceId: inv.id, eligibleJobId: j.id, assignmentId: j.assignmentId, approvedAmount: j.approvedAmount }))
-      );
-      const [result] = await tx.update(directInvoicesTable)
-        .set(updates)
-        .where(and(eq(directInvoicesTable.id, inv.id), eq(directInvoicesTable.status, "draft")))
-        .returning();
-      return result ?? null;
-    });
+    // The DB-level UNIQUE constraint on eligible_job_id handles concurrent racing drafts.
+    let updated: typeof directInvoicesTable.$inferSelect | null;
+    try {
+      updated = await db.transaction(async tx => {
+        await tx.delete(directInvoiceJobsTable).where(eq(directInvoiceJobsTable.invoiceId, inv.id));
+        await tx.insert(directInvoiceJobsTable).values(
+          jobs.map(j => ({ id: generateId(), invoiceId: inv.id, eligibleJobId: j.id, assignmentId: j.assignmentId, approvedAmount: j.approvedAmount }))
+        );
+        const [result] = await tx.update(directInvoicesTable)
+          .set(updates)
+          .where(and(eq(directInvoicesTable.id, inv.id), eq(directInvoicesTable.status, "draft")))
+          .returning();
+        return result ?? null;
+      });
+    } catch (err: any) {
+      const pgCode = err?.code ?? err?.cause?.code ?? err?.cause?.cause?.code;
+      const pgConstraint = err?.constraint ?? err?.cause?.constraint ?? (err?.message ?? "");
+      if (pgCode === "23505" && String(pgConstraint).includes("eligible_job_id")) {
+        res.status(409).json({ error: "One or more jobs are already included in another invoice" }); return;
+      }
+      throw err;
+    }
     if (!updated) { res.status(409).json({ error: "Invoice is no longer editable" }); return; }
     res.json(updated);
     return;

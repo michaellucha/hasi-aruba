@@ -510,9 +510,9 @@ router.post("/assignments/:id/invite", async (req, res) => {
   // Promote draft → invited if needed
   if (assignment.status === "draft") {
     await db.update(directAssignmentsTable).set({ status: "invited" }).where(eq(directAssignmentsTable.id, req.params.id));
-    // For direct assignments, set the assigned provider
-    if (assignment.assignmentType === "direct" && !assignment.assignedProviderId && providerIds.length > 0) {
-      await db.update(directAssignmentsTable).set({ assignedProviderId: providerIds[0] }).where(eq(directAssignmentsTable.id, req.params.id));
+    // For all non-competitive (non-private_opportunity) assignments, pre-assign the first invited provider
+    if (assignment.assignmentType !== "private_opportunity" && !assignment.assignedProviderId && newProviders.length > 0) {
+      await db.update(directAssignmentsTable).set({ assignedProviderId: newProviders[0] }).where(eq(directAssignmentsTable.id, req.params.id));
     }
   }
 

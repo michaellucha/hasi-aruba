@@ -15,6 +15,7 @@ import {
 import { Handshake, Plus, Search, Building2, ChevronRight, AlertCircle } from 'lucide-react';
 
 import { useToast } from '@/hooks/use-toast';
+import { useAuth } from '@/contexts/auth-context';
 
 interface ClientOrg { id: string; name: string; isActive: boolean; }
 interface Provider { id: string; displayName: string; hasDirectApproved: boolean; }
@@ -42,6 +43,7 @@ const STATUS_VARIANTS: Record<string, 'default' | 'secondary' | 'destructive' | 
 export default function AdminDirectPage() {
   const [, navigate] = useLocation();
   const { toast } = useToast();
+  const { token } = useAuth();
 
   const [assignments, setAssignments] = useState<AssignmentSummary[]>([]);
   const [clientOrgs, setClientOrgs] = useState<ClientOrg[]>([]);
@@ -61,16 +63,18 @@ export default function AdminDirectPage() {
   });
   const [saving, setSaving] = useState(false);
 
+  const authHeaders = { Authorization: `Bearer ${token}` };
+
   const loadData = () => {
     setLoading(true);
     Promise.all([
-      fetch(('/api/admin/direct/assignments'), { credentials: 'include' }).then(r => r.json()),
-      fetch(('/api/admin/direct/client-orgs'), { credentials: 'include' }).then(r => r.json()),
-      fetch(('/api/admin/direct/providers?approved=true'), { credentials: 'include' }).then(r => r.json()),
+      fetch('/api/admin/direct/assignments', { headers: authHeaders }).then(r => r.json()),
+      fetch('/api/admin/direct/client-orgs', { headers: authHeaders }).then(r => r.json()),
+      fetch('/api/admin/direct/providers?approved=true', { headers: authHeaders }).then(r => r.json()),
     ]).then(([a, o, p]) => {
-      setAssignments(a);
-      setClientOrgs(o);
-      setApprovedProviders(p);
+      setAssignments(Array.isArray(a) ? a : []);
+      setClientOrgs(Array.isArray(o) ? o : []);
+      setApprovedProviders(Array.isArray(p) ? p : []);
       setLoading(false);
     }).catch(() => setLoading(false));
   };
@@ -93,9 +97,9 @@ export default function AdminDirectPage() {
     }
     setSaving(true);
     try {
-      const res = await fetch(('/api/admin/direct/assignments'), {
-        method: 'POST', credentials: 'include',
-        headers: { 'Content-Type': 'application/json' },
+      const res = await fetch('/api/admin/direct/assignments', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...authHeaders },
         body: JSON.stringify({
           ...form,
           estimatedBudget: form.estimatedBudget ? parseFloat(form.estimatedBudget) : null,

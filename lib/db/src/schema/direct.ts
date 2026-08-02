@@ -197,16 +197,15 @@ export const directInvoiceRemindersTable = pgTable("direct_invoice_reminders", {
 }));
 
 // ─── Direct Invoice Jobs Junction ────────────────────────────────────────────
-// Links eligible jobs to a direct invoice. The UNIQUE constraint on
-// eligible_job_id is the DB-level lock preventing double-invoicing.
+// Links eligible jobs to a direct invoice.
+// UNIQUE on eligible_job_id: an eligible job may only belong to one invoice row at a time
+// (draft or finalized). When a draft is replaced (PATCH) the old junction rows are deleted
+// before new ones are inserted — all inside one transaction — so the constraint holds.
 
 export const directInvoiceJobsTable = pgTable("direct_invoice_jobs", {
   id: text("id").primaryKey(),
   invoiceId: text("invoice_id").notNull().references(() => directInvoicesTable.id),
-  // No UNIQUE here — the same eligible job may appear in multiple drafts.
-  // Exclusivity is enforced at finalization time via FOR UPDATE row locks on the
-  // directEligibleJobsTable rows and an invoicedAt check inside the transaction.
-  eligibleJobId: text("eligible_job_id").notNull().references(() => directEligibleJobsTable.id),
+  eligibleJobId: text("eligible_job_id").notNull().unique().references(() => directEligibleJobsTable.id),
   assignmentId: text("assignment_id").notNull(), // denormalized
   approvedAmount: real("approved_amount").notNull(), // snapshot from eligible job
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),

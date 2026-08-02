@@ -620,4 +620,23 @@ export async function runSeed(): Promise<void> {
   } catch (err) {
     logger.warn({ err }, "reviews direct-assignment migration check failed (may already exist)");
   }
+
+  // Migration: Task #111 — unique constraint on direct_invoice_jobs.eligible_job_id
+  // An eligible job must belong to at most one invoice row at any time.
+  // We previously dropped this constraint (thinking finalization-time locking was enough),
+  // but that left a TOCTOU race: two concurrent draft creates could both pass the
+  // read-then-check and each insert the same eligible_job_id. The DB-level constraint
+  // is the only reliable guard.
+  try {
+    await db.execute(sql`
+      ALTER TABLE direct_invoice_jobs
+        ADD CONSTRAINT direct_invoice_jobs_eligible_job_id_unique UNIQUE (eligible_job_id)
+    `);
+    logger.info("Schema migration applied: direct_invoice_jobs eligible_job_id unique constraint");
+  } catch (err: any) {
+    // 42710 = duplicate_object (constraint already exists) — idempotent, safe to ignore
+    if (err?.code !== "42710") {
+      logger.warn({ err }, "direct_invoice_jobs unique constraint migration check failed (may already exist)");
+    }
+  }
 }

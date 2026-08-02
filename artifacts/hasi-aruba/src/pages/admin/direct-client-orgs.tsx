@@ -11,6 +11,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '
 import { ArrowLeft, Building2, Plus, Pencil } from 'lucide-react';
 
 import { useToast } from '@/hooks/use-toast';
+import { useAuth } from '@/contexts/auth-context';
 
 interface ClientOrg {
   id: string; name: string; financeEmail: string; generalContactEmail: string | null;
@@ -30,6 +31,7 @@ const BLANK_FORM = {
 export default function AdminDirectClientOrgsPage() {
   const [, navigate] = useLocation();
   const { toast } = useToast();
+  const { token } = useAuth();
   const [orgs, setOrgs] = useState<ClientOrg[]>([]);
   const [loading, setLoading] = useState(true);
   const [dialogOpen, setDialogOpen] = useState(false);
@@ -37,10 +39,12 @@ export default function AdminDirectClientOrgsPage() {
   const [form, setForm] = useState({ ...BLANK_FORM });
   const [saving, setSaving] = useState(false);
 
+  const authHeaders = { Authorization: `Bearer ${token}` };
+
   const load = () => {
     setLoading(true);
-    fetch(('/api/admin/direct/client-orgs'), { credentials: 'include' })
-      .then(r => r.json()).then(data => { setOrgs(data); setLoading(false); })
+    fetch('/api/admin/direct/client-orgs', { headers: authHeaders })
+      .then(r => r.json()).then(data => { setOrgs(Array.isArray(data) ? data : []); setLoading(false); })
       .catch(() => setLoading(false));
   };
 
@@ -93,8 +97,7 @@ export default function AdminDirectClientOrgsPage() {
         : '/api/admin/direct/client-orgs';
       const res = await fetch(url, {
         method: editing ? 'PATCH' : 'POST',
-        credentials: 'include',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', ...authHeaders },
         body: JSON.stringify(payload),
       });
       if (!res.ok) throw new Error(await res.text());
@@ -110,8 +113,8 @@ export default function AdminDirectClientOrgsPage() {
 
   const setActive = async (org: ClientOrg, isActive: boolean) => {
     await fetch(`/api/admin/direct/client-orgs/${org.id}`, {
-      method: 'PATCH', credentials: 'include',
-      headers: { 'Content-Type': 'application/json' },
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json', ...authHeaders },
       body: JSON.stringify({ isActive }),
     });
     load();
