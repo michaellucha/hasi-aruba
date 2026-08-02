@@ -75,6 +75,7 @@ router.get("/me", async (req, res) => {
     id: profile.id,
     displayName: profile.displayName,
     status: profile.status,
+    hasDirectApproved: profile.hasDirectApproved,
     badges: {
       emailVerified: profile.badgeEmailVerified,
       phoneVerified: profile.badgePhoneVerified,

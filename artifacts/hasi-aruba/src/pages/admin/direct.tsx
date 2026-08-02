@@ -79,7 +79,7 @@ export default function AdminDirectPage() {
     }).catch(() => setLoading(false));
   };
 
-  useEffect(() => { loadData(); }, []);
+  useEffect(() => { if (token) loadData(); }, [token]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const filtered = assignments.filter(a => {
     const matchSearch = !search || a.title.toLowerCase().includes(search.toLowerCase()) ||
