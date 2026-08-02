@@ -174,6 +174,7 @@ router.post("/assignments", async (req, res) => {
     categoryId, areaId, priority, estimatedBudget, requestedCompletionDate,
     appointmentDatetime, accessInstructions, adminNotes, mediaJson,
     providerIds, // array of provider IDs to invite
+    sendToAll,   // broadcast to all approved Hasi Direct providers
   } = req.body as Record<string, any>;
 
   if (!clientOrgId || !propertyName || !title || !description) {
@@ -181,8 +182,16 @@ router.post("/assignments", async (req, res) => {
     return;
   }
 
-  const type = assignmentType ?? "direct";
-  const ids = Array.isArray(providerIds) ? providerIds as string[] : [];
+  // sendToAll forces private_opportunity type and invites every approved provider
+  const type = sendToAll ? "private_opportunity" : (assignmentType ?? "direct");
+  let ids = Array.isArray(providerIds) ? providerIds as string[] : [];
+  if (sendToAll) {
+    const allApproved = await db
+      .select({ id: providerProfilesTable.id })
+      .from(providerProfilesTable)
+      .where(eq(providerProfilesTable.hasDirectApproved, true));
+    ids = allApproved.map(p => p.id);
+  }
 
   const [org] = await db.select({ id: directClientOrganizationsTable.id, name: directClientOrganizationsTable.name }).from(directClientOrganizationsTable).where(eq(directClientOrganizationsTable.id, clientOrgId)).limit(1);
   if (!org) { res.status(400).json({ error: "Client org not found" }); return; }

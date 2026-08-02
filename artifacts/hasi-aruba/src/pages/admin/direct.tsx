@@ -60,6 +60,7 @@ export default function AdminDirectPage() {
     description: '', priority: 'normal', estimatedBudget: '',
     requestedCompletionDate: '', appointmentDatetime: '',
     accessInstructions: '', adminNotes: '', providerIds: [] as string[],
+    sendToAll: false,
   });
   const [saving, setSaving] = useState(false);
 
@@ -103,14 +104,15 @@ export default function AdminDirectPage() {
         body: JSON.stringify({
           ...form,
           estimatedBudget: form.estimatedBudget ? parseFloat(form.estimatedBudget) : null,
-          providerIds: form.providerIds,
+          providerIds: form.sendToAll ? [] : form.providerIds,
+          sendToAll: form.sendToAll,
         }),
       });
       if (!res.ok) throw new Error(await res.text());
       const created = await res.json();
       toast({ title: 'Assignment created', description: `${created.assignmentNumber} — ${created.title}` });
       setShowCreateDialog(false);
-      setForm({ clientOrgId: '', assignmentType: 'direct', propertyName: '', title: '', description: '', priority: 'normal', estimatedBudget: '', requestedCompletionDate: '', appointmentDatetime: '', accessInstructions: '', adminNotes: '', providerIds: [] });
+      setForm({ clientOrgId: '', assignmentType: 'direct', propertyName: '', title: '', description: '', priority: 'normal', estimatedBudget: '', requestedCompletionDate: '', appointmentDatetime: '', accessInstructions: '', adminNotes: '', providerIds: [], sendToAll: false });
       loadData();
     } catch {
       toast({ title: 'Error', description: 'Failed to create assignment.', variant: 'destructive' });
@@ -247,11 +249,21 @@ export default function AdminDirectPage() {
 
             <div>
               <Label>Assignment Type *</Label>
-              <Select value={form.assignmentType} onValueChange={v => setForm(f => ({ ...f, assignmentType: v, providerIds: [] }))}>
+              <Select
+                value={form.sendToAll ? 'send_to_all' : form.assignmentType}
+                onValueChange={v => {
+                  if (v === 'send_to_all') {
+                    setForm(f => ({ ...f, assignmentType: 'private_opportunity', sendToAll: true, providerIds: [] }));
+                  } else {
+                    setForm(f => ({ ...f, assignmentType: v, sendToAll: false, providerIds: [] }));
+                  }
+                }}
+              >
                 <SelectTrigger className="mt-1"><SelectValue /></SelectTrigger>
                 <SelectContent>
                   <SelectItem value="direct">Direct (single provider)</SelectItem>
                   <SelectItem value="private_opportunity">Private Opportunity (multi-bid)</SelectItem>
+                  <SelectItem value="send_to_all">Send to All (first come, first served)</SelectItem>
                 </SelectContent>
               </Select>
             </div>
@@ -321,40 +333,49 @@ export default function AdminDirectPage() {
 
             {/* Provider selection */}
             <div className="sm:col-span-2">
-              <Label>
-                {form.assignmentType === 'direct' ? 'Assign Provider' : 'Invite Providers (multi-bid)'}
-              </Label>
-              {approvedProviders.length === 0 ? (
-                <p className="text-xs text-muted-foreground mt-1">No Hasi Direct–approved providers found. Approve providers from the Providers page first.</p>
-              ) : form.assignmentType === 'direct' ? (
-                <Select
-                  value={form.providerIds[0] ?? ''}
-                  onValueChange={v => setForm(f => ({ ...f, providerIds: v ? [v] : [] }))}
-                >
-                  <SelectTrigger className="mt-1"><SelectValue placeholder="Leave blank to save as draft" /></SelectTrigger>
-                  <SelectContent>
-                    {approvedProviders.map(p => <SelectItem key={p.id} value={p.id}>{p.displayName}</SelectItem>)}
-                  </SelectContent>
-                </Select>
-              ) : (
-                <div className="mt-1 border rounded-md p-3 max-h-48 overflow-y-auto space-y-1">
-                  {approvedProviders.map(p => (
-                    <label key={p.id} className="flex items-center gap-2 cursor-pointer hover:bg-muted px-2 py-1 rounded">
-                      <input
-                        type="checkbox"
-                        className="rounded"
-                        checked={form.providerIds.includes(p.id)}
-                        onChange={e => setForm(f => ({
-                          ...f,
-                          providerIds: e.target.checked
-                            ? [...f.providerIds, p.id]
-                            : f.providerIds.filter(id => id !== p.id),
-                        }))}
-                      />
-                      <span className="text-sm">{p.displayName}</span>
-                    </label>
-                  ))}
+              {form.sendToAll ? (
+                <div className="rounded-md border border-secondary/30 bg-secondary/5 px-4 py-3 text-sm text-secondary">
+                  <p className="font-medium">All {approvedProviders.length} approved Hasi Direct provider{approvedProviders.length !== 1 ? 's' : ''} will be invited.</p>
+                  <p className="text-xs text-muted-foreground mt-0.5">Whoever accepts first claims the assignment. Others will see it is no longer available.</p>
                 </div>
+              ) : (
+                <>
+                  <Label>
+                    {form.assignmentType === 'direct' ? 'Assign Provider' : 'Invite Providers (multi-bid)'}
+                  </Label>
+                  {approvedProviders.length === 0 ? (
+                    <p className="text-xs text-muted-foreground mt-1">No Hasi Direct–approved providers found. Approve providers from the Providers page first.</p>
+                  ) : form.assignmentType === 'direct' ? (
+                    <Select
+                      value={form.providerIds[0] ?? ''}
+                      onValueChange={v => setForm(f => ({ ...f, providerIds: v ? [v] : [] }))}
+                    >
+                      <SelectTrigger className="mt-1"><SelectValue placeholder="Leave blank to save as draft" /></SelectTrigger>
+                      <SelectContent>
+                        {approvedProviders.map(p => <SelectItem key={p.id} value={p.id}>{p.displayName}</SelectItem>)}
+                      </SelectContent>
+                    </Select>
+                  ) : (
+                    <div className="mt-1 border rounded-md p-3 max-h-48 overflow-y-auto space-y-1">
+                      {approvedProviders.map(p => (
+                        <label key={p.id} className="flex items-center gap-2 cursor-pointer hover:bg-muted px-2 py-1 rounded">
+                          <input
+                            type="checkbox"
+                            className="rounded"
+                            checked={form.providerIds.includes(p.id)}
+                            onChange={e => setForm(f => ({
+                              ...f,
+                              providerIds: e.target.checked
+                                ? [...f.providerIds, p.id]
+                                : f.providerIds.filter(id => id !== p.id),
+                            }))}
+                          />
+                          <span className="text-sm">{p.displayName}</span>
+                        </label>
+                      ))}
+                    </div>
+                  )}
+                </>
               )}
             </div>
           </div>

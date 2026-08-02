@@ -283,10 +283,14 @@ export default function ProviderDirectDetailPage() {
               <div>
                 <p className="font-medium text-sm text-foreground">
                   {data.inviteStatus === 'locked_out'
-                    ? 'This opportunity is no longer available'
+                    ? 'Another provider has already accepted this assignment'
                     : 'You declined this assignment'}
                 </p>
-                <p className="text-xs mt-1">{data.assignmentNumber}</p>
+                <p className="text-xs mt-1 max-w-xs">
+                  {data.inviteStatus === 'locked_out'
+                    ? 'This opportunity is no longer available to you.'
+                    : data.assignmentNumber}
+                </p>
               </div>
             </CardContent>
           </Card>
