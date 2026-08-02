@@ -614,7 +614,13 @@ router.get("/reviews", async (req, res) => {
 router.patch("/reviews/:id/moderate", async (req, res) => {
   const { action, reason } = req.body as { action: "hide" | "restore"; reason?: string };
   const hide = action === "hide";
-  const [review] = await db.update(reviewsTable).set({ isHidden: hide, hiddenReason: reason, hiddenBy: actorEmail(req) }).where(eq(reviewsTable.id, req.params.id)).returning();
+  const now = new Date();
+  const [review] = await db.update(reviewsTable).set({
+    isHidden: hide,
+    hiddenReason: hide ? reason : null,
+    hiddenBy: hide ? actorEmail(req) : null,
+    hiddenAt: hide ? now : null,
+  }).where(eq(reviewsTable.id, req.params.id)).returning();
   if (!review) { res.status(404).json({ error: "Not found" }); return; }
   await logAudit({ actor: actorEmail(req), actorRole: "admin", action: `${action}_review`, entityType: "review", entityId: req.params.id, description: `Review ${action}: ${reason ?? ""}` });
   res.json({ isHidden: review.isHidden });

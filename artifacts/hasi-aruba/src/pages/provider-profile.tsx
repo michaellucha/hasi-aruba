@@ -245,7 +245,7 @@ export default function ProviderProfilePage() {
               <div className="space-y-6">
                 {reviews.map((review, idx) => (
                   <div key={review.id}>
-                    <div className="flex items-center gap-2 mb-2">
+                    <div className="flex items-center gap-2 mb-2 flex-wrap">
                       <div className="flex">
                         {Array.from({ length: 5 }).map((_, i) => (
                           <Star
@@ -259,8 +259,20 @@ export default function ProviderProfilePage() {
                         ))}
                       </div>
                       <span className="text-xs" style={{ color: '#60758A' }}>
-                        {review.monthYear && format(new Date(review.monthYear), 'MMM yyyy')}
+                        {review.createdAt && format(new Date(review.createdAt), 'MMM yyyy')}
                       </span>
+                      {review.reviewType === 'admin_direct' && (
+                        <span
+                          className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium"
+                          style={{ background: 'rgba(16,166,166,0.1)', color: '#10A6A6', border: '1px solid rgba(16,166,166,0.25)' }}
+                        >
+                          <Award className="h-3 w-3" />
+                          {t('providerProfile.verifiedManagedAssignment')}
+                        </span>
+                      )}
+                      {review.reviewType !== 'admin_direct' && review.reviewerFirstName && (
+                        <span className="text-xs" style={{ color: '#60758A' }}>— {review.reviewerFirstName}</span>
+                      )}
                     </div>
                     {review.reviewText && (
                       <p className="text-sm leading-relaxed mb-2" style={{ color: '#60758A' }}>{review.reviewText}</p>

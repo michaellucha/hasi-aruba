@@ -381,6 +381,9 @@ export interface Review {
   id: string;
   providerId: string;
   jobId?: string;
+  /** 'customer' = marketplace review, 'admin_direct' = Hasi Direct admin review */
+  reviewType?: string;
+  directAssignmentId?: string | null;
   overallRating: number;
   /** @nullable */
   qualityRating?: number | null;
@@ -391,6 +394,8 @@ export interface Review {
   /** @nullable */
   priceAccuracyRating?: number | null;
   /** @nullable */
+  professionalismRating?: number | null;
+  /** @nullable */
   reviewText?: string | null;
   /** @nullable */
   reviewerFirstName?: string | null;
@@ -399,11 +404,11 @@ export interface Review {
   /** @nullable */
   areaName?: string | null;
   monthYear?: string;
+  createdAt?: string;
   isVerified: boolean;
   isHidden?: boolean;
   /** @nullable */
   providerResponse?: string | null;
-  createdAt: string;
 }
 
 export interface ReviewInput {

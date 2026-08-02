@@ -10,7 +10,7 @@ import { Textarea } from '@/components/ui/textarea';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import {
   ArrowLeft, Building2, CalendarDays, User, AlertCircle, Clock,
-  CheckCircle2, AlertTriangle, XCircle, ImageIcon, FileText,
+  CheckCircle2, AlertTriangle, XCircle, ImageIcon, FileText, Star,
 } from 'lucide-react';
 import { useToast } from '@/hooks/use-toast';
 
@@ -107,6 +107,41 @@ export default function AdminDirectAssignmentDetailPage() {
   const [rejectReason, setRejectReason] = useState('');
   const [reviewBusy, setReviewBusy] = useState(false);
 
+  // Admin rating panel (post-approval)
+  interface AdminReview {
+    id: string; overallRating: number; reviewText: string | null;
+    qualityRating: number | null; communicationRating: number | null;
+    punctualityRating: number | null; professionalismRating: number | null;
+    reviewerAdminEmail: string | null; createdAt: string;
+    providerResponse: string | null; providerResponseAt: string | null;
+  }
+  const [adminReview, setAdminReview] = useState<AdminReview | null | undefined>(undefined); // undefined = not loaded
+  const [ratingPanel, setRatingPanel] = useState(false);
+  const [ratingOverall, setRatingOverall] = useState(5);
+  const [ratingText, setRatingText] = useState('');
+  const [ratingQuality, setRatingQuality] = useState<number | null>(null);
+  const [ratingComm, setRatingComm] = useState<number | null>(null);
+  const [ratingPunct, setRatingPunct] = useState<number | null>(null);
+  const [ratingProf, setRatingProf] = useState<number | null>(null);
+  const [ratingSaving, setRatingSaving] = useState(false);
+
+  const loadReview = () => {
+    fetch(`/api/admin/direct/assignments/${params.id}/review`, { credentials: 'include' })
+      .then(r => r.ok ? r.json() : Promise.reject())
+      .then((rev: AdminReview | null) => {
+        setAdminReview(rev);
+        if (rev) {
+          setRatingOverall(rev.overallRating);
+          setRatingText(rev.reviewText ?? '');
+          setRatingQuality(rev.qualityRating);
+          setRatingComm(rev.communicationRating);
+          setRatingPunct(rev.punctualityRating);
+          setRatingProf(rev.professionalismRating);
+        }
+      })
+      .catch(() => setAdminReview(null));
+  };
+
   const load = () => {
     setLoading(true);
     fetch(`/api/admin/direct/assignments/${params.id}`, { credentials: 'include' })
@@ -120,7 +155,32 @@ export default function AdminDirectAssignmentDetailPage() {
       .catch(() => setLoading(false));
   };
 
-  useEffect(() => { load(); }, [params.id]);
+  useEffect(() => { load(); loadReview(); }, [params.id]);
+
+  const handleSubmitRating = async () => {
+    setRatingSaving(true);
+    try {
+      const body: Record<string, unknown> = { overallRating: ratingOverall };
+      if (ratingText.trim()) body.reviewText = ratingText.trim();
+      if (ratingQuality != null) body.qualityRating = ratingQuality;
+      if (ratingComm != null) body.communicationRating = ratingComm;
+      if (ratingPunct != null) body.punctualityRating = ratingPunct;
+      if (ratingProf != null) body.professionalismRating = ratingProf;
+      const res = await fetch(`/api/admin/direct/assignments/${params.id}/review`, {
+        method: 'POST', credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      });
+      if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error ?? 'Failed');
+      toast({ title: adminReview ? 'Review updated' : 'Review submitted' });
+      setRatingPanel(false);
+      loadReview();
+    } catch (e: unknown) {
+      toast({ title: 'Error', description: e instanceof Error ? e.message : 'Failed', variant: 'destructive' });
+    } finally {
+      setRatingSaving(false);
+    }
+  };
 
   const handleSave = async () => {
     setSaving(true);
@@ -492,6 +552,142 @@ export default function AdminDirectAssignmentDetailPage() {
                     <div className="flex gap-3">
                       <span className="text-muted-foreground w-36 shrink-0">Approved by:</span>
                       <span>{data.adminApprovedBy} · {data.adminApprovedAt ? new Date(data.adminApprovedAt).toLocaleString() : ''}</span>
+                    </div>
+                  )}
+                </CardContent>
+              </Card>
+            )}
+
+            {/* ── Admin Quality Review (post-approval) ── */}
+            {['admin_approved', 'ready_for_invoice', 'invoiced'].includes(data.status) && data.assignedProvider && (
+              <Card className="border-blue-200 bg-blue-50/30">
+                <CardHeader className="pb-2">
+                  <CardTitle className="text-sm flex items-center justify-between gap-2">
+                    <span className="flex items-center gap-1.5 text-blue-800">
+                      <Star className="h-4 w-4" />
+                      Provider Quality Review
+                    </span>
+                    {adminReview && !ratingPanel && (
+                      <button
+                        onClick={() => setRatingPanel(true)}
+                        className="text-xs text-blue-600 underline hover:no-underline"
+                      >
+                        Edit review
+                      </button>
+                    )}
+                  </CardTitle>
+                </CardHeader>
+                <CardContent className="space-y-3">
+                  {/* Existing review display */}
+                  {adminReview && !ratingPanel && (
+                    <div className="space-y-2 text-sm">
+                      <div className="flex items-center gap-1">
+                        {Array.from({ length: 5 }).map((_, i) => (
+                          <Star key={i} className="h-4 w-4"
+                            style={{ fill: i < adminReview.overallRating ? '#FFB51B' : 'transparent', color: i < adminReview.overallRating ? '#FFB51B' : '#CBD5E1' }} />
+                        ))}
+                        <span className="text-xs text-muted-foreground ml-1">overall</span>
+                      </div>
+                      {adminReview.reviewText && (
+                        <p className="text-sm italic text-muted-foreground">"{adminReview.reviewText}"</p>
+                      )}
+                      <div className="grid grid-cols-2 gap-x-4 gap-y-1 text-xs text-muted-foreground">
+                        {adminReview.qualityRating != null && <span>Quality: {adminReview.qualityRating}/5</span>}
+                        {adminReview.communicationRating != null && <span>Communication: {adminReview.communicationRating}/5</span>}
+                        {adminReview.punctualityRating != null && <span>Punctuality: {adminReview.punctualityRating}/5</span>}
+                        {adminReview.professionalismRating != null && <span>Professionalism: {adminReview.professionalismRating}/5</span>}
+                      </div>
+                      <p className="text-xs text-muted-foreground">
+                        By {adminReview.reviewerAdminEmail} · {new Date(adminReview.createdAt).toLocaleDateString()}
+                      </p>
+                      {adminReview.providerResponse && (
+                        <div className="mt-2 pl-3 rounded-r py-2 border-l-2 border-blue-300">
+                          <p className="text-xs font-medium text-blue-700 mb-0.5">Provider response:</p>
+                          <p className="text-xs text-muted-foreground">{adminReview.providerResponse}</p>
+                          {adminReview.providerResponseAt && (
+                            <p className="text-xs text-muted-foreground mt-0.5">{new Date(adminReview.providerResponseAt).toLocaleDateString()}</p>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  {/* No review yet */}
+                  {adminReview === null && !ratingPanel && (
+                    <div className="flex items-center justify-between text-sm">
+                      <span className="text-muted-foreground">No review submitted yet for {data.assignedProvider.displayName}.</span>
+                      <Button size="sm" variant="outline" className="border-blue-300 text-blue-700 hover:bg-blue-50"
+                        onClick={() => setRatingPanel(true)}>
+                        <Star className="h-3.5 w-3.5 mr-1" />
+                        Rate this job
+                      </Button>
+                    </div>
+                  )}
+
+                  {/* Rating form */}
+                  {ratingPanel && (
+                    <div className="space-y-4">
+                      {/* Overall rating */}
+                      <div className="space-y-1">
+                        <Label className="text-xs font-medium">Overall Rating <span className="text-red-500">*</span></Label>
+                        <div className="flex items-center gap-1">
+                          {Array.from({ length: 5 }).map((_, i) => (
+                            <button key={i} type="button" onClick={() => setRatingOverall(i + 1)}>
+                              <Star className="h-6 w-6 transition-colors"
+                                style={{ fill: i < ratingOverall ? '#FFB51B' : 'transparent', color: i < ratingOverall ? '#FFB51B' : '#CBD5E1' }} />
+                            </button>
+                          ))}
+                          <span className="text-sm text-muted-foreground ml-2">{ratingOverall}/5</span>
+                        </div>
+                      </div>
+
+                      {/* Optional text */}
+                      <div className="space-y-1">
+                        <Label className="text-xs">Written feedback (optional — shown publicly)</Label>
+                        <Textarea
+                          value={ratingText}
+                          onChange={e => setRatingText(e.target.value)}
+                          rows={3}
+                          className="text-sm"
+                          placeholder="Describe the quality of work, communication, and overall experience…"
+                        />
+                      </div>
+
+                      {/* Category ratings */}
+                      <div>
+                        <p className="text-xs font-medium text-muted-foreground mb-2">Category Ratings (internal only, optional)</p>
+                        <div className="grid grid-cols-2 gap-3">
+                          {([
+                            ['Quality', ratingQuality, setRatingQuality],
+                            ['Communication', ratingComm, setRatingComm],
+                            ['Punctuality', ratingPunct, setRatingPunct],
+                            ['Professionalism', ratingProf, setRatingProf],
+                          ] as [string, number | null, (v: number | null) => void][]).map(([label, val, setter]) => (
+                            <div key={label} className="space-y-1">
+                              <Label className="text-xs">{label}</Label>
+                              <div className="flex items-center gap-0.5">
+                                <button type="button" onClick={() => setter(null)}
+                                  className="text-xs text-muted-foreground mr-1 hover:text-foreground">–</button>
+                                {Array.from({ length: 5 }).map((_, i) => (
+                                  <button key={i} type="button" onClick={() => setter(i + 1)}>
+                                    <Star className="h-4 w-4 transition-colors"
+                                      style={{ fill: val != null && i < val ? '#FFB51B' : 'transparent', color: val != null && i < val ? '#FFB51B' : '#CBD5E1' }} />
+                                  </button>
+                                ))}
+                                {val != null && <span className="text-xs text-muted-foreground ml-1">{val}</span>}
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+
+                      <div className="flex gap-2 pt-1">
+                        <Button size="sm" className="bg-blue-600 hover:bg-blue-700 text-white"
+                          onClick={handleSubmitRating} disabled={ratingSaving}>
+                          {ratingSaving ? 'Saving…' : (adminReview ? 'Update Review' : 'Submit Review')}
+                        </Button>
+                        <Button size="sm" variant="ghost" onClick={() => setRatingPanel(false)}>Cancel</Button>
+                      </div>
                     </div>
                   )}
                 </CardContent>

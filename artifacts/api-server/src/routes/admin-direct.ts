@@ -3,8 +3,8 @@
  * Mounted at /api/admin/direct (inside the admin router which already guards admin/staff)
  */
 import { Router } from "express";
-import { db, directClientOrganizationsTable, directAssignmentsTable, directAssignmentInvitesTable, directAssignmentAuditTable, directAssignmentSequenceTable, providerProfilesTable, providerAccountsTable, providerFeeEntriesTable, pricingTiersTable, platformSettingsTable, directEligibleJobsTable, directInvoicesTable, directInvoiceJobsTable, providerInvoiceTemplatesTable } from "@workspace/db";
-import { eq, desc, and, inArray, not, sql, isNull } from "drizzle-orm";
+import { db, directClientOrganizationsTable, directAssignmentsTable, directAssignmentInvitesTable, directAssignmentAuditTable, directAssignmentSequenceTable, providerProfilesTable, providerAccountsTable, providerFeeEntriesTable, pricingTiersTable, platformSettingsTable, directEligibleJobsTable, directInvoicesTable, directInvoiceJobsTable, providerInvoiceTemplatesTable, reviewsTable } from "@workspace/db";
+import { eq, desc, and, inArray, not, sql, isNull, count, avg, sum } from "drizzle-orm";
 import { ObjectStorageService } from "../lib/objectStorage";
 import { calculatePricingBreakdown } from "../lib/pricing";
 import { generateId } from "../lib/tokens";
@@ -1078,6 +1078,201 @@ router.get("/cutoff-dashboard", async (req, res) => {
   }
 
   res.json({ providersNearCutoff, providersMissingTemplate });
+});
+
+// ── Admin review of a completed Hasi Direct assignment ───────────────────────
+
+// GET /api/admin/direct/assignments/:id/review — fetch existing review (if any)
+router.get("/assignments/:id/review", async (req, res) => {
+  const [review] = await db.select().from(reviewsTable)
+    .where(eq(reviewsTable.directAssignmentId, req.params.id)).limit(1);
+  if (!review) { res.json(null); return; }
+  res.json(review);
+});
+
+// POST /api/admin/direct/assignments/:id/review — submit or update admin review
+// Allowed when status is admin_approved, ready_for_invoice, or invoiced.
+router.post("/assignments/:id/review", async (req, res) => {
+  const { id: assignmentId } = req.params;
+  const body = req.body as {
+    overallRating: number;
+    reviewText?: string;
+    qualityRating?: number;
+    communicationRating?: number;
+    punctualityRating?: number;
+    professionalismRating?: number;
+  };
+
+  // Validate rating
+  const overall = Number(body.overallRating);
+  if (!overall || overall < 1 || overall > 5) {
+    res.status(400).json({ error: "overallRating must be 1–5" }); return;
+  }
+
+  // Load assignment — must be in a reviewable state
+  const [row] = await db.select({
+    id: directAssignmentsTable.id,
+    status: directAssignmentsTable.status,
+    assignedProviderId: directAssignmentsTable.assignedProviderId,
+  }).from(directAssignmentsTable).where(eq(directAssignmentsTable.id, assignmentId)).limit(1);
+
+  if (!row) { res.status(404).json({ error: "Assignment not found" }); return; }
+  const reviewableStatuses = ["admin_approved", "ready_for_invoice", "invoiced"];
+  if (!reviewableStatuses.includes(row.status)) {
+    res.status(409).json({ error: "Assignment must be approved before a review can be submitted" }); return;
+  }
+  if (!row.assignedProviderId) {
+    res.status(409).json({ error: "Assignment has no assigned provider" }); return;
+  }
+
+  const actor = actorEmail(req);
+  const now = new Date();
+
+  // Check for existing review
+  const [existing] = await db.select().from(reviewsTable)
+    .where(eq(reviewsTable.directAssignmentId, assignmentId)).limit(1);
+
+  if (existing) {
+    // Update — preserve edit history
+    let editHistory: unknown[] = [];
+    try { editHistory = JSON.parse(existing.editHistoryJson ?? "[]"); } catch { /**/ }
+    editHistory.push({
+      editedAt: now.toISOString(),
+      editedBy: actor,
+      previousText: existing.reviewText ?? null,
+      previousOverallRating: existing.overallRating,
+    });
+    const [updated] = await db.update(reviewsTable).set({
+      overallRating: overall,
+      reviewText: body.reviewText ?? null,
+      qualityRating: body.qualityRating ?? null,
+      communicationRating: body.communicationRating ?? null,
+      punctualityRating: body.punctualityRating ?? null,
+      professionalismRating: body.professionalismRating ?? null,
+      reviewerAdminEmail: actor,
+      editHistoryJson: JSON.stringify(editHistory),
+    }).where(eq(reviewsTable.id, existing.id)).returning();
+    await db.insert(directAssignmentAuditTable).values({
+      id: generateId(), assignmentId, actor, actorRole: "admin",
+      action: "edit_review",
+      description: `Admin review updated — overall: ${overall}/5`,
+    });
+    res.json(updated);
+    return;
+  }
+
+  // Insert new review
+  const reviewId = generateId();
+  const [created] = await db.insert(reviewsTable).values({
+    id: reviewId,
+    directAssignmentId: assignmentId,
+    reviewType: "admin_direct",
+    providerId: row.assignedProviderId,
+    overallRating: overall,
+    reviewText: body.reviewText ?? null,
+    qualityRating: body.qualityRating ?? null,
+    communicationRating: body.communicationRating ?? null,
+    punctualityRating: body.punctualityRating ?? null,
+    professionalismRating: body.professionalismRating ?? null,
+    reviewerAdminEmail: actor,
+    isVerified: true,
+    isHidden: false,
+    allowFirstName: false,
+    allowWorkPhotos: false,
+  }).returning();
+
+  await db.insert(directAssignmentAuditTable).values({
+    id: generateId(), assignmentId, actor, actorRole: "admin",
+    action: "submit_review",
+    description: `Admin review submitted — overall: ${overall}/5`,
+  });
+
+  res.status(201).json(created);
+});
+
+// ── Provider Hasi Direct performance stats ────────────────────────────────────
+
+// GET /api/admin/direct/providers/:providerId/performance
+router.get("/providers/:providerId/performance", async (req, res) => {
+  const { providerId } = req.params;
+
+  // Assignments received (any invite for this provider that is not just "invited")
+  const [received] = await db.select({ cnt: count() })
+    .from(directAssignmentInvitesTable)
+    .where(eq(directAssignmentInvitesTable.providerId, providerId));
+
+  const [accepted] = await db.select({ cnt: count() })
+    .from(directAssignmentInvitesTable)
+    .where(and(
+      eq(directAssignmentInvitesTable.providerId, providerId),
+      eq(directAssignmentInvitesTable.status, "accepted"),
+    ));
+
+  const [declined] = await db.select({ cnt: count() })
+    .from(directAssignmentInvitesTable)
+    .where(and(
+      eq(directAssignmentInvitesTable.providerId, providerId),
+      eq(directAssignmentInvitesTable.status, "declined"),
+    ));
+
+  // Completed (admin_approved or further)
+  const completedStatuses = ["admin_approved", "ready_for_invoice", "invoiced"];
+  const [completed] = await db.select({ cnt: count() })
+    .from(directAssignmentsTable)
+    .where(and(
+      eq(directAssignmentsTable.assignedProviderId, providerId),
+      inArray(directAssignmentsTable.status, completedStatuses),
+    ));
+
+  // Total approved value
+  const [valueRow] = await db.select({ total: sum(directAssignmentsTable.adminApprovedAmount) })
+    .from(directAssignmentsTable)
+    .where(and(
+      eq(directAssignmentsTable.assignedProviderId, providerId),
+      inArray(directAssignmentsTable.status, completedStatuses),
+    ));
+
+  // Reviews: average overall + per-category
+  const reviewRows = await db.select({
+    overallRating: reviewsTable.overallRating,
+    qualityRating: reviewsTable.qualityRating,
+    communicationRating: reviewsTable.communicationRating,
+    punctualityRating: reviewsTable.punctualityRating,
+    professionalismRating: reviewsTable.professionalismRating,
+  }).from(reviewsTable).where(and(
+    eq(reviewsTable.providerId, providerId),
+    eq(reviewsTable.reviewType, "admin_direct"),
+    eq(reviewsTable.isHidden, false),
+  ));
+
+  const reviewCount = reviewRows.length;
+  const avgOf = (vals: (number | null | undefined)[]) => {
+    const valid = vals.filter((v): v is number => v != null);
+    return valid.length ? parseFloat((valid.reduce((a, b) => a + b, 0) / valid.length).toFixed(2)) : null;
+  };
+
+  // Outstanding fees
+  const [feesRow] = await db.select({ total: sum(providerFeeEntriesTable.amountAwg) })
+    .from(providerFeeEntriesTable)
+    .where(and(
+      eq(providerFeeEntriesTable.providerId, providerId),
+      eq(providerFeeEntriesTable.isBilled, false),
+    ));
+
+  res.json({
+    received: received.cnt,
+    accepted: accepted.cnt,
+    declined: declined.cnt,
+    completed: completed.cnt,
+    totalApprovedValue: valueRow.total ? parseFloat(String(valueRow.total)) : 0,
+    reviewCount,
+    avgOverallRating: avgOf(reviewRows.map(r => r.overallRating)),
+    avgQualityRating: avgOf(reviewRows.map(r => r.qualityRating)),
+    avgCommunicationRating: avgOf(reviewRows.map(r => r.communicationRating)),
+    avgPunctualityRating: avgOf(reviewRows.map(r => r.punctualityRating)),
+    avgProfessionalismRating: avgOf(reviewRows.map(r => r.professionalismRating)),
+    outstandingFeesAwg: feesRow?.total ? parseFloat(String(feesRow.total)) : 0,
+  });
 });
 
 export default router;

@@ -596,4 +596,28 @@ export async function runSeed(): Promise<void> {
   } catch (err) {
     logger.warn({ err }, "direct_invoice status migration check failed (may already exist)");
   }
+
+  // Migration: Task #110 — reviews table extensions for Hasi Direct admin reviews
+  try {
+    // Make job_id nullable so direct reviews (which have no marketplace job) can be stored
+    await db.execute(sql`ALTER TABLE reviews ALTER COLUMN job_id DROP NOT NULL`).catch(() => null);
+    await db.execute(sql`
+      ALTER TABLE reviews
+        ADD COLUMN IF NOT EXISTS direct_assignment_id text,
+        ADD COLUMN IF NOT EXISTS review_type text NOT NULL DEFAULT 'customer',
+        ADD COLUMN IF NOT EXISTS professionalism_rating real,
+        ADD COLUMN IF NOT EXISTS reviewer_admin_email text,
+        ADD COLUMN IF NOT EXISTS hidden_at timestamptz,
+        ADD COLUMN IF NOT EXISTS edit_history_json text
+    `);
+    // One review per direct assignment (partial unique — only enforced when not null)
+    await db.execute(sql`
+      CREATE UNIQUE INDEX IF NOT EXISTS reviews_direct_assignment_unique
+        ON reviews (direct_assignment_id)
+       WHERE direct_assignment_id IS NOT NULL
+    `);
+    logger.info("Schema migration applied: reviews direct-assignment columns");
+  } catch (err) {
+    logger.warn({ err }, "reviews direct-assignment migration check failed (may already exist)");
+  }
 }

@@ -170,6 +170,7 @@ router.get("/:id/reviews", async (req, res) => {
   res.json({
     reviews: reviews.map(r => ({
       id: r.id,
+      reviewType: r.reviewType ?? "customer",
       overallRating: r.overallRating,
       qualityRating: r.qualityRating,
       communicationRating: r.communicationRating,

@@ -13,7 +13,7 @@ import {
   DialogDescription,
 } from '@/components/ui/dialog';
 import { useAuth } from '@/contexts/auth-context';
-import { Loader2, User, CheckCircle, XCircle, AlertCircle, Clock, ChevronRight, Star } from 'lucide-react';
+import { Loader2, User, CheckCircle, XCircle, AlertCircle, Clock, ChevronRight, Star, TrendingUp } from 'lucide-react';
 
 interface Provider {
   id: string;
@@ -76,6 +76,16 @@ export default function AdminProvidersPage() {
   const [actionLoading, setActionLoading] = useState(false);
   const [notes, setNotes] = useState('');
   const [actionSuccess, setActionSuccess] = useState('');
+  const [detailTab, setDetailTab] = useState<'info' | 'performance'>('info');
+  interface DirectPerf {
+    received: number; accepted: number; declined: number; completed: number;
+    totalApprovedValue: number; reviewCount: number;
+    avgOverallRating: number | null; avgQualityRating: number | null;
+    avgCommunicationRating: number | null; avgPunctualityRating: number | null;
+    avgProfessionalismRating: number | null; outstandingFeesAwg: number;
+  }
+  const [perf, setPerf] = useState<DirectPerf | null>(null);
+  const [perfLoading, setPerfLoading] = useState(false);
 
   const fetchProviders = useCallback(async () => {
     setLoading(true);
@@ -98,6 +108,8 @@ export default function AdminProvidersPage() {
     setSelected(p);
     setNotes('');
     setActionSuccess('');
+    setDetailTab('info');
+    setPerf(null);
     setDetailLoading(true);
     try {
       const res = await fetch(`/api/admin/providers/${p.id}`, {
@@ -109,6 +121,16 @@ export default function AdminProvidersPage() {
       }
     } finally {
       setDetailLoading(false);
+    }
+  };
+
+  const loadPerf = async (providerId: string) => {
+    setPerfLoading(true);
+    try {
+      const res = await fetch(`/api/admin/direct/providers/${providerId}/performance`, { credentials: 'include' });
+      if (res.ok) setPerf(await res.json());
+    } finally {
+      setPerfLoading(false);
     }
   };
 
@@ -294,9 +316,106 @@ export default function AdminProvidersPage() {
                 </DialogDescription>
               </DialogHeader>
 
+              {/* Tabs */}
+              <div className="flex border-b mb-1">
+                <button
+                  onClick={() => setDetailTab('info')}
+                  className={`px-4 py-2 text-sm font-medium border-b-2 -mb-px transition-colors ${detailTab === 'info' ? 'border-primary text-primary' : 'border-transparent text-muted-foreground hover:text-foreground'}`}
+                >
+                  Provider Info
+                </button>
+                {selected.hasDirectApproved && (
+                  <button
+                    onClick={() => { setDetailTab('performance'); if (!perf && !perfLoading) loadPerf(selected.id); }}
+                    className={`px-4 py-2 text-sm font-medium border-b-2 -mb-px transition-colors flex items-center gap-1.5 ${detailTab === 'performance' ? 'border-primary text-primary' : 'border-transparent text-muted-foreground hover:text-foreground'}`}
+                  >
+                    <TrendingUp className="h-3.5 w-3.5" />
+                    Hasi Direct Performance
+                  </button>
+                )}
+              </div>
+
               {detailLoading ? (
                 <div className="flex items-center justify-center py-12">
                   <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
+                </div>
+              ) : detailTab === 'performance' ? (
+                <div className="space-y-4 mt-2">
+                  {perfLoading ? (
+                    <div className="flex items-center justify-center py-10">
+                      <Loader2 className="h-5 w-5 animate-spin text-muted-foreground" />
+                    </div>
+                  ) : perf ? (
+                    <>
+                      {/* Assignment counts */}
+                      <section>
+                        <h3 className="text-sm font-semibold text-muted-foreground uppercase tracking-wide mb-3">Assignment Activity</h3>
+                        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                          {[
+                            { label: 'Received', value: perf.received },
+                            { label: 'Accepted', value: perf.accepted },
+                            { label: 'Declined', value: perf.declined },
+                            { label: 'Completed', value: perf.completed },
+                          ].map(({ label, value }) => (
+                            <div key={label} className="rounded-lg border bg-muted/30 p-3 text-center">
+                              <p className="text-2xl font-bold">{value}</p>
+                              <p className="text-xs text-muted-foreground mt-0.5">{label}</p>
+                            </div>
+                          ))}
+                        </div>
+                      </section>
+
+                      {/* Financial */}
+                      <section>
+                        <h3 className="text-sm font-semibold text-muted-foreground uppercase tracking-wide mb-3">Financials</h3>
+                        <dl className="grid grid-cols-2 gap-3 text-sm">
+                          <div className="rounded-lg border p-3">
+                            <dt className="text-xs text-muted-foreground">Total Approved Value</dt>
+                            <dd className="font-bold text-lg mt-0.5">AWG {perf.totalApprovedValue.toFixed(2)}</dd>
+                          </div>
+                          <div className="rounded-lg border p-3">
+                            <dt className="text-xs text-muted-foreground">Outstanding Fees</dt>
+                            <dd className={`font-bold text-lg mt-0.5 ${perf.outstandingFeesAwg > 0 ? 'text-red-600' : 'text-green-700'}`}>
+                              AWG {perf.outstandingFeesAwg.toFixed(2)}
+                            </dd>
+                          </div>
+                        </dl>
+                      </section>
+
+                      {/* Ratings */}
+                      <section>
+                        <h3 className="text-sm font-semibold text-muted-foreground uppercase tracking-wide mb-3">
+                          Quality Ratings ({perf.reviewCount} review{perf.reviewCount !== 1 ? 's' : ''})
+                        </h3>
+                        {perf.reviewCount === 0 ? (
+                          <p className="text-sm text-muted-foreground">No admin reviews submitted yet.</p>
+                        ) : (
+                          <div className="space-y-2">
+                            {([
+                              ['Overall', perf.avgOverallRating],
+                              ['Quality', perf.avgQualityRating],
+                              ['Communication', perf.avgCommunicationRating],
+                              ['Punctuality', perf.avgPunctualityRating],
+                              ['Professionalism', perf.avgProfessionalismRating],
+                            ] as [string, number | null][]).filter(([, v]) => v != null).map(([label, val]) => (
+                              <div key={label} className="flex items-center gap-3 text-sm">
+                                <span className="w-28 text-muted-foreground shrink-0">{label}</span>
+                                <div className="flex">
+                                  {Array.from({ length: 5 }).map((_, i) => (
+                                    <Star key={i} className="h-3.5 w-3.5"
+                                      style={{ fill: val! > i ? '#FFB51B' : 'transparent', color: val! > i ? '#FFB51B' : '#CBD5E1' }} />
+                                  ))}
+                                </div>
+                                <span className="font-medium">{val!.toFixed(1)}</span>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                      </section>
+                    </>
+                  ) : (
+                    <p className="text-sm text-muted-foreground">Unable to load performance data.</p>
+                  )}
                 </div>
               ) : (
                 <div className="space-y-5 mt-2">
