@@ -1,0 +1,482 @@
+Improve push-notification onboarding for providers, administrators, and customers.
+
+The VAPID keys are already configured and the push-notification system is working.
+
+Do not rebuild the notification system, change the existing event logic, redesign dashboards, or add unrelated features.
+
+The goal is only to make notification setup clear and easy to discover.
+
+PART 1 — PROVIDER AND ADMIN NOTIFICATION ONBOARDING
+
+Currently, providers and administrators can enable push notifications through the notification bell dropdown.
+
+Keep that option, but also show a clear onboarding banner after login.
+
+WHO SHOULD SEE IT
+
+Show the banner only to:
+
+- Logged-in providers
+- Logged-in administrators
+- Users who have not already enabled push notifications
+- Users who have not permanently denied browser notification permission
+- Users who are not already running Hasi with an active push subscription
+
+Do not show it to:
+
+- Logged-out visitors
+- Public customers
+- Users who already enabled notifications
+- Users currently using the installed app with an active subscription
+
+PROVIDER BANNER
+
+English:
+
+Title:
+“Don’t miss new opportunities”
+
+Message:
+“Enable notifications to receive new opportunities and important updates even when Hasi Aruba is closed.”
+
+Primary button:
+“Enable notifications”
+
+Secondary action:
+“Not now”
+
+Spanish:
+
+Title:
+“No pierdas nuevas oportunidades”
+
+Message:
+“Activa las notificaciones para recibir nuevas oportunidades y actualizaciones importantes incluso cuando Hasi Aruba esté cerrado.”
+
+Primary button:
+“Activar notificaciones”
+
+Secondary action:
+“Ahora no”
+
+ADMIN BANNER
+
+English:
+
+Title:
+“Stay updated”
+
+Message:
+“Enable notifications to receive important platform alerts even when Hasi Aruba is closed.”
+
+Primary button:
+“Enable notifications”
+
+Secondary action:
+“Not now”
+
+Spanish:
+
+Title:
+“Mantente informado”
+
+Message:
+“Activa las notificaciones para recibir alertas importantes de la plataforma incluso cuando Hasi Aruba esté cerrado.”
+
+Primary button:
+“Activar notificaciones”
+
+Secondary action:
+“Ahora no”
+
+PERMISSION BEHAVIOR
+
+Do not automatically trigger the browser’s native notification permission popup when the page loads.
+
+Only call Notification.requestPermission() after the user clicks:
+
+- Enable notifications
+- Activar notificaciones
+
+If permission is granted:
+
+1. Create and save the push subscription.
+2. Hide the onboarding banner.
+3. Update the bell dropdown to show:
+   - English: “Push notifications on”
+   - Spanish: “Notificaciones push activadas”
+4. Confirm the subscription was actually stored before showing success.
+5. Do not create duplicate subscriptions for the same browser and device.
+
+If the user selects Not now:
+
+1. Hide the banner.
+2. Save the dismissal in localStorage or the existing preference system.
+3. Allow the banner to appear again after 7 days.
+4. Do not show it on every login.
+
+If browser notification permission is denied:
+
+1. Do not repeatedly request permission.
+2. Hide the enable button where appropriate.
+3. Show simple instructions inside the notification settings or bell dropdown.
+
+English:
+“Notifications are blocked in your browser or phone settings. Enable them there to receive Hasi Aruba updates.”
+
+Spanish:
+“Las notificaciones están bloqueadas en la configuración de tu navegador o teléfono. Actívalas allí para recibir actualizaciones de Hasi Aruba.”
+
+Keep the existing manual enable option inside the notification bell dropdown.
+
+PART 2 — CUSTOMER PUSH-NOTIFICATION ONBOARDING
+
+Customers do not have accounts.
+
+Add optional customer push notifications without creating customer accounts.
+
+Email remains the primary customer notification channel.
+
+WHEN TO SHOW IT
+
+After a customer successfully submits a request and reaches the confirmation or secure status page, show a dismissible notification card.
+
+Do not show it:
+
+- On the public homepage
+- Before a request is submitted
+- On unrelated public pages
+- If notifications are already enabled for that device and request
+- If browser permission was permanently denied
+
+CUSTOMER CARD
+
+English:
+
+Title:
+“Get updates about your request”
+
+Message:
+“Enable notifications to know when providers respond or when your request changes.”
+
+Primary button:
+“Enable notifications”
+
+Secondary action:
+“Not now”
+
+Spanish:
+
+Title:
+“Recibe actualizaciones sobre tu solicitud”
+
+Message:
+“Activa las notificaciones para saber cuándo respondan los proveedores o cambie el estado de tu solicitud.”
+
+Primary button:
+“Activar notificaciones”
+
+Secondary action:
+“Ahora no”
+
+Do not automatically open the browser permission prompt.
+
+Only request browser permission after the customer clicks the Enable notifications button.
+
+If permission is granted:
+
+1. Save the push subscription.
+2. Securely associate the subscription with that request.
+3. Confirm the request tracking token on the server.
+4. Hide the onboarding card.
+5. Show a small success state.
+
+English:
+“Notifications enabled”
+
+Spanish:
+“Notificaciones activadas”
+
+If the customer selects Not now:
+
+1. Hide the card for that request.
+2. Save the dismissal.
+3. Do not show it repeatedly every time the status page opens.
+4. Keep a smaller “Enable notifications” option available later on the secure status page.
+
+PART 3 — CUSTOMER NOTIFICATION EVENTS
+
+Customer push notifications should be sent for important request events only.
+
+Send customer push notifications when:
+
+- A quotation becomes available
+- An inspection offer becomes available
+- An inspection is scheduled
+- An inspection is completed
+- A final quotation becomes available
+- A provider is selected
+- An appointment is approaching
+- A provider marks work completed
+- Customer completion confirmation is required
+- Additional provider options become available
+- A selected provider cancels
+- An important issue requires customer attention
+
+Do not send a customer push notification when:
+
+- A provider only views the request
+- A provider marks the request as reviewing
+- An internal admin note is added
+- A scheduler checks the request without changing anything
+
+Use the existing notification event system where possible.
+
+Do not create duplicate event logic.
+
+PART 4 — CUSTOMER SECURITY
+
+Customer push subscriptions must be securely linked to the correct request.
+
+Requirements:
+
+- Do not require a customer account.
+- Verify the secure tracking token on the server before associating the subscription.
+- One device may subscribe to more than one customer request.
+- One request may have more than one authorized device subscription if needed.
+- Prevent duplicate subscriptions.
+- Prevent duplicate notification delivery.
+- Opening a notification must lead to the correct secure request status page.
+- Validate the tracking token again before returning private request information.
+
+Never include sensitive information inside the push notification text.
+
+Do not include:
+
+- Customer full name
+- Phone number
+- Email address
+- Exact street address
+- Exact private job description
+- Uploaded photo details
+- Provider phone number
+- Provider email address
+- Authentication tokens
+- Secure tracking tokens
+
+Safe notification examples:
+
+- “A new provider option is available.”
+- “Your inspection has been scheduled.”
+- “A final quotation is ready.”
+- “Please confirm whether the work was completed.”
+
+PART 5 — IPHONE AND IPAD
+
+Web push on iPhone or iPad may require Hasi Aruba to be installed on the Home Screen.
+
+If the customer, provider, or administrator is using iPhone or iPad and Hasi is not installed:
+
+1. Do not falsely report that push notifications were enabled.
+2. Show the existing Hasi installation instructions first.
+3. Explain that notifications can be enabled after installing the app.
+
+English:
+
+Title:
+“Install Hasi Aruba first”
+
+Message:
+“To receive notifications on your iPhone, add Hasi Aruba to your Home Screen, open the installed app, and then enable notifications.”
+
+Steps:
+
+1. Open Hasi Aruba in Safari.
+2. Tap the Share button.
+3. Select Add to Home Screen.
+4. Enable Open as Web App if shown.
+5. Tap Add.
+6. Open Hasi from the Home Screen.
+7. Enable notifications.
+
+Spanish:
+
+Title:
+“Instala Hasi Aruba primero”
+
+Message:
+“Para recibir notificaciones en tu iPhone, agrega Hasi Aruba a tu pantalla de inicio, abre la app instalada y luego activa las notificaciones.”
+
+Steps:
+
+1. Abre Hasi Aruba en Safari.
+2. Toca el botón Compartir.
+3. Selecciona Agregar a pantalla de inicio.
+4. Activa Abrir como app web si aparece.
+5. Toca Agregar.
+6. Abre Hasi desde la pantalla de inicio.
+7. Activa las notificaciones.
+
+Use both:
+
+- window.matchMedia("(display-mode: standalone)")
+- navigator.standalone
+
+to detect whether Hasi is already running as an installed app.
+
+Do not depend on beforeinstallprompt for iPhone or iPad.
+
+PART 6 — ANDROID AND SUPPORTED BROWSERS
+
+On Android and supported desktop browsers:
+
+- Use the existing beforeinstallprompt flow where available.
+- Allow Hasi to be installed before enabling notifications.
+- Only trigger the native notification permission prompt after the user clicks Enable notifications.
+- Confirm a valid push subscription is saved before reporting success.
+
+PART 7 — SUBSCRIPTION MANAGEMENT
+
+Support the following subscription behavior:
+
+- Store subscriptions securely.
+- Allow multiple devices per provider or administrator.
+- Allow a customer device to follow multiple requests.
+- Remove expired or invalid subscriptions automatically.
+- Prevent duplicate endpoint records.
+- Allow logged-in users to disable push notifications.
+- Remove or deactivate that device’s subscription when disabled.
+- Do not disable email or in-app notifications when push is disabled.
+
+For provider and admin notification settings, show:
+
+- Push notifications on
+- Push notifications off
+- Enable notifications
+- Disable notifications
+
+Add Spanish translations.
+
+PART 8 — CUSTOMER NOTIFICATION ENDING
+
+Stop sending normal customer push notifications when:
+
+- The request is cancelled and permanently closed
+- The completed job’s follow-up or issue-reporting period has ended
+- The request tracking access is revoked
+- The subscription is disabled
+- The subscription is expired or invalid
+
+Do not remove historical notification records required for auditing.
+
+Email and consented WhatsApp updates should continue according to the existing workflow.
+
+PART 9 — TESTING
+
+Test the complete onboarding flow.
+
+PROVIDER TEST
+
+1. Log in as a provider with no push subscription.
+2. Confirm the dashboard banner appears.
+3. Confirm the browser permission popup does not appear automatically.
+4. Click Enable notifications.
+5. Accept browser permission.
+6. Confirm the subscription is saved.
+7. Confirm the banner disappears.
+8. Confirm the bell shows Push notifications on.
+9. Trigger a new provider opportunity.
+10. Confirm the provider receives the push while Hasi is closed.
+11. Tap the notification.
+12. Confirm it opens the correct opportunity.
+
+ADMIN TEST
+
+1. Log in as an administrator with no push subscription.
+2. Confirm the admin onboarding banner appears.
+3. Enable notifications.
+4. Trigger an admin alert.
+5. Confirm the notification opens the correct admin page.
+
+CUSTOMER TEST
+
+1. Submit a new test request.
+2. Reach the secure status page.
+3. Confirm the customer notification card appears.
+4. Confirm browser permission does not appear automatically.
+5. Click Enable notifications.
+6. Confirm the subscription is associated with the correct request.
+7. Submit a provider quotation.
+8. Confirm the customer receives a push notification.
+9. Tap the notification.
+10. Confirm it opens the correct secure request page.
+11. Confirm no private information appears in the notification text.
+
+MULTIPLE REQUEST TEST
+
+1. Submit two customer requests from the same device.
+2. Subscribe the device to both requests.
+3. Trigger different events for each request.
+4. Confirm each notification opens the correct request.
+5. Confirm no duplicate pushes are sent.
+
+DISMISSAL TEST
+
+1. Select Not now.
+2. Confirm the banner or card disappears.
+3. Reload the page.
+4. Confirm it does not immediately return.
+5. Confirm provider and admin onboarding may appear again after 7 days.
+6. Confirm customer onboarding remains available through a smaller status-page option.
+
+DENIED PERMISSION TEST
+
+1. Deny browser notification permission.
+2. Confirm Hasi does not repeatedly request it.
+3. Confirm clear browser or phone settings instructions appear.
+
+IOS TEST
+
+1. Open Hasi in Safari on a real iPhone or iPad.
+2. Confirm the Add to Home Screen guidance appears.
+3. Install Hasi.
+4. Open the installed Hasi app.
+5. Enable notifications.
+6. Confirm a real background notification is received.
+
+Do not report iPhone push as tested using only desktop browser emulation.
+
+DUPLICATE TEST
+
+1. Run the same notification event more than once.
+2. Confirm only one notification is created and sent.
+3. Confirm duplicate push subscriptions are not stored.
+
+IMPORTANT
+
+- Do not automatically request browser notification permission on page load.
+- Do not repeatedly bother users who dismiss or deny.
+- Do not show customer notification onboarding before a request is submitted.
+- Do not require customers to create accounts.
+- Do not expose private customer information.
+- Do not rebuild the working notification system.
+- Do not change the existing quote, inspection, matching, job, fee, or completion workflows.
+- Make only the onboarding, subscription-association, and settings changes required here.
+
+After completion, report:
+
+- Existing functionality reused
+- Files changed
+- Provider onboarding added
+- Admin onboarding added
+- Customer onboarding added
+- iPhone behavior implemented
+- Android behavior implemented
+- Subscription security implemented
+- Notification events connected
+- Tests passed
+- Tests failed
+- Real devices tested
+- Remaining limitations
+
+Create a checkpoint and stop.
