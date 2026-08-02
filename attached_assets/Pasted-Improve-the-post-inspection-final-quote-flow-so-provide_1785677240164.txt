@@ -1,0 +1,85 @@
+Improve the post-inspection final quote flow so providers with multiple jobs cannot confuse requests.
+
+Each final quotation must be linked to the exact job being viewed.
+
+PROVIDER JOBS LIST
+
+For every provider job card, show:
+
+- Job title
+- Request number
+- Area
+- Current status
+- Appointment or inspection date where applicable
+- A clear “Open job” button
+
+Do not use one generic final-quote button for the entire Jobs page.
+
+Each job action must use that job’s unique ID.
+
+JOB PAGE
+
+When the provider opens a specific inspection job, the page already knows:
+
+- Provider ID
+- Job ID
+- Request ID
+- Inspection response ID
+- Customer request
+
+If the inspection is completed and no final quote exists, show:
+
+English:
+“Submit final quote”
+
+Spanish:
+“Enviar cotización final”
+
+The button may either:
+
+1. Open the quotation form directly on that job page, or
+2. Open the existing quotation page using a secure job-specific link
+
+Either option is acceptable, but the provider must not need to locate the original invitation manually.
+
+The link must be tied to that exact job, for example through a secure server-generated job or response reference.
+
+AFTER A FINAL QUOTE EXISTS
+
+Replace the action with:
+
+English:
+“View final quote”
+“Edit final quote”
+
+Spanish:
+“Ver cotización final”
+“Editar cotización final”
+
+Allow editing only while the customer has not:
+
+- Accepted the quote
+- Declined the quote
+- Closed the request
+
+After acceptance or decline, make the quote read-only.
+
+MULTIPLE JOB SAFETY
+
+Test with a provider who has at least three active jobs.
+
+Confirm:
+
+1. Each job opens its own correct page.
+2. Submit final quote creates a quote for only that job.
+3. Editing one final quote does not change another job.
+4. Job and request IDs are validated on the server.
+5. The provider cannot change the URL to access another provider’s job.
+6. Repeated clicks do not create duplicate final quotes.
+7. The original invitation link remains available only as a fallback.
+
+Do not create a generic quotation page that makes the provider select which job they are quoting.
+
+The correct flow is:
+
+Jobs list → Open the specific job → Submit or edit the final quote for that job.
