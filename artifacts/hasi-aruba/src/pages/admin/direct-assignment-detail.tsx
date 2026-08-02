@@ -401,7 +401,7 @@ export default function AdminDirectAssignmentDetailPage() {
                   <div className="bg-white rounded-lg border p-4 space-y-3 text-sm">
                     {data.completionFinalAmount != null && (
                       <div className="flex gap-3">
-                        <span className="text-muted-foreground w-40 shrink-0">Final Amount:</span>
+                        <span className="text-muted-foreground w-40 shrink-0">Labor Cost:</span>
                         <span className="font-semibold">{currency} {data.completionFinalAmount.toFixed(2)}</span>
                       </div>
                     )}
@@ -425,7 +425,7 @@ export default function AdminDirectAssignmentDetailPage() {
                     )}
                     {completionBreakdown.length > 0 && (
                       <div>
-                        <p className="text-muted-foreground mb-1">Cost Breakdown:</p>
+                        <p className="text-muted-foreground mb-1">Materials:</p>
                         <table className="w-full text-sm">
                           <tbody>
                             {completionBreakdown.map((item, i) => (
@@ -436,6 +436,14 @@ export default function AdminDirectAssignmentDetailPage() {
                             ))}
                           </tbody>
                         </table>
+                      </div>
+                    )}
+                    {data.completionFinalAmount != null && (
+                      <div className="flex gap-3 border-t pt-2">
+                        <span className="text-muted-foreground w-40 shrink-0 font-semibold">Total:</span>
+                        <span className="font-semibold">
+                          {currency} {(data.completionFinalAmount + completionBreakdown.reduce((s, b) => s + b.amount, 0)).toFixed(2)}
+                        </span>
                       </div>
                     )}
                     {completionImages.length > 0 && (

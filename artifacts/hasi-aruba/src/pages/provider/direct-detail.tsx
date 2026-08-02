@@ -671,6 +671,18 @@ export default function ProviderDirectDetailPage() {
                         <Plus className="h-3.5 w-3.5 mr-1" />
                         {t('direct.addLineItem')}
                       </Button>
+                      {/* Live total row */}
+                      {(() => {
+                        const labor = parseFloat(completionAmount) || 0;
+                        const materialsSum = breakdown.reduce((sum, b) => sum + (b.amount || 0), 0);
+                        const total = labor + materialsSum;
+                        return (
+                          <div className="flex items-center justify-between border-t pt-2 mt-1">
+                            <span className="text-xs font-semibold text-foreground">{t('direct.totalAmount')}</span>
+                            <span className="text-sm font-semibold">AWG {total.toFixed(2)}</span>
+                          </div>
+                        );
+                      })()}
                     </div>
 
                     <div className="flex gap-3 pt-1">
@@ -703,6 +715,41 @@ export default function ProviderDirectDetailPage() {
                     <span className="text-muted-foreground w-32 shrink-0">{t('direct.completionAmount')}:</span>
                     <span className="font-medium">AWG {data.completionFinalAmount.toFixed(2)}</span>
                   </div>
+                  {/* Materials breakdown + Total */}
+                  {(() => {
+                    let bk: BreakdownItem[] = [];
+                    try { bk = JSON.parse(data.completionBreakdownJson); } catch { /**/ }
+                    if (bk.length === 0) {
+                      // No materials — show total = labor
+                      return (
+                        <div className="flex gap-2 border-t pt-2">
+                          <span className="text-muted-foreground w-32 shrink-0 font-semibold">{t('direct.totalAmount')}:</span>
+                          <span className="font-semibold">AWG {data.completionFinalAmount!.toFixed(2)}</span>
+                        </div>
+                      );
+                    }
+                    const materialsSum = bk.reduce((s, b) => s + b.amount, 0);
+                    const total = data.completionFinalAmount! + materialsSum;
+                    return (
+                      <div className="space-y-2">
+                        <p className="text-muted-foreground">{t('direct.breakdownOptional')}:</p>
+                        <table className="w-full text-sm">
+                          <tbody>
+                            {bk.map((item, i) => (
+                              <tr key={i} className="border-b last:border-0">
+                                <td className="py-1">{item.label}</td>
+                                <td className="py-1 text-right font-medium">AWG {item.amount.toFixed(2)}</td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                        <div className="flex gap-2 border-t pt-2">
+                          <span className="text-muted-foreground w-32 shrink-0 font-semibold">{t('direct.totalAmount')}:</span>
+                          <span className="font-semibold">AWG {total.toFixed(2)}</span>
+                        </div>
+                      </div>
+                    );
+                  })()}
                   {data.completionDate && (
                     <div className="flex gap-2">
                       <span className="text-muted-foreground w-32 shrink-0">{t('direct.completionDate')}:</span>
