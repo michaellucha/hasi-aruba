@@ -1,0 +1,253 @@
+import { useState, useEffect, useCallback } from 'react';
+import { useLocation } from 'wouter';
+import { AdminLayout } from '@/components/admin-layout';
+import { Card } from '@/components/ui/card';
+import { Button } from '@/components/ui/button';
+import { useAuth } from '@/contexts/auth-context';
+import {
+  Loader2, Receipt, ChevronRight, Building2, User,
+} from 'lucide-react';
+
+// ─── Types ────────────────────────────────────────────────────────────────────
+
+interface AdminDirectInvoice {
+  id: string;
+  invoiceNumber: string | null;
+  billingPeriod: string | null;
+  invoiceDate: string | null;
+  status: string;
+  subtotal: number;
+  taxAmount: number;
+  totalAmount: number;
+  currency: string;
+  finalizedAt: string | null;
+  paidAt: string | null;
+  createdAt: string;
+  providerId: string;
+  providerName: string | null;
+  clientOrgName: string | null;
+}
+
+interface Provider {
+  id: string;
+  displayName: string;
+}
+
+// ─── Constants ────────────────────────────────────────────────────────────────
+
+const STATUS_STYLES: Record<string, string> = {
+  draft:                'bg-gray-100 text-gray-600 border-gray-200',
+  finalizing:           'bg-gray-100 text-gray-500 border-gray-200',
+  finalized:            'bg-green-50 text-green-700 border-green-200',
+  downloaded:           'bg-blue-50 text-blue-700 border-blue-200',
+  provider_marked_sent: 'bg-indigo-50 text-indigo-700 border-indigo-200',
+  paid:                 'bg-emerald-50 text-emerald-700 border-emerald-200',
+  corrected:            'bg-amber-50 text-amber-700 border-amber-200',
+  cancelled:            'bg-gray-100 text-gray-400 border-gray-200',
+};
+
+const STATUS_LABELS: Record<string, string> = {
+  draft:                'Draft',
+  finalizing:           'Finalizing',
+  finalized:            'Finalized',
+  downloaded:           'Downloaded',
+  provider_marked_sent: 'Sent',
+  paid:                 'Paid',
+  corrected:            'Corrected',
+  cancelled:            'Cancelled',
+};
+
+const STATUS_FILTER_TABS = [
+  { key: '', label: 'All' },
+  { key: 'draft', label: 'Draft' },
+  { key: 'finalized', label: 'Finalized' },
+  { key: 'downloaded', label: 'Downloaded' },
+  { key: 'provider_marked_sent', label: 'Sent' },
+  { key: 'paid', label: 'Paid' },
+];
+
+function StatusBadge({ status }: { status: string }) {
+  return (
+    <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium border ${STATUS_STYLES[status] ?? 'bg-gray-100 text-gray-600 border-gray-200'}`}>
+      {STATUS_LABELS[status] ?? status}
+    </span>
+  );
+}
+
+// ─── Page ─────────────────────────────────────────────────────────────────────
+
+export default function AdminDirectInvoicesPage() {
+  const [, navigate] = useLocation();
+  const { token } = useAuth();
+
+  const [invoices, setInvoices] = useState<AdminDirectInvoice[]>([]);
+  const [providers, setProviders] = useState<Provider[]>([]);
+  const [loading, setLoading] = useState(true);
+
+  const [statusFilter, setStatusFilter] = useState('');
+  const [providerFilter, setProviderFilter] = useState('');
+
+  const fetchInvoices = useCallback(async () => {
+    setLoading(true);
+    try {
+      const res = await fetch('/api/admin/direct/invoices', {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (res.ok) {
+        setInvoices(await res.json());
+      }
+    } finally {
+      setLoading(false);
+    }
+  }, [token]);
+
+  useEffect(() => {
+    fetchInvoices();
+    fetch('/api/admin/direct/providers?approved=true', {
+      headers: { Authorization: `Bearer ${token}` },
+    })
+      .then(r => r.ok ? r.json() : [])
+      .then((ps: Provider[]) => setProviders(Array.isArray(ps) ? ps : []))
+      .catch(() => {});
+  }, [fetchInvoices, token]);
+
+  // Client-side filter (all data is loaded at once)
+  const filtered = invoices.filter(inv => {
+    if (statusFilter && inv.status !== statusFilter) return false;
+    if (providerFilter && inv.providerId !== providerFilter) return false;
+    return true;
+  });
+
+  return (
+    <AdminLayout>
+      <div className="space-y-6">
+        {/* Header */}
+        <div className="flex items-center justify-between flex-wrap gap-3">
+          <div>
+            <h1 className="font-display text-3xl font-bold">Direct Invoices</h1>
+            <p className="text-muted-foreground text-sm mt-1">
+              {filtered.length} invoice{filtered.length !== 1 ? 's' : ''}
+              {(statusFilter || providerFilter) ? ' matching filters' : ' total'}
+            </p>
+          </div>
+        </div>
+
+        {/* Filters row */}
+        <div className="flex flex-wrap items-center gap-3">
+          {/* Provider filter */}
+          <select
+            value={providerFilter}
+            onChange={e => setProviderFilter(e.target.value)}
+            className="h-9 rounded-md border border-input bg-background px-3 text-sm min-w-[180px]"
+          >
+            <option value="">All Providers</option>
+            {providers.map(p => (
+              <option key={p.id} value={p.id}>{p.displayName}</option>
+            ))}
+          </select>
+        </div>
+
+        {/* Status tabs */}
+        <div className="flex gap-1 border-b flex-wrap">
+          {STATUS_FILTER_TABS.map(tab => (
+            <button
+              key={tab.key}
+              onClick={() => setStatusFilter(tab.key)}
+              className={`px-4 py-2 text-sm font-medium border-b-2 -mb-px transition-colors ${
+                statusFilter === tab.key
+                  ? 'border-primary text-primary'
+                  : 'border-transparent text-muted-foreground hover:text-foreground'
+              }`}
+            >
+              {tab.label}
+            </button>
+          ))}
+        </div>
+
+        {/* Table */}
+        {loading ? (
+          <div className="flex items-center justify-center py-16">
+            <Loader2 className="h-8 w-8 animate-spin text-muted-foreground" />
+          </div>
+        ) : filtered.length === 0 ? (
+          <div className="text-center py-16">
+            <Receipt className="h-12 w-12 text-muted-foreground mx-auto mb-4" />
+            <p className="text-muted-foreground font-medium">No invoices found</p>
+            {(statusFilter || providerFilter) && (
+              <button
+                onClick={() => { setStatusFilter(''); setProviderFilter(''); }}
+                className="mt-2 text-sm text-primary hover:underline"
+              >
+                Clear filters
+              </button>
+            )}
+          </div>
+        ) : (
+          <Card>
+            <div className="overflow-x-auto">
+              <table className="w-full text-sm">
+                <thead>
+                  <tr className="border-b bg-muted/40">
+                    <th className="px-4 py-3 text-left font-medium text-muted-foreground">Invoice #</th>
+                    <th className="px-4 py-3 text-left font-medium text-muted-foreground">Provider</th>
+                    <th className="px-4 py-3 text-left font-medium text-muted-foreground">Client Org</th>
+                    <th className="px-4 py-3 text-left font-medium text-muted-foreground">Period</th>
+                    <th className="px-4 py-3 text-right font-medium text-muted-foreground">Total</th>
+                    <th className="px-4 py-3 text-left font-medium text-muted-foreground">Status</th>
+                    <th className="px-4 py-3 text-left font-medium text-muted-foreground">Date</th>
+                    <th className="px-4 py-3" />
+                  </tr>
+                </thead>
+                <tbody className="divide-y">
+                  {filtered.map(inv => (
+                    <tr
+                      key={inv.id}
+                      className="hover:bg-muted/20 transition-colors cursor-pointer"
+                      onClick={() => navigate(`/admin/direct/invoices/${inv.id}`)}
+                    >
+                      <td className="px-4 py-3">
+                        {inv.invoiceNumber
+                          ? <code className="text-xs bg-muted px-1.5 py-0.5 rounded">{inv.invoiceNumber}</code>
+                          : <span className="text-xs text-muted-foreground italic">Draft</span>
+                        }
+                      </td>
+                      <td className="px-4 py-3">
+                        <div className="flex items-center gap-1.5 text-sm">
+                          <User className="h-3.5 w-3.5 text-muted-foreground shrink-0" />
+                          <span>{inv.providerName ?? '—'}</span>
+                        </div>
+                      </td>
+                      <td className="px-4 py-3">
+                        <div className="flex items-center gap-1.5 text-sm text-muted-foreground">
+                          <Building2 className="h-3.5 w-3.5 shrink-0" />
+                          <span>{inv.clientOrgName ?? '—'}</span>
+                        </div>
+                      </td>
+                      <td className="px-4 py-3 text-muted-foreground text-sm">
+                        {inv.billingPeriod ?? inv.invoiceDate ?? '—'}
+                      </td>
+                      <td className="px-4 py-3 text-right font-semibold tabular-nums">
+                        {inv.currency} {inv.totalAmount.toFixed(2)}
+                      </td>
+                      <td className="px-4 py-3">
+                        <StatusBadge status={inv.status} />
+                      </td>
+                      <td className="px-4 py-3 text-muted-foreground text-xs">
+                        {inv.finalizedAt
+                          ? new Date(inv.finalizedAt).toLocaleDateString()
+                          : new Date(inv.createdAt).toLocaleDateString()}
+                      </td>
+                      <td className="px-4 py-3 text-right">
+                        <ChevronRight className="h-4 w-4 text-muted-foreground" />
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </Card>
+        )}
+      </div>
+    </AdminLayout>
+  );
+}

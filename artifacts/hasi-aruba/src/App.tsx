@@ -56,6 +56,8 @@ import AdminEmailOutboxPage from '@/pages/admin/email-outbox';
 import AdminDirectPage from '@/pages/admin/direct';
 import AdminDirectClientOrgsPage from '@/pages/admin/direct-client-orgs';
 import AdminDirectAssignmentDetailPage from '@/pages/admin/direct-assignment-detail';
+import AdminDirectInvoicesPage from '@/pages/admin/direct-invoices';
+import AdminDirectInvoiceDetailPage from '@/pages/admin/direct-invoice-detail';
 
 import MyRequestsPage from '@/pages/my-requests';
 import FindRequestPage from '@/pages/find-request';
@@ -243,6 +245,16 @@ function Router() {
       <Route path="/admin/direct/client-orgs">
         <ProtectedRoute requiredRole="admin" redirectTo="/admin/login">
           <AdminDirectClientOrgsPage />
+        </ProtectedRoute>
+      </Route>
+      <Route path="/admin/direct/invoices/:id">
+        <ProtectedRoute requiredRole="admin" redirectTo="/admin/login">
+          <AdminDirectInvoiceDetailPage />
+        </ProtectedRoute>
+      </Route>
+      <Route path="/admin/direct/invoices">
+        <ProtectedRoute requiredRole="admin" redirectTo="/admin/login">
+          <AdminDirectInvoicesPage />
         </ProtectedRoute>
       </Route>
       <Route path="/admin/direct/assignments/:id">

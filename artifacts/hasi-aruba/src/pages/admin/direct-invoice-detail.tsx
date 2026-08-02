@@ -1,0 +1,393 @@
+import { useEffect, useState } from 'react';
+import { useLocation, useParams } from 'wouter';
+import { AdminLayout } from '@/components/admin-layout';
+import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { Button } from '@/components/ui/button';
+import {
+  ArrowLeft, Building2, User, Download, Loader2,
+  Receipt, AlertCircle, CheckCircle, FileText,
+} from 'lucide-react';
+import { useAuth } from '@/contexts/auth-context';
+import { useToast } from '@/hooks/use-toast';
+
+// ─── Types ────────────────────────────────────────────────────────────────────
+
+interface InvoiceJob {
+  id: string;
+  invoiceId: string;
+  eligibleJobId: string;
+  assignmentId: string;
+  approvedAmount: number;
+  assignmentNumber: string | null;
+  propertyName: string | null;
+  completionDate: string | null;
+}
+
+interface ClientOrg {
+  id: string;
+  name: string;
+  financeEmail: string;
+  billingAddress: string | null;
+  defaultCurrency: string;
+}
+
+interface InvoiceDetail {
+  id: string;
+  invoiceNumber: string | null;
+  billingPeriod: string | null;
+  invoiceDate: string | null;
+  status: string;
+  language: string;
+  subtotal: number;
+  taxAmount: number;
+  totalAmount: number;
+  currency: string;
+  pdfStorageKey: string | null;
+  proofOfWorkPdfStorageKey: string | null;
+  finalizedAt: string | null;
+  downloadedAt: string | null;
+  markedSentAt: string | null;
+  paidAt: string | null;
+  paidBy: string | null;
+  createdAt: string;
+  providerId: string;
+  providerName: string | null;
+  clientOrg: ClientOrg | null;
+  jobs: InvoiceJob[];
+}
+
+// ─── Constants ────────────────────────────────────────────────────────────────
+
+const STATUS_STYLES: Record<string, string> = {
+  draft:                'bg-gray-100 text-gray-600',
+  finalizing:           'bg-gray-100 text-gray-500',
+  finalized:            'bg-green-100 text-green-700',
+  downloaded:           'bg-blue-100 text-blue-700',
+  provider_marked_sent: 'bg-indigo-100 text-indigo-700',
+  paid:                 'bg-emerald-100 text-emerald-700',
+  corrected:            'bg-amber-100 text-amber-700',
+  cancelled:            'bg-gray-100 text-gray-400',
+};
+
+const STATUS_LABELS: Record<string, string> = {
+  draft:                'Draft',
+  finalizing:           'Finalizing',
+  finalized:            'Finalized',
+  downloaded:           'Downloaded',
+  provider_marked_sent: 'Sent by Provider',
+  paid:                 'Paid',
+  corrected:            'Corrected',
+  cancelled:            'Cancelled',
+};
+
+// ─── PDF download helper ──────────────────────────────────────────────────────
+
+function PdfDownloadButton({
+  label,
+  endpoint,
+  icon: Icon,
+}: {
+  label: string;
+  endpoint: string;
+  icon: React.ElementType;
+}) {
+  const { token } = useAuth();
+  const { toast } = useToast();
+  const [busy, setBusy] = useState(false);
+
+  const handleClick = async () => {
+    if (busy) return;
+    setBusy(true);
+    try {
+      const res = await fetch(endpoint, {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (!res.ok) throw new Error('Failed to get download URL');
+      const { url } = await res.json();
+      const a = document.createElement('a');
+      a.href = url;
+      a.target = '_blank';
+      a.rel = 'noopener noreferrer';
+      a.click();
+    } catch {
+      toast({ title: 'Download failed', description: 'Could not generate the download link.', variant: 'destructive' });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Button variant="outline" onClick={handleClick} disabled={busy} className="gap-2">
+      {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Icon className="h-4 w-4" />}
+      {busy ? 'Preparing…' : label}
+    </Button>
+  );
+}
+
+// ─── Mark paid button ─────────────────────────────────────────────────────────
+
+function MarkPaidButton({ invoiceId, onPaid }: { invoiceId: string; onPaid: () => void }) {
+  const { token } = useAuth();
+  const { toast } = useToast();
+  const [busy, setBusy] = useState(false);
+  const [confirm, setConfirm] = useState(false);
+
+  const handleConfirm = async () => {
+    setBusy(true);
+    try {
+      const res = await fetch(`/api/admin/direct/invoices/${invoiceId}/mark-paid`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error ?? 'Failed');
+      toast({ title: 'Invoice marked as paid' });
+      onPaid();
+    } catch (e: unknown) {
+      toast({ title: 'Error', description: e instanceof Error ? e.message : 'Failed', variant: 'destructive' });
+    } finally {
+      setBusy(false);
+      setConfirm(false);
+    }
+  };
+
+  if (!confirm) {
+    return (
+      <Button
+        variant="outline"
+        onClick={() => setConfirm(true)}
+        className="gap-2 text-emerald-700 border-emerald-300 hover:bg-emerald-50"
+      >
+        <CheckCircle className="h-4 w-4" />
+        Mark as Paid
+      </Button>
+    );
+  }
+
+  return (
+    <div className="flex items-center gap-2">
+      <span className="text-sm text-muted-foreground">Confirm payment received?</span>
+      <Button
+        size="sm"
+        onClick={handleConfirm}
+        disabled={busy}
+        className="gap-1 bg-emerald-600 hover:bg-emerald-700"
+      >
+        {busy && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+        Confirm
+      </Button>
+      <Button size="sm" variant="ghost" onClick={() => setConfirm(false)} disabled={busy}>
+        Cancel
+      </Button>
+    </div>
+  );
+}
+
+// ─── Page ─────────────────────────────────────────────────────────────────────
+
+export default function AdminDirectInvoiceDetailPage() {
+  const [, navigate] = useLocation();
+  const params = useParams<{ id: string }>();
+  const { token } = useAuth();
+
+  const [data, setData] = useState<InvoiceDetail | null>(null);
+  const [loading, setLoading] = useState(true);
+
+  const load = () => {
+    setLoading(true);
+    fetch(`/api/admin/direct/invoices/${params.id}`, {
+      headers: { Authorization: `Bearer ${token}` },
+    })
+      .then(r => r.ok ? r.json() : Promise.reject())
+      .then((d: InvoiceDetail) => { setData(d); setLoading(false); })
+      .catch(() => setLoading(false));
+  };
+
+  useEffect(() => { load(); }, [params.id, token]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const currency = data?.currency ?? 'AWG';
+
+  const canMarkPaid = data && !['draft', 'finalizing', 'paid', 'cancelled'].includes(data.status);
+  const hasPdf = data?.pdfStorageKey;
+  const hasProof = data?.proofOfWorkPdfStorageKey;
+
+  return (
+    <AdminLayout>
+      <div className="max-w-3xl space-y-5">
+        <Button
+          variant="ghost"
+          size="sm"
+          className="-ml-1 text-muted-foreground"
+          onClick={() => navigate('/admin/direct/invoices')}
+        >
+          <ArrowLeft className="h-4 w-4 mr-1" />
+          Back to Direct Invoices
+        </Button>
+
+        {loading && <div className="h-64 rounded-xl bg-muted animate-pulse" />}
+
+        {!loading && !data && (
+          <Card>
+            <CardContent className="flex items-center gap-3 py-10 text-muted-foreground">
+              <AlertCircle className="h-5 w-5 shrink-0" />
+              Invoice not found.
+            </CardContent>
+          </Card>
+        )}
+
+        {!loading && data && (
+          <>
+            {/* ── Header card ── */}
+            <Card>
+              <CardHeader className="pb-3">
+                <div className="flex items-start justify-between flex-wrap gap-3">
+                  <div>
+                    <div className="flex items-center gap-2 mb-1 flex-wrap">
+                      {data.invoiceNumber
+                        ? <code className="text-sm bg-muted px-2 py-0.5 rounded font-mono">{data.invoiceNumber}</code>
+                        : <span className="text-sm text-muted-foreground italic">No invoice number (draft)</span>
+                      }
+                      <span className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium ${STATUS_STYLES[data.status] ?? 'bg-gray-100 text-gray-600'}`}>
+                        {STATUS_LABELS[data.status] ?? data.status}
+                      </span>
+                    </div>
+                    {data.billingPeriod && (
+                      <p className="text-muted-foreground text-sm">Billing period: <span className="font-medium text-foreground">{data.billingPeriod}</span></p>
+                    )}
+                  </div>
+                  <div className="text-right">
+                    <div className="text-2xl font-bold tabular-nums">{currency} {data.totalAmount.toFixed(2)}</div>
+                    {data.taxAmount > 0 && (
+                      <div className="text-xs text-muted-foreground">
+                        Subtotal {currency} {data.subtotal.toFixed(2)} + Tax {currency} {data.taxAmount.toFixed(2)}
+                      </div>
+                    )}
+                  </div>
+                </div>
+              </CardHeader>
+
+              <CardContent className="space-y-3 text-sm">
+                <div className="flex items-center gap-2 text-muted-foreground">
+                  <User className="h-4 w-4 shrink-0" />
+                  <span className="font-medium text-foreground">{data.providerName ?? data.providerId}</span>
+                </div>
+                {data.clientOrg && (
+                  <div className="flex items-start gap-2 text-muted-foreground">
+                    <Building2 className="h-4 w-4 shrink-0 mt-0.5" />
+                    <div>
+                      <span className="font-medium text-foreground">{data.clientOrg.name}</span>
+                      <div className="text-xs">{data.clientOrg.financeEmail}</div>
+                      {data.clientOrg.billingAddress && (
+                        <div className="text-xs whitespace-pre-line">{data.clientOrg.billingAddress}</div>
+                      )}
+                    </div>
+                  </div>
+                )}
+
+                {/* Timeline */}
+                <div className="grid grid-cols-2 gap-x-6 gap-y-1 pt-1 text-xs text-muted-foreground border-t">
+                  <div><span className="font-medium text-foreground">Created:</span> {new Date(data.createdAt).toLocaleString()}</div>
+                  {data.finalizedAt && <div><span className="font-medium text-foreground">Finalized:</span> {new Date(data.finalizedAt).toLocaleString()}</div>}
+                  {data.markedSentAt && <div><span className="font-medium text-foreground">Sent:</span> {new Date(data.markedSentAt).toLocaleString()}</div>}
+                  {data.paidAt && (
+                    <div>
+                      <span className="font-medium text-foreground">Paid:</span>{' '}
+                      {new Date(data.paidAt).toLocaleString()}
+                      {data.paidBy && ` by ${data.paidBy}`}
+                    </div>
+                  )}
+                </div>
+              </CardContent>
+            </Card>
+
+            {/* ── Actions ── */}
+            <div className="flex flex-wrap items-center gap-3">
+              {hasPdf && (
+                <PdfDownloadButton
+                  label="Download Invoice PDF"
+                  endpoint={`/api/admin/direct/invoices/${data.id}/pdf/invoice`}
+                  icon={Download}
+                />
+              )}
+              {hasProof && (
+                <PdfDownloadButton
+                  label="Download Proof of Work"
+                  endpoint={`/api/admin/direct/invoices/${data.id}/pdf/proof`}
+                  icon={FileText}
+                />
+              )}
+              {canMarkPaid && (
+                <MarkPaidButton invoiceId={data.id} onPaid={load} />
+              )}
+            </div>
+
+            {/* ── Line items ── */}
+            {data.jobs.length > 0 && (
+              <Card>
+                <CardHeader className="pb-3">
+                  <CardTitle className="text-base flex items-center gap-2">
+                    <Receipt className="h-4 w-4" />
+                    Line Items ({data.jobs.length})
+                  </CardTitle>
+                </CardHeader>
+                <CardContent className="p-0">
+                  <table className="w-full text-sm">
+                    <thead>
+                      <tr className="border-b bg-muted/30">
+                        <th className="px-4 py-2 text-left font-medium text-muted-foreground">Assignment</th>
+                        <th className="px-4 py-2 text-left font-medium text-muted-foreground">Property</th>
+                        <th className="px-4 py-2 text-left font-medium text-muted-foreground">Completion Date</th>
+                        <th className="px-4 py-2 text-right font-medium text-muted-foreground">Amount</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y">
+                      {data.jobs.map(job => (
+                        <tr key={job.id} className="hover:bg-muted/10">
+                          <td className="px-4 py-3">
+                            {job.assignmentNumber
+                              ? <code className="text-xs bg-muted px-1.5 py-0.5 rounded">{job.assignmentNumber}</code>
+                              : <span className="text-xs text-muted-foreground">—</span>}
+                          </td>
+                          <td className="px-4 py-3 text-sm">{job.propertyName ?? '—'}</td>
+                          <td className="px-4 py-3 text-sm text-muted-foreground">{job.completionDate ?? '—'}</td>
+                          <td className="px-4 py-3 text-right font-semibold tabular-nums">
+                            {currency} {job.approvedAmount.toFixed(2)}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                    <tfoot>
+                      <tr className="border-t bg-muted/30">
+                        <td colSpan={3} className="px-4 py-3 text-sm font-semibold text-right">
+                          {data.taxAmount > 0
+                            ? <>Subtotal</>
+                            : <>Total</>}
+                        </td>
+                        <td className="px-4 py-3 text-right font-semibold tabular-nums">
+                          {currency} {data.subtotal.toFixed(2)}
+                        </td>
+                      </tr>
+                      {data.taxAmount > 0 && (
+                        <>
+                          <tr>
+                            <td colSpan={3} className="px-4 py-2 text-sm text-muted-foreground text-right">Tax</td>
+                            <td className="px-4 py-2 text-right text-sm tabular-nums">{currency} {data.taxAmount.toFixed(2)}</td>
+                          </tr>
+                          <tr className="border-t">
+                            <td colSpan={3} className="px-4 py-3 text-sm font-bold text-right">Total</td>
+                            <td className="px-4 py-3 text-right font-bold tabular-nums">
+                              {currency} {data.totalAmount.toFixed(2)}
+                            </td>
+                          </tr>
+                        </>
+                      )}
+                    </tfoot>
+                  </table>
+                </CardContent>
+              </Card>
+            )}
+          </>
+        )}
+      </div>
+    </AdminLayout>
+  );
+}
