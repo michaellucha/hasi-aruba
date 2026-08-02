@@ -12,3 +12,4 @@ export * from "./notifications";
 export * from "./push_subscriptions";
 export * from "./customer_push_subscriptions";
 export * from "./direct";
+export * from "./ai_assist";

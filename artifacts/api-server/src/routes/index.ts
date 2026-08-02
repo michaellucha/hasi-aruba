@@ -13,6 +13,7 @@ import pricingRouter from "./pricing";
 import settingsRouter from "./settings";
 import storageRouter from "./storage";
 import notificationsRouter from "./notifications";
+import hasiAssistRouter from "./hasi-assist";
 
 const router: IRouter = Router();
 
@@ -30,5 +31,6 @@ router.use("/pricing", pricingRouter);
 router.use("/settings", settingsRouter);
 router.use(storageRouter);
 router.use("/notifications", notificationsRouter);
+router.use("/hasi-assist", hasiAssistRouter);
 
 export default router;

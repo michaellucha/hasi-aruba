@@ -968,3 +968,156 @@ actor?: string;
 action?: string;
 };
 
+// ─── Hasi Assist ──────────────────────────────────────────────────────────────
+
+export interface HasiAssistSettings {
+  assistEnabled: boolean;
+  assistJobEnabled: boolean;
+  assistProviderEnabled: boolean;
+  assistCompletionEnabled: boolean;
+  assistTranslationEnabled: boolean;
+}
+
+export interface HasiAssistSanitizePreview {
+  sanitizedText: string;
+  redactedTypes: string[];
+  /** HMAC signature issued by the server. Must be sent back unchanged on confirmed: true. */
+  previewToken: string;
+  requiresConfirmation: true;
+}
+
+export interface HasiAssistJobDraftInput {
+  text: string;
+  /** The exact sanitizedText returned from the preview step. Required when confirmed is true. */
+  sanitizedText?: string;
+  /** The previewToken issued by the server during preview. Required when confirmed is true. */
+  previewToken?: string;
+  relatedRecordId?: string;
+  confirmed?: boolean;
+}
+
+export interface HasiAssistJobDraftResult {
+  eventId: string;
+  draft: { title: string; description: string; keyTasks: string[] };
+  sanitizedText: string;
+  redactedTypes: string[];
+}
+
+export interface HasiAssistProviderResponseInput {
+  text: string;
+  sanitizedText?: string;
+  previewToken?: string;
+  relatedRecordId?: string;
+  confirmed?: boolean;
+}
+
+export interface HasiAssistProviderResponseResult {
+  eventId: string;
+  draft: { subject: string; body: string };
+  sanitizedText: string;
+  redactedTypes: string[];
+}
+
+export interface HasiAssistInspectionResponseInput {
+  text: string;
+  sanitizedText?: string;
+  previewToken?: string;
+  relatedRecordId?: string;
+  confirmed?: boolean;
+}
+
+export interface HasiAssistInspectionResponseResult {
+  eventId: string;
+  draft: { summary: string; findings: string[]; recommendations: string[] };
+  sanitizedText: string;
+  redactedTypes: string[];
+}
+
+export interface HasiAssistProgressUpdateInput {
+  text: string;
+  sanitizedText?: string;
+  previewToken?: string;
+  relatedRecordId?: string;
+  confirmed?: boolean;
+}
+
+export interface HasiAssistProgressUpdateResult {
+  eventId: string;
+  draft: { update: string; completed: string[]; nextSteps: string[] };
+  sanitizedText: string;
+  redactedTypes: string[];
+}
+
+export interface HasiAssistDelayUpdateInput {
+  text: string;
+  sanitizedText?: string;
+  previewToken?: string;
+  relatedRecordId?: string;
+  confirmed?: boolean;
+}
+
+export interface HasiAssistDelayUpdateResult {
+  eventId: string;
+  draft: { subject: string; message: string };
+  sanitizedText: string;
+  redactedTypes: string[];
+}
+
+export interface HasiAssistCompletionDescriptionInput {
+  text: string;
+  sanitizedText?: string;
+  previewToken?: string;
+  relatedRecordId?: string;
+  confirmed?: boolean;
+}
+
+export interface HasiAssistCompletionDescriptionResult {
+  eventId: string;
+  draft: { description: string; workCompleted: string[] };
+  sanitizedText: string;
+  redactedTypes: string[];
+}
+
+export interface HasiAssistInvoiceDescriptionInput {
+  text: string;
+  sanitizedText?: string;
+  previewToken?: string;
+  relatedRecordId?: string;
+  confirmed?: boolean;
+}
+
+export interface HasiAssistInvoiceDescriptionResult {
+  eventId: string;
+  draft: { lineItems: Array<{ description: string }>; notes: string };
+  sanitizedText: string;
+  redactedTypes: string[];
+}
+
+export interface HasiAssistTranslateInput {
+  text: string;
+  sanitizedText?: string;
+  previewToken?: string;
+  targetLanguage?: string;
+  relatedRecordId?: string;
+  confirmed?: boolean;
+}
+
+export interface HasiAssistTranslateResult {
+  eventId: string;
+  draft: { translatedText: string; detectedSourceLanguage: string };
+  sanitizedText: string;
+  redactedTypes: string[];
+  targetLanguage: string;
+}
+
+export interface HasiAssistRecordApprovalInput {
+  eventId: string;
+  finalApprovedText: string;
+}
+
+export interface HasiAssistError {
+  error: string;
+  code?: string;
+  message?: string;
+}
+

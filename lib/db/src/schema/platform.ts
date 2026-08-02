@@ -17,6 +17,16 @@ import { pgTable, text, boolean, timestamp, real, integer } from "drizzle-orm/pg
     maxActiveInvitations: integer("max_active_invitations").notNull().default(6),
     targetValidOptions: integer("target_valid_options").notNull().default(3),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow().$onUpdate(() => new Date()),
+    // ── Hasi Assist feature toggles ───────────────────────────────────────────
+    assistEnabled: boolean("assist_enabled").notNull().default(false),
+    assistJobEnabled: boolean("assist_job_enabled").notNull().default(true),
+    assistProviderEnabled: boolean("assist_provider_enabled").notNull().default(true),
+    assistCompletionEnabled: boolean("assist_completion_enabled").notNull().default(true),
+    assistTranslationEnabled: boolean("assist_translation_enabled").notNull().default(true),
+    assistDailyLimitPerUser: integer("assist_daily_limit_per_user").notNull().default(20),
+    assistHourlyLimitPerUser: integer("assist_hourly_limit_per_user").notNull().default(10),
+    assistDailyLimitPerOrg: integer("assist_daily_limit_per_org").notNull().default(100),
+    assistModelOverride: text("assist_model_override"),
     });
 
     export const pricingTiersTable = pgTable("pricing_tiers", {

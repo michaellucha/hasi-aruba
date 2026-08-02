@@ -1,4 +1,3 @@
-import { useEffect, useState } from 'react';
 import { useLocation, useParams } from 'wouter';
 import { AdminLayout } from '@/components/admin-layout';
 import { AuthImage } from '@/components/auth-image';
@@ -12,10 +11,11 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import {
   ArrowLeft, Building2, CalendarDays, User, AlertCircle, Clock,
   CheckCircle2, AlertTriangle, XCircle, ImageIcon, FileText, Star,
-  X, UserPlus,
+  X, UserPlus, Download,
 } from 'lucide-react';
 import { useToast } from '@/hooks/use-toast';
 import { useAuth } from '@/contexts/auth-context';
+import { useEffect, useState, useCallback } from 'react';
 
 interface Invite {
   id: string; providerId: string; status: string; invitedAt: string; respondedAt: string | null;
@@ -51,6 +51,40 @@ interface Detail {
   progressNotesJson: string;
 }
 
+/** Downloads a protected storage object with the admin auth token. */
+function AuthDownloadLink({ url, label }: { url: string; label: string }) {
+  const { token } = useAuth();
+  const [busy, setBusy] = useState(false);
+  const handleClick = async () => {
+    if (busy || !token) return;
+    setBusy(true);
+    try {
+      const path = url.replace(/^\/objects\//, '');
+      const res = await fetch(`/api/storage/objects/${path}`, {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (!res.ok) throw new Error('Failed');
+      const blob = await res.blob();
+      const blobUrl = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = blobUrl;
+      a.download = label;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(blobUrl), 5000);
+    } catch {
+      /* silently ignore */
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <button onClick={handleClick} disabled={busy}
+      className="flex items-center gap-2 text-xs text-secondary underline p-3 border rounded-lg hover:bg-muted w-full">
+      <Download className="h-4 w-4" />
+      {busy ? 'Downloading…' : label}
+    </button>
+  );
+}
 const STATUS_LABELS: Record<string, string> = {
   draft: 'Draft', invited: 'Invited', accepted: 'Accepted', declined: 'Declined',
   in_progress: 'In Progress', provider_marked_complete: 'Submitted for Review',
@@ -455,7 +489,13 @@ export default function AdminDirectAssignmentDetailPage() {
                         </p>
                         <div className="grid grid-cols-3 gap-2">
                           {completionImages.map((url, i) => (
-                            <AuthImage key={i} src={url.replace(/^\/objects\//, '')} alt="" className="w-full aspect-square object-cover rounded border hover:opacity-90" fallback={<div className="w-full aspect-square rounded border bg-muted flex items-center justify-center text-xs text-muted-foreground">Photo</div>} />
+                            <AuthImage
+                              key={i}
+                              src={url.replace(/^\/objects\//, '')}
+                              alt=""
+                              className="w-full aspect-square object-cover rounded border hover:opacity-90"
+                              fallback={<div className="w-full aspect-square rounded border bg-muted flex items-center justify-center text-xs text-muted-foreground">Photo</div>}
+                            />
                           ))}
                         </div>
                       </div>
@@ -865,13 +905,17 @@ export default function AdminDirectAssignmentDetailPage() {
                   <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
                     {media.map((m, i) => (
                       m.mediaType === 'photo'
-                        ? <AuthImage key={i} src={m.url.replace(/^\/objects\//, '')} alt="" className="w-full aspect-square object-cover rounded-lg border" fallback={<div className="w-full aspect-square rounded-lg border bg-muted flex items-center justify-center text-xs text-muted-foreground">Photo</div>} />
+                        ? (
+                          <AuthImage
+                            key={i}
+                            src={m.url.replace(/^\/objects\//, '')}
+                            alt=""
+                            className="w-full aspect-square object-cover rounded-lg border"
+                            fallback={<div className="w-full aspect-square rounded-lg border bg-muted flex items-center justify-center text-xs text-muted-foreground">Photo</div>}
+                          />
+                        )
                         : (
-                          <a key={i} href={m.url} target="_blank" rel="noreferrer"
-                            className="flex items-center gap-2 text-xs text-secondary underline p-3 border rounded-lg hover:bg-muted">
-                            <FileText className="h-4 w-4" />
-                            Document {i + 1}
-                          </a>
+                          <AuthDownloadLink key={i} url={m.url} label={`Document ${i + 1}`} />
                         )
                     ))}
                   </div>
@@ -890,7 +934,13 @@ export default function AdminDirectAssignmentDetailPage() {
                       {note.imagesJson?.length > 0 && (
                         <div className="mt-2 flex gap-2 flex-wrap">
                           {note.imagesJson.map((url, i) => (
-                            <AuthImage key={i} src={url.replace(/^\/objects\//, '')} alt="" className="h-20 w-20 object-cover rounded border" fallback={<div className="h-20 w-20 rounded border bg-muted" />} />
+                            <AuthImage
+                              key={i}
+                              src={url.replace(/^\/objects\//, '')}
+                              alt=""
+                              className="h-20 w-20 object-cover rounded border"
+                              fallback={<div className="h-20 w-20 rounded border bg-muted flex items-center justify-center text-xs text-muted-foreground">Photo</div>}
+                            />
                           ))}
                         </div>
                       )}

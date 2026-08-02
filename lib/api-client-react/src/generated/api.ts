@@ -88,7 +88,26 @@ import type {
   StatementGenerationResult,
   StatementPaidInput,
   WhatsappMarkSentInput,
-  WhatsappQueueItem
+  WhatsappQueueItem,
+  HasiAssistSettings,
+  HasiAssistJobDraftInput,
+  HasiAssistJobDraftResult,
+  HasiAssistProviderResponseInput,
+  HasiAssistProviderResponseResult,
+  HasiAssistInspectionResponseInput,
+  HasiAssistInspectionResponseResult,
+  HasiAssistProgressUpdateInput,
+  HasiAssistProgressUpdateResult,
+  HasiAssistDelayUpdateInput,
+  HasiAssistDelayUpdateResult,
+  HasiAssistCompletionDescriptionInput,
+  HasiAssistCompletionDescriptionResult,
+  HasiAssistInvoiceDescriptionInput,
+  HasiAssistInvoiceDescriptionResult,
+  HasiAssistTranslateInput,
+  HasiAssistTranslateResult,
+  HasiAssistRecordApprovalInput,
+  HasiAssistSanitizePreview
 } from './api.schemas';
 
 import { customFetch } from '../custom-fetch';
@@ -5372,6 +5391,187 @@ export const useMarkInspectionComplete = <TError = ErrorType<unknown>, TContext 
 ): UseMutationResult<Awaited<ReturnType<typeof markInspectionComplete>>, TError, { id: string }, TContext> => {
   const mutationFn: MutationFunction<Awaited<ReturnType<typeof markInspectionComplete>>, { id: string }> = ({ id }) =>
     markInspectionComplete(id);
+  return useMutation({ mutationFn, ...options?.mutation });
+};
+
+// ─── Hasi Assist ──────────────────────────────────────────────────────────────
+
+/** GET /api/hasi-assist/settings */
+export const getHasiAssistSettings = async (
+  options?: Parameters<typeof customFetch>[1],
+): Promise<HasiAssistSettings> =>
+  customFetch<HasiAssistSettings>('/api/hasi-assist/settings', { ...options, method: 'GET' });
+
+export const getGetHasiAssistSettingsQueryKey = () => ['/api/hasi-assist/settings'] as const;
+
+export const getGetHasiAssistSettingsQueryOptions = <TData = Awaited<ReturnType<typeof getHasiAssistSettings>>, TError = ErrorType<unknown>>(
+  options?: { query?: UseQueryOptions<Awaited<ReturnType<typeof getHasiAssistSettings>>, TError, TData>; request?: SecondParameter<typeof customFetch> },
+) => {
+  const { query: queryOptions, request: requestOptions } = options ?? {};
+  const queryKey = queryOptions?.queryKey ?? getGetHasiAssistSettingsQueryKey();
+  const queryFn: QueryFunction<Awaited<ReturnType<typeof getHasiAssistSettings>>> = ({ signal }) =>
+    getHasiAssistSettings({ signal, ...requestOptions });
+  return { queryKey, queryFn, ...queryOptions } as UseQueryOptions<Awaited<ReturnType<typeof getHasiAssistSettings>>, TError, TData> & { queryKey: QueryKey };
+};
+
+export function useGetHasiAssistSettings<TData = Awaited<ReturnType<typeof getHasiAssistSettings>>, TError = ErrorType<unknown>>(
+  options?: { query?: UseQueryOptions<Awaited<ReturnType<typeof getHasiAssistSettings>>, TError, TData>; request?: SecondParameter<typeof customFetch> },
+): UseQueryResult<TData, TError> & { queryKey: QueryKey } {
+  const queryOptions = getGetHasiAssistSettingsQueryOptions(options);
+  const query = useQuery(queryOptions) as UseQueryResult<TData, TError> & { queryKey: QueryKey };
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+/** POST /api/hasi-assist/job-draft */
+export const hasiAssistJobDraft = async (
+  data: HasiAssistJobDraftInput,
+  options?: Parameters<typeof customFetch>[1],
+): Promise<HasiAssistJobDraftResult | HasiAssistSanitizePreview> =>
+  customFetch<HasiAssistJobDraftResult | HasiAssistSanitizePreview>('/api/hasi-assist/job-draft', {
+    ...options, method: 'POST', headers: { 'Content-Type': 'application/json', ...options?.headers }, body: JSON.stringify(data),
+  });
+
+export const useHasiAssistJobDraft = <TError = ErrorType<unknown>, TContext = unknown>(
+  options?: { mutation?: UseMutationOptions<Awaited<ReturnType<typeof hasiAssistJobDraft>>, TError, { data: HasiAssistJobDraftInput }, TContext> },
+): UseMutationResult<Awaited<ReturnType<typeof hasiAssistJobDraft>>, TError, { data: HasiAssistJobDraftInput }, TContext> => {
+  const mutationFn: MutationFunction<Awaited<ReturnType<typeof hasiAssistJobDraft>>, { data: HasiAssistJobDraftInput }> = ({ data }) =>
+    hasiAssistJobDraft(data);
+  return useMutation({ mutationFn, ...options?.mutation });
+};
+
+/** POST /api/hasi-assist/provider-response */
+export const hasiAssistProviderResponse = async (
+  data: HasiAssistProviderResponseInput,
+  options?: Parameters<typeof customFetch>[1],
+): Promise<HasiAssistProviderResponseResult | HasiAssistSanitizePreview> =>
+  customFetch<HasiAssistProviderResponseResult | HasiAssistSanitizePreview>('/api/hasi-assist/provider-response', {
+    ...options, method: 'POST', headers: { 'Content-Type': 'application/json', ...options?.headers }, body: JSON.stringify(data),
+  });
+
+export const useHasiAssistProviderResponse = <TError = ErrorType<unknown>, TContext = unknown>(
+  options?: { mutation?: UseMutationOptions<Awaited<ReturnType<typeof hasiAssistProviderResponse>>, TError, { data: HasiAssistProviderResponseInput }, TContext> },
+): UseMutationResult<Awaited<ReturnType<typeof hasiAssistProviderResponse>>, TError, { data: HasiAssistProviderResponseInput }, TContext> => {
+  const mutationFn: MutationFunction<Awaited<ReturnType<typeof hasiAssistProviderResponse>>, { data: HasiAssistProviderResponseInput }> = ({ data }) =>
+    hasiAssistProviderResponse(data);
+  return useMutation({ mutationFn, ...options?.mutation });
+};
+
+/** POST /api/hasi-assist/inspection-response */
+export const hasiAssistInspectionResponse = async (
+  data: HasiAssistInspectionResponseInput,
+  options?: Parameters<typeof customFetch>[1],
+): Promise<HasiAssistInspectionResponseResult | HasiAssistSanitizePreview> =>
+  customFetch<HasiAssistInspectionResponseResult | HasiAssistSanitizePreview>('/api/hasi-assist/inspection-response', {
+    ...options, method: 'POST', headers: { 'Content-Type': 'application/json', ...options?.headers }, body: JSON.stringify(data),
+  });
+
+export const useHasiAssistInspectionResponse = <TError = ErrorType<unknown>, TContext = unknown>(
+  options?: { mutation?: UseMutationOptions<Awaited<ReturnType<typeof hasiAssistInspectionResponse>>, TError, { data: HasiAssistInspectionResponseInput }, TContext> },
+): UseMutationResult<Awaited<ReturnType<typeof hasiAssistInspectionResponse>>, TError, { data: HasiAssistInspectionResponseInput }, TContext> => {
+  const mutationFn: MutationFunction<Awaited<ReturnType<typeof hasiAssistInspectionResponse>>, { data: HasiAssistInspectionResponseInput }> = ({ data }) =>
+    hasiAssistInspectionResponse(data);
+  return useMutation({ mutationFn, ...options?.mutation });
+};
+
+/** POST /api/hasi-assist/progress-update */
+export const hasiAssistProgressUpdate = async (
+  data: HasiAssistProgressUpdateInput,
+  options?: Parameters<typeof customFetch>[1],
+): Promise<HasiAssistProgressUpdateResult | HasiAssistSanitizePreview> =>
+  customFetch<HasiAssistProgressUpdateResult | HasiAssistSanitizePreview>('/api/hasi-assist/progress-update', {
+    ...options, method: 'POST', headers: { 'Content-Type': 'application/json', ...options?.headers }, body: JSON.stringify(data),
+  });
+
+export const useHasiAssistProgressUpdate = <TError = ErrorType<unknown>, TContext = unknown>(
+  options?: { mutation?: UseMutationOptions<Awaited<ReturnType<typeof hasiAssistProgressUpdate>>, TError, { data: HasiAssistProgressUpdateInput }, TContext> },
+): UseMutationResult<Awaited<ReturnType<typeof hasiAssistProgressUpdate>>, TError, { data: HasiAssistProgressUpdateInput }, TContext> => {
+  const mutationFn: MutationFunction<Awaited<ReturnType<typeof hasiAssistProgressUpdate>>, { data: HasiAssistProgressUpdateInput }> = ({ data }) =>
+    hasiAssistProgressUpdate(data);
+  return useMutation({ mutationFn, ...options?.mutation });
+};
+
+/** POST /api/hasi-assist/delay-update */
+export const hasiAssistDelayUpdate = async (
+  data: HasiAssistDelayUpdateInput,
+  options?: Parameters<typeof customFetch>[1],
+): Promise<HasiAssistDelayUpdateResult | HasiAssistSanitizePreview> =>
+  customFetch<HasiAssistDelayUpdateResult | HasiAssistSanitizePreview>('/api/hasi-assist/delay-update', {
+    ...options, method: 'POST', headers: { 'Content-Type': 'application/json', ...options?.headers }, body: JSON.stringify(data),
+  });
+
+export const useHasiAssistDelayUpdate = <TError = ErrorType<unknown>, TContext = unknown>(
+  options?: { mutation?: UseMutationOptions<Awaited<ReturnType<typeof hasiAssistDelayUpdate>>, TError, { data: HasiAssistDelayUpdateInput }, TContext> },
+): UseMutationResult<Awaited<ReturnType<typeof hasiAssistDelayUpdate>>, TError, { data: HasiAssistDelayUpdateInput }, TContext> => {
+  const mutationFn: MutationFunction<Awaited<ReturnType<typeof hasiAssistDelayUpdate>>, { data: HasiAssistDelayUpdateInput }> = ({ data }) =>
+    hasiAssistDelayUpdate(data);
+  return useMutation({ mutationFn, ...options?.mutation });
+};
+
+/** POST /api/hasi-assist/completion-description */
+export const hasiAssistCompletionDescription = async (
+  data: HasiAssistCompletionDescriptionInput,
+  options?: Parameters<typeof customFetch>[1],
+): Promise<HasiAssistCompletionDescriptionResult | HasiAssistSanitizePreview> =>
+  customFetch<HasiAssistCompletionDescriptionResult | HasiAssistSanitizePreview>('/api/hasi-assist/completion-description', {
+    ...options, method: 'POST', headers: { 'Content-Type': 'application/json', ...options?.headers }, body: JSON.stringify(data),
+  });
+
+export const useHasiAssistCompletionDescription = <TError = ErrorType<unknown>, TContext = unknown>(
+  options?: { mutation?: UseMutationOptions<Awaited<ReturnType<typeof hasiAssistCompletionDescription>>, TError, { data: HasiAssistCompletionDescriptionInput }, TContext> },
+): UseMutationResult<Awaited<ReturnType<typeof hasiAssistCompletionDescription>>, TError, { data: HasiAssistCompletionDescriptionInput }, TContext> => {
+  const mutationFn: MutationFunction<Awaited<ReturnType<typeof hasiAssistCompletionDescription>>, { data: HasiAssistCompletionDescriptionInput }> = ({ data }) =>
+    hasiAssistCompletionDescription(data);
+  return useMutation({ mutationFn, ...options?.mutation });
+};
+
+/** POST /api/hasi-assist/invoice-description */
+export const hasiAssistInvoiceDescription = async (
+  data: HasiAssistInvoiceDescriptionInput,
+  options?: Parameters<typeof customFetch>[1],
+): Promise<HasiAssistInvoiceDescriptionResult | HasiAssistSanitizePreview> =>
+  customFetch<HasiAssistInvoiceDescriptionResult | HasiAssistSanitizePreview>('/api/hasi-assist/invoice-description', {
+    ...options, method: 'POST', headers: { 'Content-Type': 'application/json', ...options?.headers }, body: JSON.stringify(data),
+  });
+
+export const useHasiAssistInvoiceDescription = <TError = ErrorType<unknown>, TContext = unknown>(
+  options?: { mutation?: UseMutationOptions<Awaited<ReturnType<typeof hasiAssistInvoiceDescription>>, TError, { data: HasiAssistInvoiceDescriptionInput }, TContext> },
+): UseMutationResult<Awaited<ReturnType<typeof hasiAssistInvoiceDescription>>, TError, { data: HasiAssistInvoiceDescriptionInput }, TContext> => {
+  const mutationFn: MutationFunction<Awaited<ReturnType<typeof hasiAssistInvoiceDescription>>, { data: HasiAssistInvoiceDescriptionInput }> = ({ data }) =>
+    hasiAssistInvoiceDescription(data);
+  return useMutation({ mutationFn, ...options?.mutation });
+};
+
+/** POST /api/hasi-assist/translate */
+export const hasiAssistTranslate = async (
+  data: HasiAssistTranslateInput,
+  options?: Parameters<typeof customFetch>[1],
+): Promise<HasiAssistTranslateResult | HasiAssistSanitizePreview> =>
+  customFetch<HasiAssistTranslateResult | HasiAssistSanitizePreview>('/api/hasi-assist/translate', {
+    ...options, method: 'POST', headers: { 'Content-Type': 'application/json', ...options?.headers }, body: JSON.stringify(data),
+  });
+
+export const useHasiAssistTranslate = <TError = ErrorType<unknown>, TContext = unknown>(
+  options?: { mutation?: UseMutationOptions<Awaited<ReturnType<typeof hasiAssistTranslate>>, TError, { data: HasiAssistTranslateInput }, TContext> },
+): UseMutationResult<Awaited<ReturnType<typeof hasiAssistTranslate>>, TError, { data: HasiAssistTranslateInput }, TContext> => {
+  const mutationFn: MutationFunction<Awaited<ReturnType<typeof hasiAssistTranslate>>, { data: HasiAssistTranslateInput }> = ({ data }) =>
+    hasiAssistTranslate(data);
+  return useMutation({ mutationFn, ...options?.mutation });
+};
+
+/** POST /api/hasi-assist/record-approval */
+export const hasiAssistRecordApproval = async (
+  data: HasiAssistRecordApprovalInput,
+  options?: Parameters<typeof customFetch>[1],
+): Promise<{ ok: boolean }> =>
+  customFetch<{ ok: boolean }>('/api/hasi-assist/record-approval', {
+    ...options, method: 'POST', headers: { 'Content-Type': 'application/json', ...options?.headers }, body: JSON.stringify(data),
+  });
+
+export const useHasiAssistRecordApproval = <TError = ErrorType<unknown>, TContext = unknown>(
+  options?: { mutation?: UseMutationOptions<Awaited<ReturnType<typeof hasiAssistRecordApproval>>, TError, { data: HasiAssistRecordApprovalInput }, TContext> },
+): UseMutationResult<Awaited<ReturnType<typeof hasiAssistRecordApproval>>, TError, { data: HasiAssistRecordApprovalInput }, TContext> => {
+  const mutationFn: MutationFunction<Awaited<ReturnType<typeof hasiAssistRecordApproval>>, { data: HasiAssistRecordApprovalInput }> = ({ data }) =>
+    hasiAssistRecordApproval(data);
   return useMutation({ mutationFn, ...options?.mutation });
 };
 
