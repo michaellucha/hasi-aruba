@@ -1,0 +1,137 @@
+Complete only the remaining notification and installable app work for Hasi Aruba.
+
+First inspect the existing code and identify what is already implemented. Do not rebuild working features or create duplicate notification systems.
+
+PART 1 — NOTIFICATIONS
+
+Complete one central notification system for providers and administrators.
+
+Providers should receive notifications for:
+
+- New Preferred Provider opportunity
+- New regular opportunity after general release
+- Customer accepts an inspection
+- Customer selects their quote
+- Final quote accepted or declined
+- Appointment reminder
+- Job completion confirmed
+- New review
+- Statement or payment reminder
+
+Administrators should receive notifications for:
+
+- No eligible provider found
+- Request with no responses
+- Customer reports an issue
+- Provider cancellation
+- Failed email or WhatsApp delivery
+- Overdue provider payment
+
+Add an in-app notification bell to the provider and admin dashboards with:
+
+- Unread count
+- Read and unread state
+- Mark as read
+- Mark all as read
+- Time and short message
+- Link directly to the relevant request, opportunity, inspection, job or statement
+
+Customers do not have accounts, so do not create a customer notification dashboard.
+
+Customer notifications should continue through:
+
+- Secure tracking page
+- Email
+- WhatsApp when configured
+
+Support these channels:
+
+- In-app notifications
+- Email through Resend
+- Browser push notifications
+- WhatsApp through Twilio when configured
+
+If Resend, Twilio or push credentials are missing:
+
+- Do not crash
+- Use the available channels
+- Keep messages in the existing outbox for testing
+
+Prevent duplicate notifications by using unique event keys and database protection.
+
+Do not expose customer names, phone numbers, addresses or other private information inside browser push notification text.
+
+PART 2 — INSTALLABLE APP
+
+Turn the existing Hasi Aruba website into an installable Progressive Web App.
+
+Do not build Expo, React Native or a separate native application.
+
+Add or complete:
+
+- Web app manifest
+- Hasi Aruba app name and icons
+- Maskable icons
+- Standalone display mode
+- Theme and background colors matching Hasi
+- Service worker
+- Home-screen installation support
+- Mobile safe-area support
+- Install prompt for providers after login
+- Optional install prompt for customers after submitting a request
+
+The installed provider experience should include easy access to:
+
+- Dashboard
+- Opportunities
+- Responses
+- Jobs
+- Notifications
+- Profile
+
+Only cache safe public assets.
+
+Never cache:
+
+- Customer secure tracking information
+- Contact details
+- Provider invitations
+- Quotes
+- Jobs
+- Invoices
+- Admin pages
+- Authentication tokens
+- Private API responses
+
+Private and current information must always be loaded from the server.
+
+PART 3 — TESTING
+
+Test:
+
+1. Provider installs Hasi on a phone.
+2. Provider enables browser push notifications.
+3. Preferred Provider receives a new-opportunity notification.
+4. Regular provider receives a notification after general release.
+5. Provider receives a notification when an inspection is accepted.
+6. Provider receives a notification when their quote is selected.
+7. Notification opens the correct page.
+8. Duplicate scheduler runs do not create duplicate notifications.
+9. Provider can mark notifications as read.
+10. Missing Resend, Twilio or push credentials do not break the platform.
+11. PWA installs and opens in standalone mode.
+12. No private pages or data are cached.
+
+Do not change the working customer request, matching, quote, inspection, provider selection or job-creation workflows.
+
+After completion, report:
+
+- What notification functionality already existed
+- What was added
+- Notification channels working
+- External credentials still required
+- PWA files added or updated
+- Tests passed and failed
+- Any remaining launch blockers
+
+Create a checkpoint and stop.
