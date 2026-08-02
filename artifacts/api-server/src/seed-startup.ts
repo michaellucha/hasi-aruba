@@ -205,6 +205,24 @@ async function runSchemaMigrations(): Promise<void> {
     )
   `);
 
+  // Migration: Customer push subscriptions
+  // Separate table so each device can subscribe to multiple requests (one row per endpoint+request pair).
+  await db.execute(sql`
+    CREATE TABLE IF NOT EXISTS customer_push_subscriptions (
+      id text PRIMARY KEY,
+      request_id text NOT NULL REFERENCES customer_requests(id) ON DELETE CASCADE,
+      status_token text NOT NULL,
+      endpoint text NOT NULL,
+      p256dh text NOT NULL,
+      auth text NOT NULL,
+      created_at timestamptz NOT NULL DEFAULT now()
+    )
+  `);
+  await db.execute(sql`
+    CREATE UNIQUE INDEX IF NOT EXISTS cps_endpoint_request_id_idx
+    ON customer_push_subscriptions(endpoint, request_id)
+  `);
+
   logger.info("Schema migration applied: Preferred Provider early-access columns");
 }
 

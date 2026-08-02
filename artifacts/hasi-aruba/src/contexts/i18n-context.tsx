@@ -669,6 +669,12 @@ const translations: Record<Language, Record<string, string>> = {
     'push.banner.admin.title':         'Stay updated',
     'push.banner.admin.message':       'Enable notifications to receive important platform alerts even when Hasi Aruba is closed.',
 
+    // Customer push notification onboarding (status page)
+    'customer.push.title':      'Stay updated on your request',
+    'customer.push.message':    'Enable notifications to get instant updates when your request status changes.',
+    'customer.push.success':    'Notifications enabled',
+    'customer.push.successMsg': "We'll notify you when your request status changes.",
+
     // Responses page
     'responses.subtitle':    'Your submitted quotes and responses',
 
@@ -1425,6 +1431,12 @@ const translations: Record<Language, Record<string, string>> = {
     'push.banner.provider.message':    'Activa las notificaciones para recibir nuevas oportunidades y actualizaciones importantes incluso cuando Hasi Aruba esté cerrado.',
     'push.banner.admin.title':         'Mantente informado',
     'push.banner.admin.message':       'Activa las notificaciones para recibir alertas importantes de la plataforma incluso cuando Hasi Aruba esté cerrado.',
+
+    // Customer push notification onboarding (ES)
+    'customer.push.title':      'Mantente actualizado sobre tu solicitud',
+    'customer.push.message':    'Activa las notificaciones para recibir actualizaciones instantáneas cuando cambie el estado de tu solicitud.',
+    'customer.push.success':    'Notificaciones activadas',
+    'customer.push.successMsg': 'Te notificaremos cuando cambie el estado de tu solicitud.',
 
     // Responses page (ES)
     'responses.subtitle':    'Tus cotizaciones y respuestas enviadas',

@@ -12,7 +12,7 @@
  *  - Missing VAPID credentials do not crash startup — push is simply skipped.
  */
 import webpush from "web-push";
-import { db, notificationsTable, pushSubscriptionsTable } from "@workspace/db";
+import { db, notificationsTable, pushSubscriptionsTable, customerPushSubscriptionsTable, customerRequestsTable } from "@workspace/db";
 import { eq, and } from "drizzle-orm";
 import { generateId } from "./tokens";
 import { logger } from "./logger";
@@ -115,4 +115,76 @@ export async function notify(opts: NotifyOptions): Promise<void> {
 /** Convenience: notify all admins with one call. */
 export async function notifyAdmin(opts: Omit<NotifyOptions, "recipientType" | "recipientId">): Promise<void> {
   return notify({ ...opts, recipientType: "admin", recipientId: null });
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Customer push notifications
+// ─────────────────────────────────────────────────────────────────────────────
+
+export interface CustomerNotifyOptions {
+  /** Unique string per event instance — prevents duplicate pushes. */
+  eventKey: string;
+  /** Must NOT contain private customer data. */
+  title: string;
+  body: string;
+}
+
+/**
+ * Send a push notification to every device subscribed to a specific request.
+ * Silently skips if: request not found, status is cancelled/completed, no subs, or VAPID not set.
+ * Never throws.
+ */
+export async function notifyCustomersByRequest(
+  requestId: string,
+  opts: CustomerNotifyOptions,
+): Promise<void> {
+  try {
+    // Guard: skip for terminal states
+    const [request] = await db
+      .select({ status: customerRequestsTable.status, statusToken: customerRequestsTable.statusToken })
+      .from(customerRequestsTable)
+      .where(eq(customerRequestsTable.id, requestId))
+      .limit(1);
+    if (!request) return;
+    if (request.status === "cancelled" || request.status === "completed") return;
+    if (!request.statusToken) return;
+
+    const linkPath = `/status/${request.statusToken}`;
+
+    if (!VAPID_PUBLIC || !VAPID_PRIVATE) return;
+
+    const subs = await db
+      .select()
+      .from(customerPushSubscriptionsTable)
+      .where(eq(customerPushSubscriptionsTable.requestId, requestId));
+
+    if (subs.length === 0) return;
+
+    const payload = JSON.stringify({
+      title: opts.title,
+      body: opts.body,
+      url: linkPath,
+    });
+
+    for (const sub of subs) {
+      webpush
+        .sendNotification(
+          { endpoint: sub.endpoint, keys: { p256dh: sub.p256dh, auth: sub.auth } },
+          payload,
+        )
+        .catch((err: any) => {
+          if (err?.statusCode === 410) {
+            db.delete(customerPushSubscriptionsTable)
+              .where(eq(customerPushSubscriptionsTable.id, sub.id))
+              .catch(() => {});
+          }
+          logger.warn(
+            { endpoint: sub.endpoint, status: err?.statusCode },
+            "Customer push notification failed",
+          );
+        });
+    }
+  } catch (err) {
+    logger.error({ err, requestId, eventKey: opts.eventKey }, "notifyCustomersByRequest() internal error");
+  }
 }

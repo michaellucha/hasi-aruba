@@ -9,7 +9,7 @@ import { autoPublishResponse } from "../lib/autoPublish";
 import { triggerGeneralRelease } from "../lib/autoRelease";
 import { sendEmail, completionConfirmationEmail, antiBypassQuestionEmail, inspectionCompletedEmail } from "../lib/email";
 import { logAudit } from "../lib/audit";
-import { notify, notifyAdmin } from "../lib/notify";
+import { notify, notifyAdmin, notifyCustomersByRequest } from "../lib/notify";
 
 const router = Router();
 
@@ -802,6 +802,13 @@ router.post("/jobs/:id/complete", async (req, res) => {
   const html = completionConfirmationEmail(lang, request.requestNumber, profile?.displayName ?? "Provider", finalPrice, confirmUrl);
   await sendEmail({ to: request.email, subject: lang === "es" ? "Confirma que el trabajo fue completado" : "Confirm work completion", html });
 
+  // Notify customer via push: work complete, confirmation required (fire-and-forget)
+  notifyCustomersByRequest(request.id, {
+    eventKey: `customer:${request.id}:completion_pending`,
+    title: "Please confirm work completion",
+    body: `${profile?.displayName ?? "Your provider"} has marked the job as complete. Please review and confirm.`,
+  }).catch(() => {});
+
   res.json({ message: "Completion submitted, customer notified", confirmationToken });
 });
 
@@ -840,6 +847,13 @@ router.post("/jobs/:id/mark-inspection-complete", async (req, res) => {
     title: "Inspection completed",
     body: `${profile?.displayName ?? "A provider"} completed inspection for request ${request?.requestNumber ?? job.requestId}.`,
     linkPath: `/admin/requests`,
+  }).catch(() => {});
+
+  // Notify customer via push: inspection done, final quote coming (fire-and-forget)
+  notifyCustomersByRequest(job.requestId, {
+    eventKey: `customer:${job.requestId}:inspection_completed`,
+    title: "Inspection completed",
+    body: "Your inspection is done. A final quote will be available shortly.",
   }).catch(() => {});
 
   res.json({ message: "Inspection marked as completed" });

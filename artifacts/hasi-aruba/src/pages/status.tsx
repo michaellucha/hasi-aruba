@@ -3,6 +3,7 @@ import { useI18n } from '@/contexts/i18n-context';
 import { useGetRequestStatus } from '@workspace/api-client-react';
 import { Header } from '@/components/header';
 import { Footer } from '@/components/footer';
+import { CustomerPushCard } from '@/components/customer-push-card';
 import { Card, CardContent } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
@@ -285,6 +286,11 @@ export default function StatusPage() {
                 </div>
               </CardContent>
             </Card>
+          )}
+
+          {/* ── Push notification onboarding card ── */}
+          {!isCancelled && statusCode !== 'completed' && (
+            <CustomerPushCard token={token!} />
           )}
 
           {/* ── Provider activity hint (reviewing count) ── */}

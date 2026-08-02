@@ -17,6 +17,7 @@ import {
   platformSettingsTable,
   requestStatusHistoryTable,
 } from "@workspace/db";
+import { notifyCustomersByRequest } from "./notify";
 import { eq, and, isNull } from "drizzle-orm";
 import { generateSecureToken, generateId } from "./tokens";
 import { sendEmail, quotesReadyEmail } from "./email";
@@ -150,8 +151,28 @@ export async function autoPublishResponse(
               : `Options available — ${request.requestNumber}`,
           html,
         }).catch(() => {});
+
+        // Notify customer via push (fire-and-forget)
+        const pushTitle = responseType === "quote" ? "New quote available" : "Inspection offer available";
+        const pushBody  = responseType === "quote"
+          ? "A provider has submitted a quote for your request. Compare your options."
+          : "A provider has offered an inspection for your request.";
+        notifyCustomersByRequest(requestId, {
+          eventKey: `customer:${requestId}:first_${responseType}`,
+          title: pushTitle,
+          body: pushBody,
+        }).catch(() => {});
       }
       // else: not the first response of this type — background job handles grouped notification
+    }
+
+    // Notify customer when more options arrive after they requested more (fire-and-forget)
+    if (shouldUpgrade && request.status === "looking_for_more_providers") {
+      notifyCustomersByRequest(requestId, {
+        eventKey: `customer:${requestId}:more_options:${responseId}`,
+        title: "New option available",
+        body: "An additional provider option is available for your request.",
+      }).catch(() => {});
     }
 
     // 5. Audit log

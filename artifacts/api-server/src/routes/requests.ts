@@ -1,5 +1,5 @@
 import { Router } from "express";
-import { db, customerRequestsTable, requestStatusHistoryTable, requestSequenceTable, requestProviderInvitesTable, providerResponsesTable, providerProfilesTable, jobsTable, jobOriginRecordsTable, completionConfirmationsTable, reviewsTable, platformSettingsTable, requestMediaTable, mediaUploadTokensTable, providerFeeEntriesTable, requestOpportunityEventsTable, providerServicesTable, providerAreasTable, providerAccountsTable, serviceCategoriesTable, arubaAreasTable, providerAgreementsTable, antiBypassResponsesTable, circumventionFlagsTable } from "@workspace/db";
+import { db, customerRequestsTable, requestStatusHistoryTable, requestSequenceTable, requestProviderInvitesTable, providerResponsesTable, providerProfilesTable, jobsTable, jobOriginRecordsTable, completionConfirmationsTable, reviewsTable, platformSettingsTable, requestMediaTable, mediaUploadTokensTable, providerFeeEntriesTable, requestOpportunityEventsTable, providerServicesTable, providerAreasTable, providerAccountsTable, serviceCategoriesTable, arubaAreasTable, providerAgreementsTable, antiBypassResponsesTable, circumventionFlagsTable, customerPushSubscriptionsTable } from "@workspace/db";
 import { eq, and, sql, avg, count, or, isNull } from "drizzle-orm";
 import { ObjectStorageService, ObjectNotFoundError } from "../lib/objectStorage";
 import { AGREEMENT_VERSION } from "../lib/agreement";
@@ -17,7 +17,7 @@ import { sendEmail, customerRequestConfirmation, completionConfirmationEmail, re
 import { logger } from "../lib/logger";
 import { triggerGeneralRelease, inviteMoreProviders } from "../lib/autoRelease";
 import { autoPublishResponse } from "../lib/autoPublish";
-import { notify } from "../lib/notify";
+import { notify, notifyCustomersByRequest } from "../lib/notify";
 
 const router = Router();
 
@@ -327,6 +327,43 @@ router.get("/status/:token", async (req, res) => {
     reviewingCount,
     optionsCount,
   });
+});
+
+// POST /api/requests/status/:token/subscribe — register a push subscription for a customer (no auth)
+// The status token acts as the authentication credential for this endpoint.
+router.post("/status/:token/subscribe", async (req, res) => {
+  const { endpoint, p256dh, auth: authKey } = req.body ?? {};
+  if (!endpoint || !p256dh || !authKey) {
+    res.status(400).json({ error: "endpoint, p256dh, and auth are required" });
+    return;
+  }
+
+  const [request] = await db
+    .select({ id: customerRequestsTable.id, status: customerRequestsTable.status })
+    .from(customerRequestsTable)
+    .where(eq(customerRequestsTable.statusToken, req.params.token))
+    .limit(1);
+
+  if (!request) { res.status(404).json({ error: "Request not found" }); return; }
+  // Don't accept subscriptions for cancelled requests
+  if (request.status === "cancelled") { res.status(404).json({ error: "Request not found" }); return; }
+
+  await db
+    .insert(customerPushSubscriptionsTable)
+    .values({
+      id: generateId(),
+      requestId: request.id,
+      statusToken: req.params.token,
+      endpoint,
+      p256dh,
+      auth: authKey,
+    })
+    .onConflictDoUpdate({
+      target: [customerPushSubscriptionsTable.endpoint, customerPushSubscriptionsTable.requestId],
+      set: { p256dh, auth: authKey },
+    });
+
+  res.json({ ok: true });
 });
 
 // GET /api/requests/comparison/:token
