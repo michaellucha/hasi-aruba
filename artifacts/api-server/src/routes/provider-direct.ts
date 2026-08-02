@@ -1065,13 +1065,19 @@ router.post("/invoices/:id/finalize", async (req, res) => {
   }
 
   // ── Step D: generate PDFs using the locked job snapshot (pure, no IO side effects) ───
-  const lineItems = jobSnapshot.map(r => ({
-    assignmentNumber: r.assignmentNumber ?? "",
-    propertyName: r.propertyName ?? "",
-    completionDate: r.completionDate ?? invoiceDate,
-    description: r.completionDescription ?? "",
-    amount: r.job.approvedAmount,
-  }));
+  const lineItems = jobSnapshot.map(r => {
+    const breakdownMaterials: { label: string; amount: number }[] = (() => {
+      try { return JSON.parse(r.completionBreakdownJson ?? "[]"); } catch { return []; }
+    })();
+    return {
+      assignmentNumber: r.assignmentNumber ?? "",
+      propertyName: r.propertyName ?? "",
+      completionDate: r.completionDate ?? invoiceDate,
+      description: r.completionDescription ?? "",
+      amount: r.job.approvedAmount,
+      materials: breakdownMaterials.length > 0 ? breakdownMaterials : undefined,
+    };
+  });
 
   const kvkDisplay = template.kvkNumber
     ? `KVK: ${template.kvkNumber}`

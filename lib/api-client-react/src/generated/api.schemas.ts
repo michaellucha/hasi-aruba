@@ -998,7 +998,7 @@ export interface HasiAssistJobDraftInput {
 
 export interface HasiAssistJobDraftResult {
   eventId: string;
-  draft: { title: string; description: string; keyTasks: string[] };
+  draft: { title: string; description: string; keyTasks: string[]; propertyName?: string };
   sanitizedText: string;
   redactedTypes: string[];
 }

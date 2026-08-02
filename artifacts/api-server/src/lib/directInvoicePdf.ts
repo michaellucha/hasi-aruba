@@ -16,6 +16,8 @@ export interface InvoiceLineItem {
   completionDate: string;
   description: string;
   amount: number;
+  /** Materials/breakdown items — shown below the description row */
+  materials?: { label: string; amount: number }[];
 }
 
 export interface InvoicePdfData {
@@ -173,64 +175,107 @@ export async function generateInvoicePdf(data: InvoicePdfData): Promise<Buffer> 
   // ── Line Items Table ─────────────────────────────────────────────────────────
   currentY = doc.y + 24;
 
+  // Column layout — description gets the widest slot now that it shows full text + materials
+  const colW = { ref: 70, property: 120, date: 70, desc: 155, amount: 80 };
   const colX = {
     ref: PAGE_MARGIN,
-    property: PAGE_MARGIN + 80,
-    date: PAGE_MARGIN + 230,
-    description: PAGE_MARGIN + 320,
-    amount: pageWidth - PAGE_MARGIN - 80,
+    property: PAGE_MARGIN + colW.ref + 5,
+    date: PAGE_MARGIN + colW.ref + 5 + colW.property + 5,
+    description: PAGE_MARGIN + colW.ref + 5 + colW.property + 5 + colW.date + 5,
+    amount: pageWidth - PAGE_MARGIN - colW.amount,
   };
+  const ROW_PAD = 8; // vertical padding inside each row
+  const MAT_LINE_H = 12; // height per material line
 
-  // Table header
-  doc.rect(PAGE_MARGIN, currentY - 4, contentWidth, 22).fill(COLORS.black);
-  doc.font(FONT_BOLD).fontSize(8).fillColor(COLORS.white);
-  doc.text("REF #", colX.ref + 4, currentY + 2, { width: 75 });
-  doc.text("PROPERTY", colX.property, currentY + 2, { width: 145 });
-  doc.text("DATE", colX.date, currentY + 2, { width: 85 });
-  doc.text("DESCRIPTION", colX.description, currentY + 2, { width: 85 });
-  doc.text("AMOUNT", colX.amount, currentY + 2, { width: 80, align: "right" });
-  currentY += 22;
-
-  // Helper: redraw table header (used after page breaks)
-  function drawTableHeader(y: number) {
+  const drawTableHeader = (y: number) => {
     doc.rect(PAGE_MARGIN, y - 4, contentWidth, 22).fill(COLORS.black);
     doc.font(FONT_BOLD).fontSize(8).fillColor(COLORS.white);
-    doc.text("REF #", colX.ref + 4, y + 2, { width: 75 });
-    doc.text("PROPERTY", colX.property, y + 2, { width: 145 });
-    doc.text("DATE", colX.date, y + 2, { width: 85 });
-    doc.text("DESCRIPTION", colX.description, y + 2, { width: 85 });
-    doc.text("AMOUNT", colX.amount, y + 2, { width: 80, align: "right" });
+    doc.text("REF #",       colX.ref + 4,         y + 2, { width: colW.ref });
+    doc.text("PROPERTY",    colX.property,          y + 2, { width: colW.property });
+    doc.text("DATE",        colX.date,              y + 2, { width: colW.date });
+    doc.text("DESCRIPTION", colX.description,       y + 2, { width: colW.desc });
+    doc.text("AMOUNT",      colX.amount,            y + 2, { width: colW.amount, align: "right" });
     return y + 22;
-  }
+  };
+
+  // Draw initial header
+  doc.rect(PAGE_MARGIN, currentY - 4, contentWidth, 22).fill(COLORS.black);
+  doc.font(FONT_BOLD).fontSize(8).fillColor(COLORS.white);
+  doc.text("REF #",       colX.ref + 4,         currentY + 2, { width: colW.ref });
+  doc.text("PROPERTY",    colX.property,          currentY + 2, { width: colW.property });
+  doc.text("DATE",        colX.date,              currentY + 2, { width: colW.date });
+  doc.text("DESCRIPTION", colX.description,       currentY + 2, { width: colW.desc });
+  doc.text("AMOUNT",      colX.amount,            currentY + 2, { width: colW.amount, align: "right" });
+  currentY += 22;
 
   // Bottom threshold — leave room for at least the totals block (~120px) before forcing a new page
   const pageBottom = doc.page.height - PAGE_MARGIN;
-  const ROW_H = 28;
   let rowColorIdx = 0;
 
-  // Rows
+  // Rows — dynamic height based on description wrapping + materials
   data.lineItems.forEach((item) => {
-    // Page break: if a new row won't fit, start a new page and redraw the header
-    if (currentY + ROW_H > pageBottom) {
+    // Measure description height
+    doc.font(FONT_REGULAR).fontSize(8);
+    const descH = doc.heightOfString(item.description || " ", { width: colW.desc });
+    const matCount = item.materials?.length ?? 0;
+    const matSectionH = matCount > 0 ? (6 + matCount * MAT_LINE_H) : 0; // small gap + lines
+    const rowH = Math.max(28, ROW_PAD + descH + matSectionH + ROW_PAD);
+
+    // Page break check
+    if (currentY + rowH > pageBottom) {
       doc.addPage();
       currentY = PAGE_MARGIN;
       rowColorIdx = 0;
       currentY = drawTableHeader(currentY);
     }
+
     const rowBg = rowColorIdx % 2 === 0 ? COLORS.white : COLORS.veryLightGray;
-    doc.rect(PAGE_MARGIN, currentY, contentWidth, ROW_H).fill(rowBg);
+    doc.rect(PAGE_MARGIN, currentY, contentWidth, rowH).fill(rowBg);
+
+    const cellY = currentY + ROW_PAD;
+
+    // Ref (bold accent link-style)
     doc.font(FONT_BOLD).fontSize(8).fillColor(COLORS.accent)
-      .text(item.assignmentNumber, colX.ref + 4, currentY + 8, { width: 75 });
+      .text(item.assignmentNumber, colX.ref + 4, cellY, { width: colW.ref });
+
+    // Property
     doc.font(FONT_REGULAR).fontSize(8).fillColor(COLORS.black)
-      .text(item.propertyName, colX.property, currentY + 8, { width: 145 });
+      .text(item.propertyName, colX.property, cellY, { width: colW.property });
+
+    // Date
     doc.font(FONT_REGULAR).fontSize(8).fillColor(COLORS.darkGray)
-      .text(item.completionDate, colX.date, currentY + 8, { width: 85 });
+      .text(item.completionDate, colX.date, cellY, { width: colW.date });
+
+    // Description (full, wrapped)
     doc.font(FONT_REGULAR).fontSize(8).fillColor(COLORS.darkGray)
-      .text(item.description.length > 40 ? item.description.substring(0, 37) + "..." : item.description,
-        colX.description, currentY + 8, { width: 85 });
+      .text(item.description, colX.description, cellY, { width: colW.desc });
+
+    // Materials list below description
+    if (item.materials && item.materials.length > 0) {
+      let matY = cellY + descH + 4;
+      for (const mat of item.materials) {
+        const hasPrice = mat.amount > 0;
+        const matLabel = `• ${mat.label}`;
+        doc.font(FONT_REGULAR).fontSize(7).fillColor(COLORS.medGray);
+        if (hasPrice) {
+          // Label left, price right within description+amount columns
+          doc.text(matLabel, colX.description, matY, { width: colW.desc, continued: false });
+          doc.font(FONT_REGULAR).fontSize(7).fillColor(COLORS.medGray)
+            .text(formatAmount(mat.amount, data.currency),
+              colX.description, matY,
+              { width: colW.desc + (colX.amount - colX.description - colW.desc) + colW.amount - 4, align: "right" });
+        } else {
+          doc.text(matLabel, colX.description, matY, { width: colW.desc + 80 });
+        }
+        matY += MAT_LINE_H;
+      }
+    }
+
+    // Amount (right-aligned, vertically centred)
     doc.font(FONT_BOLD).fontSize(8).fillColor(COLORS.black)
-      .text(formatAmount(item.amount, data.currency), colX.amount, currentY + 8, { width: 80, align: "right" });
-    currentY += ROW_H;
+      .text(formatAmount(item.amount, data.currency), colX.amount, cellY, { width: colW.amount, align: "right" });
+
+    currentY += rowH;
     rowColorIdx++;
   });
 
