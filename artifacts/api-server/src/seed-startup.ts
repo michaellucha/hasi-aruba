@@ -827,4 +827,7 @@ export async function runSeed(): Promise<void> {
     }
   }
   logger.info("Hasi Assist schema migration complete");
+
+  // Migration: optional receipt photo on direct assignment completion submissions.
+  await db.execute(sql`ALTER TABLE direct_assignments ADD COLUMN IF NOT EXISTS completion_receipt_url text`);
 }

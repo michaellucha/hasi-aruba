@@ -4,7 +4,7 @@
  * Additional guard: requires hasDirectApproved = true on the provider profile.
  */
 import { Router } from "express";
-import { db, directAssignmentsTable, directAssignmentInvitesTable, directAssignmentAuditTable, directAssignmentMediaTable, directClientOrganizationsTable, providerProfilesTable, directEligibleJobsTable, directInvoicesTable, directInvoiceJobsTable, invoiceSequenceTable, providerInvoiceTemplatesTable } from "@workspace/db";
+import { db, directAssignmentsTable, directAssignmentInvitesTable, directAssignmentAuditTable, directAssignmentMediaTable, directClientOrganizationsTable, providerProfilesTable, directEligibleJobsTable, directInvoicesTable, directInvoiceJobsTable, invoiceSequenceTable, providerInvoiceTemplatesTable, mediaUploadTokensTable } from "@workspace/db";
 import { eq, desc, and, isNull, inArray, sql, or, ne } from "drizzle-orm";
 import { requireAuth, type AuthenticatedRequest } from "../lib/auth";
 import { generateId } from "../lib/tokens";
@@ -206,6 +206,7 @@ router.get("/assignments/:id", async (req, res) => {
     completionDescription: showWorkflowData ? a.completionDescription : null,
     completionImagesJson: showWorkflowData ? a.completionImagesJson : null,
     completionBreakdownJson: showWorkflowData ? a.completionBreakdownJson : null,
+    completionReceiptUrl: showWorkflowData ? a.completionReceiptUrl : null,
     completionSubmittedAt: showWorkflowData ? a.completionSubmittedAt : null,
     changesRequestedNotes: showWorkflowData ? a.changesRequestedNotes : null,
     changesRequestedAt: showWorkflowData ? a.changesRequestedAt : null,
@@ -527,13 +528,15 @@ router.post("/assignments/:id/complete", async (req, res) => {
     res.status(403).json({ error: "You are not the assigned provider for this assignment" }); return;
   }
 
-  const { finalAmount, completionDate, description, imageUrls, breakdown } =
+  const { finalAmount, completionDate, description, imageUrls, breakdown, receiptUploadTokenId, receiptUrl } =
     req.body as {
       finalAmount?: number;
       completionDate?: string;
       description?: string;
       imageUrls?: string[];
       breakdown?: Array<{ label: string; amount: number }>;
+      receiptUploadTokenId?: string; // server-issued token for a newly uploaded receipt
+      receiptUrl?: string;           // only accepted when retaining an already-registered receipt on resubmission
     };
 
   const parsedFinalAmount = Number(finalAmount);
@@ -553,6 +556,48 @@ router.post("/assignments/:id/complete", async (req, res) => {
     res.status(400).json({ error: "At least one completion photo is required" }); return;
   }
 
+  // Receipt ownership validation — two accepted paths:
+  //  1. New upload: provider supplies the server-issued uploadTokenId; we read the token
+  //     to get its objectPath now, then claim it AFTER the assignment update succeeds so
+  //     the token is never consumed if the completion submission is rejected (e.g. race/409).
+  //  2. Resubmission retaining an existing receipt: provider re-sends the previously stored
+  //     URL; we verify it is already registered in direct_assignment_media for this assignment
+  //     so no foreign object path can slip through.
+  let normalizedReceiptUrl: string | null = null;
+  let tokenIdToClaim: string | null = null;
+  if (receiptUploadTokenId?.trim()) {
+    // Read the token (don't claim yet — claiming happens after the assignment update succeeds)
+    const [tokenRow] = await db
+      .select({ objectPath: mediaUploadTokensTable.objectPath })
+      .from(mediaUploadTokensTable)
+      .where(and(
+        eq(mediaUploadTokensTable.id, receiptUploadTokenId.trim()),
+        sql`${mediaUploadTokensTable.usedAt} IS NULL`,
+        sql`${mediaUploadTokensTable.expiresAt} > NOW()`,
+      ))
+      .limit(1);
+    if (!tokenRow) {
+      res.status(400).json({ error: "Invalid or expired receipt upload token" }); return;
+    }
+    normalizedReceiptUrl = tokenRow.objectPath;
+    tokenIdToClaim = receiptUploadTokenId.trim();
+  } else if (receiptUrl?.trim()) {
+    // Re-submission retaining a previously uploaded receipt — verify it belongs to this assignment.
+    const normalized = objectStorageService.normalizeObjectEntityPath(receiptUrl.trim());
+    const [existing] = await db
+      .select({ url: directAssignmentMediaTable.url })
+      .from(directAssignmentMediaTable)
+      .where(and(
+        eq(directAssignmentMediaTable.url, normalized),
+        eq(directAssignmentMediaTable.assignmentId, req.params.id),
+      ))
+      .limit(1);
+    if (!existing) {
+      res.status(400).json({ error: "receiptUrl must be uploaded through the secure upload flow" }); return;
+    }
+    normalizedReceiptUrl = normalized;
+  }
+
   const now = new Date();
   const completeUpdated = await db.update(directAssignmentsTable)
     .set({
@@ -562,6 +607,7 @@ router.post("/assignments/:id/complete", async (req, res) => {
       completionDescription: description.trim(),
       completionImagesJson: JSON.stringify(imageUrls),
       completionBreakdownJson: JSON.stringify(breakdown ?? []),
+      completionReceiptUrl: normalizedReceiptUrl,
       completionSubmittedAt: now,
       // Clear any previous changes_requested data
       changesRequestedNotes: null,
@@ -575,28 +621,37 @@ router.post("/assignments/:id/complete", async (req, res) => {
     .returning({ id: directAssignmentsTable.id });
 
   if (completeUpdated.length === 0) {
+    // Assignment status changed concurrently — the token is NOT consumed so the provider can retry.
     res.status(409).json({ error: "Assignment status has changed" }); return;
   }
 
-  // Register each photo in directAssignmentMediaTable so the storage auth
-  // route can authorize access without touching requestMediaTable (which only
-  // covers customer requests).  On re-submission (changes_requested → re-submit)
+  // Assignment update succeeded — now atomically claim the receipt upload token (if any).
+  // By claiming after a successful update we ensure the token is never burnt on a failed submission.
+  if (tokenIdToClaim) {
+    await db.update(mediaUploadTokensTable)
+      .set({ usedAt: new Date() })
+      .where(and(
+        eq(mediaUploadTokensTable.id, tokenIdToClaim),
+        sql`${mediaUploadTokensTable.usedAt} IS NULL`,
+      ));
+  }
+
+  // Register completion photos in directAssignmentMediaTable so the storage
+  // auth route can serve them.  On re-submission (changes_requested → re-submit)
   // we upsert by url so stale rows don't accumulate.
-  if (imageUrls.length > 0) {
-    await db.insert(directAssignmentMediaTable).values(
-      imageUrls.map(url => ({
-        id: generateId(),
-        assignmentId: req.params.id,
-        url,
-        mediaType: 'photo' as const,
-      }))
-    ).onConflictDoNothing();
+  const mediaRows: { id: string; assignmentId: string; url: string; mediaType: 'photo' | 'document' }[] = [
+    ...imageUrls.map(url => ({ id: generateId(), assignmentId: req.params.id, url, mediaType: 'photo' as const })),
+    // Also register the receipt so the auth route can serve it for future display
+    ...(normalizedReceiptUrl ? [{ id: generateId(), assignmentId: req.params.id, url: normalizedReceiptUrl, mediaType: 'photo' as const }] : []),
+  ];
+  if (mediaRows.length > 0) {
+    await db.insert(directAssignmentMediaTable).values(mediaRows).onConflictDoNothing();
   }
 
   await db.insert(directAssignmentAuditTable).values({
     id: generateId(), assignmentId: req.params.id, actor: pid, actorRole: "provider",
     action: "submit_completion",
-    description: `Completion submitted. Amount: ${finalAmount}. Photos: ${imageUrls.length}`,
+    description: `Completion submitted. Amount: ${finalAmount}. Photos: ${imageUrls.length}${normalizedReceiptUrl ? ". Receipt: yes" : ""}`,
   });
 
   // Notify admin
@@ -721,6 +776,7 @@ async function getInvoiceJobs(invoiceId: string) {
     completionDescription: directAssignmentsTable.completionDescription,
     completionImagesJson: directAssignmentsTable.completionImagesJson,
     completionBreakdownJson: directAssignmentsTable.completionBreakdownJson,
+    completionReceiptUrl: directAssignmentsTable.completionReceiptUrl,
   })
     .from(directInvoiceJobsTable)
     .leftJoin(directAssignmentsTable, eq(directInvoiceJobsTable.assignmentId, directAssignmentsTable.id))
@@ -1010,6 +1066,7 @@ router.post("/invoices/:id/finalize", async (req, res) => {
         completionDescription: directAssignmentsTable.completionDescription,
         completionImagesJson: directAssignmentsTable.completionImagesJson,
         completionBreakdownJson: directAssignmentsTable.completionBreakdownJson,
+        completionReceiptUrl: directAssignmentsTable.completionReceiptUrl,
       })
         .from(directInvoiceJobsTable)
         .leftJoin(directAssignmentsTable, eq(directInvoiceJobsTable.assignmentId, directAssignmentsTable.id))
@@ -1132,6 +1189,23 @@ router.post("/invoices/:id/finalize", async (req, res) => {
 
         photoBuffers.push({ buffer: jpegBuffer, mimeType: "image/jpeg" });
       }
+      // Fetch receipt image if present
+      let receiptPhotoBuffer: { buffer: Buffer; mimeType: string } | undefined;
+      const receiptUrl = r.completionReceiptUrl;
+      if (receiptUrl) {
+        const normalizedReceiptUrl = objectStorageService.normalizeObjectEntityPath(receiptUrl);
+        if (normalizedReceiptUrl.startsWith("/objects/")) {
+          try {
+            const file = await objectStorageService.getObjectEntityFile(normalizedReceiptUrl);
+            const [downloaded] = await file.download();
+            const jpegBuffer = await sharp(downloaded as unknown as Buffer).jpeg({ quality: 85 }).toBuffer();
+            receiptPhotoBuffer = { buffer: jpegBuffer, mimeType: "image/jpeg" };
+          } catch (err) {
+            console.warn(`Direct invoice proof: failed to fetch/convert receipt ${normalizedReceiptUrl} —`, err);
+          }
+        }
+      }
+
       return {
         assignmentNumber: r.assignmentNumber ?? "",
         propertyName: r.propertyName ?? "",
@@ -1139,6 +1213,7 @@ router.post("/invoices/:id/finalize", async (req, res) => {
         description: r.completionDescription ?? "",
         breakdownItems: breakdownRaw,
         completionPhotoBuffers: photoBuffers,
+        receiptPhotoBuffer,
       };
     }));
 

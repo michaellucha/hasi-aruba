@@ -6,6 +6,8 @@ import { Router } from "express";
 import { db, directClientOrganizationsTable, directAssignmentsTable, directAssignmentInvitesTable, directAssignmentAuditTable, directAssignmentSequenceTable, directAssignmentMediaTable, providerProfilesTable, providerAccountsTable, providerFeeEntriesTable, pricingTiersTable, platformSettingsTable, directEligibleJobsTable, directInvoicesTable, directInvoiceJobsTable, providerInvoiceTemplatesTable, reviewsTable } from "@workspace/db";
 import { eq, desc, and, inArray, not, sql, isNull, count, avg, sum } from "drizzle-orm";
 import { ObjectStorageService } from "../lib/objectStorage";
+import { generateProofOfWorkPdf } from "../lib/directInvoicePdf";
+import sharp from "sharp";
 import { calculatePricingBreakdown } from "../lib/pricing";
 import { generateId } from "../lib/tokens";
 import { logAudit } from "../lib/audit";

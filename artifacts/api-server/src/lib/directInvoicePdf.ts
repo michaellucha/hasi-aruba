@@ -60,6 +60,7 @@ export interface ProofJobData {
   description: string;
   breakdownItems: { label: string; amount: number }[];
   completionPhotoBuffers: { buffer: Buffer; mimeType: string }[];
+  receiptPhotoBuffer?: { buffer: Buffer; mimeType: string };
 }
 
 export interface ProofOfWorkPdfData {
@@ -457,6 +458,28 @@ export async function generateProofOfWorkPdf(data: ProofOfWorkPdfData): Promise<
         }
       }
       if (col > 0) y += photoHeight + 10;
+    }
+
+    // Receipt
+    if (job.receiptPhotoBuffer) {
+      // Ensure there's enough space; start a new page if needed
+      const receiptHeight = 220;
+      if (y + 30 + receiptHeight > doc.page.height - PAGE_MARGIN * 2) {
+        doc.addPage();
+        y = PAGE_MARGIN;
+      }
+      doc.font(FONT_BOLD).fontSize(9).fillColor(COLORS.darkGray).text("RECEIPT", PAGE_MARGIN, y);
+      y += 14;
+      try {
+        doc.image(job.receiptPhotoBuffer.buffer, PAGE_MARGIN, y, {
+          width: contentWidth / 2,
+          height: receiptHeight,
+          fit: [contentWidth / 2, receiptHeight],
+        });
+      } catch {
+        // Skip if image cannot be embedded
+      }
+      y += receiptHeight + 10;
     }
   }
 
