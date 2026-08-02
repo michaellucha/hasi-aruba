@@ -1,0 +1,99 @@
+Fix the inspection matching behavior shown on the customer status page.
+
+Currently, after a customer accepts an inspection, the page says:
+
+“More providers are being invited to submit quotes for your request.”
+
+This is incorrect and may waste providers’ time.
+
+CORRECT BEHAVIOR
+
+When a customer accepts an inspection offer and the inspection status becomes:
+
+- inspection_scheduled
+- inspection_in_progress
+
+Hasi must:
+
+1. Pause automatic matching and general provider release for that request.
+2. Stop sending new provider invitations.
+3. Cancel any scheduled but not yet sent invitations.
+4. Do not show “More providers are being invited.”
+5. Do not allow the customer to accept a second inspection at the same time.
+6. Keep existing valid quotes already submitted before the inspection available for later comparison.
+7. Preserve all existing responses and audit history.
+
+CUSTOMER STATUS MESSAGE
+
+While the inspection is scheduled or in progress, show:
+
+English:
+“Your inspection is currently scheduled. New provider invitations are paused while this provider evaluates the work.”
+
+Spanish:
+“Tu inspección está programada. Las nuevas invitaciones a proveedores están pausadas mientras este proveedor evalúa el trabajo.”
+
+If the inspection is already in progress, use:
+
+English:
+“Your inspection is in progress. You can review the provider’s final quote after the inspection.”
+
+Spanish:
+“Tu inspección está en curso. Podrás revisar la cotización final del proveedor después de la inspección.”
+
+EXISTING PROVIDER OPTIONS
+
+Existing quotes or inspection offers submitted before the accepted inspection must not be deleted.
+
+They may appear in a secondary section such as:
+
+English:
+“Other options already received”
+
+Spanish:
+“Otras opciones ya recibidas”
+
+Do not invite additional providers while an inspection is active.
+
+AFTER THE INSPECTION
+
+Matching may reopen only when:
+
+- The customer declines the inspected provider
+- The provider withdraws
+- The provider says they cannot perform the work
+- The provider fails to submit a final quote within the configured deadline
+- The customer explicitly selects “Find another provider” after cancelling or declining the current inspection
+
+When matching reopens:
+
+- Invite only eligible providers not already contacted, declined, rejected, or actively involved.
+- Prevent duplicate invitations.
+- Keep existing valid quotes visible.
+
+DECLINING DURING AN ACTIVE INSPECTION
+
+The customer may select “Decline this provider” or “Find another provider,” but show a confirmation warning:
+
+English:
+“Are you sure? This will end the current inspection process and Hasi Aruba will look for another provider. Any completed inspection fee may still apply.”
+
+Spanish:
+“¿Estás seguro? Esto finalizará el proceso de inspección actual y Hasi Aruba buscará otro proveedor. Cualquier tarifa de inspección completada aún puede aplicarse.”
+
+Do not charge a final-job commission unless the customer later accepts a final quote.
+
+TEST
+
+1. Accept an inspection offer.
+2. Confirm inspection status becomes scheduled.
+3. Confirm new provider invitations stop.
+4. Confirm the general-release scheduler does not invite more providers.
+5. Confirm the incorrect “More providers are being invited” message disappears.
+6. Confirm existing submitted quotes remain saved.
+7. Complete the inspection and submit a final quote.
+8. Decline the provider.
+9. Confirm matching reopens only after the decline.
+10. Confirm no duplicate invitations are created.
+
+Make only this inspection-flow correction. Do not redesign unrelated pages or change the general matching workflow.
