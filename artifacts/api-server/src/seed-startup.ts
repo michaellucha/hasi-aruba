@@ -222,6 +222,15 @@ async function runSchemaMigrations(): Promise<void> {
     CREATE UNIQUE INDEX IF NOT EXISTS cps_endpoint_request_id_idx
     ON customer_push_subscriptions(endpoint, request_id)
   `);
+  // Migration: add active / deactivated_at columns for subscription lifecycle tracking
+  await db.execute(sql`
+    ALTER TABLE customer_push_subscriptions
+    ADD COLUMN IF NOT EXISTS active boolean NOT NULL DEFAULT true
+  `);
+  await db.execute(sql`
+    ALTER TABLE customer_push_subscriptions
+    ADD COLUMN IF NOT EXISTS deactivated_at timestamptz
+  `);
 
   logger.info("Schema migration applied: Preferred Provider early-access columns");
 }

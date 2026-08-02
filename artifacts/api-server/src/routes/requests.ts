@@ -17,7 +17,7 @@ import { sendEmail, customerRequestConfirmation, completionConfirmationEmail, re
 import { logger } from "../lib/logger";
 import { triggerGeneralRelease, inviteMoreProviders } from "../lib/autoRelease";
 import { autoPublishResponse } from "../lib/autoPublish";
-import { notify, notifyCustomersByRequest } from "../lib/notify";
+import { notify, notifyCustomersByRequest, deactivateCustomerPushSubscriptions } from "../lib/notify";
 
 const router = Router();
 
@@ -360,7 +360,8 @@ router.post("/status/:token/subscribe", async (req, res) => {
     })
     .onConflictDoUpdate({
       target: [customerPushSubscriptionsTable.endpoint, customerPushSubscriptionsTable.requestId],
-      set: { p256dh, auth: authKey },
+      // Re-activate if previously deactivated, and refresh keys in case they rotated
+      set: { p256dh, auth: authKey, active: true, deactivatedAt: null },
     });
 
   res.json({ ok: true });
@@ -950,6 +951,11 @@ router.post("/confirm/:token", async (req, res) => {
   if (alreadyProcessed) {
     res.json({ outcome: validOutcome, message: "Confirmation already recorded", alreadyProcessed: true });
     return;
+  }
+
+  // Deactivate push subscriptions for terminal states (fire-and-forget)
+  if (validOutcome === "confirmed") {
+    deactivateCustomerPushSubscriptions(request.id).catch(() => {});
   }
 
   // Post-transaction: send review invitation email (non-fatal — email failure does not roll back)

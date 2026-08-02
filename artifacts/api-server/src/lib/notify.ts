@@ -156,7 +156,10 @@ export async function notifyCustomersByRequest(
     const subs = await db
       .select()
       .from(customerPushSubscriptionsTable)
-      .where(eq(customerPushSubscriptionsTable.requestId, requestId));
+      .where(and(
+        eq(customerPushSubscriptionsTable.requestId, requestId),
+        eq(customerPushSubscriptionsTable.active, true),
+      ));
 
     if (subs.length === 0) return;
 
@@ -186,5 +189,24 @@ export async function notifyCustomersByRequest(
     }
   } catch (err) {
     logger.error({ err, requestId, eventKey: opts.eventKey }, "notifyCustomersByRequest() internal error");
+  }
+}
+
+/**
+ * Deactivate all customer push subscriptions for a request that has reached a
+ * terminal state (cancelled, completed).  Rows are preserved for audit —
+ * only `active` is set to false.  Never throws.
+ */
+export async function deactivateCustomerPushSubscriptions(requestId: string): Promise<void> {
+  try {
+    await db
+      .update(customerPushSubscriptionsTable)
+      .set({ active: false, deactivatedAt: new Date() })
+      .where(and(
+        eq(customerPushSubscriptionsTable.requestId, requestId),
+        eq(customerPushSubscriptionsTable.active, true),
+      ));
+  } catch (err) {
+    logger.error({ err, requestId }, "deactivateCustomerPushSubscriptions() internal error");
   }
 }

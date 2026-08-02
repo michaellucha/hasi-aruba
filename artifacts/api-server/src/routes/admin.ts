@@ -7,6 +7,7 @@ import { sendEmail, providerInviteEmail, quotesReadyEmail, reviewInvitationEmail
 import { logAudit } from "../lib/audit";
 import { calculatePricingBreakdown } from "../lib/pricing";
 import { AGREEMENT_VERSION } from "../lib/agreement";
+import { deactivateCustomerPushSubscriptions } from "../lib/notify";
 
 const router = Router();
 router.use(requireAuth("admin", "staff"));
@@ -133,6 +134,10 @@ router.patch("/requests/:id/status", async (req, res) => {
   await db.update(customerRequestsTable).set({ status }).where(eq(customerRequestsTable.id, request.id));
   await db.insert(requestStatusHistoryTable).values({ id: generateId(), requestId: request.id, status, notes, changedBy: actorEmail(req) });
   await logAudit({ actor: actorEmail(req), actorRole: "admin", action: "update_request_status", entityType: "request", entityId: request.id, description: `Status → ${status}` });
+  // Deactivate push subscriptions when admin moves request to a terminal state
+  if (status === "cancelled" || status === "completed") {
+    deactivateCustomerPushSubscriptions(request.id).catch(() => {});
+  }
   res.json({ status });
 });
 
@@ -568,6 +573,8 @@ router.post("/jobs/:id/confirm", async (req, res) => {
   }
 
   await logAudit({ actor: actorEmail(req), actorRole: "admin", action: "manual_confirm_job", entityType: "job", entityId: job.id, description: `Manual completion: ${reason ?? "admin confirmed"}` });
+  // Deactivate push subscriptions now that the request is completed (fire-and-forget)
+  deactivateCustomerPushSubscriptions(job.requestId).catch(() => {});
 
   // Send review invitation (non-fatal — email failure does not affect the confirmed state)
   if (reviewToken) {
