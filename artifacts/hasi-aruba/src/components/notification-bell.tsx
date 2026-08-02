@@ -56,6 +56,8 @@ export function NotificationBell({ push }: NotificationBellProps) {
   const [open, setOpen] = useState(false);
   const [enabling, setEnabling] = useState(false);
   const dropdownRef = useRef<HTMLDivElement>(null);
+  const buttonRef = useRef<HTMLButtonElement>(null);
+  const [dropdownStyle, setDropdownStyle] = useState<React.CSSProperties>({});
   const qc = useQueryClient();
 
   // Poll notifications every 60 s while visible
@@ -74,7 +76,10 @@ export function NotificationBell({ push }: NotificationBellProps) {
   useEffect(() => {
     if (!open) return;
     const handler = (e: MouseEvent) => {
-      if (dropdownRef.current && !dropdownRef.current.contains(e.target as Node)) {
+      if (
+        dropdownRef.current && !dropdownRef.current.contains(e.target as Node) &&
+        buttonRef.current && !buttonRef.current.contains(e.target as Node)
+      ) {
         setOpen(false);
       }
     };
@@ -104,11 +109,23 @@ export function NotificationBell({ push }: NotificationBellProps) {
 
   // ─── Render ─────────────────────────────────────────────────────────────────
 
+  const handleToggle = () => {
+    if (!open && buttonRef.current) {
+      const rect = buttonRef.current.getBoundingClientRect();
+      const panelWidth = 320; // w-80
+      // Align right edge of panel with right edge of button, but clamp to viewport
+      const left = Math.max(8, Math.min(rect.right - panelWidth, window.innerWidth - panelWidth - 8));
+      setDropdownStyle({ position: 'fixed', top: rect.bottom + 8, left });
+    }
+    setOpen((v) => !v);
+  };
+
   return (
-    <div className="relative" ref={dropdownRef}>
+    <div className="relative">
       {/* Bell button */}
       <button
-        onClick={() => setOpen((v) => !v)}
+        ref={buttonRef}
+        onClick={handleToggle}
         aria-label={t('push.notifications')}
         className="relative flex items-center justify-center h-8 w-8 rounded-lg text-sidebar-foreground/70 hover:bg-sidebar-accent/60 hover:text-sidebar-foreground transition-colors"
       >
@@ -120,9 +137,9 @@ export function NotificationBell({ push }: NotificationBellProps) {
         )}
       </button>
 
-      {/* Dropdown */}
+      {/* Dropdown — rendered with fixed positioning so it never clips against the sidebar */}
       {open && (
-        <div className="absolute right-0 top-10 z-50 w-80 rounded-xl border border-border bg-card shadow-xl overflow-hidden">
+        <div ref={dropdownRef} style={dropdownStyle} className="z-50 w-80 rounded-xl border border-border bg-card shadow-xl overflow-hidden">
           {/* Header */}
           <div className="flex items-center justify-between px-4 py-3 border-b border-border">
             <span className="text-sm font-semibold text-foreground">{t('push.notifications')}</span>
