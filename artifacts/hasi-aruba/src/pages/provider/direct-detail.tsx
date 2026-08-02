@@ -647,7 +647,7 @@ export default function ProviderDirectDetailPage() {
                   <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
                     {media.map((m, i) => (
                       m.mediaType === 'photo'
-                        ? <img key={i} src={m.url} alt="" className="w-full aspect-square object-cover rounded-lg border" />
+                        ? <AuthImage key={i} src={m.url.replace(/^\/objects\//, '')} alt="" className="w-full aspect-square object-cover rounded-lg border" fallback={<div className="w-full aspect-square rounded-lg border bg-muted flex items-center justify-center text-xs text-muted-foreground">Photo</div>} />
                         : (
                           <a key={i} href={m.url} target="_blank" rel="noreferrer"
                             className="flex items-center gap-2 text-xs text-secondary underline p-3 border rounded-lg hover:bg-muted">
@@ -703,7 +703,7 @@ export default function ProviderDirectDetailPage() {
                           {note.imagesJson?.length > 0 && (
                             <div className="mt-2 flex gap-2 flex-wrap">
                               {note.imagesJson.map((url, i) => (
-                                <img key={i} src={url} alt="" className="h-20 w-20 object-cover rounded border" />
+                                <AuthImage key={i} src={url.replace(/^\/objects\//, '')} alt="" className="h-20 w-20 object-cover rounded border" fallback={<div className="h-20 w-20 rounded border bg-muted" />} />
                               ))}
                             </div>
                           )}

@@ -3,7 +3,7 @@
  * Mounted at /api/admin/direct (inside the admin router which already guards admin/staff)
  */
 import { Router } from "express";
-import { db, directClientOrganizationsTable, directAssignmentsTable, directAssignmentInvitesTable, directAssignmentAuditTable, directAssignmentSequenceTable, providerProfilesTable, providerAccountsTable, providerFeeEntriesTable, pricingTiersTable, platformSettingsTable, directEligibleJobsTable, directInvoicesTable, directInvoiceJobsTable, providerInvoiceTemplatesTable, reviewsTable } from "@workspace/db";
+import { db, directClientOrganizationsTable, directAssignmentsTable, directAssignmentInvitesTable, directAssignmentAuditTable, directAssignmentSequenceTable, directAssignmentMediaTable, providerProfilesTable, providerAccountsTable, providerFeeEntriesTable, pricingTiersTable, platformSettingsTable, directEligibleJobsTable, directInvoicesTable, directInvoiceJobsTable, providerInvoiceTemplatesTable, reviewsTable } from "@workspace/db";
 import { eq, desc, and, inArray, not, sql, isNull, count, avg, sum } from "drizzle-orm";
 import { ObjectStorageService } from "../lib/objectStorage";
 import { calculatePricingBreakdown } from "../lib/pricing";
@@ -230,6 +230,18 @@ router.post("/assignments", async (req, res) => {
     await db.insert(directAssignmentInvitesTable).values(
       ids.map(pid => ({ id: generateId(), assignmentId, providerId: pid, status: "invited" }))
     );
+  }
+
+  // Register any brief media so the storage auth route can serve them to providers
+  const parsedMedia: Array<{ url: string; mediaType: string }> = (() => {
+    try { return Array.isArray(mediaJson) ? mediaJson : JSON.parse(typeof mediaJson === "string" ? mediaJson : "[]"); }
+    catch { return []; }
+  })();
+  const photoMedia = parsedMedia.filter(m => m.url?.startsWith('/objects/'));
+  if (photoMedia.length > 0) {
+    await db.insert(directAssignmentMediaTable).values(
+      photoMedia.map(m => ({ id: generateId(), assignmentId, url: m.url, mediaType: m.mediaType ?? 'photo' }))
+    ).onConflictDoNothing();
   }
 
   // Audit
@@ -475,6 +487,20 @@ router.patch("/assignments/:id", async (req, res) => {
       return;
     }
     assignment = updated;
+
+    // Register any new/updated brief media photos so the storage auth route can serve them
+    if (updates.mediaJson !== undefined) {
+      const updatedMedia: Array<{ url: string; mediaType: string }> = (() => {
+        try { return Array.isArray(updates.mediaJson) ? (updates.mediaJson as Array<{ url: string; mediaType: string }>) : JSON.parse(typeof updates.mediaJson === "string" ? updates.mediaJson : "[]"); }
+        catch { return []; }
+      })();
+      const newPhotos = updatedMedia.filter((m) => m.url?.startsWith('/objects/'));
+      if (newPhotos.length > 0) {
+        await db.insert(directAssignmentMediaTable).values(
+          newPhotos.map(m => ({ id: generateId(), assignmentId, url: m.url, mediaType: m.mediaType ?? 'photo' }))
+        ).onConflictDoNothing();
+      }
+    }
 
     await db.insert(directAssignmentAuditTable).values({
       id: generateId(), assignmentId, actor: actorEmail(req), actorRole: "admin", action: "update_assignment",

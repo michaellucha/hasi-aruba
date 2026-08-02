@@ -492,6 +492,13 @@ router.post("/assignments/:id/progress", async (req, res) => {
         id: generateId(), assignmentId, actor: pid, actorRole: "provider",
         action: "progress_note", description: `Progress note added: "${text!.trim().slice(0, 80)}${text!.trim().length > 80 ? "…" : ""}"`,
       });
+
+      // Register any attached photos so the storage auth route can serve them
+      if (imageUrls && imageUrls.length > 0) {
+        await tx.insert(directAssignmentMediaTable).values(
+          imageUrls.map(url => ({ id: generateId(), assignmentId, url, mediaType: 'photo' as const }))
+        ).onConflictDoNothing();
+      }
     });
   } catch (e: unknown) {
     const err = e as { httpStatus?: number };

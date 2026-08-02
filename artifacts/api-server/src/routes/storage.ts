@@ -7,7 +7,7 @@ import {
   ObjectStorageService,
 } from '../lib/objectStorage';
 import { requireAuth, type AuthenticatedRequest } from '../lib/auth';
-import { db, requestMediaTable, requestProviderInvitesTable, providerResponsesTable, mediaUploadTokensTable, directAssignmentMediaTable, directAssignmentsTable } from '@workspace/db';
+import { db, requestMediaTable, requestProviderInvitesTable, providerResponsesTable, mediaUploadTokensTable, directAssignmentMediaTable, directAssignmentsTable, providerWorkPhotosTable } from '@workspace/db';
 import { generateId } from '../lib/tokens';
 
 const router: IRouter = Router();
@@ -110,6 +110,46 @@ router.get('/storage/public-objects/*filePath', async (req: Request, res: Respon
   } catch (error) {
     req.log.error({ err: error }, 'Error serving public object');
     res.status(500).json({ error: 'Failed to serve public object' });
+  }
+});
+
+/**
+ * GET /storage/provider-work-photos/*
+ *
+ * Public (no auth) — serves provider portfolio/work photos.
+ * Validates the path exists in providerWorkPhotosTable so this cannot be used
+ * to expose arbitrary private objects.
+ */
+router.get('/storage/provider-work-photos/*path', async (req: Request, res: Response) => {
+  try {
+    const raw = req.params.path;
+    const wildcardPath = Array.isArray(raw) ? raw.join('/') : raw;
+    const objectPath = `/objects/${wildcardPath}`;
+
+    const [photoRow] = await db
+      .select({ id: providerWorkPhotosTable.id })
+      .from(providerWorkPhotosTable)
+      .where(eq(providerWorkPhotosTable.url, objectPath))
+      .limit(1);
+
+    if (!photoRow) {
+      res.status(404).json({ error: 'Not found' });
+      return;
+    }
+
+    const objectFile = await objectStorageService.getObjectEntityFile(objectPath);
+    const response = await objectStorageService.downloadObject(objectFile);
+    res.status(response.status);
+    response.headers.forEach((value, key) => res.setHeader(key, value));
+    if (response.body) {
+      const nodeStream = Readable.fromWeb(response.body as ReadableStream<Uint8Array>);
+      nodeStream.pipe(res);
+    } else {
+      res.end();
+    }
+  } catch (error) {
+    if (error instanceof ObjectNotFoundError) { res.status(404).json({ error: 'Not found' }); return; }
+    res.status(500).json({ error: 'Failed to serve photo' });
   }
 });
 
