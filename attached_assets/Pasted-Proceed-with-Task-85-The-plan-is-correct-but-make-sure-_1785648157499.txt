@@ -1,0 +1,83 @@
+Proceed with Task #85.
+
+The plan is correct, but make sure installation works differently on Android and iPhone.
+
+ANDROID
+- Use beforeinstallprompt when supported.
+- Show a real “Install Hasi Aruba” button.
+- Do not show the banner when already running in standalone mode.
+
+IPHONE / IPAD
+iOS does not use beforeinstallprompt, so do not depend on that event.
+
+When an iPhone or iPad user is not already using the installed app, show a dismissible instruction banner:
+
+English:
+
+Install Hasi Aruba on your iPhone
+
+1. Open Hasi Aruba in Safari.
+2. Tap the Share button.
+3. Select Add to Home Screen.
+4. Enable Open as Web App if shown.
+5. Tap Add.
+
+Spanish:
+
+Instala Hasi Aruba en tu iPhone
+
+1. Abre Hasi Aruba en Safari.
+2. Toca el botón Compartir.
+3. Selecciona Agregar a pantalla de inicio.
+4. Activa Abrir como app web si aparece.
+5. Toca Agregar.
+
+Use both:
+
+- window.matchMedia("(display-mode: standalone)")
+- navigator.standalone for iOS
+
+to detect when Hasi is already installed and prevent the banner from appearing inside the installed app.
+
+INSTALL PROMPTS
+
+- Providers: show after login on the provider dashboard.
+- Customers: show only after successfully submitting a request.
+- Make both banners dismissible.
+- Save dismissal in localStorage so they are not repeatedly shown.
+- Include an option such as “Not now.”
+
+SERVICE WORKER SAFETY
+
+Cache only safe static assets.
+
+Never cache:
+
+- /api/
+- /provider/invites/
+- /comparison/
+- /status/
+- /admin/
+- Authentication tokens
+- Requests containing authorization headers
+- Customer or provider private data
+- Quotes, jobs, invoices or contact information
+
+Private routes and API requests must always use the network.
+
+TESTING
+
+Test:
+
+1. Android install button works.
+2. Installed Android app opens in standalone mode.
+3. iPhone installation instructions appear in Safari.
+4. iPhone instructions do not appear inside the installed app.
+5. App icon and brand colors appear correctly.
+6. Provider and customer dismissal settings work.
+7. No private or API data is cached.
+8. Safe-area padding works on notched phones.
+
+Do not add push notifications in this task. That will be handled separately.
+
+Make only the changes required for Task #85, test them, create a checkpoint, and stop.
