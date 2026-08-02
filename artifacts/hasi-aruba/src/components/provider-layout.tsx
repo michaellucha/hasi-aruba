@@ -100,7 +100,7 @@ export function ProviderLayout({ children }: ProviderLayoutProps) {
   return (
     <div className="min-h-screen bg-background">
       {/* Mobile Header */}
-      <div className="lg:hidden sticky top-0 z-40 flex h-14 items-center justify-between border-b bg-sidebar px-4 shadow-sm">
+      <div className="lg:hidden sticky top-0 z-40 flex h-14 items-center justify-between border-b bg-sidebar px-4 shadow-sm [padding-top:env(safe-area-inset-top)] [min-height:calc(3.5rem+env(safe-area-inset-top))]">
         <div className="flex items-center gap-2.5">
           <div className="flex h-7 w-7 items-center justify-center rounded-lg bg-secondary text-white font-display font-bold text-sm">
             H
@@ -133,7 +133,7 @@ export function ProviderLayout({ children }: ProviderLayoutProps) {
 
       {/* Main Content */}
       <div className="lg:pl-72">
-        <main className="p-4 sm:p-6 lg:p-8 max-w-[1400px]">{children}</main>
+        <main className="p-4 sm:p-6 lg:p-8 max-w-[1400px] [padding-bottom:max(2rem,env(safe-area-inset-bottom))]">{children}</main>
       </div>
     </div>
   );

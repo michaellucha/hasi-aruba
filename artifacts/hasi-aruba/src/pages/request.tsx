@@ -14,6 +14,7 @@ import { Textarea } from '@/components/ui/textarea';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Checkbox } from '@/components/ui/checkbox';
 import { ArrowRight, ArrowLeft, CheckCircle2, MessageCircle, ImagePlus, X, Loader2, AlertCircle, BadgeCheck, Clock } from 'lucide-react';
+import { InstallBanner } from '@/components/install-banner';
 import { Link } from 'wouter';
 import { saveRequest } from '@/hooks/useRequestHistory';
 
@@ -299,6 +300,11 @@ export default function RequestPage() {
                   {t('lostLink')}
                 </Link>
               </p>
+
+              {/* PWA install prompt — shown after a successful submission */}
+              <div className="mt-8 text-left">
+                <InstallBanner variant="customer" />
+              </div>
             </div>
           </div>
         </main>

@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { ProviderLayout } from '@/components/provider-layout';
+import { InstallBanner } from '@/components/install-banner';
 import { useGetProviderDashboardOverview, useGetMyProviderProfile } from '@workspace/api-client-react';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
@@ -320,6 +321,8 @@ export default function ProviderDashboardPage() {
           />
         )}
         <div className="space-y-6">
+        {/* PWA install prompt */}
+        <InstallBanner variant="provider" />
         {/* Welcome banner */}
         <div>
           {(isLoading || profileLoading) ? (

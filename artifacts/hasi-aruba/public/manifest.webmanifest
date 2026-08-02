@@ -1,0 +1,56 @@
+{
+  "name": "Hasi Aruba",
+  "short_name": "Hasi",
+  "description": "Find trusted home-service professionals in Aruba",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait-primary",
+  "theme_color": "#062647",
+  "background_color": "#062647",
+  "lang": "en",
+  "categories": ["utilities", "lifestyle"],
+  "icons": [
+    {
+      "src": "./icons/icon-192.svg",
+      "sizes": "192x192",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    },
+    {
+      "src": "./icons/icon-512.svg",
+      "sizes": "512x512",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    },
+    {
+      "src": "./icons/icon-maskable-192.svg",
+      "sizes": "192x192",
+      "type": "image/svg+xml",
+      "purpose": "maskable"
+    },
+    {
+      "src": "./icons/icon-maskable-512.svg",
+      "sizes": "512x512",
+      "type": "image/svg+xml",
+      "purpose": "maskable"
+    }
+  ],
+  "shortcuts": [
+    {
+      "name": "Dashboard",
+      "url": "./provider/dashboard",
+      "description": "Provider dashboard"
+    },
+    {
+      "name": "Opportunities",
+      "url": "./provider/invites",
+      "description": "New opportunities"
+    },
+    {
+      "name": "Jobs",
+      "url": "./provider/jobs",
+      "description": "My jobs"
+    }
+  ]
+}

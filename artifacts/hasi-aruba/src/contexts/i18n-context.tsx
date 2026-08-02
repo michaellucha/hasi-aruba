@@ -632,6 +632,19 @@ const translations: Record<Language, Record<string, string>> = {
     'comparison.lookingForMore':           'Looking for more providers',
     'comparison.declineConfirm':           'Are you sure? This will remove the inspection provider from your options.',
     'comparison.finalQuoteAvailable':      'Final quote ready — accept it below to proceed.',
+    // Install prompts
+    'install.provider.title':              'Install Hasi Aruba',
+    'install.provider.description':        'Add Hasi to your home screen for quick access to jobs and opportunities.',
+    'install.customer.title':              'Track your request on the go',
+    'install.customer.description':        'Add Hasi to your home screen to check your request status anytime.',
+    'install.action':                      'Install',
+    'install.notNow':                      'Not now',
+    'install.ios.title':                   'Install Hasi Aruba on your iPhone',
+    'install.ios.step1':                   'Open Hasi Aruba in Safari.',
+    'install.ios.step2':                   'Tap the Share button',
+    'install.ios.step3':                   'Select Add to Home Screen.',
+    'install.ios.step4':                   'Enable Open as Web App if shown.',
+    'install.ios.step5':                   'Tap Add.',
 
     // Responses page
     'responses.subtitle':    'Your submitted quotes and responses',
@@ -1353,6 +1366,19 @@ const translations: Record<Language, Record<string, string>> = {
     'comparison.lookingForMore':           'Buscando más proveedores',
     'comparison.declineConfirm':           '¿Estás seguro? Esto eliminará al proveedor de inspección de tus opciones.',
     'comparison.finalQuoteAvailable':      'Cotización final lista — acéptala abajo para continuar.',
+    // Install prompts
+    'install.provider.title':              'Instala Hasi Aruba',
+    'install.provider.description':        'Agrega Hasi a tu pantalla de inicio para acceder rápidamente a trabajos y oportunidades.',
+    'install.customer.title':              'Sigue tu solicitud desde donde estés',
+    'install.customer.description':        'Agrega Hasi a tu pantalla de inicio para revisar el estado de tu solicitud en cualquier momento.',
+    'install.action':                      'Instalar',
+    'install.notNow':                      'Ahora no',
+    'install.ios.title':                   'Instala Hasi Aruba en tu iPhone',
+    'install.ios.step1':                   'Abre Hasi Aruba en Safari.',
+    'install.ios.step2':                   'Toca el botón Compartir',
+    'install.ios.step3':                   'Selecciona Agregar a pantalla de inicio.',
+    'install.ios.step4':                   'Activa Abrir como app web si aparece.',
+    'install.ios.step5':                   'Toca Agregar.',
 
     // Responses page (ES)
     'responses.subtitle':    'Tus cotizaciones y respuestas enviadas',

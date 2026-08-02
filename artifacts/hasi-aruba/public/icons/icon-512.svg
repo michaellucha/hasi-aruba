@@ -1,0 +1,5 @@
+<svg width="512" height="512" viewBox="0 0 512 512" fill="none" xmlns="http://www.w3.org/2000/svg">
+  <rect width="512" height="512" rx="100" fill="#062647"/>
+  <text x="256" y="355" font-family="Inter,Arial,sans-serif" font-weight="700" font-size="272" fill="#FFFFFF" text-anchor="middle">H</text>
+  <rect x="72" y="432" width="368" height="13" rx="6.5" fill="#00B3C7" opacity="0.7"/>
+</svg>

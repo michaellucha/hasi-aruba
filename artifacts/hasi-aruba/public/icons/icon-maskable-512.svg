@@ -1,0 +1,6 @@
+<!-- Maskable: safe zone is central 80% (410x410 centred in 512x512) -->
+<svg width="512" height="512" viewBox="0 0 512 512" fill="none" xmlns="http://www.w3.org/2000/svg">
+  <rect width="512" height="512" fill="#062647"/>
+  <text x="256" y="338" font-family="Inter,Arial,sans-serif" font-weight="700" font-size="234" fill="#FFFFFF" text-anchor="middle">H</text>
+  <rect x="90" y="400" width="332" height="11" rx="5.5" fill="#00B3C7" opacity="0.7"/>
+</svg>
