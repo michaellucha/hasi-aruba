@@ -1,5 +1,5 @@
 import { Router } from "express";
-import { db, customerRequestsTable, providerAccountsTable, providerProfilesTable, providerServicesTable, providerAreasTable, requestProviderInvitesTable, providerResponsesTable, jobsTable, reviewsTable, monthlyStatementsTable, statementItemsTable, providerFeeEntriesTable, auditLogsTable, requestStatusHistoryTable, jobStatusHistoryTable, serviceCategoriesTable, arubaAreasTable, platformSettingsTable, requestMediaTable, requestOpportunityEventsTable, jobOriginRecordsTable, providerAgreementsTable } from "@workspace/db";
+import { db, customerRequestsTable, providerAccountsTable, providerProfilesTable, providerServicesTable, providerAreasTable, requestProviderInvitesTable, providerResponsesTable, jobsTable, reviewsTable, monthlyStatementsTable, statementItemsTable, providerFeeEntriesTable, auditLogsTable, requestStatusHistoryTable, jobStatusHistoryTable, serviceCategoriesTable, arubaAreasTable, platformSettingsTable, requestMediaTable, requestOpportunityEventsTable, jobOriginRecordsTable, providerAgreementsTable, providerInvoiceTemplatesTable } from "@workspace/db";
 import { eq, and, desc, count, sum, sql, gte, lte, like, or, inArray, isNull } from "drizzle-orm";
 import { requireAuth, type AuthenticatedRequest } from "../lib/auth";
 import { generateId, generateSecureToken } from "../lib/tokens";
@@ -444,6 +444,13 @@ router.get("/providers/:id", async (req, res) => {
     ? await db.select({ email: providerAccountsTable.email, preferredLanguage: providerAccountsTable.preferredLanguage }).from(providerAccountsTable).where(eq(providerAccountsTable.id, profile.accountId)).limit(1)
     : [null];
   res.json({ ...profile, email: acct?.email, preferredLanguage: acct?.preferredLanguage, categoriesServed: services.map(s => s.categoryId), areasServed: areas.map(a => a.areaId) });
+});
+
+// GET /api/admin/providers/:id/invoice-template — full (unmasked) view for admin
+router.get("/providers/:id/invoice-template", async (req, res) => {
+  const [tmpl] = await db.select().from(providerInvoiceTemplatesTable)
+    .where(eq(providerInvoiceTemplatesTable.providerId, req.params.id)).limit(1);
+  res.json(tmpl ?? null);
 });
 
 // PATCH /api/admin/providers/:id/status

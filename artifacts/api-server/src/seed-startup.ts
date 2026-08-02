@@ -330,6 +330,52 @@ async function runSchemaMigrations(): Promise<void> {
   await db.execute(sql`ALTER TABLE direct_assignments ADD COLUMN IF NOT EXISTS admin_approved_at timestamptz`);
   await db.execute(sql`ALTER TABLE direct_assignments ADD COLUMN IF NOT EXISTS admin_approved_by text`);
 
+  // Migration: Hasi Direct — invoice template settings & Hasi fee calculation (Task #107)
+  await db.execute(sql`ALTER TABLE provider_fee_entries ADD COLUMN IF NOT EXISTS direct_assignment_id text`);
+
+  await db.execute(sql`
+    CREATE TABLE IF NOT EXISTS provider_invoice_templates (
+      id text PRIMARY KEY,
+      provider_id text NOT NULL UNIQUE REFERENCES provider_profiles(id),
+      legal_name text,
+      kvk_number text,
+      persoonsnummer text,
+      invoice_email text,
+      invoice_phone text,
+      account_holder_name text,
+      bank_name text,
+      bank_account_number text,
+      default_currency text NOT NULL DEFAULT 'AWG',
+      logo_url text,
+      business_address text,
+      tax_number text,
+      tax_applicable boolean NOT NULL DEFAULT false,
+      tax_percentage real,
+      tax_description text,
+      invoice_prefix text NOT NULL DEFAULT 'INV',
+      starting_invoice_number integer NOT NULL DEFAULT 1,
+      payment_instructions text,
+      invoice_notes text,
+      created_at timestamptz NOT NULL DEFAULT now(),
+      updated_at timestamptz NOT NULL DEFAULT now()
+    )
+  `);
+
+  await db.execute(sql`
+    CREATE TABLE IF NOT EXISTS direct_eligible_jobs (
+      id text PRIMARY KEY,
+      assignment_id text NOT NULL UNIQUE REFERENCES direct_assignments(id),
+      provider_id text NOT NULL REFERENCES provider_profiles(id),
+      client_org_id text NOT NULL REFERENCES direct_client_organizations(id),
+      approved_amount real NOT NULL,
+      billing_period text NOT NULL,
+      eligible_at timestamptz NOT NULL DEFAULT now(),
+      invoiced_at timestamptz,
+      invoice_id text,
+      created_at timestamptz NOT NULL DEFAULT now()
+    )
+  `);
+
   logger.info("Schema migration applied: Hasi Direct tables + provider approval flag");
 }
 

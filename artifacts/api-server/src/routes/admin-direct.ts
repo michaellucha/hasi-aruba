@@ -3,8 +3,9 @@
  * Mounted at /api/admin/direct (inside the admin router which already guards admin/staff)
  */
 import { Router } from "express";
-import { db, directClientOrganizationsTable, directAssignmentsTable, directAssignmentInvitesTable, directAssignmentAuditTable, directAssignmentSequenceTable, providerProfilesTable, providerAccountsTable } from "@workspace/db";
+import { db, directClientOrganizationsTable, directAssignmentsTable, directAssignmentInvitesTable, directAssignmentAuditTable, directAssignmentSequenceTable, providerProfilesTable, providerAccountsTable, providerFeeEntriesTable, pricingTiersTable, platformSettingsTable, directEligibleJobsTable } from "@workspace/db";
 import { eq, desc, and, inArray, not, sql } from "drizzle-orm";
+import { calculatePricingBreakdown } from "../lib/pricing";
 import { generateId } from "../lib/tokens";
 import { logAudit } from "../lib/audit";
 import { requireAuth } from "../lib/auth";
@@ -597,51 +598,124 @@ router.post("/assignments/:id/approve", async (req, res) => {
     finalApprovedAmount = row.assignment.completionFinalAmount;
   }
   const now = new Date();
+  const billingPeriod = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`;
+  const assignmentId = req.params.id;
+  const actor = actorEmail(req);
 
-  const approveUpdated = await db.update(directAssignmentsTable)
-    .set({
-      status: "admin_approved",
-      adminApprovedAmount: finalApprovedAmount,
-      adminApprovedAmountReason: adjustmentReason ?? null,
-      adminApprovedAt: now,
-      adminApprovedBy: actorEmail(req),
-    })
-    .where(and(
-      eq(directAssignmentsTable.id, req.params.id),
-      eq(directAssignmentsTable.status, "provider_marked_complete"),
-    ))
-    .returning({ id: directAssignmentsTable.id });
-
-  if (approveUpdated.length === 0) {
-    res.status(409).json({ error: "Assignment is no longer awaiting completion review" }); return;
+  // ── Pre-calculate fee (read-only lookups outside the write transaction) ───────
+  let feeBreakdown: ReturnType<typeof calculatePricingBreakdown> | null = null;
+  if (finalApprovedAmount && row.assignment.assignedProviderId) {
+    const [settings, configuredTiers, provRow] = await Promise.all([
+      db.select().from(platformSettingsTable).where(eq(platformSettingsTable.id, "singleton")).limit(1),
+      db.select().from(pricingTiersTable).catch(() => [] as typeof pricingTiersTable.$inferSelect[]),
+      db.select({
+        isFoundingProvider: providerProfilesTable.isFoundingProvider,
+        foundingJobsUsed: providerProfilesTable.foundingJobsUsed,
+      }).from(providerProfilesTable)
+        .where(eq(providerProfilesTable.id, row.assignment.assignedProviderId!))
+        .limit(1),
+    ]);
+    const s = settings[0];
+    const feeCap: number = s?.feeCap2500 ?? 500;
+    const foundingEnabled: boolean = s?.foundingProviderEnabled !== false;
+    const foundingFreeJobs: number = s?.foundingProviderFreeJobs ?? 2;
+    const foundingCtx = {
+      isFoundingProvider: provRow[0]?.isFoundingProvider ?? false,
+      foundingJobsUsed: provRow[0]?.foundingJobsUsed ?? 0,
+      foundingJobsAllowed: foundingFreeJobs,
+      foundingProviderEnabled: foundingEnabled,
+    };
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    feeBreakdown = calculatePricingBreakdown(finalApprovedAmount, configuredTiers as any, feeCap, foundingCtx);
   }
 
-  await db.insert(directAssignmentAuditTable).values({
-    id: generateId(), assignmentId: req.params.id, actor: actorEmail(req), actorRole: "admin",
-    action: "approve_completion",
-    description: adjustedAmount
-      ? `Completion approved with adjusted amount ${finalApprovedAmount} (reason: ${adjustmentReason})`
-      : `Completion approved. Amount: ${finalApprovedAmount}`,
-  });
+  // ── Atomic write: approve + audit + fee records + founding-counter ────────────
+  // A sentinel error class lets us distinguish a workflow conflict from a DB error
+  // so we can return 409 without masking genuine failures.
+  class ApprovalConflictError extends Error {}
 
-  // Notify provider (in-app)
+  try {
+    await db.transaction(async (tx) => {
+      // 1. Approve (conditional on current status to guard against races)
+      const approveUpdated = await tx.update(directAssignmentsTable)
+        .set({
+          status: "admin_approved",
+          adminApprovedAmount: finalApprovedAmount,
+          adminApprovedAmountReason: adjustmentReason ?? null,
+          adminApprovedAt: now,
+          adminApprovedBy: actor,
+        })
+        .where(and(
+          eq(directAssignmentsTable.id, assignmentId),
+          eq(directAssignmentsTable.status, "provider_marked_complete"),
+        ))
+        .returning({ id: directAssignmentsTable.id });
+
+      if (approveUpdated.length === 0) throw new ApprovalConflictError();
+
+      // 2. Audit record
+      await tx.insert(directAssignmentAuditTable).values({
+        id: generateId(), assignmentId, actor, actorRole: "admin",
+        action: "approve_completion",
+        description: adjustedAmount
+          ? `Completion approved with adjusted amount ${finalApprovedAmount} (reason: ${adjustmentReason})`
+          : `Completion approved. Amount: ${finalApprovedAmount}`,
+      });
+
+      // 3. Fee entry + eligible invoice item + founding-jobs counter
+      if (feeBreakdown && finalApprovedAmount && row.assignment.assignedProviderId) {
+        await tx.insert(providerFeeEntriesTable).values({
+          id: generateId(),
+          providerId: row.assignment.assignedProviderId!,
+          directAssignmentId: assignmentId,
+          entryType: "hasi_fee",
+          amountAwg: feeBreakdown.amountDueToHasi,
+          description: `Hasi fee — ${row.assignment.assignmentNumber} (${row.org?.name ?? "direct"}) ${billingPeriod}`,
+          isBilled: false,
+        });
+
+        await tx.insert(directEligibleJobsTable).values({
+          id: generateId(),
+          assignmentId,
+          providerId: row.assignment.assignedProviderId!,
+          clientOrgId: row.assignment.clientOrgId!,
+          approvedAmount: finalApprovedAmount,
+          billingPeriod,
+          eligibleAt: now,
+        }).onConflictDoNothing();
+
+        // Increment founding-jobs counter if a founding discount was applied
+        if (feeBreakdown.foundingDiscount > 0) {
+          await tx.update(providerProfilesTable)
+            .set({ foundingJobsUsed: sql`${providerProfilesTable.foundingJobsUsed} + 1` })
+            .where(eq(providerProfilesTable.id, row.assignment.assignedProviderId!));
+        }
+      }
+    });
+  } catch (e) {
+    if (e instanceof ApprovalConflictError) {
+      res.status(409).json({ error: "Assignment is no longer awaiting completion review" }); return;
+    }
+    throw e;
+  }
+
+  // ── Notify provider (best-effort, outside transaction) ───────────────────────
   if (row.assignment.assignedProviderId) {
     notify({
       recipientType: "provider",
       recipientId: row.assignment.assignedProviderId,
-      eventKey: `direct:${req.params.id}:approved:${now.getTime()}`,
+      eventKey: `direct:${assignmentId}:approved:${now.getTime()}`,
       title: "Completion Approved",
       body: `${row.assignment.assignmentNumber} — completion approved`,
-      linkPath: `/provider/direct/${req.params.id}`,
+      linkPath: `/provider/direct/${assignmentId}`,
     }).catch(() => {});
 
-    // Email provider
     if (row.provider?.email) {
       const html = directCompletionApprovedEmail(
         "en", row.assignment.assignmentNumber, row.assignment.propertyName,
         finalApprovedAmount ?? 0,
         row.org?.defaultCurrency ?? "AWG",
-        `${process.env.PUBLIC_APP_URL ?? "https://hasiaruba.com"}/provider/direct/${req.params.id}`,
+        `${process.env.PUBLIC_APP_URL ?? "https://hasiaruba.com"}/provider/direct/${assignmentId}`,
       );
       sendEmail({ to: row.provider.email, subject: `Completion approved — ${row.assignment.assignmentNumber}`, html }).catch(() => {});
     }

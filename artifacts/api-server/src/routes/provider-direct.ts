@@ -4,7 +4,7 @@
  * Additional guard: requires hasDirectApproved = true on the provider profile.
  */
 import { Router } from "express";
-import { db, directAssignmentsTable, directAssignmentInvitesTable, directAssignmentAuditTable, directClientOrganizationsTable, providerProfilesTable } from "@workspace/db";
+import { db, directAssignmentsTable, directAssignmentInvitesTable, directAssignmentAuditTable, directClientOrganizationsTable, providerProfilesTable, directEligibleJobsTable } from "@workspace/db";
 import { eq, desc, and, isNull, inArray } from "drizzle-orm";
 import { requireAuth, type AuthenticatedRequest } from "../lib/auth";
 import { generateId } from "../lib/tokens";
@@ -633,6 +633,36 @@ router.post("/assignments/:id/problem", async (req, res) => {
   }).catch(() => {});
 
   res.json({ ok: true });
+});
+
+// GET /api/provider/direct/eligible-jobs
+// Returns admin-approved assignments that are ready to be included in a direct invoice
+router.get("/eligible-jobs", async (req, res) => {
+  const pid = (req as unknown as AuthenticatedRequest).auth?.providerId ?? "";
+  const rows = await db
+    .select({
+      eligibleJob: directEligibleJobsTable,
+      assignmentNumber: directAssignmentsTable.assignmentNumber,
+      propertyName: directAssignmentsTable.propertyName,
+      assignmentType: directAssignmentsTable.assignmentType,
+      orgName: directClientOrganizationsTable.name,
+    })
+    .from(directEligibleJobsTable)
+    .leftJoin(directAssignmentsTable, eq(directEligibleJobsTable.assignmentId, directAssignmentsTable.id))
+    .leftJoin(directClientOrganizationsTable, eq(directEligibleJobsTable.clientOrgId, directClientOrganizationsTable.id))
+    .where(and(
+      eq(directEligibleJobsTable.providerId, pid),
+      isNull(directEligibleJobsTable.invoicedAt),
+    ))
+    .orderBy(desc(directEligibleJobsTable.eligibleAt));
+
+  res.json(rows.map(r => ({
+    ...r.eligibleJob,
+    assignmentNumber: r.assignmentNumber,
+    propertyName: r.propertyName,
+    assignmentType: r.assignmentType,
+    clientOrgName: r.orgName,
+  })));
 });
 
 export default router;

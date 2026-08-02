@@ -189,6 +189,89 @@ export default function ProviderProfilePage() {
     }
   };
 
+  // ── Invoice Template state ───────────────────────────────────────────────────
+  interface InvoiceTemplate {
+    legalName: string | null; kvkNumber: string | null; persoonsnummer: string | null;
+    invoiceEmail: string | null; invoicePhone: string | null;
+    accountHolderName: string | null; bankName: string | null; bankAccountNumber: string | null;
+    defaultCurrency: string; logoUrl: string | null; businessAddress: string | null;
+    taxNumber: string | null; taxApplicable: boolean; taxPercentage: number | null;
+    taxDescription: string | null; invoicePrefix: string; startingInvoiceNumber: number;
+    paymentInstructions: string | null; invoiceNotes: string | null;
+  }
+  const [invoiceTmpl, setInvoiceTmpl] = useState<InvoiceTemplate | null>(null);
+  const [invoiceTmplLoaded, setInvoiceTmplLoaded] = useState(false);
+  const [editingInvoice, setEditingInvoice] = useState(false);
+  const [invoiceForm, setInvoiceForm] = useState<InvoiceTemplate>({
+    legalName: '', kvkNumber: '', persoonsnummer: '', invoiceEmail: '', invoicePhone: '',
+    accountHolderName: '', bankName: '', bankAccountNumber: '', defaultCurrency: 'AWG',
+    logoUrl: '', businessAddress: '', taxNumber: '', taxApplicable: false, taxPercentage: null,
+    taxDescription: '', invoicePrefix: 'INV', startingInvoiceNumber: 1,
+    paymentInstructions: '', invoiceNotes: '',
+  });
+  const [savingInvoice, setSavingInvoice] = useState(false);
+
+  useEffect(() => {
+    if (!token) return;
+    fetch('/api/provider/me/invoice-template', { headers: { Authorization: `Bearer ${token}` } })
+      .then(r => r.ok ? r.json() : null)
+      .then((d: InvoiceTemplate | null) => { setInvoiceTmpl(d); setInvoiceTmplLoaded(true); })
+      .catch(() => setInvoiceTmplLoaded(true));
+  }, [token]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const startEditInvoice = () => {
+    setInvoiceForm({
+      legalName: invoiceTmpl?.legalName ?? '',
+      kvkNumber: invoiceTmpl?.kvkNumber ?? '',
+      persoonsnummer: '', // always clear sensitive fields; user must re-enter to update
+      invoiceEmail: invoiceTmpl?.invoiceEmail ?? '',
+      invoicePhone: invoiceTmpl?.invoicePhone ?? '',
+      accountHolderName: invoiceTmpl?.accountHolderName ?? '',
+      bankName: invoiceTmpl?.bankName ?? '',
+      bankAccountNumber: '', // always clear sensitive fields
+      defaultCurrency: invoiceTmpl?.defaultCurrency ?? 'AWG',
+      logoUrl: invoiceTmpl?.logoUrl ?? '',
+      businessAddress: invoiceTmpl?.businessAddress ?? '',
+      taxNumber: invoiceTmpl?.taxNumber ?? '',
+      taxApplicable: invoiceTmpl?.taxApplicable ?? false,
+      taxPercentage: invoiceTmpl?.taxPercentage ?? null,
+      taxDescription: invoiceTmpl?.taxDescription ?? '',
+      invoicePrefix: invoiceTmpl?.invoicePrefix ?? 'INV',
+      startingInvoiceNumber: invoiceTmpl?.startingInvoiceNumber ?? 1,
+      paymentInstructions: invoiceTmpl?.paymentInstructions ?? '',
+      invoiceNotes: invoiceTmpl?.invoiceNotes ?? '',
+    });
+    setEditingInvoice(true);
+  };
+
+  const handleSaveInvoice = async () => {
+    if (!token) return;
+    setSavingInvoice(true);
+    try {
+      const res = await fetch('/api/provider/me/invoice-template', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify({
+          ...invoiceForm,
+          persoonsnummer: invoiceForm.persoonsnummer || undefined,
+          bankAccountNumber: invoiceForm.bankAccountNumber || undefined,
+        }),
+      });
+      if (!res.ok) throw new Error('Failed');
+      const updated = await res.json() as InvoiceTemplate;
+      setInvoiceTmpl(updated);
+      setEditingInvoice(false);
+      toast({ title: t('invoice.template.saved') });
+    } catch {
+      toast({ title: t('invoice.template.saveError'), variant: 'destructive' });
+    } finally {
+      setSavingInvoice(false);
+    }
+  };
+
+  const ivField = (k: keyof InvoiceTemplate) =>
+    (v: string) => setInvoiceForm(f => ({ ...f, [k]: v }));
+
   // Password change state
   const [showPasswordForm, setShowPasswordForm] = useState(false);
   const [currentPassword, setCurrentPassword] = useState('');
@@ -569,6 +652,191 @@ export default function ProviderProfilePage() {
             />
           </CardContent>
         </Card>
+
+        {/* ── Invoice Template ── */}
+        {invoiceTmplLoaded && (
+          <Card>
+            <CardHeader className="flex flex-row items-center justify-between pb-2">
+              <div>
+                <CardTitle className="text-lg">{t('invoice.template.title')}</CardTitle>
+                <p className="text-sm text-muted-foreground mt-0.5">{t('invoice.template.subtitle')}</p>
+              </div>
+              {!editingInvoice && (
+                <Button variant="outline" size="sm" onClick={startEditInvoice}>
+                  {invoiceTmpl ? t('invoice.template.edit') : t('invoice.template.setup')}
+                </Button>
+              )}
+            </CardHeader>
+            <CardContent>
+              {!editingInvoice && !invoiceTmpl && (
+                <div className="rounded-lg border border-dashed border-border bg-muted/30 p-6 text-center">
+                  <p className="text-sm font-medium text-muted-foreground">{t('invoice.template.missing')}</p>
+                  <p className="text-xs text-muted-foreground mt-1">{t('invoice.template.missingDetail')}</p>
+                  <Button size="sm" className="mt-4" onClick={startEditInvoice}>{t('invoice.template.setup')}</Button>
+                </div>
+              )}
+
+              {!editingInvoice && invoiceTmpl && (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-8 gap-y-3 text-sm">
+                  {(
+                    [
+                      [t('invoice.template.legalName'), invoiceTmpl.legalName],
+                      [t('invoice.template.kvkNumber'), invoiceTmpl.kvkNumber],
+                      [t('invoice.template.persoonsnummer'), invoiceTmpl.persoonsnummer
+                        ? <span className="text-muted-foreground italic">{invoiceTmpl.persoonsnummer} <span className="text-xs">({t('invoice.template.sensitive')})</span></span>
+                        : null],
+                      [t('invoice.template.email'), invoiceTmpl.invoiceEmail],
+                      [t('invoice.template.phone'), invoiceTmpl.invoicePhone],
+                      [t('invoice.template.bankName'), invoiceTmpl.bankName],
+                      [t('invoice.template.accountHolder'), invoiceTmpl.accountHolderName],
+                      [t('invoice.template.bankAccount'), invoiceTmpl.bankAccountNumber
+                        ? <span className="text-muted-foreground italic">{invoiceTmpl.bankAccountNumber} <span className="text-xs">({t('invoice.template.sensitive')})</span></span>
+                        : null],
+                      [t('invoice.template.currency'), invoiceTmpl.defaultCurrency],
+                      [t('invoice.template.prefix'), invoiceTmpl.invoicePrefix],
+                      [t('invoice.template.startNumber'), String(invoiceTmpl.startingInvoiceNumber)],
+                      invoiceTmpl.taxApplicable ? [t('invoice.template.taxPercentage'), `${invoiceTmpl.taxPercentage ?? 0}%`] : null,
+                    ] as Array<[string, React.ReactNode] | null>
+                  ).filter((item): item is [string, React.ReactNode] => item !== null && !!item[1]).map(([label, value]) => (
+                    <div key={String(label)}>
+                      <span className="text-xs font-medium text-muted-foreground uppercase tracking-wide">{label}</span>
+                      <div className="mt-0.5 font-medium">{value}</div>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              {editingInvoice && (
+                <div className="space-y-4">
+                  <p className="text-xs text-muted-foreground bg-amber-50 border border-amber-200 rounded-md px-3 py-2">
+                    {t('invoice.template.sensitiveHint')}
+                  </p>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    <div className="space-y-1.5">
+                      <Label>{t('invoice.template.legalName')}</Label>
+                      <Input value={invoiceForm.legalName ?? ''} onChange={e => ivField('legalName')(e.target.value)} />
+                    </div>
+                    <div className="space-y-1.5">
+                      <Label>{t('invoice.template.email')}</Label>
+                      <Input type="email" value={invoiceForm.invoiceEmail ?? ''} onChange={e => ivField('invoiceEmail')(e.target.value)} />
+                    </div>
+                    <div className="space-y-1.5">
+                      <Label>{t('invoice.template.phone')}</Label>
+                      <Input value={invoiceForm.invoicePhone ?? ''} onChange={e => ivField('invoicePhone')(e.target.value)} />
+                    </div>
+                    <div className="space-y-1.5">
+                      <Label>{t('invoice.template.kvkNumber')}</Label>
+                      <Input value={invoiceForm.kvkNumber ?? ''} onChange={e => ivField('kvkNumber')(e.target.value)} />
+                    </div>
+                    <div className="space-y-1.5">
+                      <Label>{t('invoice.template.persoonsnummer')}</Label>
+                      <Input
+                        value={invoiceForm.persoonsnummer ?? ''}
+                        onChange={e => ivField('persoonsnummer')(e.target.value)}
+                        placeholder={invoiceTmpl?.persoonsnummer ? t('invoice.template.sensitiveHint') : ''}
+                      />
+                      {invoiceTmpl?.persoonsnummer && !invoiceForm.persoonsnummer && (
+                        <p className="text-xs text-muted-foreground">{t('invoice.template.sensitive')}</p>
+                      )}
+                    </div>
+                    <div className="space-y-1.5">
+                      <Label>{t('invoice.template.bankName')}</Label>
+                      <Input value={invoiceForm.bankName ?? ''} onChange={e => ivField('bankName')(e.target.value)} />
+                    </div>
+                    <div className="space-y-1.5">
+                      <Label>{t('invoice.template.accountHolder')}</Label>
+                      <Input value={invoiceForm.accountHolderName ?? ''} onChange={e => ivField('accountHolderName')(e.target.value)} />
+                    </div>
+                    <div className="space-y-1.5">
+                      <Label>{t('invoice.template.bankAccount')}</Label>
+                      <Input
+                        value={invoiceForm.bankAccountNumber ?? ''}
+                        onChange={e => ivField('bankAccountNumber')(e.target.value)}
+                        placeholder={invoiceTmpl?.bankAccountNumber ? t('invoice.template.sensitiveHint') : ''}
+                      />
+                      {invoiceTmpl?.bankAccountNumber && !invoiceForm.bankAccountNumber && (
+                        <p className="text-xs text-muted-foreground">{t('invoice.template.sensitive')}</p>
+                      )}
+                    </div>
+                    <div className="space-y-1.5">
+                      <Label>{t('invoice.template.currency')}</Label>
+                      <Input value={invoiceForm.defaultCurrency} onChange={e => ivField('defaultCurrency')(e.target.value)} placeholder="AWG" />
+                    </div>
+                    <div className="space-y-1.5">
+                      <Label>{t('invoice.template.prefix')}</Label>
+                      <Input value={invoiceForm.invoicePrefix} onChange={e => ivField('invoicePrefix')(e.target.value)} placeholder="INV" />
+                    </div>
+                    <div className="space-y-1.5">
+                      <Label>{t('invoice.template.startNumber')}</Label>
+                      <Input
+                        type="number" min={1} step={1}
+                        value={invoiceForm.startingInvoiceNumber}
+                        onChange={e => setInvoiceForm(f => ({ ...f, startingInvoiceNumber: parseInt(e.target.value) || 1 }))}
+                      />
+                    </div>
+                    <div className="space-y-1.5 sm:col-span-2">
+                      <Label>{t('invoice.template.address')}</Label>
+                      <Textarea rows={2} value={invoiceForm.businessAddress ?? ''} onChange={e => ivField('businessAddress')(e.target.value)} />
+                    </div>
+                  </div>
+
+                  {/* Tax section */}
+                  <div className="border rounded-lg p-4 space-y-3">
+                    <div className="flex items-center gap-3">
+                      <input
+                        type="checkbox" id="taxApplicable"
+                        checked={invoiceForm.taxApplicable}
+                        onChange={e => setInvoiceForm(f => ({ ...f, taxApplicable: e.target.checked }))}
+                        className="h-4 w-4 accent-primary"
+                      />
+                      <Label htmlFor="taxApplicable">{t('invoice.template.taxApplicable')}</Label>
+                    </div>
+                    {invoiceForm.taxApplicable && (
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-1">
+                        <div className="space-y-1.5">
+                          <Label>{t('invoice.template.taxPercentage')}</Label>
+                          <Input
+                            type="number" min={0} max={100} step={0.1}
+                            value={invoiceForm.taxPercentage ?? ''}
+                            onChange={e => setInvoiceForm(f => ({ ...f, taxPercentage: parseFloat(e.target.value) || null }))}
+                          />
+                        </div>
+                        <div className="space-y-1.5">
+                          <Label>{t('invoice.template.taxDescription')}</Label>
+                          <Input value={invoiceForm.taxDescription ?? ''} onChange={e => ivField('taxDescription')(e.target.value)} placeholder="e.g. BBO 1.5%" />
+                        </div>
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Optional fields */}
+                  <div className="grid grid-cols-1 gap-4">
+                    <div className="space-y-1.5">
+                      <Label>{t('invoice.template.paymentInstructions')}</Label>
+                      <Textarea rows={2} value={invoiceForm.paymentInstructions ?? ''} onChange={e => ivField('paymentInstructions')(e.target.value)} />
+                    </div>
+                    <div className="space-y-1.5">
+                      <Label>{t('invoice.template.notes')}</Label>
+                      <Textarea rows={2} value={invoiceForm.invoiceNotes ?? ''} onChange={e => ivField('invoiceNotes')(e.target.value)} />
+                    </div>
+                    <div className="space-y-1.5">
+                      <Label>{t('invoice.template.logo')}</Label>
+                      <Input type="url" value={invoiceForm.logoUrl ?? ''} onChange={e => ivField('logoUrl')(e.target.value)} placeholder="https://…" />
+                    </div>
+                  </div>
+
+                  <div className="flex gap-2 pt-1">
+                    <Button size="sm" onClick={handleSaveInvoice} disabled={savingInvoice}>
+                      {savingInvoice ? t('common.loading') : t('profile.save')}
+                    </Button>
+                    <Button size="sm" variant="ghost" onClick={() => setEditingInvoice(false)}>{t('common.cancel')}</Button>
+                  </div>
+                </div>
+              )}
+            </CardContent>
+          </Card>
+        )}
 
         {/* ── Sign-in Methods ── */}
         <Card>

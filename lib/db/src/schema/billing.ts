@@ -8,6 +8,8 @@ export const providerFeeEntriesTable = pgTable("provider_fee_entries", {
   id: text("id").primaryKey(),
   providerId: text("provider_id").notNull().references(() => providerProfilesTable.id),
   jobId: text("job_id").references(() => jobsTable.id),
+  // Nullable — set when fee is linked to a Hasi Direct assignment (not a regular job)
+  directAssignmentId: text("direct_assignment_id"),
   entryType: text("entry_type").notNull(), // 'hasi_fee' | 'founding_discount' | 'invoice_fee' | 'adjustment' | 'credit'
   amountAwg: real("amount_awg").notNull(),
   description: text("description").notNull(),

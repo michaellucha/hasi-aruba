@@ -1,5 +1,5 @@
 import { Router } from "express";
-import { db, providerProfilesTable, providerServicesTable, providerAreasTable, requestProviderInvitesTable, providerResponsesTable, customerRequestsTable, jobsTable, jobStatusHistoryTable, reviewsTable, invoicesTable, invoiceSequenceTable, monthlyStatementsTable, statementItemsTable, providerFeeEntriesTable, requestStatusHistoryTable, platformSettingsTable, pricingTiersTable, serviceCategoriesTable, arubaAreasTable, requestMediaTable, providerWorkPhotosTable, mediaUploadTokensTable, providerAgreementsTable, antiBypassResponsesTable } from "@workspace/db";
+import { db, providerProfilesTable, providerServicesTable, providerAreasTable, requestProviderInvitesTable, providerResponsesTable, customerRequestsTable, jobsTable, jobStatusHistoryTable, reviewsTable, invoicesTable, invoiceSequenceTable, monthlyStatementsTable, statementItemsTable, providerFeeEntriesTable, requestStatusHistoryTable, platformSettingsTable, pricingTiersTable, serviceCategoriesTable, arubaAreasTable, requestMediaTable, providerWorkPhotosTable, mediaUploadTokensTable, providerAgreementsTable, antiBypassResponsesTable, providerInvoiceTemplatesTable } from "@workspace/db";
 import { AGREEMENT_VERSION } from "../lib/agreement";
 import { eq, and, desc, sql, avg, count, sum, isNull, gt, or } from "drizzle-orm";
 import { requireAuth, type AuthenticatedRequest } from "../lib/auth";
@@ -1345,6 +1345,97 @@ router.get("/statements", async (req, res) => {
   const pid = providerId(req);
   const statements = await db.select().from(monthlyStatementsTable).where(eq(monthlyStatementsTable.providerId, pid)).orderBy(desc(monthlyStatementsTable.createdAt));
   res.json(statements);
+});
+
+// ─── Invoice Template ────────────────────────────────────────────────────────
+// Sensitive fields (persoonsnummer, bankAccountNumber) are masked to last-4
+// characters in the provider-facing GET. Admin GET (in admin.ts) returns full values.
+
+function maskSensitive(value: string | null | undefined): string | null {
+  if (!value) return value ?? null;
+  if (value.length <= 4) return "*".repeat(value.length);
+  return "•".repeat(value.length - 4) + value.slice(-4);
+}
+
+// GET /api/provider/me/invoice-template
+router.get("/me/invoice-template", async (req, res) => {
+  const pid = providerId(req);
+  const [tmpl] = await db.select().from(providerInvoiceTemplatesTable)
+    .where(eq(providerInvoiceTemplatesTable.providerId, pid)).limit(1);
+  if (!tmpl) { res.json(null); return; }
+  res.json({
+    ...tmpl,
+    persoonsnummer: maskSensitive(tmpl.persoonsnummer),
+    bankAccountNumber: maskSensitive(tmpl.bankAccountNumber),
+  });
+});
+
+// PUT /api/provider/me/invoice-template — create or fully replace the template
+router.put("/me/invoice-template", async (req, res) => {
+  const pid = providerId(req);
+  const body = req.body as Record<string, unknown>;
+
+  const str = (k: string): string | null | undefined => {
+    if (!(k in body)) return undefined;
+    const v = body[k];
+    return typeof v === "string" ? (v.trim() || null) : null;
+  };
+  const num = (k: string): number | null | undefined => {
+    if (!(k in body)) return undefined;
+    const v = Number(body[k]);
+    return Number.isFinite(v) ? v : null;
+  };
+  const bool_ = (k: string): boolean | undefined => {
+    if (!(k in body)) return undefined;
+    return Boolean(body[k]);
+  };
+
+  const vals: Record<string, unknown> = {};
+  const maybeSet = (k: string, v: unknown) => { if (v !== undefined) vals[k] = v; };
+
+  maybeSet("legalName",             str("legalName"));
+  maybeSet("kvkNumber",             str("kvkNumber"));
+  maybeSet("persoonsnummer",        str("persoonsnummer"));
+  maybeSet("invoiceEmail",          str("invoiceEmail"));
+  maybeSet("invoicePhone",          str("invoicePhone"));
+  maybeSet("accountHolderName",     str("accountHolderName"));
+  maybeSet("bankName",              str("bankName"));
+  maybeSet("bankAccountNumber",     str("bankAccountNumber"));
+  maybeSet("defaultCurrency",       str("defaultCurrency") ?? undefined);
+  maybeSet("logoUrl",               str("logoUrl"));
+  maybeSet("businessAddress",       str("businessAddress"));
+  maybeSet("taxNumber",             str("taxNumber"));
+  maybeSet("taxApplicable",         bool_("taxApplicable"));
+  maybeSet("taxPercentage",         num("taxPercentage"));
+  maybeSet("taxDescription",        str("taxDescription"));
+  maybeSet("invoicePrefix",         str("invoicePrefix") ?? undefined);
+  maybeSet("startingInvoiceNumber", (() => {
+    if (!("startingInvoiceNumber" in body)) return undefined;
+    const v = Number(body.startingInvoiceNumber);
+    return Number.isFinite(v) && v >= 1 ? Math.floor(v) : undefined;
+  })());
+  maybeSet("paymentInstructions",   str("paymentInstructions"));
+  maybeSet("invoiceNotes",          str("invoiceNotes"));
+
+  const [existing] = await db.select({ id: providerInvoiceTemplatesTable.id })
+    .from(providerInvoiceTemplatesTable)
+    .where(eq(providerInvoiceTemplatesTable.providerId, pid)).limit(1);
+
+  if (existing) {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    await db.update(providerInvoiceTemplatesTable).set(vals as any).where(eq(providerInvoiceTemplatesTable.id, existing.id));
+  } else {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    await db.insert(providerInvoiceTemplatesTable).values({ id: pid, providerId: pid, ...vals } as any);
+  }
+
+  const [updated] = await db.select().from(providerInvoiceTemplatesTable)
+    .where(eq(providerInvoiceTemplatesTable.providerId, pid)).limit(1);
+  res.json({
+    ...updated,
+    persoonsnummer: maskSensitive(updated?.persoonsnummer),
+    bankAccountNumber: maskSensitive(updated?.bankAccountNumber),
+  });
 });
 
 export default router;

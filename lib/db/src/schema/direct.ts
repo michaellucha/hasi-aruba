@@ -120,9 +120,28 @@ export const directAssignmentAuditTable = pgTable("direct_assignment_audit", {
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 });
 
+// ─── Eligible Invoice Items ───────────────────────────────────────────────────
+// Populated when admin approves a completion. Tracks which direct jobs are
+// available for invoicing per provider. invoicedAt is set when the job is
+// locked into a finalized invoice.
+
+export const directEligibleJobsTable = pgTable("direct_eligible_jobs", {
+  id: text("id").primaryKey(),
+  assignmentId: text("assignment_id").notNull().unique().references(() => directAssignmentsTable.id),
+  providerId: text("provider_id").notNull().references(() => providerProfilesTable.id),
+  clientOrgId: text("client_org_id").notNull().references(() => directClientOrganizationsTable.id),
+  approvedAmount: real("approved_amount").notNull(),
+  billingPeriod: text("billing_period").notNull(), // YYYY-MM derived from approval date
+  eligibleAt: timestamp("eligible_at", { withTimezone: true }).notNull().defaultNow(),
+  invoicedAt: timestamp("invoiced_at", { withTimezone: true }), // null until locked into invoice
+  invoiceId: text("invoice_id"),  // set when locked into a direct invoice
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
 // ─── Types ───────────────────────────────────────────────────────────────────
 
 export type DirectClientOrg = typeof directClientOrganizationsTable.$inferSelect;
 export type DirectAssignment = typeof directAssignmentsTable.$inferSelect;
 export type DirectAssignmentInvite = typeof directAssignmentInvitesTable.$inferSelect;
 export type DirectAssignmentAudit = typeof directAssignmentAuditTable.$inferSelect;
+export type DirectEligibleJob = typeof directEligibleJobsTable.$inferSelect;
