@@ -213,7 +213,6 @@ function CompletionPhotoGrid({
         ref={inputRef}
         type="file"
         accept="image/*"
-        capture="environment"
         multiple
         className="hidden"
         onChange={e => { if (e.target.files) { handleFiles(e.target.files); e.target.value = ''; } }}
