@@ -96,6 +96,7 @@ async function runSchemaMigrations(): Promise<void> {
     await db.execute(sql`ALTER TABLE platform_settings ADD COLUMN IF NOT EXISTS target_valid_options integer NOT NULL DEFAULT 3`);
     await db.execute(sql`ALTER TABLE customer_requests ADD COLUMN IF NOT EXISTS inspection_scheduled_at timestamptz`);
     await db.execute(sql`ALTER TABLE customer_requests ADD COLUMN IF NOT EXISTS inspection_provider_id text REFERENCES provider_profiles(id) ON DELETE SET NULL`);
+    await db.execute(sql`ALTER TABLE customer_requests ADD COLUMN IF NOT EXISTS matching_paused_for_inspection boolean NOT NULL DEFAULT false`);
 
   // Migration: Job origin records and contact-reveal timestamps
   await db.execute(sql`ALTER TABLE jobs ADD COLUMN IF NOT EXISTS contact_revealed_at timestamptz`);

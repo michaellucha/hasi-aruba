@@ -41,6 +41,8 @@ import { pgTable, text, boolean, timestamp, real, integer } from "drizzle-orm/pg
     reviewToken: text("review_token"),
     earlyAccessExpiresAt: timestamp("early_access_expires_at", { withTimezone: true }),
     autoReleasePaused: boolean("auto_release_paused").notNull().default(false),
+    /** Set when a customer accepts an inspection — pauses provider matching independently of any admin pause */
+    matchingPausedForInspection: boolean("matching_paused_for_inspection").notNull().default(false),
     earlyAccessReleased: boolean("early_access_released").notNull().default(false),
     /** Set to true before any distribution attempt so the background job can durably retry on failure. */
     earlyAccessGrantAttempted: boolean("early_access_grant_attempted").notNull().default(false),

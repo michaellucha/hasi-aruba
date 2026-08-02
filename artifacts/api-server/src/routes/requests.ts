@@ -679,7 +679,7 @@ router.post("/comparison/:token/select", async (req, res) => {
     try {
       await db.transaction(async (tx) => {
         const updated = await tx.update(customerRequestsTable)
-          .set({ status: "inspection_scheduled", ...({"inspectionScheduledAt": new Date(), "inspectionProviderId": response.providerId} as any) })
+          .set({ status: "inspection_scheduled", matchingPausedForInspection: true, ...({"inspectionScheduledAt": new Date(), "inspectionProviderId": response.providerId} as any) })
           .where(and(
             eq(customerRequestsTable.id, request.id),
             sql`${customerRequestsTable.status} NOT IN ('provider_selected','inspection_scheduled','work_in_progress','completion_pending','completed','issue_reported','cancelled')`,
@@ -836,7 +836,7 @@ router.post("/comparison/:token/decline-inspection-provider", async (req, res) =
   const nextStatus = hasOtherOptions ? "options_available" : "responses_received";
 
   await db.update(customerRequestsTable)
-    .set({ status: nextStatus, ...({"inspectionScheduledAt": null, "inspectionProviderId": null} as any) })
+    .set({ status: nextStatus, matchingPausedForInspection: false, ...({"inspectionScheduledAt": null, "inspectionProviderId": null} as any) })
     .where(eq(customerRequestsTable.id, request.id));
 
   await db.insert(requestStatusHistoryTable).values({
@@ -870,7 +870,7 @@ router.post("/comparison/:token/request-more-providers", async (req, res) => {
     .where(eq(customerRequestsTable.comparisonToken, req.params.token)).limit(1);
   if (!request) { res.status(404).json({ error: "Not found" }); return; }
 
-  const VALID_STATUSES = ["options_available", "inspection_scheduled", "looking_for_more_providers", "responses_received"];
+  const VALID_STATUSES = ["options_available", "looking_for_more_providers", "responses_received"];
   if (!VALID_STATUSES.includes(request.status)) {
     res.status(409).json({ error: "Cannot request more providers in the current state" }); return;
   }

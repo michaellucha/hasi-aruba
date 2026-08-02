@@ -113,6 +113,7 @@ export default function ComparisonPage() {
   const [inspectionError, setInspectionError] = React.useState<string | null>(null);
   const [actionError, setActionError] = React.useState<string | null>(null);
   const [moreProvidersRequested, setMoreProvidersRequested] = React.useState(false);
+  const [showDeclineConfirm, setShowDeclineConfirm] = React.useState(false);
 
   // Derived state about inspection
   const requestStatus = (comparison as any)?.requestStatus as string | undefined;
@@ -204,6 +205,9 @@ export default function ComparisonPage() {
   };
 
   const options = comparison.options as ComparisonOption[];
+  // True once the inspection provider has submitted their final quote (inspection visit done)
+  const inspectionHasFinalQuote = isInspectionState && !!comparison.selectedProviderId &&
+    options.some(o => o.providerId === comparison.selectedProviderId && o.responseType === 'quote');
 
   return (
     <div className="min-h-screen flex flex-col bg-background">
@@ -237,32 +241,67 @@ export default function ComparisonPage() {
                   </div>
                   <div className="flex-1 min-w-0">
                     <p className="font-semibold text-lg leading-tight text-amber-900">
-                      {t('comparison.inspectionInProgress')} — {comparison.selectedProvider.providerName}
+                      {inspectionHasFinalQuote
+                        ? t('comparison.inspectionComplete')
+                        : t('comparison.inspectionInProgress')
+                      } — {comparison.selectedProvider.providerName}
                     </p>
                     <p className="text-sm text-amber-800 mt-0.5">
-                      {t('comparison.inspectionProviderBanner')}
+                      {inspectionHasFinalQuote
+                        ? t('comparison.inspectionInProgressBanner')
+                        : t('comparison.inspectionProviderBanner')
+                      }
                     </p>
-                    <div className="mt-3 flex flex-wrap gap-2">
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        className="gap-1.5 border-amber-300 text-amber-800 hover:bg-amber-100"
-                        disabled={declineInspectionMutation.isPending}
-                        onClick={() => {
-                          if (!confirm(t('comparison.declineConfirm'))) return;
-                          setActionError(null);
-                          declineInspectionMutation.mutate({ token: token! }, {
-                            onSuccess: () => window.location.reload(),
-                            onError: () => setActionError('Failed to decline provider. Please try again.'),
-                          });
-                        }}
-                      >
-                        {declineInspectionMutation.isPending
-                          ? <><Loader2 className="h-3.5 w-3.5 animate-spin" />Declining…</>
-                          : <><UserX className="h-3.5 w-3.5" />{t('comparison.declineInspectionProvider')}</>
-                        }
-                      </Button>
-                    </div>
+                    {showDeclineConfirm ? (
+                      <div className="mt-3 rounded-xl border border-amber-300 bg-white p-4">
+                        <p className="text-sm text-amber-900 font-medium mb-3">
+                          {t('comparison.declineConfirm')}
+                        </p>
+                        <div className="flex flex-wrap gap-2">
+                          <Button
+                            variant="destructive"
+                            size="sm"
+                            className="gap-1.5"
+                            disabled={declineInspectionMutation.isPending}
+                            onClick={() => {
+                              setActionError(null);
+                              declineInspectionMutation.mutate({ token: token! }, {
+                                onSuccess: () => window.location.reload(),
+                                onError: () => {
+                                  setShowDeclineConfirm(false);
+                                  setActionError('Failed to decline provider. Please try again.');
+                                },
+                              });
+                            }}
+                          >
+                            {declineInspectionMutation.isPending
+                              ? <><Loader2 className="h-3.5 w-3.5 animate-spin" />Declining…</>
+                              : <><UserX className="h-3.5 w-3.5" />{t('comparison.declineInspectionProvider')}</>
+                            }
+                          </Button>
+                          <Button
+                            variant="outline"
+                            size="sm"
+                            className="border-amber-300 text-amber-800 hover:bg-amber-100"
+                            disabled={declineInspectionMutation.isPending}
+                            onClick={() => setShowDeclineConfirm(false)}
+                          >
+                            {t('common.cancel')}
+                          </Button>
+                        </div>
+                      </div>
+                    ) : (
+                      <div className="mt-3">
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          className="gap-1.5 border-amber-300 text-amber-800 hover:bg-amber-100"
+                          onClick={() => setShowDeclineConfirm(true)}
+                        >
+                          <UserX className="h-3.5 w-3.5" />{t('comparison.declineInspectionProvider')}
+                        </Button>
+                      </div>
+                    )}
                     {actionError && <p className="text-xs text-red-700 mt-2">{actionError}</p>}
                   </div>
                 </div>
@@ -270,8 +309,8 @@ export default function ComparisonPage() {
             </Card>
           )}
 
-          {/* Looking for more providers banner */}
-          {isLookingForMore && (
+          {/* Looking for more providers banner — hidden while inspection is active */}
+          {isLookingForMore && !isInspectionState && (
             <Card className="border-2 border-cyan-300 mb-8 bg-cyan-50">
               <CardContent className="p-5">
                 <div className="flex items-start gap-3">
@@ -310,6 +349,17 @@ export default function ComparisonPage() {
                 </div>
               </CardContent>
             </Card>
+          )}
+
+          {/* "Other options already received" heading — shown when inspection is active and there are options */}
+          {isInspectionState && options.length > 0 && (
+            <div className="flex items-center gap-3 mb-2">
+              <div className="flex-1 h-px bg-border" />
+              <p className="text-sm font-medium text-muted-foreground shrink-0">
+                {t('comparison.otherOptionsReceived')}
+              </p>
+              <div className="flex-1 h-px bg-border" />
+            </div>
           )}
 
           {/* Options grid — mobile: stacked; md: 2-col; lg: 3-col */}
@@ -565,8 +615,8 @@ export default function ComparisonPage() {
             })}
           </div>
 
-          {/* Request more providers */}
-          {!isLookingForMore && !['provider_selected', 'work_in_progress', 'completion_pending', 'completed'].includes(requestStatus ?? '') && (
+          {/* Request more providers — hidden while inspection is active */}
+          {!isLookingForMore && !isInspectionState && !['provider_selected', 'work_in_progress', 'completion_pending', 'completed'].includes(requestStatus ?? '') && (
             <div className="mt-10 text-center">
               {moreProvidersRequested ? (
                 <div className="inline-flex items-center gap-2 text-sm text-cyan-700 bg-cyan-50 border border-cyan-200 rounded-lg px-4 py-2.5">

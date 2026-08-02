@@ -22,20 +22,51 @@ export async function triggerGeneralRelease(requestId: string): Promise<void> {
 
   if (!request || request.earlyAccessReleased) return;
 
+  // Do not release providers while an admin pause or an active inspection is set
+  if (request.autoReleasePaused || request.matchingPausedForInspection) return;
+
   // Atomically claim the release slot — only the process whose UPDATE returns a row proceeds.
   // This prevents two concurrent callers (interval + manual) from both releasing.
+  // autoReleasePaused = false is part of the WHERE so an inspection accepted between the
+  // read above and this UPDATE prevents the claim from succeeding.
   const claimed = await db.update(customerRequestsTable)
     .set({ earlyAccessReleased: true })
-    .where(and(eq(customerRequestsTable.id, requestId), eq(customerRequestsTable.earlyAccessReleased, false)))
+    .where(and(
+      eq(customerRequestsTable.id, requestId),
+      eq(customerRequestsTable.earlyAccessReleased, false),
+      eq(customerRequestsTable.autoReleasePaused, false),
+      eq(customerRequestsTable.matchingPausedForInspection, false),
+    ))
     .returning({ id: customerRequestsTable.id });
 
-  // If another caller already set the flag, claimed will be empty — bail out.
+  // If another caller already set the flag, or an inspection was accepted concurrently,
+  // claimed will be empty — bail out.
   if (claimed.length === 0) return;
 
   // ALL post-claim work is wrapped in one try/catch.
   // Any failure — event logging, provider discovery, invite creation, or anything else —
   // resets earlyAccessReleased so the scheduler can pick the request up and retry.
   try {
+    // Re-read pause flag after the claim — an inspection accepted between the claim UPDATE
+    // and this point must still stop general release (the claim alone is insufficient because
+    // the invite loop runs after it).
+    const [postClaimCheck] = await db.select({
+        autoReleasePaused: customerRequestsTable.autoReleasePaused,
+        matchingPausedForInspection: customerRequestsTable.matchingPausedForInspection,
+      })
+      .from(customerRequestsTable)
+      .where(eq(customerRequestsTable.id, requestId))
+      .limit(1);
+    if (postClaimCheck?.autoReleasePaused || postClaimCheck?.matchingPausedForInspection) {
+      logger.info({ requestId }, "triggerGeneralRelease: abort after claim — matching was paused concurrently");
+      // Reset the claim so the scheduler retries when matching reopens
+      await db.update(customerRequestsTable)
+        .set({ earlyAccessReleased: false })
+        .where(eq(customerRequestsTable.id, requestId))
+        .catch(e => logger.error({ e }, "Failed to reset earlyAccessReleased after post-claim pause detection"));
+      return;
+    }
+
     // Log event — idempotent: check before inserting to handle retries after flag reset
     const alreadyLogged = await db.select({ id: requestOpportunityEventsTable.id })
       .from(requestOpportunityEventsTable)
@@ -117,11 +148,32 @@ export async function triggerGeneralRelease(requestId: string): Promise<void> {
       if (!agr) continue;
 
       const inviteToken = generateSecureToken();
-      await db.insert(requestProviderInvitesTable).values({
-        id: generateId(), requestId, providerId: pid, inviteToken,
-        expiresAt: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000),
-        sentAt: new Date(), isEarlyAccess: false,
+      // Atomically check pause flags and insert — the FOR UPDATE row lock serializes with
+      // the acceptance transaction so no invite is ever committed after matching is paused.
+      let invitePaused = false;
+      await db.transaction(async (tx) => {
+        const lr = ((await tx.execute(sql`
+          SELECT matching_paused_for_inspection, auto_release_paused
+          FROM customer_requests WHERE id = ${requestId} FOR UPDATE
+        `)) as any).rows?.[0] as { matching_paused_for_inspection: boolean; auto_release_paused: boolean } | undefined;
+        if (lr?.matching_paused_for_inspection || lr?.auto_release_paused) {
+          invitePaused = true;
+          return; // no-op commit — nothing written
+        }
+        await tx.insert(requestProviderInvitesTable).values({
+          id: generateId(), requestId, providerId: pid, inviteToken,
+          expiresAt: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000),
+          sentAt: new Date(), isEarlyAccess: false,
+        });
       });
+      if (invitePaused) {
+        logger.info({ requestId, pid }, "triggerGeneralRelease: stopped by pause detected at insert");
+        await db.update(customerRequestsTable)
+          .set({ earlyAccessReleased: false })
+          .where(eq(customerRequestsTable.id, requestId))
+          .catch(e => logger.error({ e }, "Failed to reset earlyAccessReleased after pause at insert"));
+        break;
+      }
 
       // Email: best-effort (never throws or blocks invite creation)
       if (profile.accountId) {
@@ -172,6 +224,7 @@ export async function checkAndReleaseExpiredRequests(): Promise<void> {
       isNotNull(customerRequestsTable.earlyAccessExpiresAt),
       lt(customerRequestsTable.earlyAccessExpiresAt, now),
       eq(customerRequestsTable.autoReleasePaused, false),
+      eq(customerRequestsTable.matchingPausedForInspection, false),
       eq(customerRequestsTable.earlyAccessReleased, false),
     ));
 
@@ -190,6 +243,7 @@ export async function checkAndReleaseExpiredRequests(): Promise<void> {
       eq(customerRequestsTable.earlyAccessGrantAttempted, true),
       eq(customerRequestsTable.earlyAccessReleased, false),
       eq(customerRequestsTable.autoReleasePaused, false),
+      eq(customerRequestsTable.matchingPausedForInspection, false),
       isNull(customerRequestsTable.earlyAccessExpiresAt),
       lt(customerRequestsTable.createdAt, graceCutoff),
     ));
@@ -217,6 +271,12 @@ export async function inviteMoreProviders(requestId: string): Promise<number> {
     .where(eq(customerRequestsTable.id, requestId))
     .limit(1);
   if (!request) return 0;
+
+  // Do not invite more providers while matching is paused (admin or inspection)
+  if (request.autoReleasePaused || request.matchingPausedForInspection) {
+    logger.info({ requestId }, "inviteMoreProviders: skipped — matching is paused");
+    return 0;
+  }
 
   try {
     const [settings] = await db.select().from(platformSettingsTable).where(eq(platformSettingsTable.id, "singleton")).limit(1).catch(() => [null]);
@@ -267,6 +327,20 @@ export async function inviteMoreProviders(requestId: string): Promise<number> {
     const catAllAruba = [...catIds].filter(id => allArubaIds.has(id) && !alreadyInvitedIds.has(id));
     const allCandidates = [...new Set([...candidateIds, ...catAllAruba])];
 
+    // Re-read pause flag before the loop to catch any inspection acceptance that occurred
+    // during the setup queries above (candidate discovery, settings fetch, etc.)
+    const [freshCheck] = await db.select({
+        autoReleasePaused: customerRequestsTable.autoReleasePaused,
+        matchingPausedForInspection: customerRequestsTable.matchingPausedForInspection,
+      })
+      .from(customerRequestsTable)
+      .where(eq(customerRequestsTable.id, requestId))
+      .limit(1);
+    if (freshCheck?.autoReleasePaused || freshCheck?.matchingPausedForInspection) {
+      logger.info({ requestId }, "inviteMoreProviders: abort before loop — matching was paused concurrently");
+      return 0;
+    }
+
     let invited = 0;
     for (const pid of allCandidates) {
       if (invited >= slotsAvailable) break;
@@ -283,11 +357,33 @@ export async function inviteMoreProviders(requestId: string): Promise<number> {
       if (!agr) continue;
 
       const inviteToken = generateSecureToken();
-      await db.insert(requestProviderInvitesTable).values({
-        id: generateId(), requestId, providerId: pid, inviteToken,
-        expiresAt: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000),
-        sentAt: new Date(), isEarlyAccess: false,
-      }).catch(() => {}); // ignore unique constraint violations (race condition)
+      // Atomically check pause flags and insert — the FOR UPDATE row lock serializes with
+      // the acceptance transaction so no invite is ever committed after matching is paused.
+      let invitePaused = false;
+      let inviteInserted = false;
+      try {
+        await db.transaction(async (tx) => {
+          const lr = ((await tx.execute(sql`
+            SELECT matching_paused_for_inspection, auto_release_paused
+            FROM customer_requests WHERE id = ${requestId} FOR UPDATE
+          `)) as any).rows?.[0] as { matching_paused_for_inspection: boolean; auto_release_paused: boolean } | undefined;
+          if (lr?.matching_paused_for_inspection || lr?.auto_release_paused) {
+            invitePaused = true;
+            return; // no-op commit
+          }
+          await tx.insert(requestProviderInvitesTable).values({
+            id: generateId(), requestId, providerId: pid, inviteToken,
+            expiresAt: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000),
+            sentAt: new Date(), isEarlyAccess: false,
+          });
+          inviteInserted = true;
+        });
+      } catch { /* ignore unique constraint violations */ }
+      if (invitePaused) {
+        logger.info({ requestId, pid }, "inviteMoreProviders: stopped by pause detected at insert");
+        break;
+      }
+      if (!inviteInserted) continue; // duplicate — skip to next provider
 
       if (profile.accountId) {
         const [acct] = await db.select({ email: providerAccountsTable.email, preferredLanguage: providerAccountsTable.preferredLanguage })
