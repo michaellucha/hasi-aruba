@@ -8,6 +8,8 @@ import { eq, desc, and, inArray, sql } from "drizzle-orm";
 import { generateId } from "../lib/tokens";
 import { logAudit } from "../lib/audit";
 import { requireAuth } from "../lib/auth";
+import { notify } from "../lib/notify";
+import { sendEmail, directAssignmentInviteEmail, directChangesRequestedEmail, directCompletionApprovedEmail, directCompletionRejectedEmail, directAssignmentCancelledEmail } from "../lib/email";
 import type { Request } from "express";
 
 const router = Router();
@@ -17,6 +19,46 @@ router.use(requireAuth("admin", "staff"));
 
 function actorEmail(req: Request): string {
   return (req as any).user?.email ?? "admin@hasiaruba.com";
+}
+
+// ─── Provider invitation helper ───────────────────────────────────────────────
+async function notifyProviderInvited(
+  pid: string,
+  assignmentId: string,
+  assignmentNumber: string,
+  propertyName: string,
+  title: string,
+  orgName: string,
+): Promise<void> {
+  // Resolve provider email (prefer account email, fall back to profile email)
+  const [pRow] = await db
+    .select({ profileEmail: providerProfilesTable.email, accountEmail: providerAccountsTable.email })
+    .from(providerProfilesTable)
+    .leftJoin(providerAccountsTable, eq(providerProfilesTable.accountId, providerAccountsTable.id))
+    .where(eq(providerProfilesTable.id, pid))
+    .limit(1);
+  const email = pRow?.accountEmail ?? pRow?.profileEmail;
+
+  notify({
+    recipientType: "provider",
+    recipientId: pid,
+    eventKey: `direct:${assignmentId}:invite:${pid}`,
+    title: "New Hasi Direct Assignment",
+    body: `${assignmentNumber} — new private assignment`,
+    linkPath: `/provider/direct/${assignmentId}`,
+  }).catch(() => {});
+
+  if (email) {
+    const html = directAssignmentInviteEmail(
+      "en", assignmentNumber, propertyName, title, orgName,
+      `${process.env.PUBLIC_APP_URL ?? "https://hasiaruba.com"}/provider/direct/${assignmentId}`,
+    );
+    sendEmail({
+      to: email,
+      subject: `New Hasi Direct assignment — ${assignmentNumber}`,
+      html,
+    }).catch(() => {});
+  }
 }
 
 // ─── Sequence helper ──────────────────────────────────────────────────────────
@@ -140,7 +182,7 @@ router.post("/assignments", async (req, res) => {
   const type = assignmentType ?? "direct";
   const ids = Array.isArray(providerIds) ? providerIds as string[] : [];
 
-  const [org] = await db.select({ id: directClientOrganizationsTable.id }).from(directClientOrganizationsTable).where(eq(directClientOrganizationsTable.id, clientOrgId)).limit(1);
+  const [org] = await db.select({ id: directClientOrganizationsTable.id, name: directClientOrganizationsTable.name }).from(directClientOrganizationsTable).where(eq(directClientOrganizationsTable.id, clientOrgId)).limit(1);
   if (!org) { res.status(400).json({ error: "Client org not found" }); return; }
 
   const assignmentNumber = await nextAssignmentNumber();
@@ -185,6 +227,13 @@ router.post("/assignments", async (req, res) => {
     description: `Created assignment ${assignmentNumber} (${type})${ids.length > 0 ? ` — invited ${ids.length} provider(s)` : " — draft"}`,
   });
   await logAudit({ actor: actorEmail(req), actorRole: "admin", action: "create_direct_assignment", entityType: "direct_assignment", entityId: assignmentId, description: `${assignmentNumber}: ${title}` });
+
+  // Notify each invited provider (fire-and-forget)
+  if (ids.length > 0) {
+    for (const pid of ids) {
+      notifyProviderInvited(pid, assignmentId, assignmentNumber, propertyName, title, org.name).catch(() => {});
+    }
+  }
 
   res.status(201).json(assignment);
 });
@@ -244,6 +293,67 @@ router.patch("/assignments/:id", async (req, res) => {
     id: generateId(), assignmentId: req.params.id, actor: actorEmail(req), actorRole: "admin", action: "update_assignment",
     description: `Updated fields: ${Object.keys(updates).join(", ")}`,
   });
+
+  // If the assignment was just cancelled, lock out all pending invites, then notify everyone affected
+  if (updates.status === "cancelled") {
+    const ts = Date.now();
+    // Lock out still-invited providers and capture who was affected
+    const lockedOut = await db.update(directAssignmentInvitesTable)
+      .set({ status: "locked_out", respondedAt: new Date() })
+      .where(and(
+        eq(directAssignmentInvitesTable.assignmentId, req.params.id),
+        eq(directAssignmentInvitesTable.status, "invited"),
+      ))
+      .returning({ providerId: directAssignmentInvitesTable.providerId });
+
+    // Notify the assigned provider (if already accepted)
+    if (assignment.assignedProviderId) {
+      notify({
+        recipientType: "provider",
+        recipientId: assignment.assignedProviderId,
+        eventKey: `direct:${req.params.id}:cancelled:${ts}:assigned`,
+        title: "Assignment Cancelled",
+        body: `${assignment.assignmentNumber} — cancelled`,
+        linkPath: `/provider/direct/${req.params.id}`,
+      }).catch(() => {});
+      const [pRow] = await db
+        .select({ email: providerProfilesTable.email, accountEmail: providerAccountsTable.email })
+        .from(providerProfilesTable)
+        .leftJoin(providerAccountsTable, eq(providerProfilesTable.accountId, providerAccountsTable.id))
+        .where(eq(providerProfilesTable.id, assignment.assignedProviderId))
+        .limit(1);
+      const email = pRow?.accountEmail ?? pRow?.email;
+      if (email) {
+        const html = directAssignmentCancelledEmail("en", assignment.assignmentNumber, assignment.propertyName);
+        sendEmail({ to: email, subject: `Assignment cancelled — ${assignment.assignmentNumber}`, html }).catch(() => {});
+      }
+    }
+
+    // Fan out to all providers who were just locked out (e.g. private_opportunity invitees)
+    for (const { providerId: pid } of lockedOut) {
+      if (pid === assignment.assignedProviderId) continue; // already notified above
+      notify({
+        recipientType: "provider",
+        recipientId: pid,
+        eventKey: `direct:${req.params.id}:cancelled:${ts}:${pid}`,
+        title: "Assignment Cancelled",
+        body: `${assignment.assignmentNumber} — cancelled`,
+        linkPath: `/provider/direct/${req.params.id}`,
+      }).catch(() => {});
+      const [pRow] = await db
+        .select({ email: providerProfilesTable.email, accountEmail: providerAccountsTable.email })
+        .from(providerProfilesTable)
+        .leftJoin(providerAccountsTable, eq(providerProfilesTable.accountId, providerAccountsTable.id))
+        .where(eq(providerProfilesTable.id, pid))
+        .limit(1);
+      const email = pRow?.accountEmail ?? pRow?.email;
+      if (email) {
+        const html = directAssignmentCancelledEmail("en", assignment.assignmentNumber, assignment.propertyName);
+        sendEmail({ to: email, subject: `Assignment cancelled — ${assignment.assignmentNumber}`, html }).catch(() => {});
+      }
+    }
+  }
+
   res.json(assignment);
 });
 
@@ -284,7 +394,253 @@ router.post("/assignments/:id/invite", async (req, res) => {
     description: `Invited ${newProviders.length} provider(s): ${newProviders.join(", ")}`,
   });
 
+  // Notify each newly invited provider (fire-and-forget)
+  if (newProviders.length > 0) {
+    const [aRow] = await db
+      .select({
+        assignmentNumber: directAssignmentsTable.assignmentNumber,
+        propertyName: directAssignmentsTable.propertyName,
+        title: directAssignmentsTable.title,
+        orgName: directClientOrganizationsTable.name,
+      })
+      .from(directAssignmentsTable)
+      .leftJoin(directClientOrganizationsTable, eq(directAssignmentsTable.clientOrgId, directClientOrganizationsTable.id))
+      .where(eq(directAssignmentsTable.id, req.params.id))
+      .limit(1);
+    if (aRow) {
+      for (const pid of newProviders) {
+        notifyProviderInvited(
+          pid, req.params.id, aRow.assignmentNumber, aRow.propertyName, aRow.title, aRow.orgName ?? "",
+        ).catch(() => {});
+      }
+    }
+  }
+
   res.json({ invited: newProviders.length, alreadyExisted: existingPids.size });
+});
+
+// ─── Completion review ────────────────────────────────────────────────────────
+
+// GET /api/admin/direct/pending-completions
+router.get("/pending-completions", async (_req, res) => {
+  const rows = await db
+    .select({
+      assignment: directAssignmentsTable,
+      org: { id: directClientOrganizationsTable.id, name: directClientOrganizationsTable.name },
+      provider: { id: providerProfilesTable.id, displayName: providerProfilesTable.displayName },
+    })
+    .from(directAssignmentsTable)
+    .leftJoin(directClientOrganizationsTable, eq(directAssignmentsTable.clientOrgId, directClientOrganizationsTable.id))
+    .leftJoin(providerProfilesTable, eq(directAssignmentsTable.assignedProviderId, providerProfilesTable.id))
+    .where(eq(directAssignmentsTable.status, "provider_marked_complete"))
+    .orderBy(directAssignmentsTable.completionSubmittedAt);
+
+  res.json(rows.map(r => ({
+    ...r.assignment,
+    clientOrg: r.org,
+    assignedProvider: r.provider?.id ? r.provider : null,
+  })));
+});
+
+// POST /api/admin/direct/assignments/:id/approve
+router.post("/assignments/:id/approve", async (req, res) => {
+  const [row] = await db
+    .select({ assignment: directAssignmentsTable, org: directClientOrganizationsTable, provider: providerProfilesTable })
+    .from(directAssignmentsTable)
+    .leftJoin(directClientOrganizationsTable, eq(directAssignmentsTable.clientOrgId, directClientOrganizationsTable.id))
+    .leftJoin(providerProfilesTable, eq(directAssignmentsTable.assignedProviderId, providerProfilesTable.id))
+    .where(eq(directAssignmentsTable.id, req.params.id))
+    .limit(1);
+
+  if (!row) { res.status(404).json({ error: "Not found" }); return; }
+  if (row.assignment.status !== "provider_marked_complete") {
+    res.status(409).json({ error: "Assignment is not awaiting completion review" }); return;
+  }
+
+  const { adjustedAmount, adjustmentReason } = req.body as { adjustedAmount?: number; adjustmentReason?: string };
+  let finalApprovedAmount: number | null | undefined;
+  if (adjustedAmount !== undefined && adjustedAmount !== null && String(adjustedAmount).trim() !== "") {
+    const parsed = Number(adjustedAmount);
+    if (!Number.isFinite(parsed) || parsed <= 0) {
+      res.status(400).json({ error: "Adjusted amount must be a positive finite number" }); return;
+    }
+    if (!adjustmentReason?.trim()) {
+      res.status(400).json({ error: "A reason is required when adjusting the amount" }); return;
+    }
+    finalApprovedAmount = parsed;
+  } else {
+    finalApprovedAmount = row.assignment.completionFinalAmount;
+  }
+  const now = new Date();
+
+  const approveUpdated = await db.update(directAssignmentsTable)
+    .set({
+      status: "admin_approved",
+      adminApprovedAmount: finalApprovedAmount,
+      adminApprovedAmountReason: adjustmentReason ?? null,
+      adminApprovedAt: now,
+      adminApprovedBy: actorEmail(req),
+    })
+    .where(and(
+      eq(directAssignmentsTable.id, req.params.id),
+      eq(directAssignmentsTable.status, "provider_marked_complete"),
+    ))
+    .returning({ id: directAssignmentsTable.id });
+
+  if (approveUpdated.length === 0) {
+    res.status(409).json({ error: "Assignment is no longer awaiting completion review" }); return;
+  }
+
+  await db.insert(directAssignmentAuditTable).values({
+    id: generateId(), assignmentId: req.params.id, actor: actorEmail(req), actorRole: "admin",
+    action: "approve_completion",
+    description: adjustedAmount
+      ? `Completion approved with adjusted amount ${finalApprovedAmount} (reason: ${adjustmentReason})`
+      : `Completion approved. Amount: ${finalApprovedAmount}`,
+  });
+
+  // Notify provider (in-app)
+  if (row.assignment.assignedProviderId) {
+    notify({
+      recipientType: "provider",
+      recipientId: row.assignment.assignedProviderId,
+      eventKey: `direct:${req.params.id}:approved:${now.getTime()}`,
+      title: "Completion Approved",
+      body: `${row.assignment.assignmentNumber} — completion approved`,
+      linkPath: `/provider/direct/${req.params.id}`,
+    }).catch(() => {});
+
+    // Email provider
+    if (row.provider?.email) {
+      const html = directCompletionApprovedEmail(
+        "en", row.assignment.assignmentNumber, row.assignment.propertyName,
+        finalApprovedAmount ?? 0,
+        row.org?.defaultCurrency ?? "AWG",
+        `${process.env.PUBLIC_APP_URL ?? "https://hasiaruba.com"}/provider/direct/${req.params.id}`,
+      );
+      sendEmail({ to: row.provider.email, subject: `Completion approved — ${row.assignment.assignmentNumber}`, html }).catch(() => {});
+    }
+  }
+
+  res.json({ ok: true, approvedAmount: finalApprovedAmount });
+});
+
+// POST /api/admin/direct/assignments/:id/request-changes
+router.post("/assignments/:id/request-changes", async (req, res) => {
+  const [row] = await db
+    .select({ assignment: directAssignmentsTable, provider: providerProfilesTable })
+    .from(directAssignmentsTable)
+    .leftJoin(providerProfilesTable, eq(directAssignmentsTable.assignedProviderId, providerProfilesTable.id))
+    .where(eq(directAssignmentsTable.id, req.params.id))
+    .limit(1);
+
+  if (!row) { res.status(404).json({ error: "Not found" }); return; }
+  if (row.assignment.status !== "provider_marked_complete") {
+    res.status(409).json({ error: "Assignment is not awaiting completion review" }); return;
+  }
+
+  const { notes } = req.body as { notes?: string };
+  if (!notes?.trim()) { res.status(400).json({ error: "Notes are required when requesting changes" }); return; }
+
+  const now = new Date();
+  const changesUpdated = await db.update(directAssignmentsTable)
+    .set({ status: "changes_requested", changesRequestedNotes: notes.trim(), changesRequestedAt: now })
+    .where(and(
+      eq(directAssignmentsTable.id, req.params.id),
+      eq(directAssignmentsTable.status, "provider_marked_complete"),
+    ))
+    .returning({ id: directAssignmentsTable.id });
+
+  if (changesUpdated.length === 0) {
+    res.status(409).json({ error: "Assignment is no longer awaiting completion review" }); return;
+  }
+
+  await db.insert(directAssignmentAuditTable).values({
+    id: generateId(), assignmentId: req.params.id, actor: actorEmail(req), actorRole: "admin",
+    action: "request_changes",
+    description: `Changes requested: "${notes.trim().slice(0, 120)}${notes.trim().length > 120 ? "…" : ""}"`,
+  });
+
+  if (row.assignment.assignedProviderId) {
+    notify({
+      recipientType: "provider",
+      recipientId: row.assignment.assignedProviderId,
+      eventKey: `direct:${req.params.id}:changes_requested:${now.getTime()}`,
+      title: "Changes Requested",
+      body: `${row.assignment.assignmentNumber}: the Hasi team has requested changes to your completion submission`,
+      linkPath: `/provider/direct/${req.params.id}`,
+    }).catch(() => {});
+
+    if (row.provider?.email) {
+      const html = directChangesRequestedEmail(
+        "en", row.assignment.assignmentNumber, row.assignment.propertyName,
+        notes.trim(),
+        `${process.env.PUBLIC_APP_URL ?? "https://hasiaruba.com"}/provider/direct/${req.params.id}`,
+      );
+      sendEmail({ to: row.provider.email, subject: `Changes requested — ${row.assignment.assignmentNumber}`, html }).catch(() => {});
+    }
+  }
+
+  res.json({ ok: true });
+});
+
+// POST /api/admin/direct/assignments/:id/reject
+router.post("/assignments/:id/reject", async (req, res) => {
+  const [row] = await db
+    .select({ assignment: directAssignmentsTable, provider: providerProfilesTable })
+    .from(directAssignmentsTable)
+    .leftJoin(providerProfilesTable, eq(directAssignmentsTable.assignedProviderId, providerProfilesTable.id))
+    .where(eq(directAssignmentsTable.id, req.params.id))
+    .limit(1);
+
+  if (!row) { res.status(404).json({ error: "Not found" }); return; }
+  if (row.assignment.status !== "provider_marked_complete") {
+    res.status(409).json({ error: "Assignment is not awaiting completion review" }); return;
+  }
+
+  const { reason } = req.body as { reason?: string };
+  if (!reason?.trim()) { res.status(400).json({ error: "A reason is required to reject a completion" }); return; }
+
+  const now = new Date();
+  const rejectUpdated = await db.update(directAssignmentsTable)
+    .set({ status: "completion_rejected", rejectionNotes: reason.trim(), rejectionAt: now })
+    .where(and(
+      eq(directAssignmentsTable.id, req.params.id),
+      eq(directAssignmentsTable.status, "provider_marked_complete"),
+    ))
+    .returning({ id: directAssignmentsTable.id });
+
+  if (rejectUpdated.length === 0) {
+    res.status(409).json({ error: "Assignment is no longer awaiting completion review" }); return;
+  }
+
+  await db.insert(directAssignmentAuditTable).values({
+    id: generateId(), assignmentId: req.params.id, actor: actorEmail(req), actorRole: "admin",
+    action: "reject_completion",
+    description: `Completion rejected: "${reason.trim().slice(0, 120)}${reason.trim().length > 120 ? "…" : ""}"`,
+  });
+
+  if (row.assignment.assignedProviderId) {
+    notify({
+      recipientType: "provider",
+      recipientId: row.assignment.assignedProviderId,
+      eventKey: `direct:${req.params.id}:rejected:${now.getTime()}`,
+      title: "Completion Rejected",
+      body: `${row.assignment.assignmentNumber}: your completion submission has been rejected`,
+      linkPath: `/provider/direct/${req.params.id}`,
+    }).catch(() => {});
+
+    if (row.provider?.email) {
+      const html = directCompletionRejectedEmail(
+        "en", row.assignment.assignmentNumber, row.assignment.propertyName,
+        reason.trim(),
+        `${process.env.PUBLIC_APP_URL ?? "https://hasiaruba.com"}/provider/direct/${req.params.id}`,
+      );
+      sendEmail({ to: row.provider.email, subject: `Completion rejected — ${row.assignment.assignmentNumber}`, html }).catch(() => {});
+    }
+  }
+
+  res.json({ ok: true });
 });
 
 // GET /api/admin/direct/providers — list providers eligible for Hasi Direct

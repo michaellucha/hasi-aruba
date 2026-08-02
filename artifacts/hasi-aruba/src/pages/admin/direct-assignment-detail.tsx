@@ -6,9 +6,12 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import { Textarea } from '@/components/ui/textarea';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
-import { ArrowLeft, Building2, CalendarDays, User, AlertCircle, Clock } from 'lucide-react';
-
+import {
+  ArrowLeft, Building2, CalendarDays, User, AlertCircle, Clock,
+  CheckCircle2, AlertTriangle, XCircle, ImageIcon, FileText,
+} from 'lucide-react';
 import { useToast } from '@/hooks/use-toast';
 
 interface Invite {
@@ -22,11 +25,27 @@ interface Detail {
   priority: string | null; estimatedBudget: number | null;
   requestedCompletionDate: string | null; appointmentDatetime: string | null;
   accessInstructions: string | null; adminNotes: string | null; mediaJson: string;
-  clientOrg: { id: string; name: string } | null;
+  clientOrg: { id: string; name: string; defaultCurrency?: string } | null;
   assignedProvider: { id: string; displayName: string; logoUrl: string | null } | null;
   invites: Invite[];
   auditTrail: AuditEntry[];
   createdBy: string; createdAt: string; updatedAt: string;
+  // Completion fields
+  completionFinalAmount: number | null;
+  completionDate: string | null;
+  completionDescription: string | null;
+  completionImagesJson: string;
+  completionBreakdownJson: string;
+  completionSubmittedAt: string | null;
+  changesRequestedNotes: string | null;
+  changesRequestedAt: string | null;
+  rejectionNotes: string | null;
+  rejectionAt: string | null;
+  adminApprovedAmount: number | null;
+  adminApprovedAmountReason: string | null;
+  adminApprovedAt: string | null;
+  adminApprovedBy: string | null;
+  progressNotesJson: string;
 }
 
 const STATUS_LABELS: Record<string, string> = {
@@ -46,21 +65,53 @@ const INVITE_COLOURS: Record<string, string> = {
   locked_out: 'bg-gray-50 text-gray-500 border-gray-200',
 };
 
+function statusBadge(status: string) {
+  const map: Record<string, string> = {
+    draft: 'bg-gray-100 text-gray-600',
+    invited: 'bg-blue-100 text-blue-700',
+    accepted: 'bg-green-100 text-green-700',
+    declined: 'bg-red-100 text-red-700',
+    in_progress: 'bg-yellow-100 text-yellow-700',
+    provider_marked_complete: 'bg-purple-100 text-purple-700',
+    changes_requested: 'bg-orange-100 text-orange-700',
+    completion_rejected: 'bg-red-100 text-red-700',
+    admin_approved: 'bg-emerald-100 text-emerald-700',
+    ready_for_invoice: 'bg-emerald-100 text-emerald-700',
+    invoiced: 'bg-gray-100 text-gray-600',
+    cancelled: 'bg-red-100 text-red-700',
+  };
+  return (
+    <span className={`inline-flex items-center text-xs font-medium px-2.5 py-0.5 rounded-full ${map[status] ?? 'bg-gray-100 text-gray-600'}`}>
+      {STATUS_LABELS[status] ?? status}
+    </span>
+  );
+}
+
 export default function AdminDirectAssignmentDetailPage() {
   const [, navigate] = useLocation();
   const params = useParams<{ id: string }>();
   const { toast } = useToast();
   const [data, setData] = useState<Detail | null>(null);
   const [loading, setLoading] = useState(true);
+
+  // Edit panel
   const [editStatus, setEditStatus] = useState('');
   const [editAdminNotes, setEditAdminNotes] = useState('');
   const [saving, setSaving] = useState(false);
+
+  // Completion review panel
+  const [reviewAction, setReviewAction] = useState<'approve' | 'changes' | 'reject' | null>(null);
+  const [approveAdjusted, setApproveAdjusted] = useState('');
+  const [approveReason, setApproveReason] = useState('');
+  const [changesNotes, setChangesNotes] = useState('');
+  const [rejectReason, setRejectReason] = useState('');
+  const [reviewBusy, setReviewBusy] = useState(false);
 
   const load = () => {
     setLoading(true);
     fetch(`/api/admin/direct/assignments/${params.id}`, { credentials: 'include' })
       .then(r => r.ok ? r.json() : Promise.reject())
-      .then(d => {
+      .then((d: Detail) => {
         setData(d);
         setEditStatus(d.status);
         setEditAdminNotes(d.adminNotes ?? '');
@@ -89,150 +140,526 @@ export default function AdminDirectAssignmentDetailPage() {
     }
   };
 
+  const handleReviewAction = async () => {
+    if (!reviewAction) return;
+    setReviewBusy(true);
+
+    const endpoint = reviewAction === 'approve'
+      ? 'approve'
+      : reviewAction === 'changes'
+        ? 'request-changes'
+        : 'reject';
+
+    const body: Record<string, unknown> = {};
+    if (reviewAction === 'approve') {
+      if (approveAdjusted.trim()) {
+        body.adjustedAmount = parseFloat(approveAdjusted);
+        body.adjustmentReason = approveReason.trim();
+      }
+    } else if (reviewAction === 'changes') {
+      body.notes = changesNotes.trim();
+    } else {
+      body.reason = rejectReason.trim();
+    }
+
+    try {
+      const res = await fetch(`/api/admin/direct/assignments/${params.id}/${endpoint}`, {
+        method: 'POST', credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      });
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        throw new Error(err.error ?? 'Action failed');
+      }
+      toast({ title: reviewAction === 'approve' ? 'Completion approved' : reviewAction === 'changes' ? 'Changes requested' : 'Completion rejected' });
+      setReviewAction(null);
+      setApproveAdjusted(''); setApproveReason(''); setChangesNotes(''); setRejectReason('');
+      load();
+    } catch (e: unknown) {
+      toast({ title: 'Error', description: e instanceof Error ? e.message : 'Failed', variant: 'destructive' });
+    } finally {
+      setReviewBusy(false);
+    }
+  };
+
   let media: Array<{ url: string; mediaType: string }> = [];
-  try { media = data ? JSON.parse(data.mediaJson) : []; } catch { media = []; }
+  let progressNotes: Array<{ id: string; text: string; imagesJson: string[]; createdAt: string }> = [];
+  let completionImages: string[] = [];
+  let completionBreakdown: Array<{ label: string; amount: number }> = [];
+
+  if (data) {
+    try { media = JSON.parse(data.mediaJson); } catch { /**/ }
+    try { progressNotes = JSON.parse(data.progressNotesJson ?? '[]'); } catch { /**/ }
+    try { completionImages = JSON.parse(data.completionImagesJson ?? '[]'); } catch { /**/ }
+    try { completionBreakdown = JSON.parse(data.completionBreakdownJson ?? '[]'); } catch { /**/ }
+  }
+
+  const currency = data?.clientOrg?.defaultCurrency ?? 'AWG';
 
   return (
     <AdminLayout>
       <div className="max-w-4xl">
-        <Button variant="ghost" size="sm" className="mb-4 -ml-1 text-muted-foreground"
-          onClick={() => navigate('/admin/direct')}>
+        <Button variant="ghost" size="sm" className="mb-4 -ml-1 text-muted-foreground" onClick={() => navigate('/admin/direct')}>
           <ArrowLeft className="h-4 w-4 mr-1" />
           Back to Hasi Direct
         </Button>
 
         {loading && <div className="h-64 rounded-xl bg-muted animate-pulse" />}
+
         {!loading && !data && (
-          <Card><CardContent className="flex items-center gap-3 py-10 text-muted-foreground">
-            <AlertCircle className="h-5 w-5 shrink-0" />Assignment not found.
-          </CardContent></Card>
+          <Card>
+            <CardContent className="flex items-center gap-3 py-10 text-muted-foreground">
+              <AlertCircle className="h-5 w-5 shrink-0" />
+              Assignment not found.
+            </CardContent>
+          </Card>
         )}
 
         {!loading && data && (
           <div className="space-y-5">
-            {/* Header */}
+
+            {/* ── Header ── */}
             <Card>
-              <CardHeader>
+              <CardHeader className="pb-3">
                 <div className="flex items-start justify-between gap-3 flex-wrap">
                   <div>
-                    <div className="flex items-center gap-2 mb-1 flex-wrap">
-                      <span className="text-sm font-mono text-muted-foreground">{data.assignmentNumber}</span>
-                      <Badge variant="outline">{data.assignmentType === 'direct' ? 'Direct' : 'Multi-bid'}</Badge>
+                    <div className="flex items-center gap-2 mb-1">
+                      <span className="font-mono text-xs text-muted-foreground">{data.assignmentNumber}</span>
+                      {statusBadge(data.status)}
+                      <Badge variant="outline" className="text-xs capitalize">{data.assignmentType.replace('_', ' ')}</Badge>
                     </div>
-                    <CardTitle className="text-lg">{data.title}</CardTitle>
-                    {data.clientOrg && (
-                      <p className="text-sm text-muted-foreground mt-0.5 flex items-center gap-1.5">
-                        <Building2 className="h-3.5 w-3.5" />
-                        {data.clientOrg.name}
-                      </p>
-                    )}
-                  </div>
-                  <div className="flex flex-col items-end gap-2">
-                    <Select value={editStatus} onValueChange={setEditStatus}>
-                      <SelectTrigger className="w-44"><SelectValue /></SelectTrigger>
-                      <SelectContent>
-                        {Object.entries(STATUS_LABELS).map(([k, v]) => <SelectItem key={k} value={k}>{v}</SelectItem>)}
-                      </SelectContent>
-                    </Select>
-                    {(editStatus !== data.status || editAdminNotes !== (data.adminNotes ?? '')) && (
-                      <Button size="sm" onClick={handleSave} disabled={saving}>
-                        {saving ? 'Saving…' : 'Save Changes'}
-                      </Button>
-                    )}
+                    <h1 className="text-lg font-semibold">{data.title}</h1>
                   </div>
                 </div>
               </CardHeader>
-              <CardContent className="space-y-4">
-                <div>
-                  <p className="text-xs font-medium text-muted-foreground uppercase tracking-wide mb-1">Property</p>
-                  <p className="font-medium">{data.propertyName}</p>
-                </div>
-                <div>
-                  <p className="text-xs font-medium text-muted-foreground uppercase tracking-wide mb-1">Description</p>
-                  <p className="text-sm whitespace-pre-wrap">{data.description}</p>
-                </div>
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 text-sm">
-                  {data.estimatedBudget != null && (
-                    <div>
-                      <p className="text-xs text-muted-foreground mb-0.5">Budget</p>
-                      <p className="font-medium">AWG {data.estimatedBudget.toLocaleString()}</p>
-                    </div>
-                  )}
-                  {data.priority && (
-                    <div>
-                      <p className="text-xs text-muted-foreground mb-0.5">Priority</p>
-                      <p className="font-medium capitalize">{data.priority}</p>
-                    </div>
-                  )}
-                  {data.requestedCompletionDate && (
-                    <div>
-                      <p className="text-xs text-muted-foreground mb-0.5">Completion Date</p>
-                      <p className="font-medium flex items-center gap-1">
-                        <CalendarDays className="h-3.5 w-3.5 text-muted-foreground" />
-                        {data.requestedCompletionDate}
-                      </p>
-                    </div>
-                  )}
-                  {data.appointmentDatetime && (
-                    <div>
-                      <p className="text-xs text-muted-foreground mb-0.5">Appointment</p>
-                      <p className="font-medium">{data.appointmentDatetime}</p>
-                    </div>
-                  )}
-                </div>
-                {data.accessInstructions && (
-                  <div>
-                    <p className="text-xs font-medium text-muted-foreground uppercase tracking-wide mb-1">Access Instructions</p>
-                    <p className="text-sm whitespace-pre-wrap">{data.accessInstructions}</p>
+              <CardContent className="space-y-2 text-sm">
+                {data.clientOrg && (
+                  <div className="flex items-center gap-2 text-muted-foreground">
+                    <Building2 className="h-4 w-4 shrink-0" />
+                    <span>{data.clientOrg.name}</span>
                   </div>
                 )}
-                {/* Admin notes (editable) */}
-                <div>
-                  <Label className="text-xs font-medium text-muted-foreground uppercase tracking-wide">Admin Notes (internal)</Label>
-                  <textarea
-                    className="mt-1 w-full rounded-md border border-input bg-background px-3 py-2 text-sm min-h-[72px] resize-y focus:outline-none focus:ring-2 focus:ring-ring"
-                    value={editAdminNotes}
-                    onChange={e => setEditAdminNotes(e.target.value)}
-                  />
+                <div className="flex items-center gap-2 text-muted-foreground">
+                  <span className="font-medium text-foreground">Property:</span> {data.propertyName}
                 </div>
+                {data.estimatedBudget && (
+                  <div className="text-muted-foreground">
+                    <span className="font-medium text-foreground">Budget:</span> {currency} {data.estimatedBudget.toFixed(2)}
+                  </div>
+                )}
+                {data.priority && (
+                  <div className="text-muted-foreground">
+                    <span className="font-medium text-foreground">Priority:</span> {data.priority}
+                  </div>
+                )}
+                {data.requestedCompletionDate && (
+                  <div className="flex items-center gap-2 text-muted-foreground">
+                    <CalendarDays className="h-3.5 w-3.5 shrink-0" />
+                    Due: {data.requestedCompletionDate}
+                  </div>
+                )}
+                {data.assignedProvider && (
+                  <div className="flex items-center gap-2 text-muted-foreground">
+                    <User className="h-3.5 w-3.5 shrink-0" />
+                    Assigned: <span className="font-medium text-foreground">{data.assignedProvider.displayName}</span>
+                  </div>
+                )}
               </CardContent>
             </Card>
 
-            {/* Media */}
+            {/* ── Completion Review Panel ── */}
+            {data.status === 'provider_marked_complete' && (
+              <Card className="border-purple-300 bg-purple-50/40">
+                <CardHeader className="pb-3">
+                  <CardTitle className="text-sm flex items-center gap-2 text-purple-800">
+                    <Clock className="h-4 w-4" />
+                    Completion Submission — Awaiting Review
+                  </CardTitle>
+                </CardHeader>
+                <CardContent className="space-y-4">
+                  {/* Submitted details */}
+                  <div className="bg-white rounded-lg border p-4 space-y-3 text-sm">
+                    {data.completionFinalAmount != null && (
+                      <div className="flex gap-3">
+                        <span className="text-muted-foreground w-40 shrink-0">Final Amount:</span>
+                        <span className="font-semibold">{currency} {data.completionFinalAmount.toFixed(2)}</span>
+                      </div>
+                    )}
+                    {data.completionDate && (
+                      <div className="flex gap-3">
+                        <span className="text-muted-foreground w-40 shrink-0">Completion Date:</span>
+                        <span>{data.completionDate}</span>
+                      </div>
+                    )}
+                    {data.completionSubmittedAt && (
+                      <div className="flex gap-3">
+                        <span className="text-muted-foreground w-40 shrink-0">Submitted At:</span>
+                        <span>{new Date(data.completionSubmittedAt).toLocaleString()}</span>
+                      </div>
+                    )}
+                    {data.completionDescription && (
+                      <div>
+                        <p className="text-muted-foreground mb-1">Work Description:</p>
+                        <p className="whitespace-pre-wrap bg-gray-50 rounded p-2">{data.completionDescription}</p>
+                      </div>
+                    )}
+                    {completionBreakdown.length > 0 && (
+                      <div>
+                        <p className="text-muted-foreground mb-1">Cost Breakdown:</p>
+                        <table className="w-full text-sm">
+                          <tbody>
+                            {completionBreakdown.map((item, i) => (
+                              <tr key={i} className="border-b last:border-0">
+                                <td className="py-1">{item.label}</td>
+                                <td className="py-1 text-right font-medium">{currency} {item.amount.toFixed(2)}</td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    )}
+                    {completionImages.length > 0 && (
+                      <div>
+                        <p className="text-muted-foreground mb-2 flex items-center gap-1.5">
+                          <ImageIcon className="h-3.5 w-3.5" />
+                          Completion Photos ({completionImages.length}):
+                        </p>
+                        <div className="grid grid-cols-3 gap-2">
+                          {completionImages.map((url, i) => (
+                            <a key={i} href={url} target="_blank" rel="noreferrer">
+                              <img src={url} alt="" className="w-full aspect-square object-cover rounded border hover:opacity-90" />
+                            </a>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Review action selector */}
+                  {!reviewAction && (
+                    <div className="flex gap-3 flex-wrap">
+                      <Button
+                        className="bg-emerald-600 hover:bg-emerald-700 text-white"
+                        onClick={() => setReviewAction('approve')}
+                      >
+                        <CheckCircle2 className="h-4 w-4 mr-1.5" />
+                        Approve
+                      </Button>
+                      <Button
+                        variant="outline"
+                        className="border-orange-400 text-orange-700 hover:bg-orange-50"
+                        onClick={() => setReviewAction('changes')}
+                      >
+                        <AlertTriangle className="h-4 w-4 mr-1.5" />
+                        Request Changes
+                      </Button>
+                      <Button
+                        variant="outline"
+                        className="border-red-400 text-red-700 hover:bg-red-50"
+                        onClick={() => setReviewAction('reject')}
+                      >
+                        <XCircle className="h-4 w-4 mr-1.5" />
+                        Reject
+                      </Button>
+                    </div>
+                  )}
+
+                  {/* Approve form */}
+                  {reviewAction === 'approve' && (
+                    <div className="bg-emerald-50 border border-emerald-200 rounded-lg p-4 space-y-3">
+                      <p className="text-sm font-medium text-emerald-800">Approve Completion</p>
+                      <div className="space-y-1">
+                        <Label className="text-xs text-emerald-700">
+                          Adjusted amount (optional — leave blank to approve at submitted amount)
+                        </Label>
+                        <Input
+                          type="number" min="0" step="0.01"
+                          value={approveAdjusted}
+                          onChange={e => setApproveAdjusted(e.target.value)}
+                          placeholder={`Leave blank to approve ${currency} ${data.completionFinalAmount?.toFixed(2) ?? '—'}`}
+                          className="text-sm"
+                        />
+                      </div>
+                      {approveAdjusted.trim() && (
+                        <div className="space-y-1">
+                          <Label className="text-xs text-emerald-700">Reason for adjustment <span className="text-red-500">*</span></Label>
+                          <Textarea
+                            value={approveReason}
+                            onChange={e => setApproveReason(e.target.value)}
+                            placeholder="Explain why the amount was adjusted…"
+                            rows={2}
+                            className="text-sm"
+                          />
+                        </div>
+                      )}
+                      <div className="flex gap-2">
+                        <Button
+                          className="bg-emerald-600 hover:bg-emerald-700 text-white"
+                          onClick={handleReviewAction}
+                          disabled={reviewBusy || (!!approveAdjusted.trim() && !approveReason.trim())}
+                        >
+                          {reviewBusy ? 'Approving…' : 'Confirm Approval'}
+                        </Button>
+                        <Button variant="ghost" size="sm" onClick={() => { setReviewAction(null); setApproveAdjusted(''); setApproveReason(''); }}>
+                          Cancel
+                        </Button>
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Request changes form */}
+                  {reviewAction === 'changes' && (
+                    <div className="bg-orange-50 border border-orange-200 rounded-lg p-4 space-y-3">
+                      <p className="text-sm font-medium text-orange-800">Request Changes</p>
+                      <div className="space-y-1">
+                        <Label className="text-xs text-orange-700">Notes for the provider <span className="text-red-500">*</span></Label>
+                        <Textarea
+                          value={changesNotes}
+                          onChange={e => setChangesNotes(e.target.value)}
+                          placeholder="Explain what needs to be corrected or resubmitted…"
+                          rows={3}
+                          className="text-sm"
+                        />
+                      </div>
+                      <div className="flex gap-2">
+                        <Button
+                          variant="outline"
+                          className="border-orange-400 text-orange-700 hover:bg-orange-100"
+                          onClick={handleReviewAction}
+                          disabled={reviewBusy || !changesNotes.trim()}
+                        >
+                          {reviewBusy ? 'Sending…' : 'Send to Provider'}
+                        </Button>
+                        <Button variant="ghost" size="sm" onClick={() => { setReviewAction(null); setChangesNotes(''); }}>
+                          Cancel
+                        </Button>
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Reject form */}
+                  {reviewAction === 'reject' && (
+                    <div className="bg-red-50 border border-red-200 rounded-lg p-4 space-y-3">
+                      <p className="text-sm font-medium text-red-800">Reject Completion</p>
+                      <div className="space-y-1">
+                        <Label className="text-xs text-red-700">Reason for rejection <span className="text-red-500">*</span></Label>
+                        <Textarea
+                          value={rejectReason}
+                          onChange={e => setRejectReason(e.target.value)}
+                          placeholder="Explain why this completion is being rejected…"
+                          rows={3}
+                          className="text-sm"
+                        />
+                      </div>
+                      <div className="flex gap-2">
+                        <Button
+                          variant="destructive"
+                          onClick={handleReviewAction}
+                          disabled={reviewBusy || !rejectReason.trim()}
+                        >
+                          {reviewBusy ? 'Rejecting…' : 'Confirm Rejection'}
+                        </Button>
+                        <Button variant="ghost" size="sm" onClick={() => { setReviewAction(null); setRejectReason(''); }}>
+                          Cancel
+                        </Button>
+                      </div>
+                    </div>
+                  )}
+                </CardContent>
+              </Card>
+            )}
+
+            {/* ── Approved summary ── */}
+            {['admin_approved', 'ready_for_invoice', 'invoiced'].includes(data.status) && data.adminApprovedAmount != null && (
+              <Card className="border-emerald-300 bg-emerald-50/40">
+                <CardContent className="pt-5 space-y-2 text-sm">
+                  <div className="flex items-center gap-2 text-emerald-700 font-medium">
+                    <CheckCircle2 className="h-4 w-4" />
+                    Completion Approved
+                  </div>
+                  <div className="flex gap-3">
+                    <span className="text-muted-foreground w-36 shrink-0">Approved Amount:</span>
+                    <span className="font-semibold">{currency} {data.adminApprovedAmount.toFixed(2)}</span>
+                  </div>
+                  {data.adminApprovedAmountReason && (
+                    <div className="flex gap-3">
+                      <span className="text-muted-foreground w-36 shrink-0">Adjustment reason:</span>
+                      <span>{data.adminApprovedAmountReason}</span>
+                    </div>
+                  )}
+                  {data.adminApprovedBy && (
+                    <div className="flex gap-3">
+                      <span className="text-muted-foreground w-36 shrink-0">Approved by:</span>
+                      <span>{data.adminApprovedBy} · {data.adminApprovedAt ? new Date(data.adminApprovedAt).toLocaleString() : ''}</span>
+                    </div>
+                  )}
+                </CardContent>
+              </Card>
+            )}
+
+            {/* ── Changes requested ── */}
+            {data.status === 'changes_requested' && data.changesRequestedNotes && (
+              <Card className="border-orange-300 bg-orange-50/40">
+                <CardContent className="pt-5 space-y-2 text-sm">
+                  <div className="flex items-center gap-2 text-orange-700 font-medium">
+                    <AlertTriangle className="h-4 w-4" />
+                    Changes Requested
+                  </div>
+                  <p className="whitespace-pre-wrap text-orange-800">{data.changesRequestedNotes}</p>
+                  {data.changesRequestedAt && (
+                    <p className="text-xs text-muted-foreground">{new Date(data.changesRequestedAt).toLocaleString()}</p>
+                  )}
+                </CardContent>
+              </Card>
+            )}
+
+            {/* ── Rejected ── */}
+            {data.status === 'completion_rejected' && data.rejectionNotes && (
+              <Card className="border-red-300 bg-red-50/40">
+                <CardContent className="pt-5 space-y-2 text-sm">
+                  <div className="flex items-center gap-2 text-red-700 font-medium">
+                    <XCircle className="h-4 w-4" />
+                    Completion Rejected
+                  </div>
+                  <p className="whitespace-pre-wrap text-red-800">{data.rejectionNotes}</p>
+                  {data.rejectionAt && (
+                    <p className="text-xs text-muted-foreground">{new Date(data.rejectionAt).toLocaleString()}</p>
+                  )}
+                </CardContent>
+              </Card>
+            )}
+
+            {/* ── Admin edit ── */}
+            <Card>
+              <CardHeader className="pb-2">
+                <CardTitle className="text-sm">Admin Controls</CardTitle>
+              </CardHeader>
+              <CardContent className="space-y-3">
+                <div className="grid grid-cols-2 gap-3">
+                  <div className="space-y-1">
+                    <Label className="text-xs">Status</Label>
+                    <Select value={editStatus} onValueChange={setEditStatus}>
+                      <SelectTrigger className="text-sm">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {Object.entries(STATUS_LABELS).map(([k, v]) => (
+                          <SelectItem key={k} value={k}>{v}</SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </div>
+                </div>
+                <div className="space-y-1">
+                  <Label className="text-xs">Admin Notes (internal)</Label>
+                  <Textarea
+                    value={editAdminNotes}
+                    onChange={e => setEditAdminNotes(e.target.value)}
+                    rows={3}
+                    className="text-sm"
+                    placeholder="Internal notes not visible to providers…"
+                  />
+                </div>
+                <Button size="sm" onClick={handleSave} disabled={saving}>
+                  {saving ? 'Saving…' : 'Save Changes'}
+                </Button>
+              </CardContent>
+            </Card>
+
+            {/* ── Description ── */}
+            <Card>
+              <CardHeader className="pb-2"><CardTitle className="text-sm">Description</CardTitle></CardHeader>
+              <CardContent>
+                <p className="text-sm whitespace-pre-wrap">{data.description}</p>
+              </CardContent>
+            </Card>
+
+            {/* ── Access Instructions ── */}
+            {data.accessInstructions && (
+              <Card>
+                <CardHeader className="pb-2"><CardTitle className="text-sm">Access Instructions</CardTitle></CardHeader>
+                <CardContent>
+                  <p className="text-sm whitespace-pre-wrap">{data.accessInstructions}</p>
+                </CardContent>
+              </Card>
+            )}
+
+            {/* ── Admin Notes display ── */}
+            {data.adminNotes && (
+              <Card className="border-amber-200 bg-amber-50/30">
+                <CardHeader className="pb-2"><CardTitle className="text-sm text-amber-800">Internal Notes</CardTitle></CardHeader>
+                <CardContent>
+                  <p className="text-sm whitespace-pre-wrap text-amber-700">{data.adminNotes}</p>
+                </CardContent>
+              </Card>
+            )}
+
+            {/* ── Media ── */}
             {media.length > 0 && (
               <Card>
-                <CardHeader className="pb-2"><CardTitle className="text-sm">Media</CardTitle></CardHeader>
+                <CardHeader className="pb-2"><CardTitle className="text-sm">Photos & Documents</CardTitle></CardHeader>
                 <CardContent>
-                  <div className="grid grid-cols-3 sm:grid-cols-4 gap-3">
+                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
                     {media.map((m, i) => (
                       m.mediaType === 'photo'
                         ? <img key={i} src={m.url} alt="" className="w-full aspect-square object-cover rounded-lg border" />
-                        : <a key={i} href={m.url} target="_blank" rel="noreferrer"
+                        : (
+                          <a key={i} href={m.url} target="_blank" rel="noreferrer"
                             className="flex items-center gap-2 text-xs text-secondary underline p-3 border rounded-lg hover:bg-muted">
+                            <FileText className="h-4 w-4" />
                             Document {i + 1}
                           </a>
+                        )
                     ))}
                   </div>
                 </CardContent>
               </Card>
             )}
 
-            {/* Invites */}
+            {/* ── Progress Notes ── */}
+            {progressNotes.length > 0 && (
+              <Card>
+                <CardHeader className="pb-2"><CardTitle className="text-sm">Provider Progress Notes</CardTitle></CardHeader>
+                <CardContent className="space-y-2">
+                  {progressNotes.map(note => (
+                    <div key={note.id} className="border rounded-lg p-3 text-sm">
+                      <p className="whitespace-pre-wrap">{note.text}</p>
+                      {note.imagesJson?.length > 0 && (
+                        <div className="mt-2 flex gap-2 flex-wrap">
+                          {note.imagesJson.map((url, i) => (
+                            <img key={i} src={url} alt="" className="h-20 w-20 object-cover rounded border" />
+                          ))}
+                        </div>
+                      )}
+                      <p className="text-xs text-muted-foreground mt-1.5">{new Date(note.createdAt).toLocaleString()}</p>
+                    </div>
+                  ))}
+                </CardContent>
+              </Card>
+            )}
+
+            {/* ── Invites ── */}
             <Card>
               <CardHeader className="pb-2">
                 <CardTitle className="text-sm flex items-center gap-2">
                   <User className="h-4 w-4" />
-                  Provider Invitations
+                  Invites ({data.invites.length})
                 </CardTitle>
               </CardHeader>
               <CardContent>
                 {data.invites.length === 0 ? (
-                  <p className="text-sm text-muted-foreground">No invitations sent yet. Assignment is in Draft.</p>
+                  <p className="text-sm text-muted-foreground">No providers invited yet.</p>
                 ) : (
                   <div className="space-y-2">
                     {data.invites.map(inv => (
-                      <div key={inv.id} className={`flex items-center justify-between gap-3 p-3 rounded-lg border ${INVITE_COLOURS[inv.status] ?? ''}`}>
-                        <span className="font-medium text-sm">{inv.provider?.displayName ?? inv.providerId}</span>
+                      <div key={inv.id} className={`flex items-center justify-between p-3 rounded-lg border text-sm ${INVITE_COLOURS[inv.status] ?? ''}`}>
+                        <div className="flex items-center gap-2">
+                          {inv.provider?.logoUrl && (
+                            <img src={inv.provider.logoUrl} alt="" className="h-6 w-6 rounded-full object-cover" />
+                          )}
+                          <span className="font-medium">{inv.provider?.displayName ?? inv.providerId}</span>
+                        </div>
                         <div className="flex items-center gap-2">
                           <span className="text-xs">{INVITE_LABELS[inv.status] ?? inv.status}</span>
                           {inv.respondedAt && (
@@ -248,7 +675,7 @@ export default function AdminDirectAssignmentDetailPage() {
               </CardContent>
             </Card>
 
-            {/* Audit Trail */}
+            {/* ── Audit Trail ── */}
             <Card>
               <CardHeader className="pb-2">
                 <CardTitle className="text-sm flex items-center gap-2">
@@ -267,7 +694,9 @@ export default function AdminDirectAssignmentDetailPage() {
                           {new Date(e.createdAt).toLocaleDateString()}
                         </span>
                         <div className="min-w-0">
-                          <span className="font-medium">{e.actor}</span>
+                          <span className={`font-medium ${e.actorRole === 'provider' ? 'text-blue-700' : 'text-gray-700'}`}>
+                            {e.actorRole === 'provider' ? 'Provider' : e.actor}
+                          </span>
                           <span className="text-muted-foreground ml-1.5">{e.description}</span>
                         </div>
                       </div>
@@ -277,7 +706,9 @@ export default function AdminDirectAssignmentDetailPage() {
               </CardContent>
             </Card>
 
-            <p className="text-xs text-muted-foreground">Created by {data.createdBy} · {new Date(data.createdAt).toLocaleString()}</p>
+            <p className="text-xs text-muted-foreground">
+              Created by {data.createdBy} · {new Date(data.createdAt).toLocaleString()}
+            </p>
           </div>
         )}
       </div>

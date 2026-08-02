@@ -501,3 +501,189 @@ export function providerDeclinedByCustomerEmail(
     return buildEmail(lang, subject, content);
     }
     
+// ─── Hasi Direct email templates ────────────────────────────────────────────
+
+/** Shared Hasi Direct branded header/footer wrapper */
+export function buildDirectEmail(lang: "en" | "es", title: string, content: string): string {
+  return `<!DOCTYPE html>
+<html>
+<head><meta charset="utf-8"><title>${title}</title>
+<style>
+body { font-family: Arial, sans-serif; background: #f0f4f8; margin: 0; padding: 20px; }
+.container { max-width: 600px; margin: 0 auto; background: white; border-radius: 8px; overflow: hidden; box-shadow: 0 2px 8px rgba(0,0,0,0.08); }
+.header { background: #0B2545; padding: 24px 32px; display: flex; align-items: center; gap: 12px; }
+.header h1 { color: white; margin: 0; font-size: 22px; }
+.header .subtitle { color: #22D3EE; margin: 4px 0 0; font-size: 13px; }
+.badge { display: inline-block; background: #164e78; color: #22D3EE; font-size: 11px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; padding: 3px 10px; border-radius: 100px; margin-bottom: 10px; }
+.body { padding: 32px; color: #1e293b; line-height: 1.65; }
+.footer { background: #f8fafc; padding: 16px 32px; font-size: 12px; color: #94a3b8; border-top: 1px solid #e2e8f0; }
+.btn { display: inline-block; background: #0369a1; color: white !important; padding: 12px 28px; border-radius: 6px; text-decoration: none; margin: 16px 0; font-weight: 600; }
+.info-row { display: flex; gap: 8px; margin: 8px 0; font-size: 14px; }
+.label { color: #64748b; min-width: 140px; }
+.value { color: #1e293b; font-weight: 500; }
+.note-box { background: #fef3c7; border-left: 4px solid #f59e0b; padding: 12px 16px; border-radius: 0 6px 6px 0; margin: 16px 0; font-size: 14px; }
+.note-box.danger { background: #fee2e2; border-left-color: #ef4444; }
+</style>
+</head>
+<body>
+<div class="container">
+  <div class="header">
+    <div>
+      <div class="badge">Hasi Direct</div>
+      <h1 style="margin:0;">Hasi Aruba</h1>
+      <p class="subtitle">${lang === "es" ? "Asignaciones privadas de clientes" : "Private client assignments"}</p>
+    </div>
+  </div>
+  <div class="body">${content}</div>
+  <div class="footer">
+    <p>Hasi Direct &mdash; ${lang === "es" ? "Plataforma de asignaciones privadas" : "Private Assignment Platform"}</p>
+    <p>HasiAruba.com | ${process.env.HASI_SUPPORT_EMAIL ?? "support@hasiaruba.com"}</p>
+  </div>
+</div>
+</body>
+</html>`;
+}
+
+/** Sent to provider when invited to a Hasi Direct assignment */
+export function directAssignmentInviteEmail(
+  lang: "en" | "es",
+  assignmentNumber: string,
+  propertyName: string,
+  title: string,
+  clientOrgName: string,
+  detailUrl: string,
+): string {
+  const en = `
+    <h2>New Hasi Direct Assignment — ${assignmentNumber}</h2>
+    <p>You have been invited to a private assignment from <strong>${clientOrgName}</strong>.</p>
+    <div class="info-row"><span class="label">Assignment:</span><span class="value">${assignmentNumber}</span></div>
+    <div class="info-row"><span class="label">Property:</span><span class="value">${propertyName}</span></div>
+    <div class="info-row"><span class="label">Job:</span><span class="value">${title}</span></div>
+    <p>Please log in to review the details and accept or decline this assignment.</p>
+    <a href="${detailUrl}" class="btn">View Assignment</a>
+    <p style="font-size:13px;color:#64748b;">Access instructions will be revealed once you accept.</p>`;
+  const es = `
+    <h2>Nueva Asignación Hasi Direct — ${assignmentNumber}</h2>
+    <p>Has sido invitado a una asignación privada de <strong>${clientOrgName}</strong>.</p>
+    <div class="info-row"><span class="label">Asignación:</span><span class="value">${assignmentNumber}</span></div>
+    <div class="info-row"><span class="label">Propiedad:</span><span class="value">${propertyName}</span></div>
+    <div class="info-row"><span class="label">Trabajo:</span><span class="value">${title}</span></div>
+    <p>Inicia sesión para revisar los detalles y aceptar o rechazar esta asignación.</p>
+    <a href="${detailUrl}" class="btn">Ver Asignación</a>
+    <p style="font-size:13px;color:#64748b;">Las instrucciones de acceso se revelarán al aceptar.</p>`;
+  const subject = lang === "es"
+    ? `Nueva asignación Hasi Direct — ${assignmentNumber}`
+    : `New Hasi Direct assignment — ${assignmentNumber}`;
+  return buildDirectEmail(lang, subject, lang === "es" ? es : en);
+}
+
+/** Sent to provider when changes are requested on their completion submission */
+export function directChangesRequestedEmail(
+  lang: "en" | "es",
+  assignmentNumber: string,
+  propertyName: string,
+  notes: string,
+  detailUrl: string,
+): string {
+  const en = `
+    <h2>Changes Requested — ${assignmentNumber}</h2>
+    <p>The Hasi team has reviewed your completion submission for <strong>${propertyName}</strong> and requires some changes before approval.</p>
+    <div class="note-box">
+      <strong>Admin notes:</strong><br>${notes}
+    </div>
+    <p>Please update your submission with the requested changes.</p>
+    <a href="${detailUrl}" class="btn">View Assignment</a>`;
+  const es = `
+    <h2>Cambios Solicitados — ${assignmentNumber}</h2>
+    <p>El equipo de Hasi revisó tu envío de finalización para <strong>${propertyName}</strong> y requiere algunos cambios antes de aprobar.</p>
+    <div class="note-box">
+      <strong>Notas del admin:</strong><br>${notes}
+    </div>
+    <p>Por favor actualiza tu envío con los cambios solicitados.</p>
+    <a href="${detailUrl}" class="btn">Ver Asignación</a>`;
+  const subject = lang === "es"
+    ? `Cambios solicitados — ${assignmentNumber}`
+    : `Changes requested — ${assignmentNumber}`;
+  return buildDirectEmail(lang, subject, lang === "es" ? es : en);
+}
+
+/** Sent to provider when their completion is approved */
+export function directCompletionApprovedEmail(
+  lang: "en" | "es",
+  assignmentNumber: string,
+  propertyName: string,
+  approvedAmount: number,
+  currency: string,
+  detailUrl: string,
+): string {
+  const amountStr = `${currency} ${approvedAmount.toFixed(2)}`;
+  const en = `
+    <h2>Completion Approved — ${assignmentNumber}</h2>
+    <p>Great news! Your completion submission for <strong>${propertyName}</strong> has been approved.</p>
+    <div class="info-row"><span class="label">Approved amount:</span><span class="value">${amountStr}</span></div>
+    <p>The assignment is now marked as ready for invoicing. You will be notified when the invoice is processed.</p>
+    <a href="${detailUrl}" class="btn">View Assignment</a>`;
+  const es = `
+    <h2>Finalización Aprobada — ${assignmentNumber}</h2>
+    <p>¡Buenas noticias! Tu envío de finalización para <strong>${propertyName}</strong> ha sido aprobado.</p>
+    <div class="info-row"><span class="label">Monto aprobado:</span><span class="value">${amountStr}</span></div>
+    <p>La asignación está ahora marcada como lista para facturación.</p>
+    <a href="${detailUrl}" class="btn">Ver Asignación</a>`;
+  const subject = lang === "es"
+    ? `Finalización aprobada — ${assignmentNumber}`
+    : `Completion approved — ${assignmentNumber}`;
+  return buildDirectEmail(lang, subject, lang === "es" ? es : en);
+}
+
+/** Sent to provider when their completion is rejected */
+export function directCompletionRejectedEmail(
+  lang: "en" | "es",
+  assignmentNumber: string,
+  propertyName: string,
+  reason: string,
+  detailUrl: string,
+): string {
+  const en = `
+    <h2>Completion Rejected — ${assignmentNumber}</h2>
+    <p>Your completion submission for <strong>${propertyName}</strong> has been reviewed and could not be approved at this time.</p>
+    <div class="note-box danger">
+      <strong>Reason:</strong><br>${reason}
+    </div>
+    <p>Please contact the Hasi team if you have questions.</p>
+    <a href="${detailUrl}" class="btn">View Assignment</a>`;
+  const es = `
+    <h2>Finalización Rechazada — ${assignmentNumber}</h2>
+    <p>Tu envío de finalización para <strong>${propertyName}</strong> fue revisado y no pudo ser aprobado en este momento.</p>
+    <div class="note-box danger">
+      <strong>Motivo:</strong><br>${reason}
+    </div>
+    <p>Por favor contacta al equipo de Hasi si tienes preguntas.</p>
+    <a href="${detailUrl}" class="btn">Ver Asignación</a>`;
+  const subject = lang === "es"
+    ? `Finalización rechazada — ${assignmentNumber}`
+    : `Completion rejected — ${assignmentNumber}`;
+  return buildDirectEmail(lang, subject, lang === "es" ? es : en);
+}
+
+/** Sent to provider when an assignment is cancelled */
+export function directAssignmentCancelledEmail(
+  lang: "en" | "es",
+  assignmentNumber: string,
+  propertyName: string,
+  reason?: string,
+): string {
+  const en = `
+    <h2>Assignment Cancelled — ${assignmentNumber}</h2>
+    <p>The assignment for <strong>${propertyName}</strong> (${assignmentNumber}) has been cancelled.</p>
+    ${reason ? `<div class="note-box"><strong>Reason:</strong><br>${reason}</div>` : ""}
+    <p>If you believe this is an error, please contact the Hasi team.</p>`;
+  const es = `
+    <h2>Asignación Cancelada — ${assignmentNumber}</h2>
+    <p>La asignación para <strong>${propertyName}</strong> (${assignmentNumber}) ha sido cancelada.</p>
+    ${reason ? `<div class="note-box"><strong>Motivo:</strong><br>${reason}</div>` : ""}
+    <p>Si crees que esto es un error, por favor contacta al equipo de Hasi.</p>`;
+  const subject = lang === "es"
+    ? `Asignación cancelada — ${assignmentNumber}`
+    : `Assignment cancelled — ${assignmentNumber}`;
+  return buildDirectEmail(lang, subject, lang === "es" ? es : en);
+}

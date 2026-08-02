@@ -1,12 +1,27 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, useRef } from 'react';
 import { useLocation, useParams } from 'wouter';
 import { ProviderLayout } from '@/components/provider-layout';
 import { useI18n } from '@/contexts/i18n-context';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
-import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import { ArrowLeft, Building2, CalendarDays, MapPin, AlertCircle, Lock } from 'lucide-react';
+import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
+import { Textarea } from '@/components/ui/textarea';
+import { useToast } from '@/hooks/use-toast';
+import {
+  ArrowLeft, Building2, CalendarDays, MapPin, AlertCircle, Lock,
+  CheckCircle2, Clock, AlertTriangle, ChevronDown, ChevronUp,
+  Plus, Trash2, ImageIcon, FileText, MessageSquare, Flag,
+} from 'lucide-react';
 
+interface ProgressNote {
+  id: string;
+  text: string;
+  imagesJson: string[];
+  createdAt: string;
+}
+
+interface BreakdownItem { label: string; amount: number }
 
 interface DirectAssignmentDetail {
   id: string;
@@ -29,28 +44,39 @@ interface DirectAssignmentDetail {
   respondedAt: string | null;
   createdAt: string;
   updatedAt: string;
+  // Workflow fields
+  progressNotes: ProgressNote[];
+  completionFinalAmount: number | null;
+  completionDate: string | null;
+  completionDescription: string | null;
+  completionImagesJson: string;
+  completionBreakdownJson: string;
+  completionSubmittedAt: string | null;
+  changesRequestedNotes: string | null;
+  changesRequestedAt: string | null;
+  adminApprovedAmount: number | null;
+  adminApprovedAt: string | null;
 }
 
-function statusLabel(s: string) {
-  const map: Record<string, string> = {
-    invited: 'Invited', accepted: 'Accepted', declined: 'Declined',
-    locked_out: 'Locked Out', in_progress: 'In Progress',
-    provider_marked_complete: 'Submitted for Review', admin_approved: 'Approved',
-    ready_for_invoice: 'Invoice Ready', invoiced: 'Invoiced', cancelled: 'Cancelled',
+function statusBadge(status: string) {
+  const map: Record<string, { label: string; cls: string }> = {
+    invited:                  { label: 'Invited',              cls: 'bg-blue-100 text-blue-700' },
+    accepted:                 { label: 'Accepted',             cls: 'bg-green-100 text-green-700' },
+    declined:                 { label: 'Declined',             cls: 'bg-red-100 text-red-700' },
+    locked_out:               { label: 'Locked Out',           cls: 'bg-gray-100 text-gray-500' },
+    in_progress:              { label: 'In Progress',          cls: 'bg-yellow-100 text-yellow-700' },
+    provider_marked_complete: { label: 'Under Review',         cls: 'bg-purple-100 text-purple-700' },
+    changes_requested:        { label: 'Changes Requested',    cls: 'bg-orange-100 text-orange-700' },
+    completion_rejected:      { label: 'Rejected',             cls: 'bg-red-100 text-red-700' },
+    admin_approved:           { label: 'Approved',             cls: 'bg-emerald-100 text-emerald-700' },
+    ready_for_invoice:        { label: 'Invoice Ready',        cls: 'bg-emerald-100 text-emerald-700' },
+    invoiced:                 { label: 'Invoiced',             cls: 'bg-gray-100 text-gray-600' },
+    cancelled:                { label: 'Cancelled',            cls: 'bg-red-100 text-red-700' },
   };
-  return map[s] ?? s;
-}
-
-function inviteBadge(status: string) {
-  const colours: Record<string, string> = {
-    invited:  'bg-blue-100 text-blue-700',
-    accepted: 'bg-green-100 text-green-700',
-    declined: 'bg-red-100 text-red-700',
-    locked_out: 'bg-gray-100 text-gray-500',
-  };
+  const s = map[status] ?? { label: status, cls: 'bg-gray-100 text-gray-600' };
   return (
-    <span className={`inline-flex items-center text-xs font-medium px-2 py-0.5 rounded-full ${colours[status] ?? colours.invited}`}>
-      {statusLabel(status)}
+    <span className={`inline-flex items-center text-xs font-medium px-2.5 py-0.5 rounded-full ${s.cls}`}>
+      {s.label}
     </span>
   );
 }
@@ -59,24 +85,178 @@ export default function ProviderDirectDetailPage() {
   const { t } = useI18n();
   const [, navigate] = useLocation();
   const params = useParams<{ id: string }>();
+  const { toast } = useToast();
+
   const [data, setData] = useState<DirectAssignmentDetail | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
-  useEffect(() => {
+  // Accept / decline
+  const [declineReason, setDeclineReason] = useState('');
+  const [showDeclineForm, setShowDeclineForm] = useState(false);
+  const [actionBusy, setActionBusy] = useState(false);
+
+  // Progress note
+  const [showProgressForm, setShowProgressForm] = useState(false);
+  const [progressText, setProgressText] = useState('');
+  const [progressBusy, setProgressBusy] = useState(false);
+
+  // Completion form
+  const [showCompletionForm, setShowCompletionForm] = useState(false);
+  const [completionAmount, setCompletionAmount] = useState('');
+  const [completionDate, setCompletionDate] = useState('');
+  const [completionDesc, setCompletionDesc] = useState('');
+  const [photoUrls, setPhotoUrls] = useState<string[]>(['']);
+  const [breakdown, setBreakdown] = useState<BreakdownItem[]>([]);
+  const [completionBusy, setCompletionBusy] = useState(false);
+
+  // Clarification / Problem
+  const [showClarification, setShowClarification] = useState(false);
+  const [showProblem, setShowProblem] = useState(false);
+  const [clarificationMsg, setClarificationMsg] = useState('');
+  const [problemMsg, setProblemMsg] = useState('');
+  const [msgBusy, setMsgBusy] = useState(false);
+
+  const load = () => {
+    setLoading(true);
     fetch(`/api/provider/direct/assignments/${params.id}`, { credentials: 'include' })
       .then(r => r.ok ? r.json() : Promise.reject(r.status))
-      .then(d => { setData(d); setLoading(false); })
+      .then((d: DirectAssignmentDetail) => {
+        setData(d);
+        // Pre-fill completion form if changes_requested (resubmit with previous values)
+        if (d.status === 'changes_requested') {
+          if (d.completionFinalAmount) setCompletionAmount(String(d.completionFinalAmount));
+          if (d.completionDate) setCompletionDate(d.completionDate);
+          if (d.completionDescription) setCompletionDesc(d.completionDescription);
+          try {
+            const imgs: string[] = JSON.parse(d.completionImagesJson);
+            if (imgs.length > 0) setPhotoUrls(imgs.length > 0 ? imgs : ['']);
+          } catch { /**/ }
+          try {
+            const bk: BreakdownItem[] = JSON.parse(d.completionBreakdownJson);
+            if (bk.length > 0) setBreakdown(bk);
+          } catch { /**/ }
+          setShowCompletionForm(true);
+        }
+        setLoading(false);
+      })
       .catch(() => { setError(t('direct.loadError')); setLoading(false); });
-  }, [params.id]);
+  };
+
+  useEffect(() => { load(); }, [params.id]);
+
+  const doAction = async (path: string, body?: Record<string, unknown>) => {
+    setActionBusy(true);
+    try {
+      const r = await fetch(`/api/provider/direct/assignments/${params.id}/${path}`, {
+        method: 'POST', credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: body ? JSON.stringify(body) : undefined,
+      });
+      if (!r.ok) {
+        const err = await r.json().catch(() => ({}));
+        throw new Error(err.error ?? 'Action failed');
+      }
+      load();
+    } catch (e: unknown) {
+      toast({ title: 'Error', description: e instanceof Error ? e.message : 'Something went wrong', variant: 'destructive' });
+    } finally {
+      setActionBusy(false);
+    }
+  };
+
+  const handleAccept = () => doAction('accept');
+  const handleDecline = () => {
+    doAction('decline', declineReason.trim() ? { reason: declineReason } : {}).then(() => {
+      setShowDeclineForm(false);
+      setDeclineReason('');
+    });
+  };
+  const handleStart = () => doAction('start');
+
+  const handleProgressSubmit = async () => {
+    if (!progressText.trim()) return;
+    setProgressBusy(true);
+    try {
+      const r = await fetch(`/api/provider/direct/assignments/${params.id}/progress`, {
+        method: 'POST', credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ text: progressText.trim() }),
+      });
+      if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error ?? 'Failed');
+      setProgressText('');
+      setShowProgressForm(false);
+      load();
+      toast({ title: 'Progress note added' });
+    } catch (e: unknown) {
+      toast({ title: 'Error', description: e instanceof Error ? e.message : 'Failed', variant: 'destructive' });
+    } finally {
+      setProgressBusy(false);
+    }
+  };
+
+  const handleCompletionSubmit = async () => {
+    const validPhotos = photoUrls.filter(u => u.trim());
+    if (!completionAmount || !completionDate || !completionDesc.trim()) {
+      toast({ title: 'Please fill in all required fields', variant: 'destructive' }); return;
+    }
+    if (validPhotos.length === 0) {
+      toast({ title: 'At least one completion photo is required', variant: 'destructive' }); return;
+    }
+    setCompletionBusy(true);
+    try {
+      const r = await fetch(`/api/provider/direct/assignments/${params.id}/complete`, {
+        method: 'POST', credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          finalAmount: parseFloat(completionAmount),
+          completionDate,
+          description: completionDesc.trim(),
+          imageUrls: validPhotos,
+          breakdown: breakdown.filter(b => b.label.trim() && b.amount > 0),
+        }),
+      });
+      if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error ?? 'Failed');
+      setShowCompletionForm(false);
+      load();
+      toast({ title: 'Completion submitted for review' });
+    } catch (e: unknown) {
+      toast({ title: 'Error', description: e instanceof Error ? e.message : 'Submission failed', variant: 'destructive' });
+    } finally {
+      setCompletionBusy(false);
+    }
+  };
+
+  const handleSendMessage = async (type: 'clarification' | 'problem') => {
+    const msg = type === 'clarification' ? clarificationMsg : problemMsg;
+    if (!msg.trim()) return;
+    setMsgBusy(true);
+    try {
+      const r = await fetch(`/api/provider/direct/assignments/${params.id}/${type}`, {
+        method: 'POST', credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ message: msg.trim() }),
+      });
+      if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error ?? 'Failed');
+      if (type === 'clarification') { setClarificationMsg(''); setShowClarification(false); }
+      else { setProblemMsg(''); setShowProblem(false); }
+      toast({ title: 'Message sent to Hasi team' });
+    } catch (e: unknown) {
+      toast({ title: 'Error', description: e instanceof Error ? e.message : 'Failed', variant: 'destructive' });
+    } finally {
+      setMsgBusy(false);
+    }
+  };
 
   let media: Array<{ url: string; mediaType: string }> = [];
   try { media = data ? JSON.parse(data.mediaJson) : []; } catch { media = []; }
 
+  const canActAsProvider = data?.inviteStatus === 'accepted';
+  const showWorkActions = canActAsProvider && ['in_progress', 'changes_requested'].includes(data?.status ?? '');
+
   return (
     <ProviderLayout>
       <div className="max-w-3xl">
-        {/* Back */}
         <Button variant="ghost" size="sm" className="mb-4 -ml-1 text-muted-foreground" onClick={() => navigate('/provider/direct')}>
           <ArrowLeft className="h-4 w-4 mr-1" />
           {t('direct.backToList')}
@@ -87,75 +267,182 @@ export default function ProviderDirectDetailPage() {
         {error && (
           <Card>
             <CardContent className="flex items-center gap-3 py-10 text-muted-foreground">
-              <AlertCircle className="h-5 w-5 shrink-0" />
-              {error}
+              <AlertCircle className="h-5 w-5 shrink-0" />{error}
             </CardContent>
           </Card>
         )}
 
         {!loading && !error && data && (
           <div className="space-y-5">
-            {/* Header card */}
+
+            {/* ── Header ── */}
             <Card>
               <CardHeader className="pb-3">
                 <div className="flex items-start justify-between gap-3 flex-wrap">
                   <div>
                     <div className="flex items-center gap-2 mb-1">
                       <span className="text-xs font-mono text-muted-foreground">{data.assignmentNumber}</span>
-                      {inviteBadge(data.inviteStatus)}
+                      {statusBadge(data.status)}
                     </div>
-                    <CardTitle className="text-lg">{data.title}</CardTitle>
-                    <p className="text-sm text-muted-foreground mt-0.5 flex items-center gap-1.5">
-                      <Building2 className="h-3.5 w-3.5" />
-                      {data.clientOrg?.name}
-                    </p>
+                    <h1 className="text-lg font-semibold">{data.title}</h1>
                   </div>
-                  {data.priority && (
-                    <Badge variant="outline" className="capitalize">{data.priority}</Badge>
-                  )}
                 </div>
               </CardHeader>
-              <CardContent className="space-y-4">
-                {/* Property */}
-                <div>
-                  <p className="text-xs font-medium text-muted-foreground uppercase tracking-wide mb-1">{t('direct.property')}</p>
-                  <p className="font-medium">{data.propertyName}</p>
+              <CardContent className="space-y-3 text-sm">
+                {data.clientOrg?.name && (
+                  <div className="flex items-center gap-2 text-muted-foreground">
+                    <Building2 className="h-4 w-4 text-secondary shrink-0" />
+                    <span>{data.clientOrg.name}</span>
+                  </div>
+                )}
+                <div className="flex items-start gap-2 text-muted-foreground">
+                  <MapPin className="h-4 w-4 text-secondary shrink-0 mt-0.5" />
+                  <span>{data.propertyName}</span>
                 </div>
-
-                {/* Description */}
-                <div>
-                  <p className="text-xs font-medium text-muted-foreground uppercase tracking-wide mb-1">{t('direct.description')}</p>
-                  <p className="text-sm whitespace-pre-wrap">{data.description}</p>
-                </div>
-
-                {/* Budget + dates */}
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-                  {data.estimatedBudget != null && (
-                    <div>
-                      <p className="text-xs text-muted-foreground mb-0.5">{t('direct.estimatedBudget')}</p>
-                      <p className="font-medium">AWG {data.estimatedBudget.toLocaleString()}</p>
-                    </div>
-                  )}
-                  {data.requestedCompletionDate && (
-                    <div>
-                      <p className="text-xs text-muted-foreground mb-0.5">{t('direct.completionDate')}</p>
-                      <p className="font-medium flex items-center gap-1.5">
-                        <CalendarDays className="h-3.5 w-3.5 text-muted-foreground" />
-                        {data.requestedCompletionDate}
-                      </p>
-                    </div>
-                  )}
-                  {data.appointmentDatetime && (
-                    <div>
-                      <p className="text-xs text-muted-foreground mb-0.5">{t('direct.appointment')}</p>
-                      <p className="font-medium">{data.appointmentDatetime}</p>
-                    </div>
-                  )}
-                </div>
+                {data.requestedCompletionDate && (
+                  <div className="flex items-center gap-2 text-muted-foreground">
+                    <CalendarDays className="h-4 w-4 text-secondary shrink-0" />
+                    <span>{t('direct.dueBy')} {data.requestedCompletionDate}</span>
+                  </div>
+                )}
+                {data.estimatedBudget && (
+                  <div className="text-muted-foreground">
+                    <span className="font-medium text-foreground">AWG {data.estimatedBudget.toFixed(2)}</span>
+                    {' '}<span className="text-xs">{t('direct.estimatedBudget')}</span>
+                  </div>
+                )}
               </CardContent>
             </Card>
 
-            {/* Access instructions — only after acceptance */}
+            {/* ── Description ── */}
+            <Card>
+              <CardHeader className="pb-2">
+                <CardTitle className="text-sm">{t('direct.description')}</CardTitle>
+              </CardHeader>
+              <CardContent>
+                <p className="text-sm whitespace-pre-wrap">{data.description}</p>
+              </CardContent>
+            </Card>
+
+            {/* ── ACTION: Invited → Accept / Decline ── */}
+            {data.inviteStatus === 'invited' && (
+              <Card className="border-blue-200 bg-blue-50/50">
+                <CardContent className="pt-5 space-y-3">
+                  <p className="text-sm font-medium text-blue-800">
+                    You have been invited to this assignment. Please accept or decline.
+                  </p>
+                  <div className="flex gap-3 flex-wrap">
+                    <Button onClick={handleAccept} disabled={actionBusy} className="bg-emerald-600 hover:bg-emerald-700 text-white">
+                      <CheckCircle2 className="h-4 w-4 mr-1.5" />
+                      {t('direct.accept')}
+                    </Button>
+                    <Button variant="outline" onClick={() => setShowDeclineForm(v => !v)} disabled={actionBusy}>
+                      {t('direct.decline')}
+                    </Button>
+                  </div>
+                  {showDeclineForm && (
+                    <div className="space-y-2 pt-1">
+                      <Label className="text-xs">{t('direct.declineReason')}</Label>
+                      <Textarea
+                        value={declineReason}
+                        onChange={e => setDeclineReason(e.target.value)}
+                        placeholder="Optional reason…"
+                        rows={2}
+                        className="text-sm"
+                      />
+                      <Button size="sm" variant="destructive" onClick={handleDecline} disabled={actionBusy}>
+                        {t('direct.confirmDecline')}
+                      </Button>
+                    </div>
+                  )}
+                </CardContent>
+              </Card>
+            )}
+
+            {/* ── ACTION: Accepted → Start Work ── */}
+            {data.inviteStatus === 'accepted' && data.status === 'accepted' && (
+              <Card className="border-green-200 bg-green-50/50">
+                <CardContent className="pt-5 space-y-2">
+                  <p className="text-sm font-medium text-green-800">
+                    Assignment accepted. Ready to start work?
+                  </p>
+                  <Button onClick={handleStart} disabled={actionBusy} className="bg-green-700 hover:bg-green-800 text-white">
+                    <Clock className="h-4 w-4 mr-1.5" />
+                    {t('direct.startWork')}
+                  </Button>
+                </CardContent>
+              </Card>
+            )}
+
+            {/* ── CHANGES REQUESTED alert ── */}
+            {data.status === 'changes_requested' && data.changesRequestedNotes && (
+              <Card className="border-orange-300 bg-orange-50">
+                <CardContent className="pt-5">
+                  <div className="flex gap-2">
+                    <AlertTriangle className="h-5 w-5 text-orange-600 shrink-0 mt-0.5" />
+                    <div className="space-y-1">
+                      <p className="font-semibold text-sm text-orange-800">{t('direct.changesRequested')}</p>
+                      <p className="text-sm text-orange-700 whitespace-pre-wrap">{data.changesRequestedNotes}</p>
+                      {data.changesRequestedAt && (
+                        <p className="text-xs text-orange-500">{new Date(data.changesRequestedAt).toLocaleString()}</p>
+                      )}
+                    </div>
+                  </div>
+                </CardContent>
+              </Card>
+            )}
+
+            {/* ── SUBMITTED FOR REVIEW ── */}
+            {data.status === 'provider_marked_complete' && (
+              <Card className="border-purple-200 bg-purple-50/50">
+                <CardContent className="pt-5">
+                  <div className="flex gap-2">
+                    <Clock className="h-5 w-5 text-purple-600 shrink-0 mt-0.5" />
+                    <div>
+                      <p className="font-semibold text-sm text-purple-800">{t('direct.workInReview')}</p>
+                      <p className="text-sm text-purple-600 mt-0.5">{t('direct.workInReviewHint')}</p>
+                      {data.completionSubmittedAt && (
+                        <p className="text-xs text-purple-400 mt-1">{t('direct.submittedAt')} {new Date(data.completionSubmittedAt).toLocaleString()}</p>
+                      )}
+                    </div>
+                  </div>
+                </CardContent>
+              </Card>
+            )}
+
+            {/* ── APPROVED ── */}
+            {['admin_approved', 'ready_for_invoice', 'invoiced'].includes(data.status) && (
+              <Card className="border-emerald-300 bg-emerald-50/50">
+                <CardContent className="pt-5">
+                  <div className="flex gap-2">
+                    <CheckCircle2 className="h-5 w-5 text-emerald-600 shrink-0 mt-0.5" />
+                    <div>
+                      <p className="font-semibold text-sm text-emerald-800">{t('direct.workApproved')}</p>
+                      {data.adminApprovedAmount != null && (
+                        <p className="text-sm text-emerald-600 mt-0.5">
+                          {t('direct.approvedAmount')}: <strong>AWG {data.adminApprovedAmount.toFixed(2)}</strong>
+                        </p>
+                      )}
+                      {data.status === 'ready_for_invoice' && (
+                        <p className="text-xs text-emerald-500 mt-1">{t('direct.readyForInvoice')}</p>
+                      )}
+                    </div>
+                  </div>
+                </CardContent>
+              </Card>
+            )}
+
+            {/* ── Locked out or declined ── */}
+            {data.inviteStatus === 'locked_out' && (
+              <Card className="border-dashed">
+                <CardContent className="flex items-center gap-3 py-5 text-muted-foreground">
+                  <Lock className="h-4 w-4 shrink-0" />
+                  <span className="text-sm">Another provider accepted this opportunity first.</span>
+                </CardContent>
+              </Card>
+            )}
+
+            {/* ── Access Instructions ── */}
             {data.accessInstructions ? (
               <Card>
                 <CardHeader className="pb-2">
@@ -177,7 +464,7 @@ export default function ProviderDirectDetailPage() {
               </Card>
             )}
 
-            {/* Media */}
+            {/* ── Media ── */}
             {media.length > 0 && (
               <Card>
                 <CardHeader className="pb-2">
@@ -191,6 +478,7 @@ export default function ProviderDirectDetailPage() {
                         : (
                           <a key={i} href={m.url} target="_blank" rel="noreferrer"
                             className="flex items-center gap-2 text-xs text-secondary underline p-3 border rounded-lg hover:bg-muted">
+                            <FileText className="h-4 w-4" />
                             {t('direct.document')} {i + 1}
                           </a>
                         )
@@ -200,7 +488,263 @@ export default function ProviderDirectDetailPage() {
               </Card>
             )}
 
-            {/* Invited at */}
+            {/* ── Progress Notes ── */}
+            {canActAsProvider && (data.progressNotes?.length > 0 || showWorkActions) && (
+              <Card>
+                <CardHeader className="pb-2">
+                  <CardTitle className="text-sm flex items-center justify-between">
+                    <span>{t('direct.progressNotes')}</span>
+                    {showWorkActions && (
+                      <Button size="sm" variant="outline" onClick={() => setShowProgressForm(v => !v)}>
+                        {showProgressForm ? <ChevronUp className="h-3.5 w-3.5 mr-1" /> : <Plus className="h-3.5 w-3.5 mr-1" />}
+                        {t('direct.addProgressNote')}
+                      </Button>
+                    )}
+                  </CardTitle>
+                </CardHeader>
+                <CardContent className="space-y-3">
+                  {showProgressForm && (
+                    <div className="border rounded-lg p-3 space-y-2 bg-muted/30">
+                      <Textarea
+                        value={progressText}
+                        onChange={e => setProgressText(e.target.value)}
+                        placeholder={t('direct.progressNoteText')}
+                        rows={3}
+                        className="text-sm"
+                      />
+                      <div className="flex gap-2">
+                        <Button size="sm" onClick={handleProgressSubmit} disabled={progressBusy || !progressText.trim()}>
+                          {t('direct.submitNote')}
+                        </Button>
+                        <Button size="sm" variant="ghost" onClick={() => { setShowProgressForm(false); setProgressText(''); }}>
+                          Cancel
+                        </Button>
+                      </div>
+                    </div>
+                  )}
+                  {data.progressNotes?.length > 0 && (
+                    <div className="space-y-2">
+                      {[...data.progressNotes].reverse().map(note => (
+                        <div key={note.id} className="text-sm border rounded-lg p-3">
+                          <p className="whitespace-pre-wrap">{note.text}</p>
+                          {note.imagesJson?.length > 0 && (
+                            <div className="mt-2 flex gap-2 flex-wrap">
+                              {note.imagesJson.map((url, i) => (
+                                <img key={i} src={url} alt="" className="h-20 w-20 object-cover rounded border" />
+                              ))}
+                            </div>
+                          )}
+                          <p className="text-xs text-muted-foreground mt-1.5">{new Date(note.createdAt).toLocaleString()}</p>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                  {data.progressNotes?.length === 0 && !showProgressForm && (
+                    <p className="text-sm text-muted-foreground">{t('direct.noProgressNotes')}</p>
+                  )}
+                </CardContent>
+              </Card>
+            )}
+
+            {/* ── Completion Form ── */}
+            {showWorkActions && (
+              <Card>
+                <CardHeader className="pb-2">
+                  <CardTitle className="text-sm flex items-center justify-between">
+                    <span>{t('direct.submitCompletion')}</span>
+                    <Button size="sm" variant="ghost" onClick={() => setShowCompletionForm(v => !v)}>
+                      {showCompletionForm ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
+                    </Button>
+                  </CardTitle>
+                </CardHeader>
+                {showCompletionForm && (
+                  <CardContent className="space-y-4">
+                    <div className="grid grid-cols-2 gap-3">
+                      <div className="space-y-1">
+                        <Label className="text-xs">{t('direct.completionAmount')} <span className="text-red-500">*</span></Label>
+                        <Input
+                          type="number" min="0" step="0.01"
+                          value={completionAmount}
+                          onChange={e => setCompletionAmount(e.target.value)}
+                          placeholder="0.00"
+                        />
+                      </div>
+                      <div className="space-y-1">
+                        <Label className="text-xs">{t('direct.completionDate')} <span className="text-red-500">*</span></Label>
+                        <Input
+                          type="date"
+                          value={completionDate}
+                          onChange={e => setCompletionDate(e.target.value)}
+                        />
+                      </div>
+                    </div>
+
+                    <div className="space-y-1">
+                      <Label className="text-xs">{t('direct.completionDescription')} <span className="text-red-500">*</span></Label>
+                      <Textarea
+                        value={completionDesc}
+                        onChange={e => setCompletionDesc(e.target.value)}
+                        placeholder={t('direct.completionDescHint')}
+                        rows={4}
+                        className="text-sm"
+                      />
+                      <p className="text-xs text-muted-foreground">{t('direct.completionDescWarning')}</p>
+                    </div>
+
+                    <div className="space-y-2">
+                      <Label className="text-xs flex items-center gap-1.5">
+                        <ImageIcon className="h-3.5 w-3.5" />
+                        {t('direct.completionPhotos')} <span className="text-red-500">*</span>
+                      </Label>
+                      {photoUrls.map((url, i) => (
+                        <div key={i} className="flex gap-2">
+                          <Input
+                            value={url}
+                            onChange={e => {
+                              const next = [...photoUrls];
+                              next[i] = e.target.value;
+                              setPhotoUrls(next);
+                            }}
+                            placeholder="https://…"
+                            className="text-sm"
+                          />
+                          {photoUrls.length > 1 && (
+                            <Button size="icon" variant="ghost" onClick={() => setPhotoUrls(photoUrls.filter((_, j) => j !== i))}>
+                              <Trash2 className="h-4 w-4 text-muted-foreground" />
+                            </Button>
+                          )}
+                        </div>
+                      ))}
+                      <Button size="sm" variant="outline" onClick={() => setPhotoUrls([...photoUrls, ''])}>
+                        <Plus className="h-3.5 w-3.5 mr-1" />
+                        {t('direct.addPhoto')}
+                      </Button>
+                    </div>
+
+                    <div className="space-y-2">
+                      <Label className="text-xs">{t('direct.breakdownOptional')}</Label>
+                      {breakdown.map((item, i) => (
+                        <div key={i} className="flex gap-2">
+                          <Input
+                            value={item.label}
+                            onChange={e => { const n = [...breakdown]; n[i].label = e.target.value; setBreakdown(n); }}
+                            placeholder={t('direct.lineItemLabel')}
+                            className="text-sm flex-1"
+                          />
+                          <Input
+                            type="number" min="0" step="0.01"
+                            value={item.amount || ''}
+                            onChange={e => { const n = [...breakdown]; n[i].amount = parseFloat(e.target.value) || 0; setBreakdown(n); }}
+                            placeholder="0.00"
+                            className="text-sm w-28"
+                          />
+                          <Button size="icon" variant="ghost" onClick={() => setBreakdown(breakdown.filter((_, j) => j !== i))}>
+                            <Trash2 className="h-4 w-4 text-muted-foreground" />
+                          </Button>
+                        </div>
+                      ))}
+                      <Button size="sm" variant="ghost" onClick={() => setBreakdown([...breakdown, { label: '', amount: 0 }])}>
+                        <Plus className="h-3.5 w-3.5 mr-1" />
+                        {t('direct.addLineItem')}
+                      </Button>
+                    </div>
+
+                    <div className="flex gap-3 pt-1">
+                      <Button onClick={handleCompletionSubmit} disabled={completionBusy}>
+                        {completionBusy ? t('direct.submittingCompletion') : t('direct.submitCompletion')}
+                      </Button>
+                      <Button variant="ghost" onClick={() => setShowCompletionForm(false)}>Cancel</Button>
+                    </div>
+                  </CardContent>
+                )}
+                {!showCompletionForm && (
+                  <CardContent className="pt-0 pb-4">
+                    <Button size="sm" variant="outline" className="w-full" onClick={() => setShowCompletionForm(true)}>
+                      <CheckCircle2 className="h-4 w-4 mr-1.5" />
+                      {t('direct.openCompletionForm')}
+                    </Button>
+                  </CardContent>
+                )}
+              </Card>
+            )}
+
+            {/* ── Completion submitted details ── */}
+            {['provider_marked_complete', 'admin_approved', 'ready_for_invoice', 'invoiced'].includes(data.status) && data.completionFinalAmount && (
+              <Card>
+                <CardHeader className="pb-2">
+                  <CardTitle className="text-sm">{t('direct.submittedCompletion')}</CardTitle>
+                </CardHeader>
+                <CardContent className="space-y-3 text-sm">
+                  <div className="flex gap-2">
+                    <span className="text-muted-foreground w-32 shrink-0">{t('direct.completionAmount')}:</span>
+                    <span className="font-medium">AWG {data.completionFinalAmount.toFixed(2)}</span>
+                  </div>
+                  {data.completionDate && (
+                    <div className="flex gap-2">
+                      <span className="text-muted-foreground w-32 shrink-0">{t('direct.completionDate')}:</span>
+                      <span>{data.completionDate}</span>
+                    </div>
+                  )}
+                  {data.completionDescription && (
+                    <div>
+                      <p className="text-muted-foreground mb-1">{t('direct.completionDescription')}:</p>
+                      <p className="whitespace-pre-wrap">{data.completionDescription}</p>
+                    </div>
+                  )}
+                  {(() => {
+                    let imgs: string[] = [];
+                    try { imgs = JSON.parse(data.completionImagesJson); } catch { /**/ }
+                    return imgs.length > 0 && (
+                      <div>
+                        <p className="text-muted-foreground mb-2">{t('direct.completionPhotos')}:</p>
+                        <div className="grid grid-cols-3 gap-2">
+                          {imgs.map((u, i) => <img key={i} src={u} alt="" className="w-full aspect-square object-cover rounded border" />)}
+                        </div>
+                      </div>
+                    );
+                  })()}
+                </CardContent>
+              </Card>
+            )}
+
+            {/* ── Clarification / Problem ── */}
+            {canActAsProvider && !['cancelled', 'completion_rejected', 'invoiced'].includes(data.status) && (
+              <div className="flex gap-3 flex-wrap">
+                <Button size="sm" variant="outline" onClick={() => { setShowClarification(v => !v); setShowProblem(false); }}>
+                  <MessageSquare className="h-3.5 w-3.5 mr-1.5" />
+                  {t('direct.requestClarification')}
+                </Button>
+                <Button size="sm" variant="outline" onClick={() => { setShowProblem(v => !v); setShowClarification(false); }}>
+                  <Flag className="h-3.5 w-3.5 mr-1.5" />
+                  {t('direct.reportProblem')}
+                </Button>
+              </div>
+            )}
+            {showClarification && (
+              <Card className="border-dashed">
+                <CardContent className="pt-4 space-y-2">
+                  <Label className="text-xs">{t('direct.clarificationMessage')}</Label>
+                  <Textarea value={clarificationMsg} onChange={e => setClarificationMsg(e.target.value)} placeholder="Your question…" rows={3} className="text-sm" />
+                  <div className="flex gap-2">
+                    <Button size="sm" onClick={() => handleSendMessage('clarification')} disabled={msgBusy || !clarificationMsg.trim()}>{t('direct.sendMessage')}</Button>
+                    <Button size="sm" variant="ghost" onClick={() => { setShowClarification(false); setClarificationMsg(''); }}>Cancel</Button>
+                  </div>
+                </CardContent>
+              </Card>
+            )}
+            {showProblem && (
+              <Card className="border-dashed">
+                <CardContent className="pt-4 space-y-2">
+                  <Label className="text-xs">{t('direct.problemMessage')}</Label>
+                  <Textarea value={problemMsg} onChange={e => setProblemMsg(e.target.value)} placeholder="Describe the problem…" rows={3} className="text-sm" />
+                  <div className="flex gap-2">
+                    <Button size="sm" variant="destructive" onClick={() => handleSendMessage('problem')} disabled={msgBusy || !problemMsg.trim()}>{t('direct.sendMessage')}</Button>
+                    <Button size="sm" variant="ghost" onClick={() => { setShowProblem(false); setProblemMsg(''); }}>Cancel</Button>
+                  </div>
+                </CardContent>
+              </Card>
+            )}
+
             <p className="text-xs text-muted-foreground">
               {t('direct.invitedAt')} {new Date(data.invitedAt).toLocaleString()}
             </p>

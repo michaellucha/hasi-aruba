@@ -63,6 +63,30 @@ export const directAssignmentsTable = pgTable("direct_assignments", {
   // For direct assignments — the single assigned provider
   assignedProviderId: text("assigned_provider_id").references(() => providerProfilesTable.id),
 
+  // ── Progress notes ────────────────────────────────────────────────────────
+  // JSON array of { id, text, imagesJson: string[], createdAt }
+  progressNotesJson: text("progress_notes_json").notNull().default("[]"),
+
+  // ── Completion submission (filled by provider) ────────────────────────────
+  completionFinalAmount: real("completion_final_amount"),
+  completionDate: text("completion_date"),
+  completionDescription: text("completion_description"),
+  // JSON array of { url, mediaType: 'photo'|'document' }
+  completionImagesJson: text("completion_images_json").notNull().default("[]"),
+  // JSON array of { label, amount }
+  completionBreakdownJson: text("completion_breakdown_json").notNull().default("[]"),
+  completionSubmittedAt: timestamp("completion_submitted_at", { withTimezone: true }),
+
+  // ── Admin review fields ───────────────────────────────────────────────────
+  changesRequestedNotes: text("changes_requested_notes"),
+  changesRequestedAt: timestamp("changes_requested_at", { withTimezone: true }),
+  rejectionNotes: text("rejection_notes"),
+  rejectionAt: timestamp("rejection_at", { withTimezone: true }),
+  adminApprovedAmount: real("admin_approved_amount"),
+  adminApprovedAmountReason: text("admin_approved_amount_reason"),
+  adminApprovedAt: timestamp("admin_approved_at", { withTimezone: true }),
+  adminApprovedBy: text("admin_approved_by"),
+
   // Audit
   createdBy: text("created_by").notNull(), // admin email
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),

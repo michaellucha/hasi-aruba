@@ -313,6 +313,23 @@ async function runSchemaMigrations(): Promise<void> {
   `);
   await db.execute(sql`CREATE INDEX IF NOT EXISTS daa_assignment_id_idx ON direct_assignment_audit(assignment_id)`);
 
+  // Migration: Hasi Direct — job workflow columns (Task #106)
+  await db.execute(sql`ALTER TABLE direct_assignments ADD COLUMN IF NOT EXISTS progress_notes_json text NOT NULL DEFAULT '[]'`);
+  await db.execute(sql`ALTER TABLE direct_assignments ADD COLUMN IF NOT EXISTS completion_final_amount real`);
+  await db.execute(sql`ALTER TABLE direct_assignments ADD COLUMN IF NOT EXISTS completion_date text`);
+  await db.execute(sql`ALTER TABLE direct_assignments ADD COLUMN IF NOT EXISTS completion_description text`);
+  await db.execute(sql`ALTER TABLE direct_assignments ADD COLUMN IF NOT EXISTS completion_images_json text NOT NULL DEFAULT '[]'`);
+  await db.execute(sql`ALTER TABLE direct_assignments ADD COLUMN IF NOT EXISTS completion_breakdown_json text NOT NULL DEFAULT '[]'`);
+  await db.execute(sql`ALTER TABLE direct_assignments ADD COLUMN IF NOT EXISTS completion_submitted_at timestamptz`);
+  await db.execute(sql`ALTER TABLE direct_assignments ADD COLUMN IF NOT EXISTS changes_requested_notes text`);
+  await db.execute(sql`ALTER TABLE direct_assignments ADD COLUMN IF NOT EXISTS changes_requested_at timestamptz`);
+  await db.execute(sql`ALTER TABLE direct_assignments ADD COLUMN IF NOT EXISTS rejection_notes text`);
+  await db.execute(sql`ALTER TABLE direct_assignments ADD COLUMN IF NOT EXISTS rejection_at timestamptz`);
+  await db.execute(sql`ALTER TABLE direct_assignments ADD COLUMN IF NOT EXISTS admin_approved_amount real`);
+  await db.execute(sql`ALTER TABLE direct_assignments ADD COLUMN IF NOT EXISTS admin_approved_amount_reason text`);
+  await db.execute(sql`ALTER TABLE direct_assignments ADD COLUMN IF NOT EXISTS admin_approved_at timestamptz`);
+  await db.execute(sql`ALTER TABLE direct_assignments ADD COLUMN IF NOT EXISTS admin_approved_by text`);
+
   logger.info("Schema migration applied: Hasi Direct tables + provider approval flag");
 }
 
