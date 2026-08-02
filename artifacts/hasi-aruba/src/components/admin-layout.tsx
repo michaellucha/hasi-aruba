@@ -21,6 +21,7 @@ import {
   Menu,
   Shield,
 } from 'lucide-react';
+import { NotificationBell } from '@/components/notification-bell';
 import { Sheet, SheetContent, SheetTrigger } from '@/components/ui/sheet';
 
 interface AdminLayoutProps {
@@ -70,7 +71,7 @@ export function AdminLayout({ children }: AdminLayoutProps) {
     <div className="flex h-full flex-col bg-sidebar text-sidebar-foreground">
       {/* Logo */}
       <div className="flex items-center gap-3 px-5 py-5 border-b border-sidebar-border">
-        <Link href="/" className="flex items-center gap-3 min-w-0">
+        <Link href="/" className="flex items-center gap-3 min-w-0 flex-1">
           <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-sidebar-primary shrink-0">
             <span className="font-display text-base font-bold text-sidebar-primary-foreground">H</span>
           </div>
@@ -83,6 +84,9 @@ export function AdminLayout({ children }: AdminLayoutProps) {
             </div>
           </div>
         </Link>
+        <div className="shrink-0">
+          <NotificationBell recipientType="admin" />
+        </div>
       </div>
 
       {/* Nav groups */}
@@ -151,6 +155,9 @@ export function AdminLayout({ children }: AdminLayoutProps) {
             <span className="font-display text-xs font-bold text-sidebar-primary-foreground">H</span>
           </div>
           <span className="font-display text-sm font-bold text-sidebar-foreground">Hasi Admin</span>
+        </div>
+        <div className="ml-auto">
+          <NotificationBell recipientType="admin" />
         </div>
       </div>
 

@@ -8,6 +8,7 @@ import { generateId, generateSecureToken } from "./tokens";
 import { sendEmail, generalReleaseOpportunityEmail } from "./email";
 import { logger } from "./logger";
 import { AGREEMENT_VERSION } from "./agreement";
+import { notify, notifyAdmin } from "./notify";
 
 /**
  * Release a specific request to all regular matching providers (not already invited).
@@ -133,6 +134,15 @@ export async function triggerGeneralRelease(requestId: string): Promise<void> {
           sendEmail({ to: acct.email, subject: lang === "es" ? `Nueva oportunidad — ${request.requestNumber}` : `New opportunity — ${request.requestNumber}`, html }).catch(() => {});
         }
       }
+      // Notify provider of new opportunity (fire-and-forget)
+      notify({
+        recipientType: "provider",
+        recipientId: pid,
+        eventKey: `generalrelease:${requestId}:${pid}`,
+        title: "New opportunity",
+        body: `A new ${categoryRow?.name ?? "service"} request is available for you.`,
+        linkPath: `/provider/invites`,
+      }).catch(() => {});
     }
 
     logger.info({ requestId, count: allCandidates.length }, "General release triggered");

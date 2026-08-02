@@ -17,6 +17,7 @@ import { sendEmail, customerRequestConfirmation, completionConfirmationEmail, re
 import { logger } from "../lib/logger";
 import { triggerGeneralRelease, inviteMoreProviders } from "../lib/autoRelease";
 import { autoPublishResponse } from "../lib/autoPublish";
+import { notify } from "../lib/notify";
 
 const router = Router();
 
@@ -556,6 +557,18 @@ router.post("/comparison/:token/select", async (req, res) => {
     } catch { /* non-fatal */ }
   }
 
+  // Notify the selected provider (fire-and-forget)
+  if (response.providerId) {
+    notify({
+      recipientType: "provider",
+      recipientId: response.providerId,
+      eventKey: `response:${response.id}:selected`,
+      title: "You've been selected! 🎉",
+      body: `A customer has chosen your quote for request ${request.requestNumber}.`,
+      linkPath: `/provider/jobs`,
+    }).catch(() => {});
+  }
+
   await logAudit({ actor: request.email, action: "select_provider", entityType: "request", entityId: request.id, description: `Selected provider ${provider?.displayName}` });
   const returnedJobId = existingInspectionJob ? existingInspectionJob.id : jobId;
   res.json({ message: "Provider selected", jobId: returnedJobId, confirmationToken });
@@ -672,6 +685,18 @@ router.post("/comparison/:token/select", async (req, res) => {
           await sendEmail({ to: acct.email, subject: provLang === "es" ? `Inspección aceptada — ${request.requestNumber}` : `Inspection accepted — ${request.requestNumber}`, html });
         } catch { /* non-fatal */ }
       }
+    }
+
+    // Notify the inspection provider (fire-and-forget)
+    if (response.providerId) {
+      notify({
+        recipientType: "provider",
+        recipientId: response.providerId,
+        eventKey: `response:${response.id}:inspection_accepted`,
+        title: "Inspection scheduled! 📅",
+        body: `A customer has booked your inspection for request ${request.requestNumber}.`,
+        linkPath: `/provider/jobs`,
+      }).catch(() => {});
     }
 
     await logAudit({ actor: request.email, action: "accept_inspection", entityType: "request", entityId: request.id, description: `Customer accepted inspection from ${provider?.displayName}` });
@@ -1097,6 +1122,16 @@ async function grantEarlyAccess({ requestId, requestNumber, categoryId, areaId, 
         await sendEmail({ to: acct.email, subject: providerLang === "es" ? `⭐ Acceso anticipado — ${requestNumber}` : `⭐ Early access — ${requestNumber}`, html }).catch(() => {});
       }
     }
+    // Notify provider of new early-access opportunity (fire-and-forget)
+    // eventKey = earlyaccess:{requestId}:{providerId} — unique for this pair
+    notify({
+      recipientType: "provider",
+      recipientId: p.id,
+      eventKey: `earlyaccess:${requestId}:${p.id}`,
+      title: "⭐ New early-access opportunity",
+      body: `You have exclusive early access to a new ${catRow?.name ?? "service"} request.`,
+      linkPath: `/provider/invites`,
+    }).catch(() => {});
   }
 }
 

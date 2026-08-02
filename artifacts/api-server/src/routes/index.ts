@@ -10,6 +10,7 @@ import adminRouter from "./admin";
 import pricingRouter from "./pricing";
 import settingsRouter from "./settings";
 import storageRouter from "./storage";
+import notificationsRouter from "./notifications";
 
 const router: IRouter = Router();
 
@@ -24,5 +25,6 @@ router.use("/admin", adminRouter);
 router.use("/pricing", pricingRouter);
 router.use("/settings", settingsRouter);
 router.use(storageRouter);
+router.use("/notifications", notificationsRouter);
 
 export default router;

@@ -8,3 +8,5 @@ export * from "./reviews";
 export * from "./invoices";
 export * from "./billing";
 export * from "./platform";
+export * from "./notifications";
+export * from "./push_subscriptions";

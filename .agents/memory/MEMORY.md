@@ -5,3 +5,4 @@
 - [Hasi Aruba credentials and seed](hasi-aruba-setup.md) — admin login, password scheme, seed-on-startup pattern
 - [API client build requirement](api-client-build.md) — after manually editing lib/api-client-react/src/generated/api.ts, run `cd lib/api-client-react && npx tsc -p tsconfig.json` to regenerate dist/ .d.ts files before hasi-aruba typecheck works
 - [Inspection workflow implementation](inspection-workflow.md) — full inspection flow: accept → mark complete → final quote → accept/decline, including schema columns and route changes
+- [Notification system](notification-system.md) — in-app bell + push: DB tables, notify() service, API routes, wiring points, VAPID setup

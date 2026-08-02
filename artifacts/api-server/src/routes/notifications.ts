@@ -1,0 +1,163 @@
+/**
+ * Notification routes — in-app bell + push subscription management
+ *
+ * GET    /api/notifications                    — list (auth: provider | admin)
+ * PATCH  /api/notifications/read-all           — mark all read (auth)
+ * PATCH  /api/notifications/:id/read           — mark one read (auth)
+ * POST   /api/notifications/subscribe          — save push subscription (auth)
+ * DELETE /api/notifications/unsubscribe        — remove push subscription (auth)
+ * GET    /api/notifications/vapid-public-key   — public VAPID key (no auth)
+ */
+import { Router } from "express";
+import { db, notificationsTable, pushSubscriptionsTable } from "@workspace/db";
+import { eq, and, desc, or, isNull } from "drizzle-orm";
+import { requireAuth, type AuthenticatedRequest } from "../lib/auth";
+import { generateId } from "../lib/tokens";
+import { logger } from "../lib/logger";
+
+const router = Router();
+
+// ─── VAPID public key (unauthenticated — safe to expose) ─────────────────────
+router.get("/vapid-public-key", (_req, res) => {
+  const key = process.env.VAPID_PUBLIC_KEY;
+  if (!key) {
+    res.json({ vapidPublicKey: null });
+    return;
+  }
+  res.json({ vapidPublicKey: key });
+});
+
+// All remaining routes require authentication
+router.use(requireAuth("provider", "admin", "staff"));
+
+// ─── List notifications ───────────────────────────────────────────────────────
+router.get("/", async (req, res) => {
+  const auth = (req as unknown as AuthenticatedRequest).auth;
+
+  const rows = await db
+    .select()
+    .from(notificationsTable)
+    .where(
+      auth.role === "provider"
+        ? and(
+            eq(notificationsTable.recipientType, "provider"),
+            eq(notificationsTable.recipientId, auth.providerId ?? ""),
+          )
+        : and(
+            eq(notificationsTable.recipientType, "admin"),
+            or(
+              isNull(notificationsTable.recipientId),
+              eq(notificationsTable.recipientId, auth.sub),
+            ),
+          ),
+    )
+    .orderBy(desc(notificationsTable.createdAt))
+    .limit(50);
+
+  res.json({ notifications: rows });
+});
+
+// ─── Mark all read ────────────────────────────────────────────────────────────
+// Note: this route MUST be registered before /:id/read so Express doesn't
+// interpret "read-all" as an :id param.
+router.patch("/read-all", async (req, res) => {
+  const auth = (req as unknown as AuthenticatedRequest).auth;
+
+  await db
+    .update(notificationsTable)
+    .set({ isRead: true })
+    .where(
+      auth.role === "provider"
+        ? and(
+            eq(notificationsTable.recipientType, "provider"),
+            eq(notificationsTable.recipientId, auth.providerId ?? ""),
+          )
+        : and(
+            eq(notificationsTable.recipientType, "admin"),
+            or(
+              isNull(notificationsTable.recipientId),
+              eq(notificationsTable.recipientId, auth.sub),
+            ),
+          ),
+    );
+
+  res.json({ ok: true });
+});
+
+// ─── Mark one notification read ───────────────────────────────────────────────
+router.patch("/:id/read", async (req, res) => {
+  const auth = (req as unknown as AuthenticatedRequest).auth;
+
+  const [row] = await db
+    .select({ id: notificationsTable.id })
+    .from(notificationsTable)
+    .where(
+      auth.role === "provider"
+        ? and(
+            eq(notificationsTable.id, req.params.id),
+            eq(notificationsTable.recipientType, "provider"),
+            eq(notificationsTable.recipientId, auth.providerId ?? ""),
+          )
+        : and(
+            eq(notificationsTable.id, req.params.id),
+            eq(notificationsTable.recipientType, "admin"),
+          ),
+    )
+    .limit(1);
+
+  if (!row) { res.status(404).json({ error: "Not found" }); return; }
+
+  await db
+    .update(notificationsTable)
+    .set({ isRead: true })
+    .where(eq(notificationsTable.id, req.params.id));
+
+  res.json({ ok: true });
+});
+
+// ─── Save push subscription ───────────────────────────────────────────────────
+router.post("/subscribe", async (req, res) => {
+  const auth = (req as unknown as AuthenticatedRequest).auth;
+  const { endpoint, p256dh, auth: authKey } = req.body ?? {};
+
+  if (!endpoint || !p256dh || !authKey) {
+    res.status(400).json({ error: "endpoint, p256dh, and auth are required" });
+    return;
+  }
+
+  const recipientId = auth.role === "provider" ? (auth.providerId ?? null) : auth.sub;
+  const recipientType = auth.role === "provider" ? "provider" : "admin";
+
+  // Upsert: replace on conflict (endpoint might be reused by a new subscription)
+  await db
+    .insert(pushSubscriptionsTable)
+    .values({
+      id: generateId(),
+      recipientType,
+      recipientId,
+      endpoint,
+      p256dh,
+      auth: authKey,
+    })
+    .onConflictDoUpdate({
+      target: pushSubscriptionsTable.endpoint,
+      set: { p256dh, auth: authKey, recipientType, recipientId },
+    });
+
+  logger.info({ recipientType, recipientId }, "Push subscription saved");
+  res.json({ ok: true });
+});
+
+// ─── Remove push subscription ─────────────────────────────────────────────────
+router.delete("/unsubscribe", async (req, res) => {
+  const { endpoint } = req.body ?? {};
+  if (!endpoint) { res.status(400).json({ error: "endpoint required" }); return; }
+
+  await db
+    .delete(pushSubscriptionsTable)
+    .where(eq(pushSubscriptionsTable.endpoint, endpoint));
+
+  res.json({ ok: true });
+});
+
+export default router;

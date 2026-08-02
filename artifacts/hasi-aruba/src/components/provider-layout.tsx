@@ -17,6 +17,7 @@ import {
   Menu,
   X,
 } from 'lucide-react';
+import { NotificationBell } from '@/components/notification-bell';
 import { Sheet, SheetContent, SheetTrigger } from '@/components/ui/sheet';
 
 interface ProviderLayoutProps {
@@ -45,7 +46,7 @@ export function ProviderLayout({ children }: ProviderLayoutProps) {
     <>
       {/* Logo area */}
       <div className="flex items-center gap-3 px-5 py-5 border-b border-sidebar-border">
-        <Link href="/" className="flex items-center gap-3 min-w-0" onClick={onNavigate}>
+        <Link href="/" className="flex items-center gap-3 min-w-0 flex-1" onClick={onNavigate}>
           <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-secondary text-white font-display font-bold text-lg shadow-sm">
             H
           </div>
@@ -56,6 +57,9 @@ export function ProviderLayout({ children }: ProviderLayoutProps) {
             </div>
           </div>
         </Link>
+        <div className="shrink-0">
+          <NotificationBell recipientType="provider" />
+        </div>
       </div>
 
       {/* Navigation */}
@@ -112,18 +116,21 @@ export function ProviderLayout({ children }: ProviderLayoutProps) {
             </span>
           </div>
         </div>
-        <Sheet open={mobileOpen} onOpenChange={setMobileOpen}>
-          <SheetTrigger asChild>
-            <Button variant="ghost" size="icon" className="text-sidebar-foreground hover:bg-sidebar-accent/60 h-8 w-8">
-              {mobileOpen ? <X className="h-5 w-5" /> : <Menu className="h-5 w-5" />}
-            </Button>
-          </SheetTrigger>
-          <SheetContent side="left" className="w-72 p-0 bg-sidebar border-sidebar-border">
-            <div className="flex h-full flex-col">
-              <NavContent onNavigate={() => setMobileOpen(false)} />
-            </div>
-          </SheetContent>
-        </Sheet>
+        <div className="flex items-center gap-1.5">
+          <NotificationBell recipientType="provider" />
+          <Sheet open={mobileOpen} onOpenChange={setMobileOpen}>
+            <SheetTrigger asChild>
+              <Button variant="ghost" size="icon" className="text-sidebar-foreground hover:bg-sidebar-accent/60 h-8 w-8">
+                {mobileOpen ? <X className="h-5 w-5" /> : <Menu className="h-5 w-5" />}
+              </Button>
+            </SheetTrigger>
+            <SheetContent side="left" className="w-72 p-0 bg-sidebar border-sidebar-border">
+              <div className="flex h-full flex-col">
+                <NavContent onNavigate={() => setMobileOpen(false)} />
+              </div>
+            </SheetContent>
+          </Sheet>
+        </div>
       </div>
 
       {/* Desktop Sidebar */}

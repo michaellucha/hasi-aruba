@@ -9,6 +9,7 @@ import { autoPublishResponse } from "../lib/autoPublish";
 import { triggerGeneralRelease } from "../lib/autoRelease";
 import { sendEmail, completionConfirmationEmail, antiBypassQuestionEmail, inspectionCompletedEmail } from "../lib/email";
 import { logAudit } from "../lib/audit";
+import { notify, notifyAdmin } from "../lib/notify";
 
 const router = Router();
 
@@ -832,6 +833,14 @@ router.post("/jobs/:id/mark-inspection-complete", async (req, res) => {
       await sendEmail({ to: request.email, subject: lang === "es" ? `Inspección completada — ${request.requestNumber}` : `Inspection completed — ${request.requestNumber}`, html });
     } catch { /* non-fatal */ }
   }
+
+  // Notify admin that the inspection is done (fire-and-forget)
+  notifyAdmin({
+    eventKey: `job:${job.id}:inspection_complete`,
+    title: "Inspection completed",
+    body: `${profile?.displayName ?? "A provider"} completed inspection for request ${request?.requestNumber ?? job.requestId}.`,
+    linkPath: `/admin/requests`,
+  }).catch(() => {});
 
   res.json({ message: "Inspection marked as completed" });
 });

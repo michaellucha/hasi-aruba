@@ -176,6 +176,35 @@ async function runSchemaMigrations(): Promise<void> {
   await db.execute(sql`ALTER TABLE jobs ADD COLUMN IF NOT EXISTS inspection_completed_at timestamptz`);
   await db.execute(sql`ALTER TABLE jobs ADD COLUMN IF NOT EXISTS inspection_outcome text`);
 
+  // Migration: In-app notifications
+  await db.execute(sql`
+    CREATE TABLE IF NOT EXISTS notifications (
+      id text PRIMARY KEY,
+      recipient_type text NOT NULL,
+      recipient_id text,
+      event_key text NOT NULL UNIQUE,
+      title text NOT NULL,
+      body text NOT NULL,
+      link_path text,
+      is_read boolean NOT NULL DEFAULT false,
+      created_at timestamptz NOT NULL DEFAULT now()
+    )
+  `);
+  await db.execute(sql`CREATE INDEX IF NOT EXISTS notifications_recipient_idx ON notifications(recipient_type, recipient_id)`);
+
+  // Migration: Push subscriptions
+  await db.execute(sql`
+    CREATE TABLE IF NOT EXISTS push_subscriptions (
+      id text PRIMARY KEY,
+      recipient_type text NOT NULL,
+      recipient_id text,
+      endpoint text NOT NULL UNIQUE,
+      p256dh text NOT NULL,
+      auth text NOT NULL,
+      created_at timestamptz NOT NULL DEFAULT now()
+    )
+  `);
+
   logger.info("Schema migration applied: Preferred Provider early-access columns");
 }
 
