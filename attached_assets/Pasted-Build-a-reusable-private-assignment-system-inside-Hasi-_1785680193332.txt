@@ -1,0 +1,1454 @@
+Build a reusable private-assignment system inside Hasi Aruba called “Hasi Direct.”
+
+Hasi Direct is not a partnership program. It consists of private service assignments created and managed through Hasi Aruba by an authorized administrator or property manager.
+
+For the initial use case, Michael will use Hasi Direct to assign maintenance and service work for properties managed through Lucha Aruba.
+
+Lucha Aruba is the client organization receiving the service and paying the provider directly. Do not describe Lucha Aruba as a Hasi partner, affiliate, sponsor, owner or co-branded service.
+
+Reuse the existing Hasi provider accounts, provider dashboard, Jobs system, notifications, email system, provider balances, fee calculations, review system, file uploads, audit history and PDF-generation tools wherever possible.
+
+Do not create a separate application or a second provider-account system.
+
+==================================================
+1. FEATURE NAME, DESCRIPTION AND ICON
+==================================================
+
+Provider-facing feature name:
+
+Hasi Direct
+
+Use the same branded name in English and Spanish.
+
+English description:
+
+Private assignments managed through Hasi Aruba.
+
+Spanish description:
+
+Asignaciones privadas gestionadas a través de Hasi Aruba.
+
+Use a clean Handshake icon from the existing Lucide icon library.
+
+Display:
+
+Icon: Handshake
+Label: Hasi Direct
+
+Use the Hasi turquoise accent when the navigation item is active and the normal navy styling when inactive.
+
+Use the Handshake icon consistently in:
+
+- Provider dashboard navigation
+- Hasi Direct page heading
+- Mobile provider navigation where appropriate
+- Administrator Hasi Direct section
+- Hasi Direct assignment emails
+
+Do not call the feature:
+
+- Lucha Jobs
+- Business Partner Jobs
+- Partner Assignments
+- Managed Jobs in the provider-facing navigation
+
+Do not use wording such as:
+
+- Hasi business partners
+- Partner company
+- Business partnership
+- Lucha partner
+
+Use neutral wording such as:
+
+- Private assignment
+- Managed assignment
+- Client organization
+- Managed through Hasi Aruba
+
+Only providers approved by an administrator for Hasi Direct should see the Hasi Direct tab.
+
+Regular providers must not see the tab or access Hasi Direct pages through direct URLs.
+
+==================================================
+2. BUSINESS AND PAYMENT MODEL
+==================================================
+
+Hasi Direct assignments are private jobs created by an authorized Hasi administrator or property manager.
+
+The client organization pays the provider directly.
+
+Hasi Aruba does not collect, receive, hold or transfer the full client payment.
+
+The provider creates their own invoice, downloads it and sends it personally to the client organization.
+
+Hasi Aruba separately charges the provider the normal Hasi platform fee after the work is completed and approved.
+
+Example:
+
+Approved job amount:
+AWG 500
+
+Provider invoice sent to Lucha Aruba:
+AWG 500
+
+Hasi platform fee:
+AWG 50
+
+The provider receives AWG 500 directly from Lucha Aruba and separately owes AWG 50 to Hasi Aruba.
+
+Do not:
+
+- Deduct the Hasi fee from the client invoice
+- Show the Hasi fee on the client invoice
+- Show the Hasi fee in the proof-of-work document
+- Route the client’s payment through Hasi
+- Present Hasi as the company issuing the provider’s invoice
+- Send the provider’s invoice through Hasi
+
+Use the existing Hasi fee schedule:
+
+- Up to AWG 149: AWG 10
+- AWG 150–299: AWG 15
+- AWG 300–999: 10%
+- AWG 1,000–2,499: 7.5%
+- AWG 2,500 or more: 5%, subject to the existing configured cap
+
+Calculate the fee using the final amount approved by the administrator.
+
+Do not create a Hasi fee when:
+
+- The assignment was cancelled before work was completed
+- The provider did not perform the work
+- The completion submission was rejected
+- No final amount was approved
+- The provider declined before starting
+- The administrator cancelled the assignment
+
+==================================================
+3. CLIENT ORGANIZATIONS
+==================================================
+
+Create a reusable client-organization system.
+
+Hasi Direct must support Lucha Aruba initially and additional organizations in the future.
+
+Client-organization fields:
+
+- Organization name
+- Finance email
+- General contact email
+- Contact phone when applicable
+- Billing address when applicable
+- Default currency
+- Preferred invoice language
+- Invoice cutoff day
+- Invoice schedule
+- Payment-processing notes
+- Invoice requirements
+- Internal administrator notes
+- Active or inactive status
+
+Invoice schedule options:
+
+- Monthly
+- Weekly
+- Manual
+
+Only authorized administrators may create or edit client organizations.
+
+Configure the initial client organization as:
+
+Organization name:
+Lucha Aruba
+
+Finance email:
+finance@luchaaruba.com
+
+Default currency:
+AWG
+
+Monthly invoice cutoff:
+25th of each month
+
+Payment note:
+
+Invoices must be submitted no later than the 25th of each month. Payments may be processed afterward, with the expected latest payment date being the 10th of the following month.
+
+Optional weekly processing:
+
+Tuesday, only when specifically enabled for that provider or client organization.
+
+Do not present any payment date as guaranteed.
+
+Lucha invoice requirements must include:
+
+- Company name or provider’s full legal name
+- KVK number or Persoonsnummer
+- Invoice number
+- Invoice date
+- Property where the service was provided
+- Clear description and breakdown of services per property or task
+- Total amount and currency
+- Tax details when applicable
+- Provider contact information
+- Bank account-holder name
+- Bank name
+- Bank account number
+
+At least one of the following is mandatory:
+
+- KVK number
+- Persoonsnummer
+
+Keep the client organization linked to:
+
+- Every Hasi Direct assignment
+- Every completed job
+- Every invoice
+- Every invoice line
+- Every Hasi fee
+- Every internal review
+- Every audit record
+
+Do not expose internal client-organization information publicly.
+
+==================================================
+4. APPROVED HASI DIRECT PROVIDERS
+==================================================
+
+Add an administrator-controlled provider permission such as:
+
+hasi_direct_approved
+
+Only an authorized administrator may enable or disable this permission.
+
+Administrators must be able to:
+
+- Approve a provider for Hasi Direct
+- Remove Hasi Direct access
+- View approved Hasi Direct providers
+- Invite one approved provider
+- Invite a selected group of approved providers
+- View who received an assignment
+- View who accepted
+- View who declined
+- View who did not respond
+- View previous Hasi Direct performance
+
+Removing Hasi Direct access must not delete:
+
+- Historical assignments
+- Completed jobs
+- Invoices
+- Reviews
+- Platform-fee records
+- Audit history
+
+A provider whose access is removed may still view their own historical completed jobs and finalized invoices, but may not receive or accept new Hasi Direct assignments.
+
+==================================================
+5. CREATE A HASI DIRECT ASSIGNMENT
+==================================================
+
+Only an authorized administrator may create a Hasi Direct assignment.
+
+Required fields:
+
+- Client organization
+- Property name
+- Job title
+- Initial job description
+- Service category
+- Date created
+- Assignment type
+- Selected provider or selected group of providers
+
+Optional fields:
+
+- Property area
+- Priority
+- Estimated budget
+- Requested completion date
+- Appointment date and time
+- Initial photos
+- Documents
+- Access instructions
+- Internal administrator notes
+
+Internal administrator notes must never appear:
+
+- On the provider’s invoice
+- In the proof-of-work PDF
+- In public records
+- In push notifications
+- In client-facing documents
+
+Assignment types:
+
+1. Direct assignment
+
+The administrator sends the job to one approved provider.
+
+Only that provider may accept or decline it.
+
+2. Private opportunity
+
+The administrator selects multiple approved Hasi Direct providers.
+
+Only selected providers may see the opportunity.
+
+Once one provider accepts:
+
+- Lock the assignment to that provider
+- Prevent other invited providers from accepting
+- Notify other invited providers that the assignment is no longer available
+- Preserve invitation history
+
+The administrator may reopen or reassign the job when necessary.
+
+Suggested statuses:
+
+- draft
+- invited
+- accepted
+- declined
+- in_progress
+- provider_marked_complete
+- changes_requested
+- completion_rejected
+- admin_approved
+- ready_for_invoice
+- invoiced
+- cancelled
+
+Use readable English and Spanish labels.
+
+Never show raw database status strings.
+
+==================================================
+6. PROVIDER HASI DIRECT DASHBOARD
+==================================================
+
+Add a Hasi Direct tab to the existing provider dashboard.
+
+Only approved providers may see it.
+
+The Hasi Direct page should separate:
+
+- New assignments
+- Accepted assignments
+- Active jobs
+- Waiting for completion approval
+- Changes requested
+- Approved jobs ready for invoice
+- Invoiced jobs
+- Completed history
+
+Each assignment or job card should remain simple and show:
+
+- Property name
+- Job title
+- Job reference number
+- Client organization when appropriate
+- Current human-readable status
+- Requested or appointment date
+- Agreed or approved amount when available
+- Last important update
+- One Open assignment or Open job button
+- One context-specific action when appropriate
+
+Every job card and action must use the exact assignment or job ID.
+
+Providers with multiple Hasi Direct jobs must never be sent to a generic page that makes them guess which job they are managing.
+
+Inside the specific assignment or job page, show:
+
+- Client organization
+- Property name
+- Job title
+- Full job description
+- Initial photos
+- Documents
+- Appointment information
+- Requested completion date
+- Current status
+- Estimated or agreed price when applicable
+- Relevant access information after acceptance
+- Activity history
+
+The provider must be able to:
+
+- Accept the assignment
+- Decline the assignment
+- Start the job
+- Add progress notes
+- Upload progress images
+- Request clarification
+- Report a problem
+- Submit completion information
+
+Do not expose another provider’s assignments.
+
+==================================================
+7. COMPLETION SUBMISSION
+==================================================
+
+Before a provider may mark a Hasi Direct job complete, require:
+
+- Final amount
+- Completion date
+- Clear invoice-ready description of the work performed
+- At least one completion image when appropriate
+
+Allow optional:
+
+- Additional completion images
+- Labour breakdown
+- Materials breakdown
+- Separate line items
+- Supporting documents
+- Additional provider notes
+- Tax information when applicable
+
+The provider’s description must clearly explain what was completed.
+
+Acceptable example:
+
+Replaced the damaged shower drain connection, cleared the blocked drainage line, tested water flow and cleaned the work area.
+
+Do not accept vague descriptions containing only wording such as:
+
+- Work completed
+- Maintenance
+- Repair
+- Service
+- Fixed issue
+
+When a description is too vague, ask the provider to enter a clearer invoice-ready description.
+
+When the provider submits completion:
+
+- Save the original amount
+- Save the original description
+- Save the completion date
+- Save the completion images
+- Set the status to provider_marked_complete
+- Notify the administrator
+- Do not add the job to the invoice list yet
+- Do not calculate the final Hasi fee yet
+
+==================================================
+8. ADMINISTRATOR COMPLETION REVIEW
+==================================================
+
+The administrator must review every completion submission.
+
+Show:
+
+- Client organization
+- Property name
+- Job title
+- Initial request
+- Provider’s completion description
+- Completion date
+- Final amount
+- Labour breakdown
+- Materials breakdown
+- Completion images
+- Supporting documents
+- Provider notes
+
+The administrator may:
+
+- Approve completion
+- Request changes
+- Reject the completion submission
+- Correct an obvious property-name error
+- Correct minor invoice-description formatting
+- Ask for more information
+- Ask for additional completion images
+- Adjust the final approved amount with a required reason
+
+If changes are requested:
+
+- Set the status to changes_requested
+- Notify the provider
+- Clearly show what needs correction
+- Allow the provider to edit and resubmit
+- Preserve earlier versions in the audit history
+
+Only after administrator approval should the job become:
+
+- admin_approved
+- ready_for_invoice
+
+After approval:
+
+1. Add the job to the provider’s eligible invoice list.
+2. Calculate the Hasi platform fee using the approved amount.
+3. Add the fee to the provider’s Hasi balance.
+4. Link the fee to the exact Hasi Direct job.
+5. Notify the provider that the job was approved.
+6. Allow the administrator to review the provider’s work.
+
+Preserve an audit record containing:
+
+- Original completion submission
+- Original amount
+- Approved amount
+- Original description
+- Final approved description
+- Requested corrections
+- Administrator decision
+- Administrator identity
+- Date and time
+
+==================================================
+9. PROVIDER INVOICE TEMPLATE SETTINGS
+==================================================
+
+Add a secure provider-profile section called:
+
+English:
+Invoice Template
+
+Spanish:
+Plantilla de factura
+
+This controls the provider’s own neutral invoice PDF.
+
+The provider must configure the following required information:
+
+- Full legal name or company name
+- KVK number or Persoonsnummer
+- Email address
+- Phone number
+- Account-holder name
+- Bank name
+- Bank account number
+- Default currency
+
+At least one of the following is mandatory:
+
+- KVK number
+- Persoonsnummer
+
+Do not allow an invoice to be finalized without one of them.
+
+Optional fields:
+
+- Provider or company logo
+- Business address
+- Tax number
+- Tax applicable or not applicable
+- Tax percentage
+- Tax description
+- Invoice prefix
+- Starting invoice number
+- Additional payment instructions
+- Optional invoice notes
+
+Do not automatically choose or recommend a tax percentage.
+
+The provider remains responsible for ensuring their tax, legal and banking information is correct.
+
+SECURITY REQUIREMENTS
+
+Persoonsnummer and bank details are sensitive.
+
+- Store sensitive fields securely.
+- Encrypt sensitive values at rest where supported.
+- Mask sensitive values in normal profile views.
+- Allow full access only to the provider and authorized administrators.
+- Never display these values publicly.
+- Never include them in push notifications.
+- Never expose them to another provider.
+- Never include complete sensitive values in ordinary logs.
+- Never include sensitive values in URLs.
+
+==================================================
+10. INVOICE NUMBERING
+==================================================
+
+Generate unique sequential invoice numbers for each provider.
+
+Allow the provider to configure an invoice prefix.
+
+Example:
+
+HIL-2026-0001
+
+Requirements:
+
+- Prevent duplicate invoice numbers
+- Allow preview before finalization
+- Lock the invoice number after finalization
+- Preserve finalized invoice history
+- Never silently overwrite a finalized invoice
+- Use a correction or credit-note workflow for future corrections
+
+==================================================
+11. AUTOMATIC ELIGIBLE INVOICE LIST
+==================================================
+
+After a Hasi Direct job is completed and approved, automatically add it to the provider’s eligible invoice list for that client organization.
+
+Each eligible job should show:
+
+- Job reference
+- Completion date
+- Property name
+- Job title
+- Approved job description
+- Approved amount
+- Tax amount when applicable
+- Client organization
+- Billing period
+- Invoice status
+
+Only include a job when all these conditions are true:
+
+- The job belongs to that provider
+- The provider submitted completion information
+- The administrator approved completion
+- A final amount was approved
+- The job has not already been included in a finalized invoice
+- The job was not cancelled or rejected
+
+Prevent the same job from being included in more than one finalized invoice.
+
+==================================================
+12. ONE COMBINED INVOICE
+==================================================
+
+Allow a provider to create one combined invoice per:
+
+- Provider
+- Client organization
+- Billing period
+- Currency
+
+All selected administrator-approved jobs for that client and billing period may appear in one invoice.
+
+Each job must appear as a separate line item.
+
+Each line must show:
+
+- Completion date
+- Property name
+- Job reference
+- Clear approved job description
+- Approved amount
+- Tax when applicable
+
+Example:
+
+August 3
+Mesa Vista 17
+Cleared and hydro-jetted the blocked drainage line
+AWG 350
+
+August 8
+Bakval 7B
+Replaced the damaged kitchen faucet and tested for leaks
+AWG 175
+
+August 15
+Savaneta 222
+Replaced the electric water-heater element and tested the system
+AWG 425
+
+The combined invoice must calculate:
+
+- Subtotal
+- Tax when applicable
+- Final total
+- Currency
+
+Allow the provider to:
+
+- Select individual eligible jobs
+- Select all eligible jobs for the billing period
+- Preview the invoice
+- Return and correct draft information
+- Finalize the invoice
+- Download the invoice PDF
+- Download the proof-of-work PDF
+- Download both documents
+
+Do not combine:
+
+- Jobs belonging to different client organizations
+- Jobs from different providers
+- Jobs using incompatible currencies
+
+==================================================
+13. PROVIDER-OWNED NEUTRAL PDF INVOICE
+==================================================
+
+Generate a professional financial invoice PDF that belongs entirely to the provider.
+
+The invoice PDF must contain:
+
+- Provider’s full legal or company name
+- Provider’s configured logo when available
+- KVK number or Persoonsnummer
+- Provider business address when configured
+- Provider email
+- Provider phone number
+- Invoice number
+- Invoice date
+- Client organization name
+- Client finance email
+- Completion date for every job
+- Property name for every job
+- Job reference
+- Clear approved service description
+- Labour or material breakdown when applicable
+- Individual approved amount
+- Subtotal
+- Tax details when applicable
+- Final total
+- Currency
+- Account-holder name
+- Bank name
+- Bank account number
+- Provider’s payment instructions when configured
+
+For the initial client recipient, show:
+
+Lucha Aruba
+finance@luchaaruba.com
+
+NO HASI BRANDING ON THE INVOICE
+
+The financial invoice PDF must not contain:
+
+- Hasi Aruba logo
+- Hasi Direct name
+- Hasi Direct logo
+- Handshake icon
+- Hasi Aruba name
+- Hasi Aruba email
+- Hasi platform fee
+- “Generated by Hasi”
+- Hasi footer
+- Hasi watermark
+- Hasi advertising
+- Wording implying that Hasi issued the invoice
+
+The provider’s own configured logo may appear.
+
+The document must look like an invoice issued directly by the provider.
+
+Before finalization:
+
+- Allow preview
+- Allow the provider to correct invoice-template information
+- Allow eligible job selection changes
+- Clearly show the final total
+
+After finalization:
+
+- Lock the invoice number
+- Lock the selected job list
+- Lock the approved amounts
+- Save the finalized invoice record
+- Save a permanent PDF copy
+- Mark included jobs as invoiced
+- Do not silently overwrite the finalized PDF
+
+==================================================
+14. PROOF-OF-WORK PDF
+==================================================
+
+Do not overcrowd the financial invoice with large completion images.
+
+Generate a separate neutral proof-of-work PDF or optional appendix.
+
+For every included job, show:
+
+- Provider’s name or company name
+- Client organization
+- Property name
+- Job reference
+- Completion date
+- Approved completion description
+- Completion images
+
+The proof-of-work document must not contain Hasi marketing or platform branding.
+
+It may use a simple neutral design matching the provider’s invoice template.
+
+Do not include:
+
+- Hasi platform fee
+- Hasi advertising
+- Persoonsnummer unless legally required
+- Bank details
+- Internal administrator notes
+- Another provider’s information
+- Unrelated private information
+
+Allow the provider to download:
+
+- Invoice PDF
+- Proof-of-work PDF
+- Both documents together
+
+==================================================
+15. PROVIDER SENDS THE INVOICE MANUALLY
+==================================================
+
+Hasi Aruba must not email the provider’s invoice to the client organization.
+
+Do not implement:
+
+- Automatic invoice emailing
+- Email invoice to client through Hasi
+- Automatic Resend delivery
+- Copying the provider through Hasi
+- Hasi-branded invoice emails
+- Client invoice delivery tracking
+- Invoice-email failure alerts
+- Claims that Hasi delivered the invoice
+
+After finalization, show:
+
+English:
+Download your invoice and send it to the client’s finance email.
+
+Spanish:
+Descarga tu factura y envíala al correo financiero del cliente.
+
+For Lucha Aruba, show:
+
+Send to:
+finance@luchaaruba.com
+
+Provide:
+
+- Download invoice PDF
+- Download proof-of-work PDF
+- Download both
+- Copy finance email address
+
+Do not automatically open or send an email.
+
+The provider must send the invoice from their own email account.
+
+==================================================
+16. MANUAL INVOICE STATUS
+==================================================
+
+After downloading, allow the provider to optionally select:
+
+English:
+Mark as sent
+
+Spanish:
+Marcar como enviada
+
+When selected:
+
+- Record the date the provider says it was sent
+- Record the provider who marked it
+- Clearly label the status as provider-reported
+- Do not claim that Hasi verified delivery
+
+Suggested invoice statuses:
+
+- Draft
+- Finalized
+- Downloaded
+- Provider marked as sent
+- Paid
+- Corrected
+- Cancelled
+
+Do not use the status Delivered unless Hasi has independent proof.
+
+Allow an authorized administrator to mark an invoice as paid when confirmed.
+
+Marking an invoice as sent or paid must not affect the separate Hasi platform-fee balance unless an existing payment process specifically handles that balance.
+
+==================================================
+17. INVOICE CUTOFFS AND REMINDERS
+==================================================
+
+Support:
+
+- Monthly invoicing
+- Weekly invoicing
+- Manual invoicing
+
+For the initial Lucha monthly workflow:
+
+- Invoice cutoff is the 25th
+- Remind providers a few days before the 25th
+- Remind providers on the 25th
+- Send reminders only when approved uninvoiced jobs exist
+
+Display:
+
+Invoices must be submitted no later than the 25th. Payment may be processed by the 10th of the following month.
+
+Do not promise or guarantee a payment date.
+
+Weekly Tuesday processing should work only when enabled for that provider or client organization.
+
+Do not assume all providers receive weekly payments.
+
+==================================================
+18. HASI PLATFORM FEE
+==================================================
+
+After the administrator approves a completed Hasi Direct job:
+
+1. Calculate the normal Hasi platform fee using the approved amount.
+2. Add it to the provider’s Hasi balance.
+3. Link it to the exact Hasi Direct job.
+4. Include it in the provider’s normal Hasi statement.
+5. Show the approved gross job amount and Hasi fee separately.
+
+Example:
+
+Approved job:
+AWG 500
+
+Provider invoice to Lucha:
+AWG 500
+
+Hasi fee in provider balance:
+AWG 50
+
+The Hasi platform fee must appear only in:
+
+- Provider Hasi balance
+- Provider Hasi statement
+- Internal Hasi administrator records
+
+The fee must never appear in:
+
+- Provider financial invoice PDF
+- Proof-of-work PDF
+- Client-facing documents
+- Provider’s manual invoice email
+
+==================================================
+19. ADMINISTRATOR REVIEW OF PROVIDER WORK
+==================================================
+
+After the administrator approves a completed Hasi Direct job, allow the administrator to review the provider.
+
+Show:
+
+English:
+Rate provider
+
+Spanish:
+Calificar proveedor
+
+Allow:
+
+- Overall rating from 1 to 5 stars
+- Optional written review
+- Work-quality rating
+- Communication rating
+- Punctuality rating
+- Professionalism and cleanliness rating
+
+Only the overall rating and approved written feedback need to appear publicly.
+
+Detailed category ratings may remain internal.
+
+Review rules:
+
+- Only one review per approved completed Hasi Direct job
+- Review must be linked to the exact job and provider
+- Cancelled jobs cannot receive a completed-work review
+- Rejected jobs cannot receive a completed-work review
+- Unfinished jobs cannot receive a completed-work review
+- Provider cannot review themselves
+- Record the administrator who submitted the review
+- Changing a review must not change the approved amount, invoice, Hasi fee or completion status
+- Preserve review edit history
+- Allow the provider one professional public response
+- Provider may not delete the original review
+- Moderation may hide inappropriate public text while preserving the internal audit copy
+
+==================================================
+20. PUBLIC REVIEW PRIVACY
+==================================================
+
+Do not publicly reveal the client organization’s name unless the organization explicitly approves attribution.
+
+Public labels may show:
+
+English:
+Verified managed assignment
+
+Spanish:
+Asignación gestionada verificada
+
+Or:
+
+English:
+Verified business-client review
+
+Spanish:
+Reseña verificada de cliente empresarial
+
+Example:
+
+5.0 — Verified managed assignment
+
+“The work was completed professionally, on time and with clear documentation.”
+
+Authorized administrators may internally see that the review came from a Lucha Aruba assignment.
+
+Do not show Lucha Aruba publicly in the review by default.
+
+==================================================
+21. PROVIDER PERFORMANCE
+==================================================
+
+On the administrator provider profile, show Hasi Direct performance separately.
+
+Include:
+
+- Assignments received
+- Assignments accepted
+- Assignments declined
+- Assignments completed
+- Average Hasi Direct rating
+- Punctuality
+- Jobs requiring corrections
+- Provider withdrawals
+- Invoice-document accuracy
+- Total approved job value
+- Outstanding Hasi fees
+
+Do not automatically suspend a provider based only on one low rating.
+
+Allow administrators to use the complete history when deciding whether the provider should continue receiving Hasi Direct work.
+
+==================================================
+22. HASI DIRECT ASSIGNMENT EMAIL TEMPLATE
+==================================================
+
+Hasi Direct provider-assignment notifications should use a recognizable Hasi Direct email design.
+
+This applies only to Hasi Direct job notifications.
+
+It does not apply to the provider’s financial invoice.
+
+Do not create a second email-delivery system.
+
+Reuse the existing:
+
+- Resend integration
+- Email outbox
+- Delivery tracking
+- Retry handling
+- Translation system
+- Duplicate-event protection
+
+Hasi Direct email design:
+
+- Hasi Aruba logo
+- Handshake icon
+- Hasi Direct heading
+- Dark navy background
+- Turquoise accent
+- Professional mobile-friendly layout
+- One clear primary action button
+
+Use this label:
+
+English:
+Private managed assignment
+
+Spanish:
+Asignación privada gestionada
+
+Do not use “business partner.”
+
+New assignment email:
+
+English title:
+New Hasi Direct assignment
+
+English message:
+You have received a private assignment managed through Hasi Aruba.
+
+Spanish title:
+Nueva asignación de Hasi Direct
+
+Spanish message:
+Has recibido una asignación privada gestionada a través de Hasi Aruba.
+
+Where appropriate, show:
+
+- Managed by: [administrator or property manager]
+- Client organization: [client organization]
+- Property: [property name]
+- Job: [job title]
+- Requested date
+- Assignment type
+
+For the initial workflow:
+
+Managed by:
+Michael / Hasi Aruba
+
+Client organization:
+Lucha Aruba
+
+The client organization receives the service and pays the provider’s invoice. Do not describe it as a partner.
+
+Hasi Direct provider email events:
+
+- New assignment offered
+- Direct assignment created
+- Assignment updated
+- Clarification requested
+- Completion changes requested
+- Completion approved
+- Assignment cancelled
+- Approved jobs ready for invoicing
+- Invoice cutoff reminder
+
+Subject examples:
+
+English:
+
+- New Hasi Direct assignment — [property name]
+- Hasi Direct assignment updated — [property name]
+- Changes requested — [property name]
+- Completion approved — [property name]
+- Jobs ready to invoice
+- Hasi Direct invoice reminder
+
+Spanish:
+
+- Nueva asignación Hasi Direct — [property name]
+- Asignación Hasi Direct actualizada — [property name]
+- Cambios solicitados — [property name]
+- Finalización aprobada — [property name]
+- Trabajos listos para facturar
+- Recordatorio de factura Hasi Direct
+
+The action button must open the exact authorized Hasi Direct assignment.
+
+English:
+View assignment
+
+Spanish:
+Ver asignación
+
+Do not require the provider to search through the dashboard.
+
+==================================================
+23. ASSIGNMENT EMAIL PRIVACY
+==================================================
+
+Before the provider accepts an assignment, do not include unnecessary sensitive information in the email.
+
+Do not include:
+
+- Bank information
+- Persoonsnummer
+- Internal administrator notes
+- Authentication tokens
+- Another provider’s information
+- Alarm codes
+- Lockbox codes
+- Private access instructions
+- Sensitive documents
+
+Detailed or sensitive job information must remain behind the authenticated Hasi Direct job page.
+
+The provider’s neutral financial invoice PDF must never use the Hasi Direct email design or Hasi branding.
+
+==================================================
+24. PUSH AND IN-APP NOTIFICATIONS
+==================================================
+
+Notify the provider when:
+
+- A Hasi Direct assignment is offered
+- A direct assignment is created
+- Job details change
+- Clarification is requested
+- Completion changes are requested
+- Completion is approved
+- Approved jobs are ready to invoice
+- The invoice cutoff is approaching
+
+Notify the administrator when:
+
+- Provider accepts
+- Provider declines
+- Provider starts work
+- Provider submits completion details
+- Required completion information is missing
+- Approved work remains uninvoiced near the cutoff
+
+Use the existing:
+
+- In-app notification system
+- Email system
+- Push notifications
+
+Use WhatsApp only when separately configured and consented.
+
+Prevent duplicate notifications.
+
+Never include:
+
+- Bank details
+- Persoonsnummer
+- Alarm codes
+- Lockbox codes
+- Sensitive property access information
+
+inside push-notification text.
+
+==================================================
+25. ADMINISTRATOR HASI DIRECT DASHBOARD
+==================================================
+
+Add a Hasi Direct section to the administrator dashboard.
+
+Show:
+
+- Draft assignments
+- Invited assignments
+- Accepted assignments
+- Jobs in progress
+- Jobs awaiting completion review
+- Changes requested
+- Approved jobs ready for invoice
+- Invoiced jobs
+- Cancelled jobs
+- Approved Hasi Direct providers
+- Providers missing required invoice-template information
+- Approved jobs not invoiced near the cutoff
+
+Allow filtering by:
+
+- Client organization
+- Provider
+- Property
+- Status
+- Completion date
+- Invoice status
+- Billing period
+
+Administrators must be able to open each assignment and view its complete activity and audit history.
+
+==================================================
+26. PERMISSIONS AND SECURITY
+==================================================
+
+Hasi Direct is private.
+
+Requirements:
+
+- Only authorized administrators may create assignments
+- Only approved and invited providers may access assignments
+- Providers may access only their own invitations, jobs and invoices
+- Regular providers must not access Hasi Direct
+- Public customers must not access Hasi Direct
+- Hasi Direct assignments must not appear in the public marketplace
+- Validate all permissions on the server
+- Do not rely only on hidden frontend navigation
+- Do not expose private information through predictable IDs
+- Verify provider ownership on every job, invoice, image and document request
+- Record important actions in the audit history
+
+==================================================
+27. IMPLEMENTATION STAGES
+==================================================
+
+This is a substantial feature.
+
+Do not attempt an uncontrolled full-system rewrite.
+
+First inspect the existing:
+
+- Provider authentication and profiles
+- Jobs system
+- Provider balances and fee system
+- Existing invoice components
+- PDF-generation tools
+- Email outbox and Resend integration
+- Notification system
+- Review system
+- File-upload system
+- Audit logs
+
+Reuse working components wherever possible.
+
+Implement in focused stages:
+
+STAGE 1
+
+- Client organizations
+- Hasi Direct provider approval
+- Hasi Direct navigation and Handshake icon
+- Permissions
+- Private assignments
+
+STAGE 2
+
+- Provider job workflow
+- Progress updates
+- Completion submission
+- Administrator completion approval
+
+STAGE 3
+
+- Provider Invoice Template settings
+- Secure KVK/Persoonsnummer and banking fields
+- Eligible invoice list
+- Hasi fee creation after approval
+
+STAGE 4
+
+- Combined invoice generation
+- Neutral provider-owned PDF
+- Proof-of-work PDF
+- Download flow
+- No Hasi branding on financial documents
+
+STAGE 5
+
+- Monthly, weekly and manual invoice schedules
+- Provider reminders
+- Provider-reported Mark as sent status
+- Paid-status tracking
+
+STAGE 6
+
+- Administrator reviews
+- Public verified-review display
+- Provider-performance reporting
+
+STAGE 7
+
+- Full end-to-end tests
+- Permission tests
+- Sensitive-data security checks
+- Duplicate invoice and fee protection
+
+After each stage:
+
+- Run focused tests
+- Report files changed
+- Report tests passed
+- Report tests failed
+- Create a checkpoint
+- Stop before beginning the next stage unless explicitly instructed to continue
+
+Do not redesign or rebuild unrelated public marketplace workflows.
+
+==================================================
+28. END-TO-END TESTING
+==================================================
+
+Test with:
+
+- Two regular providers
+- Two Hasi Direct-approved providers
+- One Lucha Aruba client organization
+- Multiple properties
+- Multiple approved jobs in the same billing period
+
+Confirm:
+
+1. Regular providers cannot see Hasi Direct.
+2. Approved providers see the Hasi Direct tab with the Handshake icon.
+3. The description says “Private assignments managed through Hasi Aruba.”
+4. Lucha Aruba is not described as a partner.
+5. Administrator creates a direct assignment.
+6. Only the assigned provider sees it.
+7. Administrator offers another assignment to selected approved providers.
+8. One provider accepts and the others can no longer accept.
+9. Provider starts the job.
+10. Provider adds progress notes and images.
+11. Provider submits a detailed completion description, final amount and completion images.
+12. Job does not enter the invoice list before administrator approval.
+13. Administrator requests corrections.
+14. Provider corrects and resubmits.
+15. Administrator approves completion.
+16. Approved job enters the provider’s eligible invoice list.
+17. Hasi fee is calculated from the approved amount.
+18. Hasi fee appears in the provider’s Hasi balance.
+19. Hasi fee does not appear on the client invoice.
+20. Provider configures their Invoice Template.
+21. Provider cannot finalize without a KVK number or Persoonsnummer.
+22. Provider completes multiple jobs for different properties.
+23. Provider combines approved jobs into one invoice for Lucha Aruba.
+24. Every invoice line shows completion date, property, job reference, description and amount.
+25. Provider previews the invoice.
+26. Provider finalizes and downloads the invoice PDF.
+27. PDF contains the provider’s legal or company name.
+28. PDF contains KVK or Persoonsnummer.
+29. PDF contains required bank and contact information.
+30. Provider’s configured logo appears when supplied.
+31. No Hasi name, Hasi logo, Handshake icon, watermark or Hasi fee appears on the financial invoice.
+32. Completion images appear in the neutral proof-of-work PDF.
+33. Provider downloads both documents.
+34. Hasi does not email the invoice.
+35. The Lucha finance email appears only as a manual sending instruction.
+36. Provider can copy finance@luchaaruba.com.
+37. Provider may mark the invoice as sent.
+38. Mark as sent is clearly provider-reported.
+39. The same job cannot be invoiced twice.
+40. Jobs from different client organizations cannot be combined.
+41. Jobs from different providers cannot be combined.
+42. Administrator submits a verified provider review.
+43. Public review does not reveal Lucha Aruba’s name.
+44. Provider can submit one professional public response.
+45. Another provider cannot access the job or invoice.
+46. Sensitive bank and Persoonsnummer information is not publicly exposed.
+47. Cancelled or rejected jobs do not create Hasi fees.
+48. Monthly cutoff reminders work.
+49. Weekly Tuesday reminders work only when enabled.
+50. Multiple jobs remain connected to their correct property and job IDs.
+51. Hasi Direct assignment emails use the branded Handshake design.
+52. Provider financial invoice PDFs remain neutral and provider-owned.
+53. Audit records remain intact.
+54. Duplicate notifications, invoices, fees and reviews are prevented.
+
+==================================================
+FINAL IMPORTANT RULES
+==================================================
+
+- Feature name: Hasi Direct
+- Icon: Handshake
+- Description: Private assignments managed through Hasi Aruba.
+- Do not use “business partner.”
+- Lucha Aruba is a client organization, not a Hasi partner.
+- Only approved providers may access Hasi Direct.
+- The client pays the provider directly.
+- The provider separately owes Hasi Aruba the normal platform fee.
+- Hasi’s fee must never appear on the provider’s client invoice.
+- Administrator-approved jobs automatically enter the provider’s eligible invoice list.
+- Multiple approved jobs for the same client and billing period may be combined into one invoice.
+- Every job appears as a separate line with date, property, job reference, description and amount.
+- The provider configures their own Invoice Template information.
+- KVK number or Persoonsnummer is mandatory before finalizing an invoice.
+- The financial invoice PDF belongs entirely to the provider.
+- The financial invoice PDF must contain no Hasi branding.
+- Hasi does not send the invoice.
+- The provider downloads the PDF and sends it from their own email.
+- Completion images must be available in a neutral proof-of-work PDF.
+- Administrators may leave verified reviews after approving completed work.
+- Public reviews must not reveal the private client organization’s name by default.
+- Reuse existing Hasi systems.
+- Do not duplicate working systems.
+- Do not change unrelated public marketplace workflows.
