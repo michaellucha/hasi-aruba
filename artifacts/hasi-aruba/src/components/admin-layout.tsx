@@ -19,9 +19,10 @@ import {
   Mail,
   LogOut,
   Menu,
-  Shield,
 } from 'lucide-react';
 import { NotificationBell } from '@/components/notification-bell';
+import { PushOnboardingBanner } from '@/components/push-onboarding-banner';
+import { usePushNotifications } from '@/hooks/use-push-notifications';
 import { Sheet, SheetContent, SheetTrigger } from '@/components/ui/sheet';
 
 interface AdminLayoutProps {
@@ -32,6 +33,9 @@ export function AdminLayout({ children }: AdminLayoutProps) {
   const [location] = useLocation();
   const { t } = useI18n();
   const { logout } = useAuth();
+
+  // Single shared push state — all bells and the banner stay in sync
+  const push = usePushNotifications();
 
   const navGroups = [
     {
@@ -85,7 +89,7 @@ export function AdminLayout({ children }: AdminLayoutProps) {
           </div>
         </Link>
         <div className="shrink-0">
-          <NotificationBell recipientType="admin" />
+          <NotificationBell recipientType="admin" push={push} />
         </div>
       </div>
 
@@ -157,7 +161,7 @@ export function AdminLayout({ children }: AdminLayoutProps) {
           <span className="font-display text-sm font-bold text-sidebar-foreground">Hasi Admin</span>
         </div>
         <div className="ml-auto">
-          <NotificationBell recipientType="admin" />
+          <NotificationBell recipientType="admin" push={push} />
         </div>
       </div>
 
@@ -168,6 +172,8 @@ export function AdminLayout({ children }: AdminLayoutProps) {
 
       {/* Page content */}
       <div className="lg:pl-60">
+        {/* Push onboarding banner — shown until subscribed or dismissed */}
+        <PushOnboardingBanner recipientType="admin" push={push} />
         <main className="p-4 sm:p-6 lg:p-8 max-w-7xl">{children}</main>
       </div>
     </div>

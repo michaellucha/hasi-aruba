@@ -149,13 +149,34 @@ router.post("/subscribe", async (req, res) => {
 });
 
 // ─── Remove push subscription ─────────────────────────────────────────────────
+// Scoped to the authenticated caller — only deletes a subscription the caller owns.
 router.delete("/unsubscribe", async (req, res) => {
+  const auth = (req as unknown as AuthenticatedRequest).auth;
   const { endpoint } = req.body ?? {};
   if (!endpoint) { res.status(400).json({ error: "endpoint required" }); return; }
 
-  await db
+  const recipientType = auth.role === "provider" ? "provider" : "admin";
+  const recipientId   = auth.role === "provider" ? (auth.providerId ?? null) : auth.sub;
+
+  const result = await db
     .delete(pushSubscriptionsTable)
-    .where(eq(pushSubscriptionsTable.endpoint, endpoint));
+    .where(
+      and(
+        eq(pushSubscriptionsTable.endpoint,      endpoint),
+        eq(pushSubscriptionsTable.recipientType, recipientType),
+        // recipientId may be null for admin broadcast rows; match exactly
+        recipientId
+          ? eq(pushSubscriptionsTable.recipientId, recipientId)
+          : isNull(pushSubscriptionsTable.recipientId),
+      ),
+    )
+    .returning({ id: pushSubscriptionsTable.id });
+
+  if (result.length === 0) {
+    // No owned row matched — return 404 rather than silently succeeding
+    res.status(404).json({ error: "Subscription not found or not owned by caller" });
+    return;
+  }
 
   res.json({ ok: true });
 });

@@ -18,6 +18,8 @@ import {
   X,
 } from 'lucide-react';
 import { NotificationBell } from '@/components/notification-bell';
+import { PushOnboardingBanner } from '@/components/push-onboarding-banner';
+import { usePushNotifications } from '@/hooks/use-push-notifications';
 import { Sheet, SheetContent, SheetTrigger } from '@/components/ui/sheet';
 
 interface ProviderLayoutProps {
@@ -29,6 +31,9 @@ export function ProviderLayout({ children }: ProviderLayoutProps) {
   const { t } = useI18n();
   const { logout } = useAuth();
   const [mobileOpen, setMobileOpen] = useState(false);
+
+  // Single shared push state — all bells and the banner stay in sync
+  const push = usePushNotifications();
 
   const navigation = [
     { name: t('provider.dashboard'), href: '/provider/dashboard', icon: LayoutDashboard },
@@ -58,7 +63,7 @@ export function ProviderLayout({ children }: ProviderLayoutProps) {
           </div>
         </Link>
         <div className="shrink-0">
-          <NotificationBell recipientType="provider" />
+          <NotificationBell recipientType="provider" push={push} />
         </div>
       </div>
 
@@ -117,7 +122,7 @@ export function ProviderLayout({ children }: ProviderLayoutProps) {
           </div>
         </div>
         <div className="flex items-center gap-1.5">
-          <NotificationBell recipientType="provider" />
+          <NotificationBell recipientType="provider" push={push} />
           <Sheet open={mobileOpen} onOpenChange={setMobileOpen}>
             <SheetTrigger asChild>
               <Button variant="ghost" size="icon" className="text-sidebar-foreground hover:bg-sidebar-accent/60 h-8 w-8">
@@ -140,6 +145,8 @@ export function ProviderLayout({ children }: ProviderLayoutProps) {
 
       {/* Main Content */}
       <div className="lg:pl-72">
+        {/* Push onboarding banner — shown until subscribed or dismissed */}
+        <PushOnboardingBanner recipientType="provider" push={push} />
         <main className="p-4 sm:p-6 lg:p-8 max-w-[1400px] [padding-bottom:max(2rem,env(safe-area-inset-bottom))]">{children}</main>
       </div>
     </div>
