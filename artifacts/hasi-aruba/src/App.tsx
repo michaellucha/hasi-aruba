@@ -50,6 +50,7 @@ import AdminAreasPage from '@/pages/admin/areas';
 import AdminPricingPage from '@/pages/admin/pricing';
 import AdminReviewsPage from '@/pages/admin/reviews';
 import AdminStatementsPage from '@/pages/admin/statements';
+import AdminBillingSummaryPage from '@/pages/admin/billing-summary';
 import AdminWhatsAppQueuePage from '@/pages/admin/whatsapp-queue';
 import AdminAuditLogsPage from '@/pages/admin/audit-logs';
 import AdminEmailOutboxPage from '@/pages/admin/email-outbox';
@@ -220,6 +221,11 @@ function Router() {
       <Route path="/admin/reviews">
         <ProtectedRoute requiredRole="admin" redirectTo="/admin/login">
           <AdminReviewsPage />
+        </ProtectedRoute>
+      </Route>
+      <Route path="/admin/billing">
+        <ProtectedRoute requiredRole="admin" redirectTo="/admin/login">
+          <AdminBillingSummaryPage />
         </ProtectedRoute>
       </Route>
       <Route path="/admin/statements">

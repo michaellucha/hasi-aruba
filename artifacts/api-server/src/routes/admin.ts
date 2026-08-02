@@ -1,6 +1,6 @@
 import { Router } from "express";
 import { db, customerRequestsTable, providerAccountsTable, providerProfilesTable, providerServicesTable, providerAreasTable, requestProviderInvitesTable, providerResponsesTable, jobsTable, reviewsTable, monthlyStatementsTable, statementItemsTable, providerFeeEntriesTable, auditLogsTable, requestStatusHistoryTable, jobStatusHistoryTable, serviceCategoriesTable, arubaAreasTable, platformSettingsTable, requestMediaTable, requestOpportunityEventsTable, jobOriginRecordsTable, providerAgreementsTable, providerInvoiceTemplatesTable } from "@workspace/db";
-import { eq, and, desc, count, sum, sql, gte, lte, like, or, inArray, isNull } from "drizzle-orm";
+import { eq, and, desc, count, sum, sql, gte, lt, lte, like, or, inArray, isNull } from "drizzle-orm";
 import { requireAuth, type AuthenticatedRequest } from "../lib/auth";
 import { generateId, generateSecureToken } from "../lib/tokens";
 import { sendEmail, providerInviteEmail, quotesReadyEmail, reviewInvitationEmail } from "../lib/email";
@@ -759,6 +759,95 @@ router.get("/audit-logs", async (req, res) => {
   const logs = await db.select().from(auditLogsTable).orderBy(desc(auditLogsTable.createdAt)).limit(limitNum).offset(offset);
   const [total] = await db.select({ count: count() }).from(auditLogsTable);
   res.json({ logs, total: total.count, page: pageNum, limit: limitNum });
+});
+
+// GET /api/admin/billing-summary?month=YYYY-MM
+// Per-provider billing roll-up: fees accrued, outstanding invoiced amount, paid amount.
+router.get("/billing-summary", async (req, res) => {
+  const monthParam = (req.query.month as string) ?? "";
+  const now = new Date();
+  const defaultMonth = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`;
+  const month = /^\d{4}-\d{2}$/.test(monthParam) ? monthParam : defaultMonth;
+
+  const [year, mon] = month.split("-").map(Number);
+  const monthStart = new Date(year, mon - 1, 1);
+  const monthEnd   = new Date(year, mon, 1); // exclusive upper bound
+
+  // ── Fee entries created in the requested month ────────────────────────────
+  const feeRows = await db
+    .select({
+      providerId:   providerFeeEntriesTable.providerId,
+      accrued:      sum(providerFeeEntriesTable.amountAwg),
+      unbilledCount: sql<number>`COUNT(*) FILTER (WHERE ${providerFeeEntriesTable.isBilled} = false)`,
+    })
+    .from(providerFeeEntriesTable)
+    .where(and(
+      gte(providerFeeEntriesTable.createdAt, monthStart),
+      lt(providerFeeEntriesTable.createdAt, monthEnd),
+    ))
+    .groupBy(providerFeeEntriesTable.providerId);
+
+  // ── Statements whose period starts in the requested month ─────────────────
+  // periodStart is stored as YYYY-MM-DD text; LIKE 'YYYY-MM-%' is safe.
+  const stmtRows = await db
+    .select({
+      providerId: monthlyStatementsTable.providerId,
+      invoiced: sql<number>`SUM(CASE WHEN ${monthlyStatementsTable.status} IN ('issued','payment_submitted','overdue') THEN ${monthlyStatementsTable.totalDueAwg} ELSE 0 END)`,
+      paid:     sql<number>`SUM(CASE WHEN ${monthlyStatementsTable.status} = 'paid' THEN ${monthlyStatementsTable.totalDueAwg} ELSE 0 END)`,
+    })
+    .from(monthlyStatementsTable)
+    .where(like(monthlyStatementsTable.periodStart, `${month}-%`))
+    .groupBy(monthlyStatementsTable.providerId);
+
+  // ── Join with provider names ───────────────────────────────────────────────
+  const allIds = [...new Set([...feeRows.map(r => r.providerId), ...stmtRows.map(r => r.providerId)])];
+  const profiles = allIds.length > 0
+    ? await db.select({ id: providerProfilesTable.id, displayName: providerProfilesTable.displayName })
+        .from(providerProfilesTable)
+        .where(inArray(providerProfilesTable.id, allIds))
+    : [];
+  const nameMap = Object.fromEntries(profiles.map(p => [p.id, p.displayName]));
+  const stmtMap = Object.fromEntries(stmtRows.map(r => [r.providerId, r]));
+
+  // Build rows from fee entries (includes every provider with any fee activity this month)
+  const rows: Array<{
+    providerId: string; providerName: string | null;
+    accrued: number; invoiced: number; paid: number; unbilledCount: number;
+  }> = feeRows.map(fee => {
+    const stmt = stmtMap[fee.providerId];
+    return {
+      providerId:   fee.providerId,
+      providerName: nameMap[fee.providerId] ?? null,
+      accrued:      parseFloat(Number(fee.accrued ?? 0).toFixed(2)),
+      invoiced:     parseFloat(Number(stmt?.invoiced ?? 0).toFixed(2)),
+      paid:         parseFloat(Number(stmt?.paid     ?? 0).toFixed(2)),
+      unbilledCount: Number(fee.unbilledCount ?? 0),
+    };
+  });
+
+  // Add any providers who only appear in statements for this month (no new fees)
+  for (const stmt of stmtRows) {
+    if (!rows.find(r => r.providerId === stmt.providerId)) {
+      rows.push({
+        providerId:   stmt.providerId,
+        providerName: nameMap[stmt.providerId] ?? null,
+        accrued:      0,
+        invoiced:     parseFloat(Number(stmt.invoiced ?? 0).toFixed(2)),
+        paid:         parseFloat(Number(stmt.paid     ?? 0).toFixed(2)),
+        unbilledCount: 0,
+      });
+    }
+  }
+
+  rows.sort((a, b) => (a.providerName ?? "").localeCompare(b.providerName ?? ""));
+
+  const totals = {
+    accrued:  parseFloat(rows.reduce((s, r) => s + r.accrued, 0).toFixed(2)),
+    invoiced: parseFloat(rows.reduce((s, r) => s + r.invoiced, 0).toFixed(2)),
+    paid:     parseFloat(rows.reduce((s, r) => s + r.paid, 0).toFixed(2)),
+  };
+
+  res.json({ month, rows, totals });
 });
 
 export default router;

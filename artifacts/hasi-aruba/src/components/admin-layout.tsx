@@ -48,6 +48,7 @@ export function AdminLayout({ children }: AdminLayoutProps) {
         { name: t('admin.jobs'),        href: '/admin/jobs',              icon: Briefcase       },
         { name: t('admin.reviews'),     href: '/admin/reviews',           icon: Star            },
         { name: t('admin.statements'),  href: '/admin/statements',        icon: Receipt         },
+        { name: t('admin.billing'),     href: '/admin/billing',           icon: DollarSign      },
       ],
     },
     {
