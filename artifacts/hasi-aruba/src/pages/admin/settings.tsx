@@ -18,6 +18,11 @@ interface PlatformSettings {
   preferredProviderEarlyAccessMinutes: number;
   maxActiveInvitations: number;
   targetValidOptions: number;
+  assistEnabled: boolean;
+  assistJobEnabled: boolean;
+  assistProviderEnabled: boolean;
+  assistCompletionEnabled: boolean;
+  assistTranslationEnabled: boolean;
 }
 
 export default function AdminSettingsPage() {
@@ -152,6 +157,86 @@ export default function AdminSettingsPage() {
                 <div className="space-y-1.5">
                   <Label htmlFor="founding-jobs">Free jobs for founding providers</Label>
                   <Input id="founding-jobs" type="number" min={0} max={20} value={settings.foundingProviderFreeJobs} onChange={e => update('foundingProviderFreeJobs', parseInt(e.target.value) || 2)} className="max-w-[120px]" />
+                </div>
+              </CardContent>
+            </Card>
+
+            {/* Hasi Assist */}
+            <Card>
+              <CardHeader className="pb-3">
+                <CardTitle className="text-base">🤖 Hasi Assist</CardTitle>
+              </CardHeader>
+              <CardContent className="space-y-4">
+                <div className="flex items-center gap-3">
+                  <input
+                    type="checkbox"
+                    id="assist-enabled"
+                    checked={settings.assistEnabled ?? false}
+                    onChange={e => update('assistEnabled', e.target.checked)}
+                    className="h-4 w-4"
+                  />
+                  <div>
+                    <Label htmlFor="assist-enabled">Enable Hasi Assist</Label>
+                    <p className="text-xs text-muted-foreground">Master switch — turn off to disable all AI-assisted features across the platform.</p>
+                  </div>
+                </div>
+                <div className={`space-y-3 pl-7 ${!settings.assistEnabled ? 'opacity-40 pointer-events-none' : ''}`}>
+                  <div className="flex items-center gap-3">
+                    <input
+                      type="checkbox"
+                      id="assist-job"
+                      checked={settings.assistJobEnabled ?? true}
+                      onChange={e => update('assistJobEnabled', e.target.checked)}
+                      disabled={!settings.assistEnabled}
+                      className="h-4 w-4"
+                    />
+                    <div>
+                      <Label htmlFor="assist-job">Job Draft</Label>
+                      <p className="text-xs text-muted-foreground">Allow Hasi Assist to generate job descriptions from provider inputs.</p>
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-3">
+                    <input
+                      type="checkbox"
+                      id="assist-provider"
+                      checked={settings.assistProviderEnabled ?? true}
+                      onChange={e => update('assistProviderEnabled', e.target.checked)}
+                      disabled={!settings.assistEnabled}
+                      className="h-4 w-4"
+                    />
+                    <div>
+                      <Label htmlFor="assist-provider">Provider Response</Label>
+                      <p className="text-xs text-muted-foreground">Allow Hasi Assist to help providers draft responses to customers.</p>
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-3">
+                    <input
+                      type="checkbox"
+                      id="assist-completion"
+                      checked={settings.assistCompletionEnabled ?? true}
+                      onChange={e => update('assistCompletionEnabled', e.target.checked)}
+                      disabled={!settings.assistEnabled}
+                      className="h-4 w-4"
+                    />
+                    <div>
+                      <Label htmlFor="assist-completion">Completion Description</Label>
+                      <p className="text-xs text-muted-foreground">Allow Hasi Assist to draft the completion summary when a job is marked done.</p>
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-3">
+                    <input
+                      type="checkbox"
+                      id="assist-translation"
+                      checked={settings.assistTranslationEnabled ?? true}
+                      onChange={e => update('assistTranslationEnabled', e.target.checked)}
+                      disabled={!settings.assistEnabled}
+                      className="h-4 w-4"
+                    />
+                    <div>
+                      <Label htmlFor="assist-translation">Translation</Label>
+                      <p className="text-xs text-muted-foreground">Allow Hasi Assist to translate content between languages.</p>
+                    </div>
+                  </div>
                 </div>
               </CardContent>
             </Card>
