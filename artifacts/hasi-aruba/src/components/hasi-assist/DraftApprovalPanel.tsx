@@ -12,6 +12,8 @@ export interface DraftFields {
   description: string;
   /** Technician instructions / key tasks */
   keyTasks: string[];
+  /** Suggested property name extracted from the raw text */
+  propertyName?: string;
 }
 
 interface DraftApprovalPanelProps {
@@ -89,6 +91,22 @@ export function DraftApprovalPanel({
       </div>
 
       <div className="p-4 space-y-4">
+
+        {/* Property name — only shown when AI suggested one */}
+        {editedDraft.propertyName !== undefined && (
+          <div className="space-y-1">
+            <Label className="text-xs font-medium">
+              Property Name / Nombre de propiedad
+            </Label>
+            <Input
+              value={editedDraft.propertyName}
+              onChange={(e) => setEditedDraft((d) => ({ ...d, propertyName: e.target.value }))}
+              className="bg-background"
+              placeholder="e.g. Eagle Beach Resort"
+            />
+            <p className="text-[10px] text-muted-foreground">Suggested by Hasi Assist — edit if needed / Sugerido por Hasi Assist — edita si es necesario</p>
+          </div>
+        )}
 
         {/* Title */}
         <div className="space-y-1">

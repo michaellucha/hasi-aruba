@@ -600,6 +600,7 @@ Your task is to take rough notes about a maintenance or property-services job an
 - Do NOT invent details not mentioned in the input
 - Do NOT include prices, contact information, URLs, or personal data
 - Structure: title (short), description (2–4 sentences), and a list of key tasks
+- If a property or location name is clearly mentioned (e.g. "Bakval 7B", "Eagle Beach Resort", "Villa Paradera"), extract it as propertyName (plain name only, no address or unit info). Leave propertyName empty string if unclear.
 Return only the JSON.`;
 
   const jsonSchema = {
@@ -608,8 +609,9 @@ Return only the JSON.`;
       title: { type: "string" },
       description: { type: "string" },
       keyTasks: { type: "array", items: { type: "string" } },
+      propertyName: { type: "string" },
     },
-    required: ["title", "description", "keyTasks"],
+    required: ["title", "description", "keyTasks", "propertyName"],
     additionalProperties: false,
   };
 

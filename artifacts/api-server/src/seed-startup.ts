@@ -794,10 +794,11 @@ export async function runSeed(): Promise<void> {
     logger.warn({ err }, "Backfill for eligible job materials amounts failed — will retry on next boot");
   }
 
-  // Migration: Hasi Assist — AI writing feature audit table + platform_settings toggles
-  try {
-    await db.execute(sql`
-      CREATE TABLE IF NOT EXISTS ai_assist_events (
+  // Migration: Hasi Assist — AI writing feature audit table + platform_settings toggles.
+  // Runs on every boot; all statements use IF NOT EXISTS so they are idempotent.
+  // Each statement is wrapped individually so one failure never silently skips the rest.
+  for (const { label, stmt } of [
+    { label: "CREATE ai_assist_events", stmt: sql`CREATE TABLE IF NOT EXISTS ai_assist_events (
         id text PRIMARY KEY,
         tenant_id text NOT NULL,
         user_id text NOT NULL,
@@ -818,65 +819,25 @@ export async function runSeed(): Promise<void> {
         estimated_cost real,
         error_code text,
         created_at timestamptz NOT NULL DEFAULT now()
-      )
-    `);
-    await db.execute(sql`CREATE INDEX IF NOT EXISTS ai_assist_events_user_id_idx ON ai_assist_events(user_id)`);
-    await db.execute(sql`CREATE INDEX IF NOT EXISTS ai_assist_events_tenant_id_idx ON ai_assist_events(tenant_id)`);
-    await db.execute(sql`CREATE INDEX IF NOT EXISTS ai_assist_events_created_at_idx ON ai_assist_events(created_at)`);
-    await db.execute(sql`ALTER TABLE platform_settings ADD COLUMN IF NOT EXISTS assist_enabled boolean NOT NULL DEFAULT false`);
-    await db.execute(sql`ALTER TABLE platform_settings ADD COLUMN IF NOT EXISTS assist_job_enabled boolean NOT NULL DEFAULT true`);
-    await db.execute(sql`ALTER TABLE platform_settings ADD COLUMN IF NOT EXISTS assist_provider_enabled boolean NOT NULL DEFAULT true`);
-    await db.execute(sql`ALTER TABLE platform_settings ADD COLUMN IF NOT EXISTS assist_completion_enabled boolean NOT NULL DEFAULT true`);
-    await db.execute(sql`ALTER TABLE platform_settings ADD COLUMN IF NOT EXISTS assist_translation_enabled boolean NOT NULL DEFAULT true`);
-    await db.execute(sql`ALTER TABLE platform_settings ADD COLUMN IF NOT EXISTS assist_daily_limit_per_user integer NOT NULL DEFAULT 20`);
-    await db.execute(sql`ALTER TABLE platform_settings ADD COLUMN IF NOT EXISTS assist_hourly_limit_per_user integer NOT NULL DEFAULT 10`);
-    await db.execute(sql`ALTER TABLE platform_settings ADD COLUMN IF NOT EXISTS assist_daily_limit_per_org integer NOT NULL DEFAULT 100`);
-    await db.execute(sql`ALTER TABLE platform_settings ADD COLUMN IF NOT EXISTS assist_model_override text`);
-    logger.info("Schema migration applied: ai_assist_events table + platform_settings assist columns");
-  } catch (err: any) {
-    logger.warn({ err }, "Hasi Assist migration check failed (may already exist)");
+      )` },
+    { label: "INDEX user_id",   stmt: sql`CREATE INDEX IF NOT EXISTS ai_assist_events_user_id_idx   ON ai_assist_events(user_id)` },
+    { label: "INDEX tenant_id", stmt: sql`CREATE INDEX IF NOT EXISTS ai_assist_events_tenant_id_idx ON ai_assist_events(tenant_id)` },
+    { label: "INDEX created_at",stmt: sql`CREATE INDEX IF NOT EXISTS ai_assist_events_created_at_idx ON ai_assist_events(created_at)` },
+    { label: "ADD assist_enabled",              stmt: sql`ALTER TABLE platform_settings ADD COLUMN IF NOT EXISTS assist_enabled boolean NOT NULL DEFAULT false` },
+    { label: "ADD assist_job_enabled",          stmt: sql`ALTER TABLE platform_settings ADD COLUMN IF NOT EXISTS assist_job_enabled boolean NOT NULL DEFAULT true` },
+    { label: "ADD assist_provider_enabled",     stmt: sql`ALTER TABLE platform_settings ADD COLUMN IF NOT EXISTS assist_provider_enabled boolean NOT NULL DEFAULT true` },
+    { label: "ADD assist_completion_enabled",   stmt: sql`ALTER TABLE platform_settings ADD COLUMN IF NOT EXISTS assist_completion_enabled boolean NOT NULL DEFAULT true` },
+    { label: "ADD assist_translation_enabled",  stmt: sql`ALTER TABLE platform_settings ADD COLUMN IF NOT EXISTS assist_translation_enabled boolean NOT NULL DEFAULT true` },
+    { label: "ADD assist_daily_limit_per_user", stmt: sql`ALTER TABLE platform_settings ADD COLUMN IF NOT EXISTS assist_daily_limit_per_user integer NOT NULL DEFAULT 20` },
+    { label: "ADD assist_hourly_limit_per_user",stmt: sql`ALTER TABLE platform_settings ADD COLUMN IF NOT EXISTS assist_hourly_limit_per_user integer NOT NULL DEFAULT 10` },
+    { label: "ADD assist_daily_limit_per_org",  stmt: sql`ALTER TABLE platform_settings ADD COLUMN IF NOT EXISTS assist_daily_limit_per_org integer NOT NULL DEFAULT 100` },
+    { label: "ADD assist_model_override",       stmt: sql`ALTER TABLE platform_settings ADD COLUMN IF NOT EXISTS assist_model_override text` },
+  ] as const) {
+    try {
+      await db.execute(stmt);
+    } catch (err: any) {
+      logger.warn({ err, step: label }, "Hasi Assist migration step failed");
+    }
   }
-
-  // Migration: Hasi Assist — AI writing feature audit table + platform_settings toggles
-  try {
-    await db.execute(sql`
-      CREATE TABLE IF NOT EXISTS ai_assist_events (
-        id text PRIMARY KEY,
-        tenant_id text NOT NULL,
-        user_id text NOT NULL,
-        user_role text NOT NULL,
-        feature_type text NOT NULL,
-        related_record_id text,
-        prompt_version text NOT NULL DEFAULT 'v1',
-        model_name text NOT NULL,
-        request_status text NOT NULL DEFAULT 'pending',
-        sanitized_input text,
-        sanitized_input_hash text,
-        ai_draft text,
-        final_approved_text text,
-        approved_by_user text,
-        approved_at timestamptz,
-        input_tokens integer,
-        output_tokens integer,
-        estimated_cost real,
-        error_code text,
-        created_at timestamptz NOT NULL DEFAULT now()
-      )
-    `);
-    await db.execute(sql`CREATE INDEX IF NOT EXISTS ai_assist_events_user_id_idx ON ai_assist_events(user_id)`);
-    await db.execute(sql`CREATE INDEX IF NOT EXISTS ai_assist_events_tenant_id_idx ON ai_assist_events(tenant_id)`);
-    await db.execute(sql`CREATE INDEX IF NOT EXISTS ai_assist_events_created_at_idx ON ai_assist_events(created_at)`);
-    await db.execute(sql`ALTER TABLE platform_settings ADD COLUMN IF NOT EXISTS assist_enabled boolean NOT NULL DEFAULT false`);
-    await db.execute(sql`ALTER TABLE platform_settings ADD COLUMN IF NOT EXISTS assist_job_enabled boolean NOT NULL DEFAULT true`);
-    await db.execute(sql`ALTER TABLE platform_settings ADD COLUMN IF NOT EXISTS assist_provider_enabled boolean NOT NULL DEFAULT true`);
-    await db.execute(sql`ALTER TABLE platform_settings ADD COLUMN IF NOT EXISTS assist_completion_enabled boolean NOT NULL DEFAULT true`);
-    await db.execute(sql`ALTER TABLE platform_settings ADD COLUMN IF NOT EXISTS assist_translation_enabled boolean NOT NULL DEFAULT true`);
-    await db.execute(sql`ALTER TABLE platform_settings ADD COLUMN IF NOT EXISTS assist_daily_limit_per_user integer NOT NULL DEFAULT 20`);
-    await db.execute(sql`ALTER TABLE platform_settings ADD COLUMN IF NOT EXISTS assist_hourly_limit_per_user integer NOT NULL DEFAULT 10`);
-    await db.execute(sql`ALTER TABLE platform_settings ADD COLUMN IF NOT EXISTS assist_daily_limit_per_org integer NOT NULL DEFAULT 100`);
-    await db.execute(sql`ALTER TABLE platform_settings ADD COLUMN IF NOT EXISTS assist_model_override text`);
-    logger.info("Schema migration applied: ai_assist_events table + platform_settings assist columns");
-  } catch (err: any) {
-    logger.warn({ err }, "Hasi Assist migration check failed (may already exist)");
-  }
+  logger.info("Hasi Assist schema migration complete");
 }

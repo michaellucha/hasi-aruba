@@ -39,6 +39,17 @@ import {
   getHasiAssistSettings,
 } from '@workspace/api-client-react';
 
+// ─── Helpers ─────────────────────────────────────────────────────────────────
+
+function isValidUrl(value: string): boolean {
+  try {
+    const url = new URL(value);
+    return url.protocol === 'http:' || url.protocol === 'https:';
+  } catch {
+    return false;
+  }
+}
+
 // ─── Types ───────────────────────────────────────────────────────────────────
 
 interface ClientOrg { id: string; name: string; isActive: boolean; }
@@ -264,13 +275,15 @@ export default function AdminDirectPage() {
     // Populate form fields — do NOT submit
     setForm((f) => ({
       ...f,
+      // Populate property name from AI draft if the field is still empty
+      propertyName: fields.propertyName?.trim() ? (f.propertyName || fields.propertyName.trim()) : f.propertyName,
       title: fields.title,
       description: fields.description,
       adminNotes: fields.keyTasks.length
         ? fields.keyTasks.map((t, i) => `${i + 1}. ${t}`).join('\n')
         : f.adminNotes,
-      // Write confirmed map link into the mapLink field — it was never sent to AI
-      mapLink: confirmedMapLink ?? f.mapLink,
+      // Write confirmed map link into the mapLink field only if it's a valid URL
+      mapLink: (confirmedMapLink && isValidUrl(confirmedMapLink)) ? confirmedMapLink : f.mapLink,
     }));
 
     setAssistStep('done');
@@ -306,6 +319,14 @@ export default function AdminDirectPage() {
       });
       return;
     }
+    if (form.mapLink && !isValidUrl(form.mapLink)) {
+      toast({
+        title: 'Invalid Map Link',
+        description: 'Map Link must be a valid URL starting with https:// (e.g. https://maps.google.com/…). Clear it or fix it before saving.',
+        variant: 'destructive',
+      });
+      return;
+    }
     setSaving(true);
     try {
       const res = await fetch('/api/admin/direct/assignments', {
@@ -337,7 +358,7 @@ export default function AdminDirectPage() {
     serverPreview?.sanitizedText ?? sanitizeResult?.sanitizedText ?? '';
   // Redacted types from the server response (authoritative) or local extraction.
   const modalRedactedTypes: string[] =
-    serverPreview?.redactedTypes ?? sanitizeResult?.protectedFields.map((f) => f.type) ?? [];
+    serverPreview?.redactedTypes ?? sanitizeResult?.protectedFields.map((f: { type: string }) => f.type) ?? [];
   // Protected fields list is always derived from local extraction (for display only).
   const modalProtectedFields = sanitizeResult?.protectedFields ?? [];
   const modalMapLinks = sanitizeResult?.mapLinks ?? [];
