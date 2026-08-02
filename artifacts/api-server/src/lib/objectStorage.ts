@@ -111,6 +111,45 @@ export class ObjectStorageService {
     return new Response(webStream, { headers });
   }
 
+  /**
+   * Upload a Buffer directly to private object storage.
+   * Returns a normalized `/objects/...` path suitable for storing in the DB
+   * and passing back to getObjectEntityFile / getSignedDownloadURL.
+   *
+   * @param buffer      The content to upload.
+   * @param subPath     Path relative to PRIVATE_OBJECT_DIR, e.g. 'direct-invoices/abc.pdf'
+   * @param contentType MIME type.
+   */
+  async saveBufferAsPrivateObject(
+    buffer: Buffer,
+    subPath: string,
+    contentType: string,
+  ): Promise<string> {
+    const privateObjectDir = this.getPrivateObjectDir();
+    const fullPath = `${privateObjectDir.replace(/\/$/, '')}/${subPath}`;
+    const { bucketName, objectName } = parseObjectPath(fullPath);
+    const bucket = objectStorageClient.bucket(bucketName);
+    const file = bucket.file(objectName);
+    await file.save(buffer, { contentType, resumable: false });
+    return `/objects/${subPath}`;
+  }
+
+  /**
+   * Return a short-lived signed GET URL for a normalized `/objects/...` path.
+   * Use this so the browser can download directly from GCS.
+   */
+  async getSignedDownloadURL(objectPath: string, ttlSec: number = 300): Promise<string> {
+    const objectFile = await this.getObjectEntityFile(objectPath);
+    const [metadata] = await objectFile.getMetadata();
+    const parts = objectPath.slice(1).split('/'); // ['objects', ...]
+    const entityId = parts.slice(1).join('/');
+    let entityDir = this.getPrivateObjectDir();
+    if (!entityDir.endsWith('/')) entityDir = `${entityDir}/`;
+    const fullPath = `${entityDir}${entityId}`;
+    const { bucketName, objectName } = parseObjectPath(fullPath);
+    return signObjectURL({ bucketName, objectName, method: 'GET', ttlSec });
+  }
+
   async getObjectEntityUploadURL(): Promise<string> {
     const privateObjectDir = this.getPrivateObjectDir();
     if (!privateObjectDir) {

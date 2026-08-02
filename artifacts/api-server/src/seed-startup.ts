@@ -500,4 +500,65 @@ export async function runSeed(): Promise<void> {
     ]);
     logger.info("Seeded 5 pricing tiers");
   }
+
+  // Migration: invoice_sequence table (used by Direct invoice finalization)
+  try {
+    await db.execute(sql`
+      CREATE TABLE IF NOT EXISTS invoice_sequence (
+        id text PRIMARY KEY,
+        last_number integer NOT NULL DEFAULT 0
+      )
+    `);
+    logger.info("Schema migration applied: invoice_sequence table");
+  } catch (err) {
+    logger.warn({ err }, "invoice_sequence migration check failed (may already exist)");
+  }
+
+  // Migration: Hasi Direct invoice tables (Task #108)
+  try {
+    await db.execute(sql`
+      CREATE TABLE IF NOT EXISTS direct_invoices (
+        id text PRIMARY KEY,
+        provider_id text NOT NULL REFERENCES provider_profiles(id),
+        client_org_id text NOT NULL REFERENCES direct_client_organizations(id),
+        invoice_number text,
+        billing_period text,
+        status text NOT NULL DEFAULT 'draft',
+        language text NOT NULL DEFAULT 'en',
+        invoice_date text,
+        subtotal real NOT NULL DEFAULT 0,
+        tax_amount real NOT NULL DEFAULT 0,
+        total_amount real NOT NULL DEFAULT 0,
+        currency text NOT NULL DEFAULT 'AWG',
+        pdf_storage_key text,
+        proof_of_work_pdf_storage_key text,
+        finalized_at timestamptz,
+        created_at timestamptz NOT NULL DEFAULT now(),
+        updated_at timestamptz NOT NULL DEFAULT now()
+      )
+    `);
+    await db.execute(sql`
+      CREATE TABLE IF NOT EXISTS direct_invoice_jobs (
+        id text PRIMARY KEY,
+        invoice_id text NOT NULL REFERENCES direct_invoices(id),
+        eligible_job_id text NOT NULL REFERENCES direct_eligible_jobs(id),
+        assignment_id text NOT NULL,
+        approved_amount real NOT NULL,
+        created_at timestamptz NOT NULL DEFAULT now()
+      )
+    `);
+    // Drop the stale UNIQUE constraint on eligible_job_id if it was added in a
+    // previous boot (before we switched to finalization-time locking).
+    await db.execute(sql`
+      ALTER TABLE direct_invoice_jobs
+        DROP CONSTRAINT IF EXISTS direct_invoice_jobs_eligible_job_id_unique
+    `).catch(() => null);
+    await db.execute(sql`
+      ALTER TABLE direct_invoice_jobs
+        DROP CONSTRAINT IF EXISTS direct_invoice_jobs_eligible_job_id_key
+    `).catch(() => null);
+    logger.info("Schema migration applied: direct_invoices + direct_invoice_jobs tables");
+  } catch (err) {
+    logger.warn({ err }, "direct_invoices migration check failed (may already exist)");
+  }
 }

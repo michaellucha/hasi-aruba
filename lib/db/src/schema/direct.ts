@@ -138,6 +138,49 @@ export const directEligibleJobsTable = pgTable("direct_eligible_jobs", {
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 });
 
+// ─── Direct Invoices ─────────────────────────────────────────────────────────
+// One invoice groups multiple approved direct jobs for a single client org.
+// Only the provider creates and finalizes it. On finalization:
+//   - invoice number is locked from invoiceSequenceTable
+//   - PDFs are generated and stored in object storage
+//   - directEligibleJobs rows are stamped with invoicedAt + invoiceId
+
+export const directInvoicesTable = pgTable("direct_invoices", {
+  id: text("id").primaryKey(),
+  providerId: text("provider_id").notNull().references(() => providerProfilesTable.id),
+  clientOrgId: text("client_org_id").notNull().references(() => directClientOrganizationsTable.id),
+  invoiceNumber: text("invoice_number"),             // null until finalized
+  billingPeriod: text("billing_period"),             // YYYY-MM, user-supplied
+  status: text("status").notNull().default("draft"), // 'draft' | 'finalized'
+  language: text("language").notNull().default("en"),
+  invoiceDate: text("invoice_date"),                 // defaults to finalization date
+  subtotal: real("subtotal").notNull().default(0),
+  taxAmount: real("tax_amount").notNull().default(0),
+  totalAmount: real("total_amount").notNull().default(0),
+  currency: text("currency").notNull().default("AWG"),
+  pdfStorageKey: text("pdf_storage_key"),            // set when finalized, never overwritten
+  proofOfWorkPdfStorageKey: text("proof_of_work_pdf_storage_key"), // set when finalized
+  finalizedAt: timestamp("finalized_at", { withTimezone: true }),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow().$onUpdate(() => new Date()),
+});
+
+// ─── Direct Invoice Jobs Junction ────────────────────────────────────────────
+// Links eligible jobs to a direct invoice. The UNIQUE constraint on
+// eligible_job_id is the DB-level lock preventing double-invoicing.
+
+export const directInvoiceJobsTable = pgTable("direct_invoice_jobs", {
+  id: text("id").primaryKey(),
+  invoiceId: text("invoice_id").notNull().references(() => directInvoicesTable.id),
+  // No UNIQUE here — the same eligible job may appear in multiple drafts.
+  // Exclusivity is enforced at finalization time via FOR UPDATE row locks on the
+  // directEligibleJobsTable rows and an invoicedAt check inside the transaction.
+  eligibleJobId: text("eligible_job_id").notNull().references(() => directEligibleJobsTable.id),
+  assignmentId: text("assignment_id").notNull(), // denormalized
+  approvedAmount: real("approved_amount").notNull(), // snapshot from eligible job
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
 // ─── Types ───────────────────────────────────────────────────────────────────
 
 export type DirectClientOrg = typeof directClientOrganizationsTable.$inferSelect;
@@ -145,3 +188,5 @@ export type DirectAssignment = typeof directAssignmentsTable.$inferSelect;
 export type DirectAssignmentInvite = typeof directAssignmentInvitesTable.$inferSelect;
 export type DirectAssignmentAudit = typeof directAssignmentAuditTable.$inferSelect;
 export type DirectEligibleJob = typeof directEligibleJobsTable.$inferSelect;
+export type DirectInvoice = typeof directInvoicesTable.$inferSelect;
+export type DirectInvoiceJob = typeof directInvoiceJobsTable.$inferSelect;

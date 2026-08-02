@@ -4,12 +4,14 @@
  * Additional guard: requires hasDirectApproved = true on the provider profile.
  */
 import { Router } from "express";
-import { db, directAssignmentsTable, directAssignmentInvitesTable, directAssignmentAuditTable, directClientOrganizationsTable, providerProfilesTable, directEligibleJobsTable } from "@workspace/db";
-import { eq, desc, and, isNull, inArray } from "drizzle-orm";
+import { db, directAssignmentsTable, directAssignmentInvitesTable, directAssignmentAuditTable, directClientOrganizationsTable, providerProfilesTable, directEligibleJobsTable, directInvoicesTable, directInvoiceJobsTable, invoiceSequenceTable, providerInvoiceTemplatesTable } from "@workspace/db";
+import { eq, desc, and, isNull, inArray, sql } from "drizzle-orm";
 import { requireAuth, type AuthenticatedRequest } from "../lib/auth";
 import { generateId } from "../lib/tokens";
 import { notify, notifyAdmin } from "../lib/notify";
 import { sendEmail, directChangesRequestedEmail, directCompletionApprovedEmail, directCompletionRejectedEmail } from "../lib/email";
+import { ObjectStorageService } from "../lib/objectStorage";
+import { generateInvoicePdf, generateProofOfWorkPdf } from "../lib/directInvoicePdf";
 
 const router = Router();
 
@@ -663,6 +665,554 @@ router.get("/eligible-jobs", async (req, res) => {
     assignmentType: r.assignmentType,
     clientOrgName: r.orgName,
   })));
+});
+
+// ─── Direct Invoice routes ─────────────────────────────────────────────────────
+// All routes mounted under /api/provider/direct/invoices
+
+const objectStorageService = new ObjectStorageService();
+
+// Helper: load an invoice that belongs to the calling provider
+async function getProviderInvoice(id: string, pid: string) {
+  const [inv] = await db.select().from(directInvoicesTable)
+    .where(and(eq(directInvoicesTable.id, id), eq(directInvoicesTable.providerId, pid)))
+    .limit(1);
+  return inv ?? null;
+}
+
+// Helper: load jobs for an invoice
+async function getInvoiceJobs(invoiceId: string) {
+  return db.select({
+    job: directInvoiceJobsTable,
+    assignmentNumber: directAssignmentsTable.assignmentNumber,
+    propertyName: directAssignmentsTable.propertyName,
+    completionDate: directAssignmentsTable.completionDate,
+    completionDescription: directAssignmentsTable.completionDescription,
+    completionImagesJson: directAssignmentsTable.completionImagesJson,
+    completionBreakdownJson: directAssignmentsTable.completionBreakdownJson,
+  })
+    .from(directInvoiceJobsTable)
+    .leftJoin(directAssignmentsTable, eq(directInvoiceJobsTable.assignmentId, directAssignmentsTable.id))
+    .where(eq(directInvoiceJobsTable.invoiceId, invoiceId))
+    .orderBy(directInvoiceJobsTable.createdAt);
+}
+
+// GET /api/provider/direct/invoices  — list all direct invoices for the provider
+router.get("/invoices", async (req, res) => {
+  const pid = providerId(req as unknown as AuthenticatedRequest);
+  const invoices = await db.select().from(directInvoicesTable)
+    .where(eq(directInvoicesTable.providerId, pid))
+    .orderBy(desc(directInvoicesTable.createdAt));
+
+  // Attach job counts
+  const result = await Promise.all(invoices.map(async inv => {
+    const jobs = await getInvoiceJobs(inv.id);
+    return { ...inv, jobCount: jobs.length };
+  }));
+  res.json(result);
+});
+
+// POST /api/provider/direct/invoices  — create a draft invoice
+router.post("/invoices", async (req, res) => {
+  const pid = providerId(req as unknown as AuthenticatedRequest);
+  const { clientOrgId, billingPeriod, eligibleJobIds, language, invoiceDate } = req.body ?? {};
+
+  if (!clientOrgId || !Array.isArray(eligibleJobIds) || eligibleJobIds.length === 0) {
+    res.status(400).json({ error: "clientOrgId and at least one eligibleJobId are required" });
+    return;
+  }
+
+  // Verify all eligible jobs belong to this provider + same client org + not yet invoiced
+  const jobs = await db.select().from(directEligibleJobsTable)
+    .where(and(
+      inArray(directEligibleJobsTable.id, eligibleJobIds),
+      eq(directEligibleJobsTable.providerId, pid),
+      eq(directEligibleJobsTable.clientOrgId, clientOrgId),
+      isNull(directEligibleJobsTable.invoicedAt),
+    ));
+
+  if (jobs.length !== eligibleJobIds.length) {
+    res.status(400).json({ error: "One or more jobs are invalid, already invoiced, or belong to a different client" });
+    return;
+  }
+
+  // Get provider template for currency
+  const [template] = await db.select().from(providerInvoiceTemplatesTable)
+    .where(eq(providerInvoiceTemplatesTable.providerId, pid)).limit(1);
+  const currency = jobs[0]?.approvedAmount !== undefined
+    ? (template?.defaultCurrency ?? "AWG")
+    : "AWG";
+
+  const subtotal = jobs.reduce((s, j) => s + (j.approvedAmount ?? 0), 0);
+  const taxAmount = template?.taxApplicable && template.taxPercentage
+    ? Math.round((subtotal * template.taxPercentage / 100) * 100) / 100
+    : 0;
+  const totalAmount = subtotal + taxAmount;
+
+  const invoiceId = generateId();
+  const [invoice] = await db.insert(directInvoicesTable).values({
+    id: invoiceId,
+    providerId: pid,
+    clientOrgId,
+    billingPeriod: billingPeriod ?? null,
+    invoiceDate: invoiceDate ?? null,
+    status: "draft",
+    language: language ?? "en",
+    subtotal,
+    taxAmount,
+    totalAmount,
+    currency,
+  }).returning();
+
+  // Insert junction rows (not yet locking eligible jobs — that happens at finalize)
+  await db.insert(directInvoiceJobsTable).values(
+    jobs.map(j => ({
+      id: generateId(),
+      invoiceId,
+      eligibleJobId: j.id,
+      assignmentId: j.assignmentId,
+      approvedAmount: j.approvedAmount,
+    }))
+  );
+
+  res.status(201).json(invoice);
+});
+
+// GET /api/provider/direct/invoices/:id  — get invoice with job details
+router.get("/invoices/:id", async (req, res) => {
+  const pid = providerId(req as unknown as AuthenticatedRequest);
+  const inv = await getProviderInvoice(req.params.id, pid);
+  if (!inv) { res.status(404).json({ error: "Invoice not found" }); return; }
+
+  const jobs = await getInvoiceJobs(inv.id);
+  const [org] = await db.select({
+    name: directClientOrganizationsTable.name,
+    financeEmail: directClientOrganizationsTable.financeEmail,
+    billingAddress: directClientOrganizationsTable.billingAddress,
+    defaultCurrency: directClientOrganizationsTable.defaultCurrency,
+  }).from(directClientOrganizationsTable)
+    .where(eq(directClientOrganizationsTable.id, inv.clientOrgId)).limit(1);
+
+  res.json({ ...inv, jobs: jobs.map(r => ({ ...r.job, assignmentNumber: r.assignmentNumber, propertyName: r.propertyName, completionDate: r.completionDate, completionDescription: r.completionDescription })), clientOrg: org ?? null });
+});
+
+// PATCH /api/provider/direct/invoices/:id  — update a draft invoice
+router.patch("/invoices/:id", async (req, res) => {
+  const pid = providerId(req as unknown as AuthenticatedRequest);
+  const inv = await getProviderInvoice(req.params.id, pid);
+  if (!inv) { res.status(404).json({ error: "Invoice not found" }); return; }
+  if (inv.status !== "draft") {
+    res.status(400).json({ error: inv.status === "finalized" ? "Cannot edit a finalized invoice" : "Invoice is currently being finalized" });
+    return;
+  }
+
+  const updates: Record<string, unknown> = {};
+  const allowed = ["billingPeriod", "language", "invoiceDate"];
+  for (const f of allowed) {
+    if (req.body[f] !== undefined) updates[f] = req.body[f];
+  }
+
+  // Optionally update job selection
+  if (Array.isArray(req.body.eligibleJobIds)) {
+    const newJobIds: string[] = req.body.eligibleJobIds;
+    if (newJobIds.length === 0) { res.status(400).json({ error: "Must include at least one job" }); return; }
+
+    // Validate all replacement jobs: belong to this provider, the SAME client org as the
+    // invoice, and are not yet invoiced.
+    const jobs = await db.select().from(directEligibleJobsTable)
+      .where(and(
+        inArray(directEligibleJobsTable.id, newJobIds),
+        eq(directEligibleJobsTable.providerId, pid),
+        eq(directEligibleJobsTable.clientOrgId, inv.clientOrgId), // enforce same client
+        isNull(directEligibleJobsTable.invoicedAt),
+      ));
+    if (jobs.length !== newJobIds.length) {
+      res.status(400).json({ error: "One or more jobs are invalid, already invoiced, or belong to a different client" }); return;
+    }
+
+    const [template] = await db.select().from(providerInvoiceTemplatesTable)
+      .where(eq(providerInvoiceTemplatesTable.providerId, pid)).limit(1);
+    const subtotal = jobs.reduce((s, j) => s + (j.approvedAmount ?? 0), 0);
+    const taxAmount = template?.taxApplicable && template.taxPercentage
+      ? Math.round((subtotal * template.taxPercentage / 100) * 100) / 100
+      : 0;
+    updates["subtotal"] = subtotal;
+    updates["taxAmount"] = taxAmount;
+    updates["totalAmount"] = subtotal + taxAmount;
+
+    // Replace junction rows + update invoice totals/status guard in a single transaction.
+    // Matching on status='draft' here makes the whole PATCH atomic: if finalization has
+    // taken the invoice to 'finalizing' between the top check and now, the UPDATE returns
+    // nothing and we 409 without any junction rows having been modified.
+    const updated = await db.transaction(async tx => {
+      await tx.delete(directInvoiceJobsTable).where(eq(directInvoiceJobsTable.invoiceId, inv.id));
+      await tx.insert(directInvoiceJobsTable).values(
+        jobs.map(j => ({ id: generateId(), invoiceId: inv.id, eligibleJobId: j.id, assignmentId: j.assignmentId, approvedAmount: j.approvedAmount }))
+      );
+      const [result] = await tx.update(directInvoicesTable)
+        .set(updates)
+        .where(and(eq(directInvoicesTable.id, inv.id), eq(directInvoicesTable.status, "draft")))
+        .returning();
+      return result ?? null;
+    });
+    if (!updated) { res.status(409).json({ error: "Invoice is no longer editable" }); return; }
+    res.json(updated);
+    return;
+  }
+
+  // Scalar-field-only update (no job replacement) — still guard on 'draft' status
+  if (Object.keys(updates).length === 0) { res.json(inv); return; }
+  const [updated] = await db.update(directInvoicesTable)
+    .set(updates)
+    .where(and(eq(directInvoicesTable.id, inv.id), eq(directInvoicesTable.status, "draft")))
+    .returning();
+  if (!updated) { res.status(409).json({ error: "Invoice is no longer editable" }); return; }
+  res.json(updated);
+});
+
+// DELETE /api/provider/direct/invoices/:id  — delete a draft invoice
+router.delete("/invoices/:id", async (req, res) => {
+  const pid = providerId(req as unknown as AuthenticatedRequest);
+  const inv = await getProviderInvoice(req.params.id, pid);
+  if (!inv) { res.status(404).json({ error: "Invoice not found" }); return; }
+  if (inv.status !== "draft") {
+    res.status(400).json({ error: inv.status === "finalized" ? "Cannot delete a finalized invoice" : "Cannot delete while finalization is in progress" });
+    return;
+  }
+  await db.delete(directInvoiceJobsTable).where(eq(directInvoiceJobsTable.invoiceId, inv.id));
+  // Conditional delete: only succeeds if still in 'draft' state
+  const deleted = await db.delete(directInvoicesTable)
+    .where(and(eq(directInvoicesTable.id, inv.id), eq(directInvoicesTable.status, "draft")))
+    .returning();
+  if (deleted.length === 0) { res.status(409).json({ error: "Invoice is no longer deletable" }); return; }
+  res.json({ ok: true });
+});
+
+// POST /api/provider/direct/invoices/:id/finalize  — generate PDFs and lock
+//
+// Safety contract (prevents PATCH/finalize races and double-invoicing):
+//   Step A  — validate preconditions (read-only)
+//   Step B  — atomic status lock: transition invoice 'draft'→'finalizing' via a conditional
+//             UPDATE inside a transaction; snapshot junction rows from the same transaction.
+//             Concurrent PATCH/DELETE/finalize on the same invoice will find status ≠ 'draft'
+//             and be rejected.  On any subsequent failure, invoice is reverted to 'draft'.
+//   Step C  — lock invoice-sequence row → obtain invoice number
+//   Step D  — generate both PDFs using the locked job snapshot (pure computation)
+//   Step E  — upload both PDFs to object storage
+//   Step F  — commit transaction: FOR UPDATE NOWAIT on eligible-job rows, verify none
+//             invoiced, mark invoiced, update assignments, set invoice 'finalized'
+//   Step G  — on any failure in C–F: revert invoice to 'draft'; cleanup uploaded objects
+router.post("/invoices/:id/finalize", async (req, res) => {
+  const pid = providerId(req as unknown as AuthenticatedRequest);
+  const inv = await getProviderInvoice(req.params.id, pid);
+  if (!inv) { res.status(404).json({ error: "Invoice not found" }); return; }
+  if (inv.status === "finalized") { res.status(400).json({ error: "Invoice is already finalized" }); return; }
+  if (inv.status === "finalizing") { res.status(409).json({ error: "Finalization already in progress. Please wait or refresh." }); return; }
+
+  // ── Step A: precondition checks (read-only) ───────────────────────────────────
+  const [template] = await db.select().from(providerInvoiceTemplatesTable)
+    .where(eq(providerInvoiceTemplatesTable.providerId, pid)).limit(1);
+  if (!template || (!template.kvkNumber && !template.persoonsnummer)) {
+    res.status(422).json({ error: "Invoice template is incomplete. Please add KVK number or Persoonsnummer before finalizing." });
+    return;
+  }
+  if (!template.bankAccountNumber || !template.accountHolderName) {
+    res.status(422).json({ error: "Invoice template is missing bank account details. Please complete your invoice template." });
+    return;
+  }
+
+  const [org] = await db.select().from(directClientOrganizationsTable)
+    .where(eq(directClientOrganizationsTable.id, inv.clientOrgId)).limit(1);
+  if (!org) { res.status(422).json({ error: "Client organization not found" }); return; }
+
+  const [profile] = await db.select({ displayName: providerProfilesTable.displayName })
+    .from(providerProfilesTable).where(eq(providerProfilesTable.id, pid)).limit(1);
+
+  // ── Step B: atomic status lock + junction snapshot ────────────────────────────
+  // Transition 'draft'→'finalizing' inside a transaction, then snapshot the junction
+  // rows.  This prevents any concurrent PATCH/DELETE from altering the job list while
+  // we generate PDFs or upload files.  If the UPDATE finds status ≠ 'draft', another
+  // concurrent finalize already won — return 409.
+  let jobSnapshot: Awaited<ReturnType<typeof getInvoiceJobs>>;
+  try {
+    jobSnapshot = await db.transaction(async tx => {
+      const [locked] = await tx.update(directInvoicesTable)
+        .set({ status: "finalizing" })
+        .where(and(eq(directInvoicesTable.id, inv.id), eq(directInvoicesTable.status, "draft")))
+        .returning({ id: directInvoicesTable.id });
+      if (!locked) throw Object.assign(new Error("LOCK_FAILED"), { code: "LOCK_FAILED" });
+
+      // Snapshot junction rows through `tx` (not global `db`) so the read is
+      // part of this transaction and cannot observe uncommitted PATCH mutations.
+      return tx.select({
+        job: directInvoiceJobsTable,
+        assignmentNumber: directAssignmentsTable.assignmentNumber,
+        propertyName: directAssignmentsTable.propertyName,
+        completionDate: directAssignmentsTable.completionDate,
+        completionDescription: directAssignmentsTable.completionDescription,
+        completionImagesJson: directAssignmentsTable.completionImagesJson,
+        completionBreakdownJson: directAssignmentsTable.completionBreakdownJson,
+      })
+        .from(directInvoiceJobsTable)
+        .leftJoin(directAssignmentsTable, eq(directInvoiceJobsTable.assignmentId, directAssignmentsTable.id))
+        .where(eq(directInvoiceJobsTable.invoiceId, inv.id))
+        .orderBy(directInvoiceJobsTable.createdAt);
+    });
+  } catch (err: any) {
+    if (err?.code === "LOCK_FAILED") {
+      res.status(409).json({ error: "Invoice is no longer in draft state. Refresh and try again." });
+    } else {
+      console.error("Direct invoice: status lock failed", err);
+      res.status(500).json({ error: "Failed to begin finalization. Please try again." });
+    }
+    return;
+  }
+
+  if (jobSnapshot.length === 0) {
+    // Revert immediately — no jobs
+    await db.update(directInvoicesTable).set({ status: "draft" }).where(eq(directInvoicesTable.id, inv.id)).catch(() => null);
+    res.status(422).json({ error: "Invoice has no jobs" });
+    return;
+  }
+
+  const finalizedAt = new Date();
+  const invoiceDate = inv.invoiceDate ?? finalizedAt.toISOString().slice(0, 10);
+  const prefix = template.invoicePrefix ?? "INV";
+  const eligibleIds = jobSnapshot.map(r => r.job.eligibleJobId);
+  const assignmentIds = jobSnapshot.map(r => r.job.assignmentId);
+
+  // Helper to revert invoice to 'draft' on any subsequent failure
+  const revertToDraft = () =>
+    db.update(directInvoicesTable).set({ status: "draft" }).where(eq(directInvoicesTable.id, inv.id)).catch(() => null);
+
+  // ── Step C: lock sequence number ──────────────────────────────────────────────
+  let invoiceNumber: string;
+  try {
+    invoiceNumber = await db.transaction(async tx => {
+      const locked = await tx.execute(
+        sql`INSERT INTO invoice_sequence (id, last_number) VALUES (${pid}, 1)
+            ON CONFLICT (id) DO UPDATE SET last_number = invoice_sequence.last_number + 1
+            RETURNING last_number`
+      );
+      const nextNum = (locked.rows[0] as { last_number: number }).last_number;
+      return `${prefix}-${String(nextNum).padStart(4, "0")}`;
+    });
+  } catch (err) {
+    console.error("Direct invoice: sequence lock failed", err);
+    await revertToDraft();
+    res.status(500).json({ error: "Failed to allocate invoice number. Please try again." });
+    return;
+  }
+
+  // ── Step D: generate PDFs using the locked job snapshot (pure, no IO side effects) ───
+  const lineItems = jobSnapshot.map(r => ({
+    assignmentNumber: r.assignmentNumber ?? "",
+    propertyName: r.propertyName ?? "",
+    completionDate: r.completionDate ?? invoiceDate,
+    description: r.completionDescription ?? "",
+    amount: r.job.approvedAmount,
+  }));
+
+  const kvkDisplay = template.kvkNumber
+    ? `KVK: ${template.kvkNumber}`
+    : template.persoonsnummer
+      ? `Persoonsnummer: ${template.persoonsnummer}`
+      : undefined;
+
+  let invoicePdfBuffer: Buffer;
+  let proofPdfBuffer: Buffer;
+  try {
+    const proofJobs = await Promise.all(jobSnapshot.map(async r => {
+      const imagesRaw: { url: string; mediaType: string }[] = (() => {
+        try { return JSON.parse(r.completionImagesJson ?? "[]"); } catch { return []; }
+      })();
+      const breakdownRaw: { label: string; amount: number }[] = (() => {
+        try { return JSON.parse(r.completionBreakdownJson ?? "[]"); } catch { return []; }
+      })();
+      const photoBuffers: { buffer: Buffer; mimeType: string }[] = [];
+      for (const img of imagesRaw.slice(0, 6)) {
+        if (img.mediaType !== "photo") continue;
+        try {
+          const file = await objectStorageService.getObjectEntityFile(img.url);
+          const [buf] = await file.download();
+          photoBuffers.push({ buffer: buf as unknown as Buffer, mimeType: "image/jpeg" });
+        } catch { /* skip unreadable photos */ }
+      }
+      return {
+        assignmentNumber: r.assignmentNumber ?? "",
+        propertyName: r.propertyName ?? "",
+        completionDate: r.completionDate ?? invoiceDate,
+        description: r.completionDescription ?? "",
+        breakdownItems: breakdownRaw,
+        completionPhotoBuffers: photoBuffers,
+      };
+    }));
+
+    [invoicePdfBuffer, proofPdfBuffer] = await Promise.all([
+      generateInvoicePdf({
+        legalName: template.legalName ?? profile?.displayName ?? "Provider",
+        kvkOrPersoonsnummer: kvkDisplay,
+        businessAddress: template.businessAddress ?? undefined,
+        invoiceEmail: template.invoiceEmail ?? undefined,
+        invoicePhone: template.invoicePhone ?? undefined,
+        accountHolderName: template.accountHolderName ?? undefined,
+        bankName: template.bankName ?? undefined,
+        bankAccountNumber: template.bankAccountNumber ?? undefined,
+        paymentInstructions: template.paymentInstructions ?? undefined,
+        invoiceNotes: template.invoiceNotes ?? undefined,
+        invoiceNumber,
+        invoiceDate,
+        billingPeriod: inv.billingPeriod ?? undefined,
+        currency: inv.currency,
+        language: inv.language,
+        clientOrgName: org.name,
+        clientOrgAddress: org.billingAddress ?? undefined,
+        clientFinanceEmail: org.financeEmail,
+        lineItems,
+        subtotal: inv.subtotal,
+        taxAmount: inv.taxAmount,
+        taxDescription: template.taxDescription ?? undefined,
+        totalAmount: inv.totalAmount,
+      }),
+      generateProofOfWorkPdf({
+        providerName: template.legalName ?? profile?.displayName ?? "Provider",
+        clientOrgName: org.name,
+        invoiceNumber,
+        invoiceDate,
+        currency: inv.currency,
+        jobs: proofJobs,
+      }),
+    ]);
+  } catch (err) {
+    console.error("Direct invoice: PDF generation failed", err);
+    await revertToDraft();
+    res.status(500).json({ error: "Failed to generate invoice PDFs. Please try again." });
+    return;
+  }
+
+  // ── Step E: upload PDFs to object storage ─────────────────────────────────────
+  let invoicePdfKey: string;
+  let proofPdfKey: string;
+  try {
+    const uuid1 = generateId();
+    const uuid2 = generateId();
+    [invoicePdfKey, proofPdfKey] = await Promise.all([
+      objectStorageService.saveBufferAsPrivateObject(
+        invoicePdfBuffer, `direct-invoices/${inv.id}/${uuid1}-invoice.pdf`, "application/pdf"
+      ),
+      objectStorageService.saveBufferAsPrivateObject(
+        proofPdfBuffer, `direct-invoices/${inv.id}/${uuid2}-proof.pdf`, "application/pdf"
+      ),
+    ]);
+  } catch (err) {
+    console.error("Direct invoice: PDF upload failed", err);
+    await revertToDraft();
+    res.status(500).json({ error: "Failed to store invoice PDFs. Please try again." });
+    return;
+  }
+
+  // ── Step F: atomic DB commit with row-level locks ─────────────────────────────
+  let finalized: typeof directInvoicesTable.$inferSelect;
+  try {
+    finalized = await db.transaction(async tx => {
+      // Row-lock the eligible-job rows to prevent concurrent finalization of the same jobs.
+      // NOWAIT: if another transaction already holds the lock, fail fast instead of deadlocking.
+      if (eligibleIds.length > 0) {
+        await tx.execute(
+          sql`SELECT id FROM direct_eligible_jobs WHERE id = ANY(ARRAY[${sql.raw(eligibleIds.map(id => `'${id.replace(/'/g, "''")}'`).join(','))}]::text[]) FOR UPDATE NOWAIT`
+        );
+      }
+
+      // Idempotency: reject if any job was invoiced since the status-lock snapshot
+      const alreadyInvoiced = await tx.select({ id: directEligibleJobsTable.id })
+        .from(directEligibleJobsTable)
+        .where(and(
+          inArray(directEligibleJobsTable.id, eligibleIds),
+          sql`invoiced_at IS NOT NULL`,
+        ));
+      if (alreadyInvoiced.length > 0) {
+        throw Object.assign(new Error("ALREADY_INVOICED"), { code: "ALREADY_INVOICED" });
+      }
+
+      // Mark eligible jobs invoiced
+      await tx.update(directEligibleJobsTable)
+        .set({ invoicedAt: finalizedAt, invoiceId: inv.id })
+        .where(inArray(directEligibleJobsTable.id, eligibleIds));
+
+      // Mark assignments invoiced
+      await tx.update(directAssignmentsTable)
+        .set({ status: "invoiced" })
+        .where(inArray(directAssignmentsTable.id, assignmentIds));
+
+      // Finalize the invoice record — transition from 'finalizing' to 'finalized'.
+      // Matching on 'finalizing' ensures only our request completes this (Step B set it).
+      const [result] = await tx.update(directInvoicesTable).set({
+        invoiceNumber,
+        invoiceDate,
+        status: "finalized",
+        finalizedAt,
+        pdfStorageKey: invoicePdfKey,
+        proofOfWorkPdfStorageKey: proofPdfKey,
+      }).where(and(
+        eq(directInvoicesTable.id, inv.id),
+        eq(directInvoicesTable.status, "finalizing"),
+      )).returning();
+
+      if (!result) throw Object.assign(new Error("LOCK_LOST"), { code: "LOCK_LOST" });
+      return result;
+    });
+  } catch (err: any) {
+    // ── Step G: compensating cleanup of uploaded objects ──────────────────────
+    // Best-effort object deletion; revert invoice to draft so it is retryable.
+    try {
+      const f1 = await objectStorageService.getObjectEntityFile(invoicePdfKey).catch(() => null);
+      const f2 = await objectStorageService.getObjectEntityFile(proofPdfKey).catch(() => null);
+      await Promise.all([f1?.delete().catch(() => null), f2?.delete().catch(() => null)]);
+    } catch { /* best-effort */ }
+    await revertToDraft();
+
+    if (err?.code === "ALREADY_INVOICED") {
+      res.status(409).json({ error: "One or more jobs have already been invoiced. Refresh and try again." });
+      return;
+    }
+    if (err?.code === "LOCK_LOST") {
+      res.status(409).json({ error: "Finalization state was unexpectedly modified. Please try again." });
+      return;
+    }
+    console.error("Direct invoice: commit transaction failed", err);
+    res.status(500).json({ error: "Failed to finalize invoice. Please try again." });
+    return;
+  }
+
+  res.json({ ...finalized, clientFinanceEmail: org.financeEmail });
+});
+
+// GET /api/provider/direct/invoices/:id/pdf/invoice  — signed URL to download invoice PDF
+router.get("/invoices/:id/pdf/invoice", async (req, res) => {
+  const pid = providerId(req as unknown as AuthenticatedRequest);
+  const inv = await getProviderInvoice(req.params.id, pid);
+  if (!inv) { res.status(404).json({ error: "Invoice not found" }); return; }
+  if (!inv.pdfStorageKey) { res.status(404).json({ error: "Invoice PDF not yet generated" }); return; }
+  try {
+    const url = await objectStorageService.getSignedDownloadURL(inv.pdfStorageKey, 300);
+    res.json({ url });
+  } catch {
+    res.status(500).json({ error: "Failed to generate download URL" });
+  }
+});
+
+// GET /api/provider/direct/invoices/:id/pdf/proof  — signed URL to download proof PDF
+router.get("/invoices/:id/pdf/proof", async (req, res) => {
+  const pid = providerId(req as unknown as AuthenticatedRequest);
+  const inv = await getProviderInvoice(req.params.id, pid);
+  if (!inv) { res.status(404).json({ error: "Invoice not found" }); return; }
+  if (!inv.proofOfWorkPdfStorageKey) { res.status(404).json({ error: "Proof of work PDF not yet generated" }); return; }
+  try {
+    const url = await objectStorageService.getSignedDownloadURL(inv.proofOfWorkPdfStorageKey, 300);
+    res.json({ url });
+  } catch {
+    res.status(500).json({ error: "Failed to generate download URL" });
+  }
 });
 
 export default router;

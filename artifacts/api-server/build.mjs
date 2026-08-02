@@ -100,6 +100,9 @@ async function buildAll() {
       "puppeteer",
       "puppeteer-core",
       "electron",
+      // pdfkit bundles fontkit which requires @swc/helpers at runtime; externalize
+      // the whole package so Node resolves it (and its deps) from node_modules.
+      "pdfkit",
     ],
     sourcemap: "linked",
     plugins: [

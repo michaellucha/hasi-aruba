@@ -3,8 +3,9 @@
  * Mounted at /api/admin/direct (inside the admin router which already guards admin/staff)
  */
 import { Router } from "express";
-import { db, directClientOrganizationsTable, directAssignmentsTable, directAssignmentInvitesTable, directAssignmentAuditTable, directAssignmentSequenceTable, providerProfilesTable, providerAccountsTable, providerFeeEntriesTable, pricingTiersTable, platformSettingsTable, directEligibleJobsTable } from "@workspace/db";
+import { db, directClientOrganizationsTable, directAssignmentsTable, directAssignmentInvitesTable, directAssignmentAuditTable, directAssignmentSequenceTable, providerProfilesTable, providerAccountsTable, providerFeeEntriesTable, pricingTiersTable, platformSettingsTable, directEligibleJobsTable, directInvoicesTable, directInvoiceJobsTable } from "@workspace/db";
 import { eq, desc, and, inArray, not, sql } from "drizzle-orm";
+import { ObjectStorageService } from "../lib/objectStorage";
 import { calculatePricingBreakdown } from "../lib/pricing";
 import { generateId } from "../lib/tokens";
 import { logAudit } from "../lib/audit";
@@ -866,6 +867,87 @@ router.get("/providers", async (req, res) => {
       : rows;
 
   res.json(result);
+});
+
+// ─── Admin: Direct Invoices ───────────────────────────────────────────────────
+
+const adminObjectStorage = new ObjectStorageService();
+
+// GET /api/admin/direct/invoices  — list all finalized direct invoices
+router.get("/invoices", async (req, res) => {
+  const rows = await db.select({
+    invoice: directInvoicesTable,
+    providerName: providerProfilesTable.displayName,
+    orgName: directClientOrganizationsTable.name,
+  })
+    .from(directInvoicesTable)
+    .leftJoin(providerProfilesTable, eq(directInvoicesTable.providerId, providerProfilesTable.id))
+    .leftJoin(directClientOrganizationsTable, eq(directInvoicesTable.clientOrgId, directClientOrganizationsTable.id))
+    .orderBy(desc(directInvoicesTable.createdAt));
+
+  res.json(rows.map(r => ({
+    ...r.invoice,
+    providerName: r.providerName,
+    clientOrgName: r.orgName,
+  })));
+});
+
+// GET /api/admin/direct/invoices/:id  — invoice detail with jobs
+router.get("/invoices/:id", async (req, res) => {
+  const [inv] = await db.select().from(directInvoicesTable)
+    .where(eq(directInvoicesTable.id, req.params.id)).limit(1);
+  if (!inv) { res.status(404).json({ error: "Invoice not found" }); return; }
+
+  const jobs = await db.select({
+    job: directInvoiceJobsTable,
+    assignmentNumber: directAssignmentsTable.assignmentNumber,
+    propertyName: directAssignmentsTable.propertyName,
+    completionDate: directAssignmentsTable.completionDate,
+    completionDescription: directAssignmentsTable.completionDescription,
+  })
+    .from(directInvoiceJobsTable)
+    .leftJoin(directAssignmentsTable, eq(directInvoiceJobsTable.assignmentId, directAssignmentsTable.id))
+    .where(eq(directInvoiceJobsTable.invoiceId, inv.id));
+
+  const [provider] = await db.select({ displayName: providerProfilesTable.displayName })
+    .from(providerProfilesTable).where(eq(providerProfilesTable.id, inv.providerId)).limit(1);
+  const [org] = await db.select().from(directClientOrganizationsTable)
+    .where(eq(directClientOrganizationsTable.id, inv.clientOrgId)).limit(1);
+
+  res.json({
+    ...inv,
+    providerName: provider?.displayName,
+    clientOrg: org ?? null,
+    jobs: jobs.map(r => ({ ...r.job, assignmentNumber: r.assignmentNumber, propertyName: r.propertyName, completionDate: r.completionDate })),
+  });
+});
+
+// GET /api/admin/direct/invoices/:id/pdf/invoice  — signed URL for invoice PDF
+router.get("/invoices/:id/pdf/invoice", async (req, res) => {
+  const [inv] = await db.select().from(directInvoicesTable)
+    .where(eq(directInvoicesTable.id, req.params.id)).limit(1);
+  if (!inv) { res.status(404).json({ error: "Invoice not found" }); return; }
+  if (!inv.pdfStorageKey) { res.status(404).json({ error: "PDF not available" }); return; }
+  try {
+    const url = await adminObjectStorage.getSignedDownloadURL(inv.pdfStorageKey, 600);
+    res.json({ url });
+  } catch {
+    res.status(500).json({ error: "Failed to generate download URL" });
+  }
+});
+
+// GET /api/admin/direct/invoices/:id/pdf/proof  — signed URL for proof PDF
+router.get("/invoices/:id/pdf/proof", async (req, res) => {
+  const [inv] = await db.select().from(directInvoicesTable)
+    .where(eq(directInvoicesTable.id, req.params.id)).limit(1);
+  if (!inv) { res.status(404).json({ error: "Invoice not found" }); return; }
+  if (!inv.proofOfWorkPdfStorageKey) { res.status(404).json({ error: "PDF not available" }); return; }
+  try {
+    const url = await adminObjectStorage.getSignedDownloadURL(inv.proofOfWorkPdfStorageKey, 600);
+    res.json({ url });
+  } catch {
+    res.status(500).json({ error: "Failed to generate download URL" });
+  }
 });
 
 export default router;

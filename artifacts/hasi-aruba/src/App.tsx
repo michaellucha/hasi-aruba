@@ -36,6 +36,7 @@ import ProviderReviewsPage from '@/pages/provider/reviews';
 import ProviderMyProfilePage from '@/pages/provider/profile';
 import ProviderDirectPage from '@/pages/provider/direct';
 import ProviderDirectDetailPage from '@/pages/provider/direct-detail';
+import ProviderDirectInvoicesPage from '@/pages/provider/direct-invoices';
 
 // Admin portal
 import AdminLoginPage from '@/pages/admin/login';
@@ -154,6 +155,11 @@ function Router() {
       <Route path="/provider/profile">
         <ProtectedRoute requiredRole="provider" redirectTo="/provider/login">
           <ProviderMyProfilePage />
+        </ProtectedRoute>
+      </Route>
+      <Route path="/provider/direct/invoices">
+        <ProtectedRoute requiredRole="provider" redirectTo="/provider/login">
+          <ProviderDirectInvoicesPage />
         </ProtectedRoute>
       </Route>
       <Route path="/provider/direct/:id">

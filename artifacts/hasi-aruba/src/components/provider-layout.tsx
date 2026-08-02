@@ -51,7 +51,10 @@ export function ProviderLayout({ children }: ProviderLayoutProps) {
     { name: t('provider.statements'), href: '/provider/statements', icon: Receipt },
     { name: t('provider.reviews'), href: '/provider/reviews', icon: Star },
     { name: t('provider.profile'), href: '/provider/profile', icon: User },
-    ...(hasDirectApproved ? [{ name: t('provider.direct'), href: '/provider/direct', icon: Handshake }] : []),
+    ...(hasDirectApproved ? [
+      { name: t('provider.direct'), href: '/provider/direct', icon: Handshake },
+      { name: t('provider.directInvoices'), href: '/provider/direct/invoices', icon: Receipt },
+    ] : []),
   ];
 
   const NavContent = ({ onNavigate }: { onNavigate?: () => void }) => (
