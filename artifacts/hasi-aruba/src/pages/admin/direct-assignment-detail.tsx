@@ -13,6 +13,7 @@ import {
   CheckCircle2, AlertTriangle, XCircle, ImageIcon, FileText, Star,
 } from 'lucide-react';
 import { useToast } from '@/hooks/use-toast';
+import { useAuth } from '@/contexts/auth-context';
 
 interface Invite {
   id: string; providerId: string; status: string; invitedAt: string; respondedAt: string | null;
@@ -91,6 +92,8 @@ export default function AdminDirectAssignmentDetailPage() {
   const [, navigate] = useLocation();
   const params = useParams<{ id: string }>();
   const { toast } = useToast();
+  const { token } = useAuth();
+  const ah = () => ({ Authorization: `Bearer ${token}` });
   const [data, setData] = useState<Detail | null>(null);
   const [loading, setLoading] = useState(true);
 
@@ -126,7 +129,7 @@ export default function AdminDirectAssignmentDetailPage() {
   const [ratingSaving, setRatingSaving] = useState(false);
 
   const loadReview = () => {
-    fetch(`/api/admin/direct/assignments/${params.id}/review`, { credentials: 'include' })
+    fetch(`/api/admin/direct/assignments/${params.id}/review`, { headers: ah() })
       .then(r => r.ok ? r.json() : Promise.reject())
       .then((rev: AdminReview | null) => {
         setAdminReview(rev);
@@ -144,7 +147,7 @@ export default function AdminDirectAssignmentDetailPage() {
 
   const load = () => {
     setLoading(true);
-    fetch(`/api/admin/direct/assignments/${params.id}`, { credentials: 'include' })
+    fetch(`/api/admin/direct/assignments/${params.id}`, { headers: ah() })
       .then(r => r.ok ? r.json() : Promise.reject())
       .then((d: Detail) => {
         setData(d);
@@ -167,8 +170,8 @@ export default function AdminDirectAssignmentDetailPage() {
       if (ratingPunct != null) body.punctualityRating = ratingPunct;
       if (ratingProf != null) body.professionalismRating = ratingProf;
       const res = await fetch(`/api/admin/direct/assignments/${params.id}/review`, {
-        method: 'POST', credentials: 'include',
-        headers: { 'Content-Type': 'application/json' },
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...ah() },
         body: JSON.stringify(body),
       });
       if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error ?? 'Failed');
@@ -186,8 +189,8 @@ export default function AdminDirectAssignmentDetailPage() {
     setSaving(true);
     try {
       const res = await fetch(`/api/admin/direct/assignments/${params.id}`, {
-        method: 'PATCH', credentials: 'include',
-        headers: { 'Content-Type': 'application/json' },
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json', ...ah() },
         body: JSON.stringify({ status: editStatus, adminNotes: editAdminNotes }),
       });
       if (!res.ok) throw new Error();
@@ -224,8 +227,8 @@ export default function AdminDirectAssignmentDetailPage() {
 
     try {
       const res = await fetch(`/api/admin/direct/assignments/${params.id}/${endpoint}`, {
-        method: 'POST', credentials: 'include',
-        headers: { 'Content-Type': 'application/json' },
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...ah() },
         body: JSON.stringify(body),
       });
       if (!res.ok) {

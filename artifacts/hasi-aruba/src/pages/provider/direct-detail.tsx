@@ -2,6 +2,7 @@ import { useEffect, useState, useRef } from 'react';
 import { useLocation, useParams } from 'wouter';
 import { ProviderLayout } from '@/components/provider-layout';
 import { useI18n } from '@/contexts/i18n-context';
+import { useAuth } from '@/contexts/auth-context';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -86,6 +87,7 @@ export default function ProviderDirectDetailPage() {
   const [, navigate] = useLocation();
   const params = useParams<{ id: string }>();
   const { toast } = useToast();
+  const { token } = useAuth();
 
   const [data, setData] = useState<DirectAssignmentDetail | null>(null);
   const [loading, setLoading] = useState(true);
@@ -117,9 +119,11 @@ export default function ProviderDirectDetailPage() {
   const [problemMsg, setProblemMsg] = useState('');
   const [msgBusy, setMsgBusy] = useState(false);
 
+  const authHeader = () => ({ Authorization: `Bearer ${token}` });
+
   const load = () => {
     setLoading(true);
-    fetch(`/api/provider/direct/assignments/${params.id}`, { credentials: 'include' })
+    fetch(`/api/provider/direct/assignments/${params.id}`, { headers: authHeader() })
       .then(r => r.ok ? r.json() : Promise.reject(r.status))
       .then((d: DirectAssignmentDetail) => {
         setData(d);
@@ -149,8 +153,8 @@ export default function ProviderDirectDetailPage() {
     setActionBusy(true);
     try {
       const r = await fetch(`/api/provider/direct/assignments/${params.id}/${path}`, {
-        method: 'POST', credentials: 'include',
-        headers: { 'Content-Type': 'application/json' },
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...authHeader() },
         body: body ? JSON.stringify(body) : undefined,
       });
       if (!r.ok) {
@@ -179,8 +183,8 @@ export default function ProviderDirectDetailPage() {
     setProgressBusy(true);
     try {
       const r = await fetch(`/api/provider/direct/assignments/${params.id}/progress`, {
-        method: 'POST', credentials: 'include',
-        headers: { 'Content-Type': 'application/json' },
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...authHeader() },
         body: JSON.stringify({ text: progressText.trim() }),
       });
       if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error ?? 'Failed');
@@ -206,8 +210,8 @@ export default function ProviderDirectDetailPage() {
     setCompletionBusy(true);
     try {
       const r = await fetch(`/api/provider/direct/assignments/${params.id}/complete`, {
-        method: 'POST', credentials: 'include',
-        headers: { 'Content-Type': 'application/json' },
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...authHeader() },
         body: JSON.stringify({
           finalAmount: parseFloat(completionAmount),
           completionDate,
@@ -233,8 +237,8 @@ export default function ProviderDirectDetailPage() {
     setMsgBusy(true);
     try {
       const r = await fetch(`/api/provider/direct/assignments/${params.id}/${type}`, {
-        method: 'POST', credentials: 'include',
-        headers: { 'Content-Type': 'application/json' },
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...authHeader() },
         body: JSON.stringify({ message: msg.trim() }),
       });
       if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error ?? 'Failed');

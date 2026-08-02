@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { useLocation } from 'wouter';
 import { ProviderLayout } from '@/components/provider-layout';
 import { useI18n } from '@/contexts/i18n-context';
+import { useAuth } from '@/contexts/auth-context';
 import { Card, CardContent } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -80,16 +81,18 @@ function priorityBadge(priority: string | null | undefined) {
 export default function ProviderDirectPage() {
   const { t } = useI18n();
   const [, navigate] = useLocation();
+  const { token } = useAuth();
   const [assignments, setAssignments] = useState<DirectAssignmentSummary[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    fetch(('/api/provider/direct/assignments'), { credentials: 'include' })
+    if (!token) return;
+    fetch('/api/provider/direct/assignments', { headers: { Authorization: `Bearer ${token}` } })
       .then(r => r.ok ? r.json() : Promise.reject(r.status))
-      .then(data => { setAssignments(data); setLoading(false); })
+      .then(data => { setAssignments(Array.isArray(data) ? data : []); setLoading(false); })
       .catch(err => { setError(err === 403 ? t('direct.noAccess') : t('direct.loadError')); setLoading(false); });
-  }, []);
+  }, [token]); // eslint-disable-line react-hooks/exhaustive-deps
 
   return (
     <ProviderLayout>

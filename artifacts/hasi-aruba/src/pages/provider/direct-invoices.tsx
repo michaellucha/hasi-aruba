@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { useLocation } from 'wouter';
 import { ProviderLayout } from '@/components/provider-layout';
 import { useI18n } from '@/contexts/i18n-context';
+import { useAuth } from '@/contexts/auth-context';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -270,6 +271,7 @@ function InvoiceBuilder({
   onCancel: () => void;
 }) {
   const { t } = useI18n();
+  const { token } = useAuth();
 
   // Group jobs by client org
   const orgMap = new Map<string, { name: string; orgId: string; jobs: EligibleJob[] }>();
@@ -317,8 +319,7 @@ function InvoiceBuilder({
     try {
       const res = await fetch('/api/provider/direct/invoices', {
         method: 'POST',
-        credentials: 'include',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
         body: JSON.stringify({
           clientOrgId: selectedOrgId,
           eligibleJobIds: Array.from(selectedJobIds),
@@ -520,6 +521,8 @@ function InvoiceDetail({
   onDeleted: () => void;
 }) {
   const { t } = useI18n();
+  const { token } = useAuth();
+  const ah = () => ({ Authorization: `Bearer ${token}` });
   const [inv, setInv] = useState<InvoiceDetail | null>(null);
   const [loading, setLoading] = useState(true);
   const [finalizing, setFinalizing] = useState(false);
@@ -532,7 +535,7 @@ function InvoiceDetail({
 
   useEffect(() => {
     setLoading(true);
-    fetch(`/api/provider/direct/invoices/${invoiceId}`, { credentials: 'include' })
+    fetch(`/api/provider/direct/invoices/${invoiceId}`, { headers: ah() })
       .then(r => r.json())
       .then(data => { setInv(data); setLoading(false); })
       .catch(() => setLoading(false));
@@ -543,7 +546,7 @@ function InvoiceDetail({
     setError(null);
     try {
       const res = await fetch(`/api/provider/direct/invoices/${invoiceId}/finalize`, {
-        method: 'POST', credentials: 'include',
+        method: 'POST', headers: ah(),
       });
       const data = await res.json();
       if (!res.ok) {
@@ -552,7 +555,7 @@ function InvoiceDetail({
       }
       setClientFinanceEmail(data.clientFinanceEmail ?? null);
       // Reload the invoice
-      const refreshed = await fetch(`/api/provider/direct/invoices/${invoiceId}`, { credentials: 'include' });
+      const refreshed = await fetch(`/api/provider/direct/invoices/${invoiceId}`, { headers: ah() });
       setInv(await refreshed.json());
     } catch {
       setError(t('direct.invoice.finalizeError'));
@@ -565,7 +568,7 @@ function InvoiceDetail({
     if (!confirm(t('direct.invoice.confirmDelete'))) return;
     setDeleting(true);
     try {
-      await fetch(`/api/provider/direct/invoices/${invoiceId}`, { method: 'DELETE', credentials: 'include' });
+      await fetch(`/api/provider/direct/invoices/${invoiceId}`, { method: 'DELETE', headers: ah() });
       onDeleted();
     } catch {
       setDeleting(false);
@@ -576,12 +579,12 @@ function InvoiceDetail({
     const setter = type === 'invoice' ? setDownloadingInvoice : setDownloadingProof;
     setter(true);
     try {
-      const res = await fetch(`/api/provider/direct/invoices/${invoiceId}/pdf/${type}`, { credentials: 'include' });
+      const res = await fetch(`/api/provider/direct/invoices/${invoiceId}/pdf/${type}`, { headers: ah() });
       const { url } = await res.json();
       window.open(url, '_blank');
       // Reload invoice so status badge updates to 'downloaded' if server advanced it
       if (type === 'invoice' && inv?.status === 'finalized') {
-        const refreshed = await fetch(`/api/provider/direct/invoices/${invoiceId}`, { credentials: 'include' });
+        const refreshed = await fetch(`/api/provider/direct/invoices/${invoiceId}`, { headers: ah() });
         if (refreshed.ok) setInv(await refreshed.json());
       }
     } catch {
@@ -596,14 +599,14 @@ function InvoiceDetail({
     setError(null);
     try {
       const res = await fetch(`/api/provider/direct/invoices/${invoiceId}/mark-sent`, {
-        method: 'POST', credentials: 'include',
+        method: 'POST', headers: ah(),
       });
       if (!res.ok) {
         const data = await res.json().catch(() => ({}));
         setError(data.error ?? t('direct.invoice.markAsSentError'));
         return;
       }
-      const refreshed = await fetch(`/api/provider/direct/invoices/${invoiceId}`, { credentials: 'include' });
+      const refreshed = await fetch(`/api/provider/direct/invoices/${invoiceId}`, { headers: ah() });
       if (refreshed.ok) setInv(await refreshed.json());
     } catch {
       setError(t('direct.invoice.markAsSentError'));
@@ -852,6 +855,7 @@ type PageView = 'list' | 'builder' | 'detail';
 
 export default function ProviderDirectInvoicesPage() {
   const { t } = useI18n();
+  const { token } = useAuth();
   const [view, setView] = useState<PageView>('list');
   const [selectedInvoiceId, setSelectedInvoiceId] = useState<string | null>(null);
   const [invoices, setInvoices] = useState<DirectInvoice[]>([]);
@@ -860,10 +864,12 @@ export default function ProviderDirectInvoicesPage() {
   const [error, setError] = useState<string | null>(null);
 
   async function loadData() {
+    if (!token) return;
     try {
+      const authH = { Authorization: `Bearer ${token}` };
       const [invRes, jobsRes] = await Promise.all([
-        fetch('/api/provider/direct/invoices', { credentials: 'include' }),
-        fetch('/api/provider/direct/eligible-jobs', { credentials: 'include' }),
+        fetch('/api/provider/direct/invoices', { headers: authH }),
+        fetch('/api/provider/direct/eligible-jobs', { headers: authH }),
       ]);
       if (!invRes.ok || !jobsRes.ok) throw new Error('load failed');
       const [invData, jobsData] = await Promise.all([invRes.json(), jobsRes.json()]);
@@ -876,7 +882,7 @@ export default function ProviderDirectInvoicesPage() {
     }
   }
 
-  useEffect(() => { loadData(); }, []);
+  useEffect(() => { if (token) loadData(); }, [token]); // eslint-disable-line react-hooks/exhaustive-deps
 
   if (loading) {
     return (
