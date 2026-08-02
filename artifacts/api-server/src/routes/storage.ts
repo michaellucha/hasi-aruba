@@ -7,7 +7,7 @@ import {
   ObjectStorageService,
 } from '../lib/objectStorage';
 import { requireAuth, type AuthenticatedRequest } from '../lib/auth';
-import { db, requestMediaTable, requestProviderInvitesTable, providerResponsesTable, mediaUploadTokensTable } from '@workspace/db';
+import { db, requestMediaTable, requestProviderInvitesTable, providerResponsesTable, mediaUploadTokensTable, directAssignmentMediaTable, directAssignmentsTable } from '@workspace/db';
 import { generateId } from '../lib/tokens';
 
 const router: IRouter = Router();
@@ -138,8 +138,51 @@ router.get('/storage/objects/*path', requireAuth(), async (req: Request, res: Re
     const { role, providerId } = authReq.auth;
 
     if (!mediaRow) {
-      // Object exists in storage but not linked to any request — deny
-      res.status(403).json({ error: 'Forbidden' });
+      // Not a customer-request photo — check direct assignment media.
+      const [directMediaRow] = await db
+        .select({
+          assignmentId: directAssignmentMediaTable.assignmentId,
+        })
+        .from(directAssignmentMediaTable)
+        .where(eq(directAssignmentMediaTable.url, objectPath))
+        .limit(1);
+
+      if (!directMediaRow) {
+        // Not linked to any known asset — deny.
+        res.status(403).json({ error: 'Forbidden' });
+        return;
+      }
+
+      // Authorize: admins/staff pass unconditionally; providers must be the
+      // assigned provider for that assignment.
+      if (role === 'admin' || role === 'staff') {
+        // allowed
+      } else if (role === 'provider' && providerId) {
+        const [assignment] = await db
+          .select({ assignedProviderId: directAssignmentsTable.assignedProviderId })
+          .from(directAssignmentsTable)
+          .where(eq(directAssignmentsTable.id, directMediaRow.assignmentId))
+          .limit(1);
+        if (!assignment || assignment.assignedProviderId !== providerId) {
+          res.status(403).json({ error: 'Forbidden' });
+          return;
+        }
+      } else {
+        res.status(403).json({ error: 'Forbidden' });
+        return;
+      }
+
+      // Authorized — serve the object directly (skip request-media flow below).
+      const objectFile = await objectStorageService.getObjectEntityFile(objectPath);
+      const response = await objectStorageService.downloadObject(objectFile);
+      res.status(response.status);
+      response.headers.forEach((value, key) => res.setHeader(key, value));
+      if (response.body) {
+        const nodeStream = Readable.fromWeb(response.body as ReadableStream<Uint8Array>);
+        nodeStream.pipe(res);
+      } else {
+        res.end();
+      }
       return;
     }
 

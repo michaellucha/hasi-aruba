@@ -1,6 +1,7 @@
 import { useEffect, useState, useRef } from 'react';
 import { useLocation, useParams } from 'wouter';
 import { ProviderLayout } from '@/components/provider-layout';
+import { AuthImage } from '@/components/auth-image';
 import { useI18n } from '@/contexts/i18n-context';
 import { useAuth } from '@/contexts/auth-context';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -895,7 +896,15 @@ export default function ProviderDirectDetailPage() {
                       <div>
                         <p className="text-muted-foreground mb-2">{t('direct.completionPhotos')}:</p>
                         <div className="grid grid-cols-3 gap-2">
-                          {imgs.map((u, i) => <img key={i} src={u} alt="" className="w-full aspect-square object-cover rounded border" />)}
+                          {imgs.map((u, i) => (
+                            <AuthImage
+                              key={i}
+                              src={u.replace(/^\/objects\//, '')}
+                              alt=""
+                              className="w-full aspect-square object-cover rounded border"
+                              fallback={<div className="w-full aspect-square rounded border bg-muted flex items-center justify-center text-xs text-muted-foreground">Photo</div>}
+                            />
+                          ))}
                         </div>
                       </div>
                     );

@@ -211,6 +211,19 @@ export const directInvoiceJobsTable = pgTable("direct_invoice_jobs", {
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 });
 
+// ─── Direct Assignment Media ──────────────────────────────────────────────────
+// Tracks every object-storage path attached to a direct assignment so the
+// authenticated storage route can authorize access without touching
+// requestMediaTable (which is scoped to customer requests, not direct jobs).
+
+export const directAssignmentMediaTable = pgTable("direct_assignment_media", {
+  id: text("id").primaryKey(),
+  assignmentId: text("assignment_id").notNull().references(() => directAssignmentsTable.id),
+  url: text("url").notNull(),          // e.g. /objects/{entityId}
+  mediaType: text("media_type").notNull().default("photo"), // 'photo' | 'document'
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
 // ─── Types ───────────────────────────────────────────────────────────────────
 
 export type DirectClientOrg = typeof directClientOrganizationsTable.$inferSelect;

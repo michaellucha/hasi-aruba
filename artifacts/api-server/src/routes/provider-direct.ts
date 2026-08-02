@@ -4,7 +4,7 @@
  * Additional guard: requires hasDirectApproved = true on the provider profile.
  */
 import { Router } from "express";
-import { db, directAssignmentsTable, directAssignmentInvitesTable, directAssignmentAuditTable, directClientOrganizationsTable, providerProfilesTable, directEligibleJobsTable, directInvoicesTable, directInvoiceJobsTable, invoiceSequenceTable, providerInvoiceTemplatesTable } from "@workspace/db";
+import { db, directAssignmentsTable, directAssignmentInvitesTable, directAssignmentAuditTable, directAssignmentMediaTable, directClientOrganizationsTable, providerProfilesTable, directEligibleJobsTable, directInvoicesTable, directInvoiceJobsTable, invoiceSequenceTable, providerInvoiceTemplatesTable } from "@workspace/db";
 import { eq, desc, and, isNull, inArray, sql, or, ne } from "drizzle-orm";
 import { requireAuth, type AuthenticatedRequest } from "../lib/auth";
 import { generateId } from "../lib/tokens";
@@ -564,6 +564,21 @@ router.post("/assignments/:id/complete", async (req, res) => {
 
   if (completeUpdated.length === 0) {
     res.status(409).json({ error: "Assignment status has changed" }); return;
+  }
+
+  // Register each photo in directAssignmentMediaTable so the storage auth
+  // route can authorize access without touching requestMediaTable (which only
+  // covers customer requests).  On re-submission (changes_requested → re-submit)
+  // we upsert by url so stale rows don't accumulate.
+  if (imageUrls.length > 0) {
+    await db.insert(directAssignmentMediaTable).values(
+      imageUrls.map(url => ({
+        id: generateId(),
+        assignmentId: req.params.id,
+        url,
+        mediaType: 'photo' as const,
+      }))
+    ).onConflictDoNothing();
   }
 
   await db.insert(directAssignmentAuditTable).values({
