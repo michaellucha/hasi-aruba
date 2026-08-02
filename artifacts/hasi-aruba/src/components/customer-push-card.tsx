@@ -30,6 +30,7 @@ const SEVEN_DAYS = 7 * 24 * 60 * 60 * 1000;
 
 type StoredState =
   | 'subscribed'
+  | 'disabled'
   | { state: 'dismissed'; at: number };
 
 function readStorage(token: string): StoredState | null {
@@ -37,6 +38,7 @@ function readStorage(token: string): StoredState | null {
     const raw = localStorage.getItem(`hasi_push_${token}`);
     if (!raw) return null;
     if (raw === 'subscribed') return 'subscribed';
+    if (raw === 'disabled') return 'disabled';
     const parsed = JSON.parse(raw);
     if (parsed?.state === 'dismissed' && typeof parsed.at === 'number') {
       return parsed as StoredState;
@@ -49,8 +51,8 @@ function readStorage(token: string): StoredState | null {
 
 function writeStorage(token: string, value: StoredState): void {
   try {
-    if (value === 'subscribed') {
-      localStorage.setItem(`hasi_push_${token}`, 'subscribed');
+    if (value === 'subscribed' || value === 'disabled') {
+      localStorage.setItem(`hasi_push_${token}`, value);
     } else {
       localStorage.setItem(`hasi_push_${token}`, JSON.stringify(value));
     }
@@ -60,13 +62,15 @@ function writeStorage(token: string, value: StoredState): void {
 // ─── component ──────────────────────────────────────────────────────────────
 
 type UIState =
-  | 'hidden'        // already subscribed or unsupported
+  | 'hidden'        // unsupported browser — never show
   | 'dismissed'     // dismissed recently → show small link
   | 'ios'           // iOS Safari not-PWA → install guide
   | 'blocked'       // permission denied
   | 'card'          // main offer card
   | 'loading'       // subscribing in progress
-  | 'success';      // just subscribed
+  | 'success'       // subscribed (persists across reloads)
+  | 'disabling'     // unsubscribe in progress
+  | 'disabled';     // customer explicitly turned off push for this request
 
 interface Props {
   token: string;
@@ -85,7 +89,19 @@ export function CustomerPushCard({ token, apiBase = '' }: Props) {
     if (!('serviceWorker' in navigator) || !('PushManager' in window)) return;
 
     const stored = readStorage(token);
-    if (stored === 'subscribed') return; // stay hidden
+
+    // Show success strip (with disable button) when already subscribed
+    if (stored === 'subscribed') {
+      setUiState('success');
+      return;
+    }
+
+    // Show disabled strip (with re-enable option) when customer turned off push
+    if (stored === 'disabled') {
+      setUiState('disabled');
+      return;
+    }
+
     if (stored !== null && typeof stored === 'object' && stored.state === 'dismissed') {
       const age = Date.now() - stored.at;
       if (age < SEVEN_DAYS) {
@@ -155,12 +171,57 @@ export function CustomerPushCard({ token, apiBase = '' }: Props) {
     }
   }, [token, apiBase]);
 
+  const handleDisable = useCallback(async () => {
+    setError(null);
+    setUiState('disabling');
+    try {
+      // Retrieve the current browser PushSubscription endpoint (per-device)
+      let endpoint: string | null = null;
+      if ('serviceWorker' in navigator) {
+        const reg = await navigator.serviceWorker.ready;
+        const sub = await reg.pushManager.getSubscription();
+        endpoint = sub?.endpoint ?? null;
+      }
+
+      if (!endpoint) {
+        // No active browser subscription found — cannot confirm server deactivation
+        setUiState('success');
+        setError(t('customer.push.disableErrorNoSub'));
+        return;
+      }
+
+      const resp = await fetch(`${apiBase}/api/requests/status/${token}/subscribe`, {
+        method: 'DELETE',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ endpoint }),
+      });
+
+      if (!resp.ok) {
+        throw new Error(`Server error ${resp.status}`);
+      }
+
+      // Only persist disabled state after the server confirms deactivation
+      writeStorage(token, 'disabled');
+      setUiState('disabled');
+    } catch (err: any) {
+      // Network error or non-OK response — stay subscribed and show retryable error
+      setUiState('success');
+      setError(err?.message ?? t('customer.push.disableError'));
+    }
+  }, [token, apiBase, t]);
+
+  const handleReenable = useCallback(() => {
+    // Clear the disabled flag and restart the subscribe flow
+    try { localStorage.removeItem(`hasi_push_${token}`); } catch { /* ignore */ }
+    setUiState('card');
+  }, [token]);
+
   const handleDismiss = useCallback(() => {
     writeStorage(token, { state: 'dismissed', at: Date.now() });
     setUiState('dismissed');
   }, [token]);
 
-  // ── Render nothing if hidden ──────────────────────────────────────────────
+  // ── Render nothing if unsupported ─────────────────────────────────────────
   if (uiState === 'hidden') return null;
 
   // ── Small "Enable" link after dismissal ──────────────────────────────────
@@ -178,14 +239,49 @@ export function CustomerPushCard({ token, apiBase = '' }: Props) {
     );
   }
 
-  // ── Success strip ─────────────────────────────────────────────────────────
+  // ── Success strip (subscribed) ────────────────────────────────────────────
   if (uiState === 'success') {
     return (
       <div className="flex items-start gap-3 px-4 py-3 rounded-lg bg-green-50 border border-green-200 mb-6">
         <CheckCircle2 className="h-4 w-4 mt-0.5 text-green-600 shrink-0" />
-        <div>
+        <div className="flex-1 min-w-0">
           <p className="text-sm font-semibold text-green-800">{t('customer.push.success')}</p>
           <p className="text-xs text-green-700 mt-0.5">{t('customer.push.successMsg')}</p>
+          <button
+            onClick={handleDisable}
+            className="mt-1.5 text-xs text-green-700 hover:text-green-900 underline underline-offset-2 transition-colors"
+          >
+            {t('customer.push.disable')}
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  // ── Disabling strip (in progress) ─────────────────────────────────────────
+  if (uiState === 'disabling') {
+    return (
+      <div className="flex items-start gap-3 px-4 py-3 rounded-lg bg-muted/60 border mb-6">
+        <BellOff className="h-4 w-4 mt-0.5 text-muted-foreground shrink-0" />
+        <p className="text-sm text-muted-foreground">{t('customer.push.disabling')}</p>
+      </div>
+    );
+  }
+
+  // ── Disabled strip ────────────────────────────────────────────────────────
+  if (uiState === 'disabled') {
+    return (
+      <div className="flex items-start gap-3 px-4 py-3 rounded-lg bg-muted/60 border mb-6">
+        <BellOff className="h-4 w-4 mt-0.5 text-muted-foreground shrink-0" />
+        <div className="flex-1 min-w-0">
+          <p className="text-sm font-medium text-foreground">{t('customer.push.disabled')}</p>
+          <p className="text-xs text-muted-foreground mt-0.5">{t('customer.push.disabledMsg')}</p>
+          <button
+            onClick={handleReenable}
+            className="mt-1.5 text-xs text-foreground hover:text-primary underline underline-offset-2 transition-colors"
+          >
+            {t('customer.push.reenable')}
+          </button>
         </div>
       </div>
     );

@@ -367,6 +367,36 @@ router.post("/status/:token/subscribe", async (req, res) => {
   res.json({ ok: true });
 });
 
+// DELETE /api/requests/status/:token/subscribe — deactivate a specific push subscription for a customer (no auth)
+// The status token acts as the authentication credential. Only the calling device's endpoint is deactivated.
+router.delete("/status/:token/subscribe", async (req, res) => {
+  const { endpoint } = req.body ?? {};
+  if (!endpoint) {
+    res.status(400).json({ error: "endpoint is required" });
+    return;
+  }
+
+  const [request] = await db
+    .select({ id: customerRequestsTable.id, status: customerRequestsTable.status })
+    .from(customerRequestsTable)
+    .where(eq(customerRequestsTable.statusToken, req.params.token))
+    .limit(1);
+
+  if (!request) { res.status(404).json({ error: "Request not found" }); return; }
+  if (request.status === "cancelled") { res.status(404).json({ error: "Request not found" }); return; }
+
+  // Mark only this device's endpoint as inactive — other devices for the same request are unaffected
+  await db
+    .update(customerPushSubscriptionsTable)
+    .set({ active: false, deactivatedAt: new Date() })
+    .where(and(
+      eq(customerPushSubscriptionsTable.requestId, request.id),
+      eq(customerPushSubscriptionsTable.endpoint, endpoint),
+    ));
+
+  res.json({ ok: true });
+});
+
 // GET /api/requests/comparison/:token
 router.get("/comparison/:token", async (req, res) => {
   const [request] = await db.select().from(customerRequestsTable).where(eq(customerRequestsTable.comparisonToken, req.params.token)).limit(1);

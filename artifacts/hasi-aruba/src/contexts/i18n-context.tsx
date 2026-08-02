@@ -672,8 +672,15 @@ const translations: Record<Language, Record<string, string>> = {
     // Customer push notification onboarding (status page)
     'customer.push.title':      'Stay updated on your request',
     'customer.push.message':    'Enable notifications to get instant updates when your request status changes.',
-    'customer.push.success':    'Notifications enabled',
-    'customer.push.successMsg': "We'll notify you when your request status changes.",
+    'customer.push.success':     'Notifications enabled',
+    'customer.push.successMsg':  "We'll notify you when your request status changes.",
+    'customer.push.disable':           'Disable notifications',
+    'customer.push.disabling':         'Disabling…',
+    'customer.push.disabled':          'Notifications off',
+    'customer.push.disabledMsg':       'You can re-enable notifications at any time.',
+    'customer.push.reenable':          'Re-enable notifications',
+    'customer.push.disableError':      'Could not disable notifications. Please try again.',
+    'customer.push.disableErrorNoSub': 'No active notification subscription found. Try reloading the page.',
 
     // Responses page
     'responses.subtitle':    'Your submitted quotes and responses',
@@ -1435,8 +1442,15 @@ const translations: Record<Language, Record<string, string>> = {
     // Customer push notification onboarding (ES)
     'customer.push.title':      'Mantente actualizado sobre tu solicitud',
     'customer.push.message':    'Activa las notificaciones para recibir actualizaciones instantáneas cuando cambie el estado de tu solicitud.',
-    'customer.push.success':    'Notificaciones activadas',
-    'customer.push.successMsg': 'Te notificaremos cuando cambie el estado de tu solicitud.',
+    'customer.push.success':     'Notificaciones activadas',
+    'customer.push.successMsg':  'Te notificaremos cuando cambie el estado de tu solicitud.',
+    'customer.push.disable':           'Desactivar notificaciones',
+    'customer.push.disabling':         'Desactivando…',
+    'customer.push.disabled':          'Notificaciones desactivadas',
+    'customer.push.disabledMsg':       'Puedes volver a activarlas en cualquier momento.',
+    'customer.push.reenable':          'Volver a activar',
+    'customer.push.disableError':      'No se pudieron desactivar las notificaciones. Por favor intenta de nuevo.',
+    'customer.push.disableErrorNoSub': 'No se encontró una suscripción activa. Intenta recargar la página.',
 
     // Responses page (ES)
     'responses.subtitle':    'Tus cotizaciones y respuestas enviadas',
