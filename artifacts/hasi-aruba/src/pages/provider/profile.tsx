@@ -195,8 +195,7 @@ export default function ProviderProfilePage() {
     invoiceEmail: string | null; invoicePhone: string | null;
     accountHolderName: string | null; bankName: string | null; bankAccountNumber: string | null;
     defaultCurrency: string; logoUrl: string | null; businessAddress: string | null;
-    taxNumber: string | null; taxApplicable: boolean; taxPercentage: number | null;
-    taxDescription: string | null; invoicePrefix: string; startingInvoiceNumber: number;
+    invoiceColor: string; invoicePrefix: string; startingInvoiceNumber: number;
     paymentInstructions: string | null; invoiceNotes: string | null;
   }
   const [invoiceTmpl, setInvoiceTmpl] = useState<InvoiceTemplate | null>(null);
@@ -205,11 +204,42 @@ export default function ProviderProfilePage() {
   const [invoiceForm, setInvoiceForm] = useState<InvoiceTemplate>({
     legalName: '', kvkNumber: '', persoonsnummer: '', invoiceEmail: '', invoicePhone: '',
     accountHolderName: '', bankName: '', bankAccountNumber: '', defaultCurrency: 'AWG',
-    logoUrl: '', businessAddress: '', taxNumber: '', taxApplicable: false, taxPercentage: null,
-    taxDescription: '', invoicePrefix: 'INV', startingInvoiceNumber: 1,
+    logoUrl: '', businessAddress: '', invoiceColor: '#1a56db',
+    invoicePrefix: 'INV', startingInvoiceNumber: 1,
     paymentInstructions: '', invoiceNotes: '',
   });
   const [savingInvoice, setSavingInvoice] = useState(false);
+  const [logoUploading, setLogoUploading] = useState(false);
+  const logoFileInputRef = useRef<HTMLInputElement>(null);
+
+  const handleLogoUpload = async (file: File) => {
+    if (!token) return;
+    setLogoUploading(true);
+    try {
+      const metaRes = await fetch('/api/provider/me/upload-url', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify({ name: file.name, size: file.size, contentType: file.type }),
+      });
+      if (!metaRes.ok) throw new Error('Failed to get upload URL');
+      const { uploadURL, objectPath, uploadTokenId } = await metaRes.json() as { uploadURL: string; objectPath: string; uploadTokenId: string };
+      const uploadRes = await fetch(uploadURL, { method: 'PUT', body: file, headers: { 'Content-Type': file.type } });
+      if (!uploadRes.ok) throw new Error('Upload failed');
+      const confirmRes = await fetch('/api/provider/me/invoice-logo', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify({ objectPath, uploadTokenId }),
+      });
+      if (!confirmRes.ok) throw new Error('Failed to confirm upload');
+      const { logoUrl } = await confirmRes.json() as { logoUrl: string };
+      setInvoiceForm(f => ({ ...f, logoUrl }));
+      toast({ title: t('profile.photos.saved') });
+    } catch {
+      toast({ title: t('common.error'), variant: 'destructive' });
+    } finally {
+      setLogoUploading(false);
+    }
+  };
 
   useEffect(() => {
     if (!token) return;
@@ -232,10 +262,7 @@ export default function ProviderProfilePage() {
       defaultCurrency: invoiceTmpl?.defaultCurrency ?? 'AWG',
       logoUrl: invoiceTmpl?.logoUrl ?? '',
       businessAddress: invoiceTmpl?.businessAddress ?? '',
-      taxNumber: invoiceTmpl?.taxNumber ?? '',
-      taxApplicable: invoiceTmpl?.taxApplicable ?? false,
-      taxPercentage: invoiceTmpl?.taxPercentage ?? null,
-      taxDescription: invoiceTmpl?.taxDescription ?? '',
+      invoiceColor: invoiceTmpl?.invoiceColor ?? '#1a56db',
       invoicePrefix: invoiceTmpl?.invoicePrefix ?? 'INV',
       startingInvoiceNumber: invoiceTmpl?.startingInvoiceNumber ?? 1,
       paymentInstructions: invoiceTmpl?.paymentInstructions ?? '',
@@ -678,6 +705,29 @@ export default function ProviderProfilePage() {
 
               {!editingInvoice && invoiceTmpl && (
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-8 gap-y-3 text-sm">
+                  {invoiceTmpl.logoUrl && (
+                    <div className="sm:col-span-2 mb-2">
+                      <span className="text-xs font-medium text-muted-foreground uppercase tracking-wide">{t('invoice.template.logo')}</span>
+                      <div className="mt-1">
+                        <AuthImage
+                          src={invoiceTmpl.logoUrl.replace(/^\/objects\//, '')}
+                          endpoint="/api/storage/invoice-logo/"
+                          alt="Invoice logo"
+                          className="h-12 w-auto object-contain rounded"
+                          fallback={<div className="h-12 w-24 rounded bg-muted animate-pulse" />}
+                        />
+                      </div>
+                    </div>
+                  )}
+                  {invoiceTmpl.invoiceColor && (
+                    <div className="flex items-center gap-2">
+                      <span className="text-xs font-medium text-muted-foreground uppercase tracking-wide">{t('invoice.template.accentColor')}</span>
+                      <div className="inline-flex items-center gap-2 mt-0.5">
+                        <div className="h-5 w-5 rounded border" style={{ backgroundColor: invoiceTmpl.invoiceColor }} />
+                        <span className="font-medium text-sm">{invoiceTmpl.invoiceColor}</span>
+                      </div>
+                    </div>
+                  )}
                   {(
                     [
                       [t('invoice.template.legalName'), invoiceTmpl.legalName],
@@ -695,7 +745,6 @@ export default function ProviderProfilePage() {
                       [t('invoice.template.currency'), invoiceTmpl.defaultCurrency],
                       [t('invoice.template.prefix'), invoiceTmpl.invoicePrefix],
                       [t('invoice.template.startNumber'), String(invoiceTmpl.startingInvoiceNumber)],
-                      invoiceTmpl.taxApplicable ? [t('invoice.template.taxPercentage'), `${invoiceTmpl.taxPercentage ?? 0}%`] : null,
                     ] as Array<[string, React.ReactNode] | null>
                   ).filter((item): item is [string, React.ReactNode] => item !== null && !!item[1]).map(([label, value]) => (
                     <div key={String(label)}>
@@ -781,37 +830,76 @@ export default function ProviderProfilePage() {
                     </div>
                   </div>
 
-                  {/* Tax section */}
-                  <div className="border rounded-lg p-4 space-y-3">
-                    <div className="flex items-center gap-3">
-                      <input
-                        type="checkbox" id="taxApplicable"
-                        checked={invoiceForm.taxApplicable}
-                        onChange={e => setInvoiceForm(f => ({ ...f, taxApplicable: e.target.checked }))}
-                        className="h-4 w-4 accent-primary"
-                      />
-                      <Label htmlFor="taxApplicable">{t('invoice.template.taxApplicable')}</Label>
-                    </div>
-                    {invoiceForm.taxApplicable && (
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-1">
-                        <div className="space-y-1.5">
-                          <Label>{t('invoice.template.taxPercentage')}</Label>
-                          <Input
-                            type="number" min={0} max={100} step={0.1}
-                            value={invoiceForm.taxPercentage ?? ''}
-                            onChange={e => setInvoiceForm(f => ({ ...f, taxPercentage: parseFloat(e.target.value) || null }))}
-                          />
-                        </div>
-                        <div className="space-y-1.5">
-                          <Label>{t('invoice.template.taxDescription')}</Label>
-                          <Input value={invoiceForm.taxDescription ?? ''} onChange={e => ivField('taxDescription')(e.target.value)} placeholder="e.g. BBO 1.5%" />
-                        </div>
-                      </div>
-                    )}
-                  </div>
-
                   {/* Optional fields */}
                   <div className="grid grid-cols-1 gap-4">
+                    <div className="space-y-1.5">
+                      <Label>{t('invoice.template.logo')}</Label>
+                      <div className="flex items-center gap-3">
+                        {invoiceForm.logoUrl && (
+                          <AuthImage
+                            src={invoiceForm.logoUrl.replace(/^\/objects\//, '')}
+                            endpoint="/api/storage/invoice-logo/"
+                            alt="Logo preview"
+                            className="h-10 w-auto object-contain rounded border bg-muted/30"
+                            fallback={<div className="h-10 w-16 rounded border bg-muted animate-pulse" />}
+                          />
+                        )}
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          disabled={logoUploading}
+                          onClick={() => logoFileInputRef.current?.click()}
+                        >
+                          {logoUploading
+                            ? t('invoice.template.logoUploading')
+                            : invoiceForm.logoUrl
+                              ? t('invoice.template.logoChangeHint')
+                              : t('invoice.template.logoUpload')}
+                        </Button>
+                        {invoiceForm.logoUrl && !logoUploading && (
+                          <button
+                            type="button"
+                            className="text-xs text-destructive hover:underline"
+                            onClick={async () => {
+                              if (!token) return;
+                              try {
+                                await fetch('/api/provider/me/invoice-logo', {
+                                  method: 'DELETE',
+                                  headers: { Authorization: `Bearer ${token}` },
+                                });
+                              } catch { /* non-fatal */ }
+                              setInvoiceForm(f => ({ ...f, logoUrl: '' }));
+                              setInvoiceTmpl(prev => prev ? { ...prev, logoUrl: null } : null);
+                            }}
+                          >
+                            {t('common.delete')}
+                          </button>
+                        )}
+                      </div>
+                      <input
+                        ref={logoFileInputRef}
+                        type="file"
+                        accept="image/jpeg,image/png,image/webp,image/gif"
+                        className="hidden"
+                        onChange={e => {
+                          const file = e.target.files?.[0];
+                          if (file) { handleLogoUpload(file); e.target.value = ''; }
+                        }}
+                      />
+                    </div>
+                    <div className="space-y-1.5">
+                      <Label>{t('invoice.template.accentColor')}</Label>
+                      <div className="flex items-center gap-3">
+                        <input
+                          type="color"
+                          value={invoiceForm.invoiceColor}
+                          onChange={e => setInvoiceForm(f => ({ ...f, invoiceColor: e.target.value }))}
+                          className="h-9 w-14 rounded border cursor-pointer p-0.5"
+                        />
+                        <span className="text-sm font-mono text-muted-foreground">{invoiceForm.invoiceColor}</span>
+                      </div>
+                    </div>
                     <div className="space-y-1.5">
                       <Label>{t('invoice.template.paymentInstructions')}</Label>
                       <Textarea rows={2} value={invoiceForm.paymentInstructions ?? ''} onChange={e => ivField('paymentInstructions')(e.target.value)} />
@@ -819,10 +907,6 @@ export default function ProviderProfilePage() {
                     <div className="space-y-1.5">
                       <Label>{t('invoice.template.notes')}</Label>
                       <Textarea rows={2} value={invoiceForm.invoiceNotes ?? ''} onChange={e => ivField('invoiceNotes')(e.target.value)} />
-                    </div>
-                    <div className="space-y-1.5">
-                      <Label>{t('invoice.template.logo')}</Label>
-                      <Input type="url" value={invoiceForm.logoUrl ?? ''} onChange={e => ivField('logoUrl')(e.target.value)} placeholder="https://…" />
                     </div>
                   </div>
 

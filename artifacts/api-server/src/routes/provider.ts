@@ -1358,6 +1358,80 @@ function maskSensitive(value: string | null | undefined): string | null {
   return "•".repeat(value.length - 4) + value.slice(-4);
 }
 
+// POST /api/provider/me/invoice-logo — validate upload token and return the logo object path as logoUrl
+router.post("/me/invoice-logo", async (req, res) => {
+  const pid = providerId(req);
+  const { objectPath, uploadTokenId } = req.body as { objectPath?: string; uploadTokenId?: string };
+  if (!objectPath || !uploadTokenId) {
+    res.status(400).json({ error: "objectPath and uploadTokenId are required" }); return;
+  }
+
+  const [token] = await db.select().from(mediaUploadTokensTable)
+    .where(eq(mediaUploadTokensTable.id, uploadTokenId)).limit(1);
+  if (!token) { res.status(400).json({ error: "Invalid upload token" }); return; }
+  if (token.objectPath !== objectPath) { res.status(400).json({ error: "Upload token path mismatch" }); return; }
+  if (token.usedAt) { res.status(400).json({ error: "Upload token already used" }); return; }
+  if (new Date(token.expiresAt) < new Date()) { res.status(400).json({ error: "Upload token expired" }); return; }
+
+  const { ObjectStorageService, ObjectNotFoundError } = await import("../lib/objectStorage");
+  const storageSvc = new ObjectStorageService();
+  const ALLOWED_IMAGE_TYPES = new Set(["image/jpeg", "image/jpg", "image/png", "image/webp", "image/gif", "image/heic", "image/heif"]);
+  const MAX_FILE_SIZE = 5 * 1024 * 1024; // 5 MB for logos
+
+  try {
+    const meta = await storageSvc.getObjectEntityMetadata(objectPath);
+    const ct = meta.contentType.split(";")[0].trim().toLowerCase();
+    if (!ALLOWED_IMAGE_TYPES.has(ct)) { res.status(400).json({ error: "Stored file is not an allowed image type" }); return; }
+    if (meta.size > MAX_FILE_SIZE) { res.status(400).json({ error: "Logo image must be 5 MB or smaller" }); return; }
+  } catch (e) {
+    if (e instanceof ObjectNotFoundError) { res.status(400).json({ error: "Uploaded file not found in storage" }); return; }
+    throw e;
+  }
+
+  // Atomically claim the token
+  const claimed = await db.update(mediaUploadTokensTable)
+    .set({ usedAt: new Date() })
+    .where(and(
+      eq(mediaUploadTokensTable.id, uploadTokenId),
+      sql`${mediaUploadTokensTable.usedAt} IS NULL`,
+      sql`${mediaUploadTokensTable.expiresAt} > NOW()`,
+      eq(mediaUploadTokensTable.objectPath, objectPath),
+    ))
+    .returning({ id: mediaUploadTokensTable.id });
+  if (claimed.length === 0) { res.status(400).json({ error: "Upload token invalid or already used" }); return; }
+
+  // Directly write the verified path into this provider's invoice template.
+  // This is the ONLY code path that can set logoUrl — the template PUT route
+  // does not accept logoUrl to prevent unauthorized private-object disclosure.
+  const [existingTmpl] = await db.select({ id: providerInvoiceTemplatesTable.id })
+    .from(providerInvoiceTemplatesTable)
+    .where(eq(providerInvoiceTemplatesTable.providerId, pid)).limit(1);
+
+  if (existingTmpl) {
+    await db.update(providerInvoiceTemplatesTable)
+      .set({ logoUrl: objectPath } as Partial<typeof providerInvoiceTemplatesTable.$inferInsert>)
+      .where(eq(providerInvoiceTemplatesTable.id, existingTmpl.id));
+  } else {
+    const newRow: typeof providerInvoiceTemplatesTable.$inferInsert = {
+      id: pid,
+      providerId: pid,
+      logoUrl: objectPath,
+    };
+    await db.insert(providerInvoiceTemplatesTable).values(newRow);
+  }
+
+  res.json({ logoUrl: objectPath });
+});
+
+// DELETE /api/provider/me/invoice-logo — clear the stored logo URL
+router.delete("/me/invoice-logo", async (req, res) => {
+  const pid = providerId(req);
+  await db.update(providerInvoiceTemplatesTable)
+    .set({ logoUrl: null } as Record<string, unknown>)
+    .where(eq(providerInvoiceTemplatesTable.providerId, pid));
+  res.json({ ok: true });
+});
+
 // GET /api/provider/me/invoice-template
 router.get("/me/invoice-template", async (req, res) => {
   const pid = providerId(req);
@@ -1403,8 +1477,18 @@ router.put("/me/invoice-template", async (req, res) => {
   maybeSet("bankName",              str("bankName"));
   maybeSet("bankAccountNumber",     str("bankAccountNumber"));
   maybeSet("defaultCurrency",       str("defaultCurrency") ?? undefined);
-  maybeSet("logoUrl",               str("logoUrl"));
+  // logoUrl is intentionally excluded — it can only be set via POST /me/invoice-logo
+  // to ensure the path is verified as belonging to this provider.
   maybeSet("businessAddress",       str("businessAddress"));
+  maybeSet("invoiceColor",          (() => {
+    const raw = str("invoiceColor");
+    if (raw === undefined) return undefined;
+    if (raw === null) return null;
+    // Only accept 3- or 6-digit hex (#RGB / #RRGGBB) — the two forms PDFKit handles correctly.
+    // The UI <input type="color"> always emits 6-digit hex, so 4/8-digit alpha forms are never
+    // produced by normal use but could be sent directly; reject them here to prevent bad PDF colors.
+    return /^#[0-9A-Fa-f]{3}$|^#[0-9A-Fa-f]{6}$/.test(raw) ? raw : undefined;
+  })());
   maybeSet("taxNumber",             str("taxNumber"));
   maybeSet("taxApplicable",         bool_("taxApplicable"));
   maybeSet("taxPercentage",         num("taxPercentage"));

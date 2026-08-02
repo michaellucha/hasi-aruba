@@ -7,7 +7,7 @@ import {
   ObjectStorageService,
 } from '../lib/objectStorage';
 import { requireAuth, type AuthenticatedRequest } from '../lib/auth';
-import { db, requestMediaTable, requestProviderInvitesTable, providerResponsesTable, mediaUploadTokensTable, directAssignmentMediaTable, directAssignmentsTable, providerWorkPhotosTable } from '@workspace/db';
+import { db, requestMediaTable, requestProviderInvitesTable, providerResponsesTable, mediaUploadTokensTable, directAssignmentMediaTable, directAssignmentsTable, providerWorkPhotosTable, providerInvoiceTemplatesTable } from '@workspace/db';
 import { generateId } from '../lib/tokens';
 
 const router: IRouter = Router();
@@ -150,6 +150,61 @@ router.get('/storage/provider-work-photos/*path', async (req: Request, res: Resp
   } catch (error) {
     if (error instanceof ObjectNotFoundError) { res.status(404).json({ error: 'Not found' }); return; }
     res.status(500).json({ error: 'Failed to serve photo' });
+  }
+});
+
+/**
+ * GET /storage/invoice-logo/*path
+ *
+ * Serves a provider's invoice logo image.
+ * Validates the path is stored as `logo_url` in provider_invoice_templates for the
+ * requesting provider (or allows admin access to any template logo).
+ */
+router.get('/storage/invoice-logo/*path', requireAuth(), async (req: Request, res: Response) => {
+  try {
+    const raw = req.params.path;
+    const wildcardPath = Array.isArray(raw) ? raw.join('/') : raw;
+    const objectPath = `/objects/${wildcardPath}`;
+
+    const authReq = req as AuthenticatedRequest;
+    const { role, providerId } = authReq.auth;
+
+    // Verify the path is a known invoice logo
+    const logoRows = await db
+      .select({ providerId: providerInvoiceTemplatesTable.providerId })
+      .from(providerInvoiceTemplatesTable)
+      .where(eq(providerInvoiceTemplatesTable.logoUrl, objectPath))
+      .limit(1);
+
+    if (logoRows.length === 0) {
+      res.status(404).json({ error: 'Not found' });
+      return;
+    }
+
+    // Providers can only fetch their own template logo; admins can fetch any
+    if (role === 'provider') {
+      if (!providerId || logoRows[0].providerId !== providerId) {
+        res.status(403).json({ error: 'Forbidden' });
+        return;
+      }
+    } else if (role !== 'admin' && role !== 'staff') {
+      res.status(403).json({ error: 'Forbidden' });
+      return;
+    }
+
+    const objectFile = await objectStorageService.getObjectEntityFile(objectPath);
+    const response = await objectStorageService.downloadObject(objectFile);
+    res.status(response.status);
+    response.headers.forEach((value, key) => res.setHeader(key, value));
+    if (response.body) {
+      const nodeStream = Readable.fromWeb(response.body as ReadableStream<Uint8Array>);
+      nodeStream.pipe(res);
+    } else {
+      res.end();
+    }
+  } catch (error) {
+    if (error instanceof ObjectNotFoundError) { res.status(404).json({ error: 'Not found' }); return; }
+    res.status(500).json({ error: 'Failed to serve logo' });
   }
 });
 

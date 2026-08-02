@@ -28,6 +28,7 @@ export const providerInvoiceTemplatesTable = pgTable("provider_invoice_templates
   taxApplicable: boolean("tax_applicable").notNull().default(false),
   taxPercentage: real("tax_percentage"),
   taxDescription: text("tax_description"),
+  invoiceColor: text("invoice_color").default("#1a56db"),
   invoicePrefix: text("invoice_prefix").notNull().default("INV"),
   startingInvoiceNumber: integer("starting_invoice_number").notNull().default(1),
   paymentInstructions: text("payment_instructions"),

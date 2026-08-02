@@ -361,6 +361,9 @@ async function runSchemaMigrations(): Promise<void> {
     )
   `);
 
+  // Migration: Invoice accent color
+  await db.execute(sql`ALTER TABLE provider_invoice_templates ADD COLUMN IF NOT EXISTS invoice_color text DEFAULT '#1a56db'`);
+
   await db.execute(sql`
     CREATE TABLE IF NOT EXISTS direct_eligible_jobs (
       id text PRIMARY KEY,
@@ -761,25 +764,9 @@ export async function runSeed(): Promise<void> {
         .where(eq(directInvoiceJobsTable.invoiceId, invoiceId));
       const newSubtotal = allJunctions.reduce((s, j) => s + (j.approvedAmount ?? 0), 0);
 
-      // Fetch provider's tax settings for this invoice
-      const [inv] = await db
-        .select({ providerId: directInvoicesTable.providerId })
-        .from(directInvoicesTable)
-        .where(eq(directInvoicesTable.id, invoiceId))
-        .limit(1);
-      const [tmpl] = inv
-        ? await db
-            .select({ taxApplicable: providerInvoiceTemplatesTable.taxApplicable, taxPercentage: providerInvoiceTemplatesTable.taxPercentage })
-            .from(providerInvoiceTemplatesTable)
-            .where(eq(providerInvoiceTemplatesTable.providerId, inv.providerId))
-            .limit(1)
-        : [];
-      const newTaxAmount = tmpl?.taxApplicable && tmpl.taxPercentage
-        ? Math.round((newSubtotal * tmpl.taxPercentage / 100) * 100) / 100
-        : 0;
-
+      // Tax is no longer calculated from the template — force to zero on all drafts.
       await db.update(directInvoicesTable)
-        .set({ subtotal: newSubtotal, taxAmount: newTaxAmount, totalAmount: newSubtotal + newTaxAmount })
+        .set({ subtotal: newSubtotal, taxAmount: 0, totalAmount: newSubtotal })
         .where(and(
           eq(directInvoicesTable.id, invoiceId),
           eq(directInvoicesTable.status, "draft"), // safety guard — never touch finalized invoices

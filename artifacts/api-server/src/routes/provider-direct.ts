@@ -775,9 +775,8 @@ router.post("/invoices", async (req, res) => {
     : "AWG";
 
   const subtotal = jobs.reduce((s, j) => s + (j.approvedAmount ?? 0), 0);
-  const taxAmount = template?.taxApplicable && template.taxPercentage
-    ? Math.round((subtotal * template.taxPercentage / 100) * 100) / 100
-    : 0;
+  // Tax is no longer calculated from the template — providers manage it off-platform.
+  const taxAmount = 0;
   const totalAmount = subtotal + taxAmount;
 
   // Create invoice + junction rows atomically so the DB-level UNIQUE constraint on
@@ -883,12 +882,10 @@ router.patch("/invoices/:id", async (req, res) => {
     const [template] = await db.select().from(providerInvoiceTemplatesTable)
       .where(eq(providerInvoiceTemplatesTable.providerId, pid)).limit(1);
     const subtotal = jobs.reduce((s, j) => s + (j.approvedAmount ?? 0), 0);
-    const taxAmount = template?.taxApplicable && template.taxPercentage
-      ? Math.round((subtotal * template.taxPercentage / 100) * 100) / 100
-      : 0;
+    // Tax is no longer calculated from the template — providers manage it off-platform.
     updates["subtotal"] = subtotal;
-    updates["taxAmount"] = taxAmount;
-    updates["totalAmount"] = subtotal + taxAmount;
+    updates["taxAmount"] = 0;
+    updates["totalAmount"] = subtotal;
 
     // Replace junction rows + update invoice totals/status guard in a single transaction.
     // Matching on status='draft' here makes the whole PATCH atomic: if finalization has
@@ -1145,6 +1142,20 @@ router.post("/invoices/:id/finalize", async (req, res) => {
       };
     }));
 
+    // Fetch logo buffer if available (non-fatal — invoice still generates without it)
+    let logoBuffer: Buffer | undefined;
+    const rawLogoUrl = (template as unknown as { logoUrl?: string | null }).logoUrl;
+    if (rawLogoUrl) {
+      try {
+        const logoFile = await objectStorageService.getObjectEntityFile(rawLogoUrl);
+        const [downloaded] = await logoFile.download();
+        // Convert to JPEG so PDFKit can always embed it
+        logoBuffer = await sharp(downloaded as unknown as Buffer).jpeg({ quality: 90 }).toBuffer();
+      } catch {
+        // Non-fatal: invoice generates without logo
+      }
+    }
+
     [invoicePdfBuffer, proofPdfBuffer] = await Promise.all([
       generateInvoicePdf({
         legalName: template.legalName ?? profile?.displayName ?? "Provider",
@@ -1157,6 +1168,8 @@ router.post("/invoices/:id/finalize", async (req, res) => {
         bankAccountNumber: template.bankAccountNumber ?? undefined,
         paymentInstructions: template.paymentInstructions ?? undefined,
         invoiceNotes: template.invoiceNotes ?? undefined,
+        invoiceColor: (template as unknown as { invoiceColor?: string }).invoiceColor ?? "#1a56db",
+        logoBuffer,
         invoiceNumber,
         invoiceDate,
         billingPeriod: inv.billingPeriod ?? undefined,
@@ -1167,9 +1180,10 @@ router.post("/invoices/:id/finalize", async (req, res) => {
         clientFinanceEmail: org.financeEmail,
         lineItems,
         subtotal: inv.subtotal,
-        taxAmount: inv.taxAmount,
-        taxDescription: template.taxDescription ?? undefined,
-        totalAmount: inv.totalAmount,
+        taxAmount: 0,
+        taxDescription: undefined,
+        // Normalize totalAmount to subtotal so legacy tax-inclusive drafts are corrected.
+        totalAmount: inv.subtotal,
       }),
       generateProofOfWorkPdf({
         providerName: template.legalName ?? profile?.displayName ?? "Provider",
@@ -1250,6 +1264,9 @@ router.post("/invoices/:id/finalize", async (req, res) => {
         finalizedAt,
         pdfStorageKey: invoicePdfKey,
         proofOfWorkPdfStorageKey: proofPdfKey,
+        // Normalize legacy tax-inclusive drafts: persist zero tax so admin/API views are consistent.
+        taxAmount: 0,
+        totalAmount: inv.subtotal,
       }).where(and(
         eq(directInvoicesTable.id, inv.id),
         eq(directInvoicesTable.status, "finalizing"),

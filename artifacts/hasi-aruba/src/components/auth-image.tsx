@@ -6,13 +6,15 @@ interface AuthImageProps {
   alt?: string;
   className?: string;
   fallback?: React.ReactNode;
+  /** Override the API path used to serve the image. Defaults to /api/storage/objects/ */
+  endpoint?: string;
 }
 
 /**
  * Displays an image that requires authentication to access.
  * Fetches the image with the auth token and renders it as a blob URL.
  */
-export function AuthImage({ src, alt = '', className, fallback }: AuthImageProps) {
+export function AuthImage({ src, alt = '', className, fallback, endpoint = '/api/storage/objects/' }: AuthImageProps) {
   const { token } = useAuth();
   const [blobUrl, setBlobUrl] = useState<string | null>(null);
   const [error, setError] = useState(false);
@@ -23,7 +25,7 @@ export function AuthImage({ src, alt = '', className, fallback }: AuthImageProps
     let cancelled = false;
     setError(false);
 
-    fetch(`/api/storage/objects/${src}`, {
+    fetch(`${endpoint}${src}`, {
       headers: { Authorization: `Bearer ${token}` },
     })
       .then((r) => {

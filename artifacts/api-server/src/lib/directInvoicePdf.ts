@@ -32,6 +32,9 @@ export interface InvoicePdfData {
   bankAccountNumber?: string; // full (not masked) for use in finalized invoice
   paymentInstructions?: string;
   invoiceNotes?: string;
+  // Branding
+  invoiceColor?: string;
+  logoBuffer?: Buffer;
   // Invoice metadata
   invoiceNumber: string;
   invoiceDate: string;
@@ -85,15 +88,21 @@ function pdfToBuffer(doc: InstanceType<typeof PDFDocument>): Promise<Buffer> {
 }
 
 // Colour palette — neutral, professional, no Hasi colours
-const COLORS = {
+const BASE_COLORS = {
   black: "#1A1A1A",
   darkGray: "#4A4A4A",
   medGray: "#888888",
   lightGray: "#CCCCCC",
   veryLightGray: "#F5F5F5",
-  accent: "#2D5BE3", // a neutral blue; provider won't see Hasi orange
   white: "#FFFFFF",
 };
+
+function buildColors(invoiceColor?: string) {
+  return { ...BASE_COLORS, accent: invoiceColor || "#1a56db" };
+}
+
+// Default palette used by proof-of-work PDF (no per-provider accent color)
+const COLORS = buildColors();
 
 const FONT_REGULAR = "Helvetica";
 const FONT_BOLD = "Helvetica-Bold";
@@ -102,6 +111,7 @@ const PAGE_MARGIN = 50;
 // ─── Invoice PDF ──────────────────────────────────────────────────────────────
 
 export async function generateInvoicePdf(data: InvoicePdfData): Promise<Buffer> {
+  const COLORS = buildColors(data.invoiceColor);
   const doc = new PDFDocument({ size: "A4", margin: PAGE_MARGIN, bufferPages: true });
   const pageWidth = doc.page.width;
   const contentWidth = pageWidth - PAGE_MARGIN * 2;
@@ -109,9 +119,22 @@ export async function generateInvoicePdf(data: InvoicePdfData): Promise<Buffer> 
   // ── Header ──────────────────────────────────────────────────────────────────
   const headerY = PAGE_MARGIN;
 
+  // Logo (top-left, before text if present)
+  let logoHeight = 0;
+  if (data.logoBuffer) {
+    try {
+      const maxLogoW = contentWidth * 0.35;
+      const maxLogoH = 48;
+      doc.image(data.logoBuffer, PAGE_MARGIN, headerY, { fit: [maxLogoW, maxLogoH] });
+      logoHeight = maxLogoH + 8;
+    } catch {
+      // If logo embedding fails, continue without it
+    }
+  }
+
   // Provider identity (left)
   doc.font(FONT_BOLD).fontSize(18).fillColor(COLORS.black)
-    .text(data.legalName, PAGE_MARGIN, headerY, { width: contentWidth * 0.55 });
+    .text(data.legalName, PAGE_MARGIN, headerY + logoHeight, { width: contentWidth * 0.55 });
 
   if (data.kvkOrPersoonsnummer) {
     doc.font(FONT_REGULAR).fontSize(9).fillColor(COLORS.darkGray)
