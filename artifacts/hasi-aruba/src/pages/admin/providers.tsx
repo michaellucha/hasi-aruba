@@ -127,7 +127,7 @@ export default function AdminProvidersPage() {
   const loadPerf = async (providerId: string) => {
     setPerfLoading(true);
     try {
-      const res = await fetch(`/api/admin/direct/providers/${providerId}/performance`, { credentials: 'include' });
+      const res = await fetch(`/api/admin/direct/providers/${providerId}/performance`, { headers: { Authorization: `Bearer ${token}` } });
       if (res.ok) setPerf(await res.json());
     } finally {
       setPerfLoading(false);
@@ -140,8 +140,7 @@ export default function AdminProvidersPage() {
     try {
       const res = await fetch(`/api/admin/direct/providers/${selected.id}/approval`, {
         method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        credentials: 'include',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
         body: JSON.stringify({ approved: value }),
       });
       if (res.ok) {
