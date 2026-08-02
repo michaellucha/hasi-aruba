@@ -13,6 +13,7 @@ import {
   ArrowLeft, Building2, CalendarDays, MapPin, AlertCircle, Lock,
   CheckCircle2, Clock, AlertTriangle, ChevronDown, ChevronUp,
   Plus, Trash2, ImageIcon, FileText, MessageSquare, Flag,
+  Loader2, ImagePlus, X as XIcon,
 } from 'lucide-react';
 
 interface ProgressNote {
@@ -23,6 +24,14 @@ interface ProgressNote {
 }
 
 interface BreakdownItem { label: string; amount: number }
+
+interface UploadedPhoto {
+  id: string;
+  previewUrl: string;  // local blob URL for new uploads, raw path for pre-filled
+  objectPath: string;  // the path stored in DB (empty while uploading)
+  uploading: boolean;
+  error?: string;
+}
 
 interface DirectAssignmentDetail {
   id: string;
@@ -82,6 +91,141 @@ function statusBadge(status: string) {
   );
 }
 
+// ── Completion photo upload grid ─────────────────────────────────────────────
+function CompletionPhotoGrid({
+  photos,
+  onChange,
+}: {
+  photos: UploadedPhoto[];
+  onChange: (p: UploadedPhoto[]) => void;
+}) {
+  const inputRef = useRef<HTMLInputElement>(null);
+
+  const uploadFile = async (file: File): Promise<string> => {
+    const metaRes = await fetch('/api/storage/uploads/request-url', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: file.name, size: file.size, contentType: file.type || 'image/jpeg' }),
+    });
+    if (!metaRes.ok) {
+      const err = await metaRes.json().catch(() => ({}));
+      throw new Error((err as { error?: string }).error ?? 'Failed to get upload URL');
+    }
+    const { uploadURL, objectPath } = await metaRes.json() as { uploadURL: string; objectPath: string };
+    const putRes = await fetch(uploadURL, {
+      method: 'PUT',
+      headers: { 'Content-Type': file.type || 'image/jpeg' },
+      body: file,
+    });
+    if (!putRes.ok) throw new Error('Upload failed');
+    return objectPath;
+  };
+
+  const handleFiles = async (files: FileList) => {
+    const toProcess = Array.from(files).slice(0, 10 - photos.length);
+    if (toProcess.length === 0) return;
+
+    const pending: UploadedPhoto[] = toProcess.map(file => ({
+      id: Math.random().toString(36).slice(2),
+      previewUrl: URL.createObjectURL(file),
+      objectPath: '',
+      uploading: true,
+    }));
+
+    let current = [...photos, ...pending];
+    onChange(current);
+
+    for (let i = 0; i < toProcess.length; i++) {
+      const ph = pending[i];
+      try {
+        const objectPath = await uploadFile(toProcess[i]);
+        current = current.map(p => p.id === ph.id ? { ...p, uploading: false, objectPath } : p);
+      } catch {
+        current = current.map(p => p.id === ph.id ? { ...p, uploading: false, error: 'Upload failed — tap to retry' } : p);
+      }
+      onChange([...current]);
+    }
+  };
+
+  const remove = (id: string) => {
+    onChange(photos.filter(p => p.id !== id));
+  };
+
+  const retry = async (photo: UploadedPhoto, index: number) => {
+    // Re-open file picker — user re-selects; simplest retry UX on mobile
+    remove(photo.id);
+    void index;
+    inputRef.current?.click();
+  };
+
+  return (
+    <div className="space-y-2">
+      <div className="grid grid-cols-3 gap-2">
+        {photos.map((photo, idx) => (
+          <div key={photo.id} className="relative aspect-square rounded-xl overflow-hidden bg-muted border-2 border-muted">
+            <img
+              src={photo.previewUrl}
+              alt=""
+              className="w-full h-full object-cover"
+              onError={e => { (e.target as HTMLImageElement).style.display = 'none'; }}
+            />
+            {photo.uploading && (
+              <div className="absolute inset-0 bg-black/50 flex items-center justify-center">
+                <Loader2 className="h-5 w-5 text-white animate-spin" />
+              </div>
+            )}
+            {photo.error && (
+              <button
+                type="button"
+                onClick={() => retry(photo, idx)}
+                className="absolute inset-0 bg-destructive/80 flex flex-col items-center justify-center gap-1 p-2"
+              >
+                <AlertCircle className="h-5 w-5 text-white" />
+                <span className="text-[10px] text-white text-center leading-tight">Tap to retry</span>
+              </button>
+            )}
+            {!photo.uploading && !photo.error && (
+              <button
+                type="button"
+                onClick={() => remove(photo.id)}
+                className="absolute top-1 right-1 w-6 h-6 bg-black/70 rounded-full flex items-center justify-center hover:bg-black active:scale-95 touch-manipulation"
+              >
+                <XIcon className="h-3.5 w-3.5 text-white" />
+              </button>
+            )}
+          </div>
+        ))}
+
+        {photos.length < 10 && (
+          <button
+            type="button"
+            onClick={() => inputRef.current?.click()}
+            className="aspect-square rounded-xl border-2 border-dashed border-muted-foreground/30 hover:border-secondary/50 hover:bg-muted/50 active:scale-95 flex flex-col items-center justify-center gap-1.5 transition-all touch-manipulation"
+          >
+            <ImagePlus className="h-6 w-6 text-muted-foreground" />
+            <span className="text-xs font-medium text-muted-foreground">Add Photo</span>
+          </button>
+        )}
+      </div>
+
+      {/* accept="image/*" opens camera or gallery on mobile */}
+      <input
+        ref={inputRef}
+        type="file"
+        accept="image/*"
+        capture="environment"
+        multiple
+        className="hidden"
+        onChange={e => { if (e.target.files) { handleFiles(e.target.files); e.target.value = ''; } }}
+      />
+
+      <p className="text-xs text-muted-foreground">
+        Tap a tile to open your camera or photo library. At least 1 photo required.
+      </p>
+    </div>
+  );
+}
+
 export default function ProviderDirectDetailPage() {
   const { t } = useI18n();
   const [, navigate] = useLocation();
@@ -108,7 +252,7 @@ export default function ProviderDirectDetailPage() {
   const [completionAmount, setCompletionAmount] = useState('');
   const [completionDate, setCompletionDate] = useState('');
   const [completionDesc, setCompletionDesc] = useState('');
-  const [photoUrls, setPhotoUrls] = useState<string[]>(['']);
+  const [photos, setPhotos] = useState<UploadedPhoto[]>([]);
   const [breakdown, setBreakdown] = useState<BreakdownItem[]>([]);
   const [completionBusy, setCompletionBusy] = useState(false);
 
@@ -134,7 +278,12 @@ export default function ProviderDirectDetailPage() {
           if (d.completionDescription) setCompletionDesc(d.completionDescription);
           try {
             const imgs: string[] = JSON.parse(d.completionImagesJson);
-            if (imgs.length > 0) setPhotoUrls(imgs.length > 0 ? imgs : ['']);
+            if (imgs.length > 0) setPhotos(imgs.map(path => ({
+              id: Math.random().toString(36).slice(2),
+              previewUrl: path,
+              objectPath: path,
+              uploading: false,
+            })));
           } catch { /**/ }
           try {
             const bk: BreakdownItem[] = JSON.parse(d.completionBreakdownJson);
@@ -200,7 +349,7 @@ export default function ProviderDirectDetailPage() {
   };
 
   const handleCompletionSubmit = async () => {
-    const validPhotos = photoUrls.filter(u => u.trim());
+    const validPhotos = photos.filter(p => p.objectPath && !p.uploading).map(p => p.objectPath);
     if (!completionAmount || !completionDate || !completionDesc.trim()) {
       toast({ title: 'Please fill in all required fields', variant: 'destructive' }); return;
     }
@@ -620,29 +769,7 @@ export default function ProviderDirectDetailPage() {
                         <ImageIcon className="h-3.5 w-3.5" />
                         {t('direct.completionPhotos')} <span className="text-red-500">*</span>
                       </Label>
-                      {photoUrls.map((url, i) => (
-                        <div key={i} className="flex gap-2">
-                          <Input
-                            value={url}
-                            onChange={e => {
-                              const next = [...photoUrls];
-                              next[i] = e.target.value;
-                              setPhotoUrls(next);
-                            }}
-                            placeholder="https://…"
-                            className="text-sm"
-                          />
-                          {photoUrls.length > 1 && (
-                            <Button size="icon" variant="ghost" onClick={() => setPhotoUrls(photoUrls.filter((_, j) => j !== i))}>
-                              <Trash2 className="h-4 w-4 text-muted-foreground" />
-                            </Button>
-                          )}
-                        </div>
-                      ))}
-                      <Button size="sm" variant="outline" onClick={() => setPhotoUrls([...photoUrls, ''])}>
-                        <Plus className="h-3.5 w-3.5 mr-1" />
-                        {t('direct.addPhoto')}
-                      </Button>
+                      <CompletionPhotoGrid photos={photos} onChange={setPhotos} />
                     </div>
 
                     <div className="space-y-2">
