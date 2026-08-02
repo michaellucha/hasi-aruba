@@ -555,6 +555,104 @@ router.post("/assignments/:id/invite", async (req, res) => {
   res.json({ invited: newProviders.length, alreadyExisted: existingPids.size });
 });
 
+// DELETE /api/admin/direct/assignments/:id/invites/:inviteId — remove a pending invite
+router.delete("/assignments/:id/invites/:inviteId", async (req, res) => {
+  const assignmentId = req.params.id;
+  const inviteId = req.params.inviteId;
+  const actor = actorEmail(req);
+
+  // Existence pre-check outside the transaction so we can return 404 vs 409 clearly.
+  // The invite status may change between here and the transaction, but that is handled
+  // inside the transaction via conditional DELETE + returning().
+  const [existing] = await db
+    .select({ id: directAssignmentInvitesTable.id })
+    .from(directAssignmentInvitesTable)
+    .where(and(
+      eq(directAssignmentInvitesTable.id, inviteId),
+      eq(directAssignmentInvitesTable.assignmentId, assignmentId),
+    ))
+    .limit(1);
+  if (!existing) { res.status(404).json({ error: "Invite not found" }); return; }
+
+  try {
+    await db.transaction(async (tx) => {
+      // ── Step 1: Lock assignment row FIRST and enforce state guard ──────────────
+      // This matches the assignment-then-invite lock order used by the provider
+      // accept/decline path, preventing deadlock on concurrent operations.
+      // Touching updatedAt acquires a real row lock without changing business state.
+      const now = new Date();
+      const [lockedAssignment] = await tx
+        .update(directAssignmentsTable)
+        .set({ updatedAt: now })
+        .where(and(
+          eq(directAssignmentsTable.id, assignmentId),
+          inArray(directAssignmentsTable.status, ["draft", "invited"] as string[]),
+        ))
+        .returning({
+          status: directAssignmentsTable.status,
+          assignedProviderId: directAssignmentsTable.assignedProviderId,
+        });
+
+      if (!lockedAssignment) {
+        // Assignment is in a terminal/active state where invite removal is not allowed.
+        throw Object.assign(new Error("INVALID_STATE"), { httpStatus: 409 });
+      }
+
+      // ── Step 2: Conditionally delete the invite (still holding the assignment lock) ──
+      // If the provider responded concurrently, the DELETE returns 0 rows → 409.
+      const deleted = await tx
+        .delete(directAssignmentInvitesTable)
+        .where(and(
+          eq(directAssignmentInvitesTable.id, inviteId),
+          eq(directAssignmentInvitesTable.assignmentId, assignmentId),
+          eq(directAssignmentInvitesTable.status, "invited"),
+        ))
+        .returning({ providerId: directAssignmentInvitesTable.providerId });
+
+      if (deleted.length === 0) {
+        throw Object.assign(new Error("ALREADY_RESPONDED"), { httpStatus: 409 });
+      }
+
+      const removedProviderId = deleted[0].providerId;
+
+      // ── Step 3: Apply derived assignment state updates ─────────────────────────
+      const [{ remaining }] = await tx
+        .select({ remaining: count() })
+        .from(directAssignmentInvitesTable)
+        .where(eq(directAssignmentInvitesTable.assignmentId, assignmentId));
+
+      const asgUpdates: Record<string, unknown> = {};
+      if (remaining === 0 && lockedAssignment.status === "invited") asgUpdates.status = "draft";
+      if (lockedAssignment.assignedProviderId === removedProviderId) asgUpdates.assignedProviderId = null;
+
+      if (Object.keys(asgUpdates).length > 0) {
+        await tx
+          .update(directAssignmentsTable)
+          .set(asgUpdates as Partial<typeof directAssignmentsTable.$inferInsert>)
+          .where(eq(directAssignmentsTable.id, assignmentId));
+      }
+
+      // ── Step 4: Audit ──────────────────────────────────────────────────────────
+      await tx.insert(directAssignmentAuditTable).values({
+        id: generateId(), assignmentId, actor, actorRole: "admin",
+        action: "remove_invite",
+        description: `Removed invite for provider ${removedProviderId}`,
+      });
+    });
+  } catch (err: unknown) {
+    const httpStatus = (err as { httpStatus?: number }).httpStatus;
+    if (httpStatus === 409) {
+      const msg = (err as Error).message === "INVALID_STATE"
+        ? "Cannot remove providers from an assignment in its current state"
+        : "Provider has already responded to this invite and cannot be removed";
+      res.status(409).json({ error: msg }); return;
+    }
+    throw err;
+  }
+
+  res.json({ ok: true });
+});
+
 // ─── Completion review ────────────────────────────────────────────────────────
 
 // GET /api/admin/direct/pending-completions

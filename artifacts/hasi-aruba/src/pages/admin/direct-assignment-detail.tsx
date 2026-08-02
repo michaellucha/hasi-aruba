@@ -11,6 +11,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import {
   ArrowLeft, Building2, CalendarDays, User, AlertCircle, Clock,
   CheckCircle2, AlertTriangle, XCircle, ImageIcon, FileText, Star,
+  X, UserPlus,
 } from 'lucide-react';
 import { useToast } from '@/hooks/use-toast';
 import { useAuth } from '@/contexts/auth-context';
@@ -128,6 +129,14 @@ export default function AdminDirectAssignmentDetailPage() {
   const [ratingProf, setRatingProf] = useState<number | null>(null);
   const [ratingSaving, setRatingSaving] = useState(false);
 
+  // Invite management
+  interface ApprovedProvider { id: string; displayName: string; }
+  const [approvedProviders, setApprovedProviders] = useState<ApprovedProvider[]>([]);
+  const [addingProvider, setAddingProvider] = useState(false);
+  const [selectedNewProvider, setSelectedNewProvider] = useState('');
+  const [addBusy, setAddBusy] = useState(false);
+  const [removingInviteId, setRemovingInviteId] = useState<string | null>(null);
+
   const loadReview = () => {
     fetch(`/api/admin/direct/assignments/${params.id}/review`, { headers: ah() })
       .then(r => r.ok ? r.json() : Promise.reject())
@@ -158,7 +167,54 @@ export default function AdminDirectAssignmentDetailPage() {
       .catch(() => setLoading(false));
   };
 
-  useEffect(() => { load(); loadReview(); }, [params.id]);
+  useEffect(() => {
+    load();
+    loadReview();
+    fetch('/api/admin/direct/providers?approved=true', { headers: ah() })
+      .then(r => r.ok ? r.json() : [])
+      .then((ps: ApprovedProvider[]) => setApprovedProviders(Array.isArray(ps) ? ps : []))
+      .catch(() => {});
+  }, [params.id, token]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const INVITE_ALLOWED_STATES = ['draft', 'invited'];
+
+  const handleAddProvider = async () => {
+    if (!selectedNewProvider) return;
+    setAddBusy(true);
+    try {
+      const res = await fetch(`/api/admin/direct/assignments/${params.id}/invite`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...ah() },
+        body: JSON.stringify({ providerIds: [selectedNewProvider] }),
+      });
+      if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error ?? 'Failed');
+      toast({ title: 'Provider invited' });
+      setAddingProvider(false);
+      setSelectedNewProvider('');
+      load();
+    } catch (e: unknown) {
+      toast({ title: 'Error', description: e instanceof Error ? e.message : 'Failed', variant: 'destructive' });
+    } finally {
+      setAddBusy(false);
+    }
+  };
+
+  const handleRemoveInvite = async (inviteId: string) => {
+    setRemovingInviteId(inviteId);
+    try {
+      const res = await fetch(`/api/admin/direct/assignments/${params.id}/invites/${inviteId}`, {
+        method: 'DELETE',
+        headers: ah(),
+      });
+      if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error ?? 'Failed');
+      toast({ title: 'Provider removed' });
+      load();
+    } catch (e: unknown) {
+      toast({ title: 'Error', description: e instanceof Error ? e.message : 'Failed', variant: 'destructive' });
+    } finally {
+      setRemovingInviteId(null);
+    }
+  };
 
   const handleSubmitRating = async () => {
     setRatingSaving(true);
@@ -841,13 +897,46 @@ export default function AdminDirectAssignmentDetailPage() {
             {/* ── Invites ── */}
             <Card>
               <CardHeader className="pb-2">
-                <CardTitle className="text-sm flex items-center gap-2">
-                  <User className="h-4 w-4" />
-                  Invites ({data.invites.length})
-                </CardTitle>
+                <div className="flex items-center justify-between">
+                  <CardTitle className="text-sm flex items-center gap-2">
+                    <User className="h-4 w-4" />
+                    Invites ({data.invites.length})
+                  </CardTitle>
+                  {INVITE_ALLOWED_STATES.includes(data.status) && !addingProvider && (
+                    <Button size="sm" variant="outline" className="h-7 text-xs gap-1" onClick={() => { setAddingProvider(true); setSelectedNewProvider(''); }}>
+                      <UserPlus className="h-3 w-3" /> Add Provider
+                    </Button>
+                  )}
+                </div>
               </CardHeader>
-              <CardContent>
-                {data.invites.length === 0 ? (
+              <CardContent className="space-y-3">
+                {/* Add provider inline picker */}
+                {addingProvider && (
+                  <div className="flex items-center gap-2 p-3 rounded-lg border border-dashed bg-muted/30">
+                    <Select value={selectedNewProvider} onValueChange={setSelectedNewProvider}>
+                      <SelectTrigger className="h-8 text-xs flex-1">
+                        <SelectValue placeholder="Select a provider…" />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {approvedProviders
+                          .filter(p => !data.invites.some(inv => inv.providerId === p.id))
+                          .map(p => <SelectItem key={p.id} value={p.id}>{p.displayName}</SelectItem>)
+                        }
+                        {approvedProviders.filter(p => !data.invites.some(inv => inv.providerId === p.id)).length === 0 && (
+                          <div className="px-3 py-2 text-xs text-muted-foreground">All approved providers already invited</div>
+                        )}
+                      </SelectContent>
+                    </Select>
+                    <Button size="sm" className="h-8 text-xs" disabled={!selectedNewProvider || addBusy} onClick={handleAddProvider}>
+                      {addBusy ? 'Adding…' : 'Invite'}
+                    </Button>
+                    <Button size="sm" variant="ghost" className="h-8 w-8 p-0" onClick={() => { setAddingProvider(false); setSelectedNewProvider(''); }}>
+                      <X className="h-3.5 w-3.5" />
+                    </Button>
+                  </div>
+                )}
+
+                {data.invites.length === 0 && !addingProvider ? (
                   <p className="text-sm text-muted-foreground">No providers invited yet.</p>
                 ) : (
                   <div className="space-y-2">
@@ -865,6 +954,16 @@ export default function AdminDirectAssignmentDetailPage() {
                             <span className="text-xs text-muted-foreground">
                               {new Date(inv.respondedAt).toLocaleDateString()}
                             </span>
+                          )}
+                          {inv.status === 'invited' && INVITE_ALLOWED_STATES.includes(data.status) && (
+                            <button
+                              title="Remove invite"
+                              disabled={removingInviteId === inv.id}
+                              onClick={() => handleRemoveInvite(inv.id)}
+                              className="ml-1 rounded p-0.5 text-muted-foreground hover:text-destructive hover:bg-destructive/10 transition-colors disabled:opacity-40"
+                            >
+                              <X className="h-3.5 w-3.5" />
+                            </button>
                           )}
                         </div>
                       </div>
