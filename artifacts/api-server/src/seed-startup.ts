@@ -561,4 +561,39 @@ export async function runSeed(): Promise<void> {
   } catch (err) {
     logger.warn({ err }, "direct_invoices migration check failed (may already exist)");
   }
+
+  // Migration: Task #109 — invoice status tracking columns + reminder table
+  try {
+    await db.execute(sql`
+      ALTER TABLE direct_invoices
+        ADD COLUMN IF NOT EXISTS downloaded_at timestamptz,
+        ADD COLUMN IF NOT EXISTS marked_sent_at timestamptz,
+        ADD COLUMN IF NOT EXISTS marked_sent_by text,
+        ADD COLUMN IF NOT EXISTS paid_at timestamptz,
+        ADD COLUMN IF NOT EXISTS paid_by text
+    `);
+    await db.execute(sql`
+      CREATE TABLE IF NOT EXISTS direct_invoice_reminders (
+        id text PRIMARY KEY,
+        provider_id text NOT NULL REFERENCES provider_profiles(id),
+        client_org_id text NOT NULL REFERENCES direct_client_organizations(id),
+        reminder_type text NOT NULL,
+        cycle_key text NOT NULL,
+        sent_at timestamptz NOT NULL DEFAULT now()
+      )
+    `);
+    // Idempotently rename old billing_month column if a previous boot created it
+    await db.execute(sql`
+      ALTER TABLE direct_invoice_reminders
+        RENAME COLUMN billing_month TO cycle_key
+    `).catch(() => null);
+    // Unique constraint for deduplication (safe across concurrent instances)
+    await db.execute(sql`
+      CREATE UNIQUE INDEX IF NOT EXISTS direct_invoice_reminders_uniq
+        ON direct_invoice_reminders (provider_id, client_org_id, reminder_type, cycle_key)
+    `);
+    logger.info("Schema migration applied: direct_invoices status columns + reminder table");
+  } catch (err) {
+    logger.warn({ err }, "direct_invoice status migration check failed (may already exist)");
+  }
 }

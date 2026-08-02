@@ -3,6 +3,7 @@ import { logger } from "./lib/logger";
 import { runSeed } from "./seed-startup";
 import { startAutoReleaseJob } from "./lib/autoRelease";
 import { startBackgroundJobs } from "./lib/backgroundJobs";
+import { startDirectRemindersJob } from "./lib/directReminders";
 
 const rawPort = process.env["PORT"];
 
@@ -32,6 +33,7 @@ app.listen(port, async (err) => {
     await runSeed();
     startAutoReleaseJob();
     startBackgroundJobs();
+    startDirectRemindersJob();
   } catch (seedErr) {
     logger.warn({ err: seedErr }, "Seed/migration failed — auto-release job not started. Restart to retry.");
   }

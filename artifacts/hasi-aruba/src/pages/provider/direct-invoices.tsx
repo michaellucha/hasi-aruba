@@ -11,6 +11,7 @@ import { Label } from '@/components/ui/label';
 import {
   FileText, Download, ArrowLeft, CheckCircle2, AlertCircle,
   Clock, ChevronRight, Copy, Check, Building2, Receipt,
+  Send, DollarSign, Info,
 } from 'lucide-react';
 
 // ─── Types ────────────────────────────────────────────────────────────────────
@@ -29,17 +30,24 @@ interface EligibleJob {
   clientOrgName: string | null;
 }
 
+type InvoiceStatus =
+  | 'draft' | 'finalizing' | 'finalized'
+  | 'downloaded' | 'provider_marked_sent' | 'paid'
+  | 'corrected' | 'cancelled';
+
 interface DirectInvoice {
   id: string;
   invoiceNumber: string | null;
   billingPeriod: string | null;
-  status: 'draft' | 'finalized';
+  status: InvoiceStatus;
   invoiceDate: string | null;
   subtotal: number;
   taxAmount: number;
   totalAmount: number;
   currency: string;
   finalizedAt: string | null;
+  downloadedAt: string | null;
+  markedSentAt: string | null;
   createdAt: string;
   jobCount?: number;
 }
@@ -48,6 +56,45 @@ interface DirectInvoice {
 
 function formatAmount(amount: number, currency: string) {
   return `${currency} ${amount.toFixed(2)}`;
+}
+
+function StatusBadge({ status, t }: { status: InvoiceStatus; t: (k: string) => string }) {
+  switch (status) {
+    case 'draft':
+      return <Badge variant="secondary">{t('direct.invoice.statusDraft')}</Badge>;
+    case 'finalizing':
+      return <Badge variant="secondary" className="animate-pulse">{t('direct.invoice.statusDraft')}</Badge>;
+    case 'finalized':
+      return (
+        <Badge className="bg-green-100 text-green-800 hover:bg-green-100">
+          <CheckCircle2 className="h-3 w-3 mr-1" />{t('direct.invoice.statusFinalized')}
+        </Badge>
+      );
+    case 'downloaded':
+      return (
+        <Badge className="bg-blue-100 text-blue-800 hover:bg-blue-100">
+          <Download className="h-3 w-3 mr-1" />{t('direct.invoice.statusDownloaded')}
+        </Badge>
+      );
+    case 'provider_marked_sent':
+      return (
+        <Badge className="bg-indigo-100 text-indigo-800 hover:bg-indigo-100">
+          <Send className="h-3 w-3 mr-1" />{t('direct.invoice.statusMarkedSent')}
+        </Badge>
+      );
+    case 'paid':
+      return (
+        <Badge className="bg-emerald-100 text-emerald-800 hover:bg-emerald-100">
+          <DollarSign className="h-3 w-3 mr-1" />{t('direct.invoice.statusPaid')}
+        </Badge>
+      );
+    case 'corrected':
+      return <Badge className="bg-amber-100 text-amber-800 hover:bg-amber-100">{t('direct.invoice.statusCorrected')}</Badge>;
+    case 'cancelled':
+      return <Badge variant="destructive">{t('direct.invoice.statusCancelled')}</Badge>;
+    default:
+      return <Badge variant="secondary">{status}</Badge>;
+  }
 }
 
 function CopyButton({ text }: { text: string }) {
@@ -83,8 +130,10 @@ function InvoiceList({
   hasEligibleJobs: boolean;
 }) {
   const { t } = useI18n();
+  const ACTIVE_STATUSES: InvoiceStatus[] = ['finalized', 'downloaded', 'provider_marked_sent', 'paid', 'corrected'];
   const drafts = invoices.filter(i => i.status === 'draft');
-  const finalized = invoices.filter(i => i.status === 'finalized');
+  const active = invoices.filter(i => (ACTIVE_STATUSES as string[]).includes(i.status));
+  const cancelled = invoices.filter(i => i.status === 'cancelled');
 
   return (
     <div className="space-y-6">
@@ -135,7 +184,7 @@ function InvoiceList({
                 <div className="flex items-center justify-between">
                   <div className="space-y-0.5">
                     <div className="flex items-center gap-2">
-                      <Badge variant="secondary">{t('direct.invoice.statusDraft')}</Badge>
+                      <StatusBadge status={inv.status} t={t} />
                       {inv.billingPeriod && <span className="text-sm text-muted-foreground">{inv.billingPeriod}</span>}
                     </div>
                     <p className="text-sm text-muted-foreground">
@@ -151,27 +200,51 @@ function InvoiceList({
         </div>
       )}
 
-      {finalized.length > 0 && (
+      {active.length > 0 && (
         <div className="space-y-2">
           <h3 className="text-sm font-medium text-muted-foreground uppercase tracking-wide">
             {t('direct.invoice.finalized')}
           </h3>
-          {finalized.map(inv => (
+          {active.map(inv => (
             <Card key={inv.id} className="cursor-pointer hover:shadow-md transition-shadow" onClick={() => onSelect(inv.id)}>
               <CardContent className="py-4">
                 <div className="flex items-center justify-between">
                   <div className="space-y-0.5">
                     <div className="flex items-center gap-2">
-                      <Badge className="bg-green-100 text-green-800 hover:bg-green-100">
-                        <CheckCircle2 className="h-3 w-3 mr-1" />
-                        {t('direct.invoice.statusFinalized')}
-                      </Badge>
-                      <span className="text-sm font-medium">{inv.invoiceNumber}</span>
+                      <StatusBadge status={inv.status} t={t} />
+                      {inv.invoiceNumber && <span className="text-sm font-medium">{inv.invoiceNumber}</span>}
                     </div>
                     <p className="text-sm text-muted-foreground">
                       {inv.billingPeriod ?? inv.invoiceDate ?? ''}
                       {' · '}{inv.jobCount} {inv.jobCount === 1 ? t('direct.invoice.job') : t('direct.invoice.jobs')}
                       {' · '}<span className="font-medium">{formatAmount(inv.totalAmount, inv.currency)}</span>
+                    </p>
+                  </div>
+                  <ChevronRight className="h-4 w-4 text-muted-foreground" />
+                </div>
+              </CardContent>
+            </Card>
+          ))}
+        </div>
+      )}
+
+      {cancelled.length > 0 && (
+        <div className="space-y-2">
+          <h3 className="text-sm font-medium text-muted-foreground uppercase tracking-wide">
+            {t('direct.invoice.statusCancelled')}
+          </h3>
+          {cancelled.map(inv => (
+            <Card key={inv.id} className="cursor-pointer hover:shadow-md transition-shadow opacity-60" onClick={() => onSelect(inv.id)}>
+              <CardContent className="py-4">
+                <div className="flex items-center justify-between">
+                  <div className="space-y-0.5">
+                    <div className="flex items-center gap-2">
+                      <StatusBadge status={inv.status} t={t} />
+                      {inv.invoiceNumber && <span className="text-sm font-medium">{inv.invoiceNumber}</span>}
+                    </div>
+                    <p className="text-sm text-muted-foreground">
+                      {inv.billingPeriod ?? inv.invoiceDate ?? ''}
+                      {' · '}{formatAmount(inv.totalAmount, inv.currency)}
                     </p>
                   </div>
                   <ChevronRight className="h-4 w-4 text-muted-foreground" />
@@ -405,16 +478,27 @@ interface InvoiceDetail {
   id: string;
   invoiceNumber: string | null;
   billingPeriod: string | null;
-  status: 'draft' | 'finalized';
+  status: InvoiceStatus;
   invoiceDate: string | null;
   subtotal: number;
   taxAmount: number;
   totalAmount: number;
   currency: string;
   finalizedAt: string | null;
+  downloadedAt: string | null;
+  markedSentAt: string | null;
+  markedSentBy: string | null;
+  paidAt: string | null;
+  paidBy: string | null;
   pdfStorageKey: string | null;
   proofOfWorkPdfStorageKey: string | null;
-  clientOrg: { name: string; financeEmail: string; billingAddress?: string | null } | null;
+  clientOrg: {
+    name: string;
+    financeEmail: string;
+    billingAddress?: string | null;
+    invoiceSchedule?: string | null;
+    invoiceCutoffDay?: number | null;
+  } | null;
   jobs: Array<{
     id: string;
     assignmentId: string;
@@ -440,6 +524,7 @@ function InvoiceDetail({
   const [loading, setLoading] = useState(true);
   const [finalizing, setFinalizing] = useState(false);
   const [deleting, setDeleting] = useState(false);
+  const [markingSent, setMarkingSent] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [downloadingInvoice, setDownloadingInvoice] = useState(false);
   const [downloadingProof, setDownloadingProof] = useState(false);
@@ -494,10 +579,36 @@ function InvoiceDetail({
       const res = await fetch(`/api/provider/direct/invoices/${invoiceId}/pdf/${type}`, { credentials: 'include' });
       const { url } = await res.json();
       window.open(url, '_blank');
+      // Reload invoice so status badge updates to 'downloaded' if server advanced it
+      if (type === 'invoice' && inv?.status === 'finalized') {
+        const refreshed = await fetch(`/api/provider/direct/invoices/${invoiceId}`, { credentials: 'include' });
+        if (refreshed.ok) setInv(await refreshed.json());
+      }
     } catch {
       setError(t('direct.invoice.downloadError'));
     } finally {
       setter(false);
+    }
+  }
+
+  async function handleMarkSent() {
+    setMarkingSent(true);
+    setError(null);
+    try {
+      const res = await fetch(`/api/provider/direct/invoices/${invoiceId}/mark-sent`, {
+        method: 'POST', credentials: 'include',
+      });
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        setError(data.error ?? t('direct.invoice.markAsSentError'));
+        return;
+      }
+      const refreshed = await fetch(`/api/provider/direct/invoices/${invoiceId}`, { credentials: 'include' });
+      if (refreshed.ok) setInv(await refreshed.json());
+    } catch {
+      setError(t('direct.invoice.markAsSentError'));
+    } finally {
+      setMarkingSent(false);
     }
   }
 
@@ -519,8 +630,14 @@ function InvoiceDetail({
     );
   }
 
-  const isFinalized = inv.status === 'finalized';
+  const POST_FINALIZED_STATUSES: InvoiceStatus[] = ['finalized', 'downloaded', 'provider_marked_sent', 'paid', 'corrected'];
+  const isPostFinalized = (POST_FINALIZED_STATUSES as string[]).includes(inv.status);
+  const canMarkSent = inv.status === 'downloaded' || inv.status === 'finalized';
+  const isMarkedSent = inv.status === 'provider_marked_sent';
+  const isPaid = inv.status === 'paid';
   const financeEmail = clientFinanceEmail ?? inv.clientOrg?.financeEmail ?? '';
+  const cutoffDay = inv.clientOrg?.invoiceCutoffDay ?? 25;
+  const hasMonthlySchedule = inv.clientOrg?.invoiceSchedule === 'monthly';
 
   return (
     <div className="space-y-6">
@@ -529,26 +646,29 @@ function InvoiceDetail({
           <ArrowLeft className="h-4 w-4 mr-1" />{t('direct.invoice.back')}
         </Button>
         <div className="flex items-center gap-2">
-          {isFinalized ? (
-            <Badge className="bg-green-100 text-green-800 hover:bg-green-100">
-              <CheckCircle2 className="h-3 w-3 mr-1" />
-              {t('direct.invoice.statusFinalized')}
-            </Badge>
-          ) : (
-            <Badge variant="secondary">{t('direct.invoice.statusDraft')}</Badge>
-          )}
+          <StatusBadge status={inv.status} t={t} />
           {inv.invoiceNumber && <span className="font-semibold">{inv.invoiceNumber}</span>}
         </div>
       </div>
 
-      {/* Finalized: downloads + send instruction */}
-      {isFinalized && (
+      {/* Post-finalized: downloads + mark-sent + send instruction */}
+      {isPostFinalized && (
         <Card className="border-green-200 bg-green-50">
           <CardContent className="py-5 space-y-4">
             <div>
               <p className="font-semibold text-green-800">{t('direct.invoice.finalizedTitle')}</p>
               <p className="text-sm text-green-700 mt-0.5">{t('direct.invoice.finalizedHint')}</p>
             </div>
+
+            {/* Cutoff note for monthly-schedule orgs */}
+            {hasMonthlySchedule && (
+              <div className="flex items-start gap-2 p-3 rounded-lg bg-amber-50 border border-amber-200">
+                <Info className="h-4 w-4 text-amber-600 mt-0.5 flex-shrink-0" />
+                <p className="text-xs text-amber-800">
+                  Invoices must be submitted no later than the {cutoffDay}th. Payment may be processed by the 10th of the following month.
+                </p>
+              </div>
+            )}
 
             <div className="flex flex-wrap gap-3">
               {inv.pdfStorageKey && (
@@ -575,7 +695,43 @@ function InvoiceDetail({
                   {downloadingProof ? t('direct.invoice.downloading') : t('direct.invoice.downloadProof')}
                 </Button>
               )}
+
+              {/* Mark as sent button — shown once the invoice has been downloaded */}
+              {canMarkSent && (
+                <Button
+                  size="sm"
+                  onClick={handleMarkSent}
+                  disabled={markingSent}
+                  className="bg-indigo-600 hover:bg-indigo-700 text-white"
+                >
+                  <Send className="h-4 w-4 mr-2" />
+                  {markingSent ? t('direct.invoice.markingAsSent') : t('direct.invoice.markAsSent')}
+                </Button>
+              )}
             </div>
+
+            {/* Provider-reported sent label */}
+            {isMarkedSent && inv.markedSentAt && (
+              <div className="p-3 rounded-lg bg-indigo-50 border border-indigo-200">
+                <p className="text-xs font-medium text-indigo-700 uppercase tracking-wide">
+                  {t('direct.invoice.providerReported')}
+                </p>
+                <p className="text-xs text-indigo-600 mt-0.5">
+                  {t('direct.invoice.markedSentAt')} {new Date(inv.markedSentAt).toLocaleDateString()}
+                </p>
+              </div>
+            )}
+
+            {/* Paid label */}
+            {isPaid && inv.paidAt && (
+              <div className="flex items-center gap-2 p-3 rounded-lg bg-emerald-50 border border-emerald-200">
+                <DollarSign className="h-4 w-4 text-emerald-600" />
+                <div>
+                  <p className="text-xs font-medium text-emerald-800">{t('direct.invoice.statusPaid')}</p>
+                  <p className="text-xs text-emerald-600">{new Date(inv.paidAt).toLocaleDateString()}</p>
+                </div>
+              </div>
+            )}
 
             {financeEmail && (
               <div className="p-3 rounded-lg bg-white border border-green-200">
@@ -668,7 +824,7 @@ function InvoiceDetail({
       )}
 
       {/* Actions for draft */}
-      {!isFinalized && (
+      {inv.status === 'draft' && (
         <div className="flex gap-3 flex-wrap">
           <Button onClick={handleFinalize} disabled={finalizing || inv.jobs.length === 0}>
             {finalizing ? t('direct.invoice.finalizing') : t('direct.invoice.finalize')}
@@ -680,7 +836,7 @@ function InvoiceDetail({
       )}
 
       {/* Incomplete template warning for drafts */}
-      {!isFinalized && (
+      {inv.status === 'draft' && (
         <div className="p-3 rounded-lg bg-amber-50 border border-amber-200 text-sm text-amber-800">
           <p className="font-medium">{t('direct.invoice.templateWarningTitle')}</p>
           <p className="mt-0.5 text-amber-700">{t('direct.invoice.templateWarningHint')}</p>

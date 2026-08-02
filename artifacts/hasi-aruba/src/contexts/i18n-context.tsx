@@ -279,6 +279,20 @@ const translations: Record<Language, Record<string, string>> = {
     'direct.invoice.confirmDelete': 'Delete this draft invoice? This cannot be undone.',
     'direct.invoice.templateWarningTitle': 'Invoice template required',
     'direct.invoice.templateWarningHint': 'You must complete your Invoice Template (Profile page) with KVK/Persoonsnummer and bank details before finalizing.',
+    // Additional statuses (Task #109)
+    'direct.invoice.statusDownloaded': 'Downloaded',
+    'direct.invoice.statusMarkedSent': 'Sent (provider-reported)',
+    'direct.invoice.statusPaid': 'Paid',
+    'direct.invoice.statusCorrected': 'Corrected',
+    'direct.invoice.statusCancelled': 'Cancelled',
+    'direct.invoice.markAsSent': 'Mark as Sent',
+    'direct.invoice.markingAsSent': 'Marking…',
+    'direct.invoice.markAsSentError': 'Failed to mark as sent.',
+    'direct.invoice.markAsSentDone': 'Marked as sent',
+    'direct.invoice.providerReported': 'Provider-reported — Hasi is not involved in delivery',
+    'direct.invoice.markedSentAt': 'Reported sent on',
+    'direct.invoice.cutoffNote': 'Invoices must be submitted no later than the 25th. Payment may be processed by the 10th of the following month.',
+    'direct.invoice.downloadFirst': 'Download the invoice PDF first, then you can mark it as sent.',
 
     // Hasi Direct — provider portal
     'direct.title': 'Hasi Direct',
@@ -1232,6 +1246,20 @@ const translations: Record<Language, Record<string, string>> = {
     'direct.invoice.confirmDelete': '¿Eliminar este borrador? Esta acción no se puede deshacer.',
     'direct.invoice.templateWarningTitle': 'Plantilla de factura requerida',
     'direct.invoice.templateWarningHint': 'Debes completar tu Plantilla de Factura (página de Perfil) con KVK/Persoonsnummer y datos bancarios antes de finalizar.',
+    // Additional statuses (Task #109)
+    'direct.invoice.statusDownloaded': 'Descargada',
+    'direct.invoice.statusMarkedSent': 'Enviada (reportado por proveedor)',
+    'direct.invoice.statusPaid': 'Pagada',
+    'direct.invoice.statusCorrected': 'Corregida',
+    'direct.invoice.statusCancelled': 'Cancelada',
+    'direct.invoice.markAsSent': 'Marcar como enviada',
+    'direct.invoice.markingAsSent': 'Marcando…',
+    'direct.invoice.markAsSentError': 'Error al marcar como enviada.',
+    'direct.invoice.markAsSentDone': 'Marcada como enviada',
+    'direct.invoice.providerReported': 'Reportado por el proveedor — Hasi no participa en la entrega',
+    'direct.invoice.markedSentAt': 'Reportado enviado el',
+    'direct.invoice.cutoffNote': 'Las facturas deben enviarse a más tardar el día 25. El pago puede procesarse para el día 10 del mes siguiente.',
+    'direct.invoice.downloadFirst': 'Descarga el PDF de la factura primero para poder marcarla como enviada.',
 
     // Hasi Direct — provider portal (ES)
     'direct.title': 'Hasi Direct',

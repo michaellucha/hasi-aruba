@@ -1,4 +1,4 @@
-import { pgTable, text, boolean, timestamp, real, integer } from "drizzle-orm/pg-core";
+import { pgTable, text, boolean, timestamp, real, integer, uniqueIndex } from "drizzle-orm/pg-core";
 import { providerProfilesTable } from "./providers";
 import { serviceCategoriesTable } from "./categories";
 import { arubaAreasTable } from "./areas";
@@ -151,7 +151,9 @@ export const directInvoicesTable = pgTable("direct_invoices", {
   clientOrgId: text("client_org_id").notNull().references(() => directClientOrganizationsTable.id),
   invoiceNumber: text("invoice_number"),             // null until finalized
   billingPeriod: text("billing_period"),             // YYYY-MM, user-supplied
-  status: text("status").notNull().default("draft"), // 'draft' | 'finalized'
+  // status lifecycle: draft → finalizing (transient) → finalized → downloaded
+  //                  → provider_marked_sent → paid | corrected | cancelled
+  status: text("status").notNull().default("draft"),
   language: text("language").notNull().default("en"),
   invoiceDate: text("invoice_date"),                 // defaults to finalization date
   subtotal: real("subtotal").notNull().default(0),
@@ -161,9 +163,38 @@ export const directInvoicesTable = pgTable("direct_invoices", {
   pdfStorageKey: text("pdf_storage_key"),            // set when finalized, never overwritten
   proofOfWorkPdfStorageKey: text("proof_of_work_pdf_storage_key"), // set when finalized
   finalizedAt: timestamp("finalized_at", { withTimezone: true }),
+  // Download tracking: first provider download moves status finalized→downloaded
+  downloadedAt: timestamp("downloaded_at", { withTimezone: true }),
+  // Provider mark-as-sent (self-reported only — Hasi makes no delivery claim)
+  markedSentAt: timestamp("marked_sent_at", { withTimezone: true }),
+  markedSentBy: text("marked_sent_by"),              // providerId of actor
+  // Admin mark-as-paid
+  paidAt: timestamp("paid_at", { withTimezone: true }),
+  paidBy: text("paid_by"),                           // admin email
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow().$onUpdate(() => new Date()),
 });
+
+// ─── Invoice Reminders ────────────────────────────────────────────────────────
+// Tracks sent cutoff-reminder notifications to prevent duplicates.
+
+export const directInvoiceRemindersTable = pgTable("direct_invoice_reminders", {
+  id: text("id").primaryKey(),
+  providerId: text("provider_id").notNull().references(() => providerProfilesTable.id),
+  clientOrgId: text("client_org_id").notNull().references(() => directClientOrganizationsTable.id),
+  // reminderType: '3days_before' | 'cutoff_day' | 'weekly_tuesday'
+  reminderType: text("reminder_type").notNull(),
+  // cycleKey: identifies the dedup window.
+  //   monthly types → YYYY-MM (billing month)
+  //   weekly_tuesday → YYYY-Www (ISO year-week, e.g. "2026-W32") so every Tuesday fires once
+  cycleKey: text("cycle_key").notNull(),
+  sentAt: timestamp("sent_at", { withTimezone: true }).notNull().defaultNow(),
+}, (t) => ({
+  // Enforce exactly one notification per provider + org + type + cycle at the DB level
+  uniqPerCycle: uniqueIndex("direct_invoice_reminders_uniq").on(
+    t.providerId, t.clientOrgId, t.reminderType, t.cycleKey,
+  ),
+}));
 
 // ─── Direct Invoice Jobs Junction ────────────────────────────────────────────
 // Links eligible jobs to a direct invoice. The UNIQUE constraint on

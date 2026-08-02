@@ -790,6 +790,8 @@ router.get("/invoices/:id", async (req, res) => {
     financeEmail: directClientOrganizationsTable.financeEmail,
     billingAddress: directClientOrganizationsTable.billingAddress,
     defaultCurrency: directClientOrganizationsTable.defaultCurrency,
+    invoiceSchedule: directClientOrganizationsTable.invoiceSchedule,
+    invoiceCutoffDay: directClientOrganizationsTable.invoiceCutoffDay,
   }).from(directClientOrganizationsTable)
     .where(eq(directClientOrganizationsTable.id, inv.clientOrgId)).limit(1);
 
@@ -1188,6 +1190,7 @@ router.post("/invoices/:id/finalize", async (req, res) => {
 });
 
 // GET /api/provider/direct/invoices/:id/pdf/invoice  — signed URL to download invoice PDF
+// Also tracks first download: transitions status finalized→downloaded
 router.get("/invoices/:id/pdf/invoice", async (req, res) => {
   const pid = providerId(req as unknown as AuthenticatedRequest);
   const inv = await getProviderInvoice(req.params.id, pid);
@@ -1195,6 +1198,13 @@ router.get("/invoices/:id/pdf/invoice", async (req, res) => {
   if (!inv.pdfStorageKey) { res.status(404).json({ error: "Invoice PDF not yet generated" }); return; }
   try {
     const url = await objectStorageService.getSignedDownloadURL(inv.pdfStorageKey, 300);
+    // Track first download: finalized → downloaded (idempotent — only when status is exactly 'finalized')
+    if (inv.status === "finalized") {
+      await db.update(directInvoicesTable)
+        .set({ status: "downloaded", downloadedAt: new Date() })
+        .where(and(eq(directInvoicesTable.id, inv.id), eq(directInvoicesTable.status, "finalized")))
+        .catch(() => null); // best-effort; never block the download
+    }
     res.json({ url });
   } catch {
     res.status(500).json({ error: "Failed to generate download URL" });
@@ -1213,6 +1223,30 @@ router.get("/invoices/:id/pdf/proof", async (req, res) => {
   } catch {
     res.status(500).json({ error: "Failed to generate download URL" });
   }
+});
+
+// POST /api/provider/direct/invoices/:id/mark-sent
+// Provider self-reports that they have sent the invoice to the client.
+// Valid from: finalized, downloaded (not from draft or already paid/cancelled).
+// This is a provider-reported event — Hasi makes no delivery claim.
+router.post("/invoices/:id/mark-sent", async (req, res) => {
+  const pid = providerId(req as unknown as AuthenticatedRequest);
+  const inv = await getProviderInvoice(req.params.id, pid);
+  if (!inv) { res.status(404).json({ error: "Invoice not found" }); return; }
+  const ALLOWED_FROM = ["finalized", "downloaded"];
+  if (!ALLOWED_FROM.includes(inv.status)) {
+    res.status(400).json({ error: `Cannot mark as sent from status '${inv.status}'` });
+    return;
+  }
+  const [updated] = await db.update(directInvoicesTable)
+    .set({ status: "provider_marked_sent", markedSentAt: new Date(), markedSentBy: pid })
+    .where(and(
+      eq(directInvoicesTable.id, inv.id),
+      inArray(directInvoicesTable.status, ALLOWED_FROM),
+    ))
+    .returning();
+  if (!updated) { res.status(409).json({ error: "Invoice status changed concurrently" }); return; }
+  res.json(updated);
 });
 
 export default router;

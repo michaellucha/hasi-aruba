@@ -3,8 +3,8 @@
  * Mounted at /api/admin/direct (inside the admin router which already guards admin/staff)
  */
 import { Router } from "express";
-import { db, directClientOrganizationsTable, directAssignmentsTable, directAssignmentInvitesTable, directAssignmentAuditTable, directAssignmentSequenceTable, providerProfilesTable, providerAccountsTable, providerFeeEntriesTable, pricingTiersTable, platformSettingsTable, directEligibleJobsTable, directInvoicesTable, directInvoiceJobsTable } from "@workspace/db";
-import { eq, desc, and, inArray, not, sql } from "drizzle-orm";
+import { db, directClientOrganizationsTable, directAssignmentsTable, directAssignmentInvitesTable, directAssignmentAuditTable, directAssignmentSequenceTable, providerProfilesTable, providerAccountsTable, providerFeeEntriesTable, pricingTiersTable, platformSettingsTable, directEligibleJobsTable, directInvoicesTable, directInvoiceJobsTable, providerInvoiceTemplatesTable } from "@workspace/db";
+import { eq, desc, and, inArray, not, sql, isNull } from "drizzle-orm";
 import { ObjectStorageService } from "../lib/objectStorage";
 import { calculatePricingBreakdown } from "../lib/pricing";
 import { generateId } from "../lib/tokens";
@@ -948,6 +948,136 @@ router.get("/invoices/:id/pdf/proof", async (req, res) => {
   } catch {
     res.status(500).json({ error: "Failed to generate download URL" });
   }
+});
+
+// POST /api/admin/direct/invoices/:id/mark-paid
+// Admin confirms the invoice has been paid. Valid from any non-draft, non-cancelled status.
+router.post("/invoices/:id/mark-paid", async (req, res) => {
+  const [inv] = await db.select().from(directInvoicesTable)
+    .where(eq(directInvoicesTable.id, req.params.id)).limit(1);
+  if (!inv) { res.status(404).json({ error: "Invoice not found" }); return; }
+  const FORBIDDEN = ["draft", "finalizing", "cancelled"];
+  if (FORBIDDEN.includes(inv.status)) {
+    res.status(400).json({ error: `Cannot mark as paid from status '${inv.status}'` });
+    return;
+  }
+  if (inv.status === "paid") {
+    res.json(inv); // idempotent
+    return;
+  }
+  const adminEmail = actorEmail(req);
+  const [updated] = await db.update(directInvoicesTable)
+    .set({ status: "paid", paidAt: new Date(), paidBy: adminEmail })
+    .where(eq(directInvoicesTable.id, inv.id))
+    .returning();
+  await logAudit({ actor: adminEmail, actorRole: "admin", action: "mark_invoice_paid", entityType: "direct_invoice", entityId: inv.id, description: `Invoice ${inv.invoiceNumber ?? inv.id} marked paid` });
+  res.json(updated);
+});
+
+// GET /api/admin/direct/cutoff-dashboard
+// Returns:
+//   - providersNearCutoff: providers with uninvoiced approved jobs for monthly-schedule orgs
+//     whose cutoff is within the next 5 days (or is today/overdue this month)
+//   - providersMissingTemplate: active direct-approved providers missing KVK or bank details
+router.get("/cutoff-dashboard", async (req, res) => {
+  const now = new Date();
+  const todayDay = now.getDate();
+  const todayMonth = now.getMonth(); // 0-based
+  const todayYear = now.getFullYear();
+
+  // ── Providers near cutoff ──────────────────────────────────────────────────
+  // Find monthly-schedule orgs whose cutoff falls within today to today+5
+  const orgs = await db.select().from(directClientOrganizationsTable)
+    .where(and(
+      eq(directClientOrganizationsTable.isActive, true),
+      eq(directClientOrganizationsTable.invoiceSchedule, "monthly"),
+    ));
+
+  const nearCutoffOrgIds: string[] = [];
+  for (const org of orgs) {
+    const cutoff = org.invoiceCutoffDay ?? 25;
+    const lastDay = new Date(todayYear, todayMonth + 1, 0).getDate();
+    const effectiveCutoff = Math.min(cutoff, lastDay);
+    // Include if cutoff is today or in the next 5 days (or if we're past cutoff this month — already overdue)
+    const daysUntil = effectiveCutoff - todayDay;
+    if (daysUntil >= 0 && daysUntil <= 5) {
+      nearCutoffOrgIds.push(org.id);
+    }
+  }
+
+  let providersNearCutoff: Array<{
+    providerId: string; providerName: string | null;
+    orgId: string; orgName: string; cutoffDay: number; jobCount: number; totalAmount: number;
+  }> = [];
+
+  if (nearCutoffOrgIds.length > 0) {
+    const eligibleRows = await db.select({
+      providerId: directEligibleJobsTable.providerId,
+      clientOrgId: directEligibleJobsTable.clientOrgId,
+      approvedAmount: directEligibleJobsTable.approvedAmount,
+    })
+      .from(directEligibleJobsTable)
+      .where(and(
+        isNull(directEligibleJobsTable.invoicedAt),
+        inArray(directEligibleJobsTable.clientOrgId, nearCutoffOrgIds),
+      ));
+
+    // Group by provider + org
+    const grouped = new Map<string, { providerId: string; orgId: string; count: number; total: number }>();
+    for (const row of eligibleRows) {
+      const key = `${row.providerId}::${row.clientOrgId}`;
+      const existing = grouped.get(key);
+      if (existing) {
+        existing.count++;
+        existing.total += row.approvedAmount;
+      } else {
+        grouped.set(key, { providerId: row.providerId, orgId: row.clientOrgId, count: 1, total: row.approvedAmount });
+      }
+    }
+
+    for (const entry of grouped.values()) {
+      const [profile] = await db.select({ displayName: providerProfilesTable.displayName })
+        .from(providerProfilesTable).where(eq(providerProfilesTable.id, entry.providerId)).limit(1);
+      const org = orgs.find(o => o.id === entry.orgId);
+      providersNearCutoff.push({
+        providerId: entry.providerId,
+        providerName: profile?.displayName ?? null,
+        orgId: entry.orgId,
+        orgName: org?.name ?? entry.orgId,
+        cutoffDay: org?.invoiceCutoffDay ?? 25,
+        jobCount: entry.count,
+        totalAmount: Math.round(entry.total * 100) / 100,
+      });
+    }
+  }
+
+  // ── Providers missing template ─────────────────────────────────────────────
+  // Active providers with Hasi Direct approval who haven't completed their invoice template
+  const directProviders = await db.select({ id: providerProfilesTable.id, displayName: providerProfilesTable.displayName })
+    .from(providerProfilesTable)
+    .where(and(
+      eq(providerProfilesTable.status, "active"),
+      eq(providerProfilesTable.hasDirectApproved, true),
+    ));
+
+  const providersMissingTemplate: Array<{ providerId: string; providerName: string | null; missingFields: string[] }> = [];
+  for (const p of directProviders) {
+    const [tmpl] = await db.select().from(providerInvoiceTemplatesTable)
+      .where(eq(providerInvoiceTemplatesTable.providerId, p.id)).limit(1);
+    const missing: string[] = [];
+    if (!tmpl) {
+      missing.push("invoice_template");
+    } else {
+      if (!tmpl.kvkNumber && !tmpl.persoonsnummer) missing.push("kvk_or_persoonsnummer");
+      if (!tmpl.bankAccountNumber) missing.push("bank_account");
+      if (!tmpl.accountHolderName) missing.push("account_holder");
+    }
+    if (missing.length > 0) {
+      providersMissingTemplate.push({ providerId: p.id, providerName: p.displayName, missingFields: missing });
+    }
+  }
+
+  res.json({ providersNearCutoff, providersMissingTemplate });
 });
 
 export default router;
