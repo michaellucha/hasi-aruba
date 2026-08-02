@@ -10,6 +10,7 @@ import { useAuth } from '@/contexts/auth-context';
 import { useI18n } from '@/contexts/i18n-context';
 import { useToast } from '@/hooks/use-toast';
 import { FileSpreadsheet, Plus, Trash2, Loader2, AlertCircle, CheckCircle2, ChevronRight, DollarSign } from 'lucide-react';
+import { HasiAssistPanel } from '@/components/hasi-assist/HasiAssistPanel';
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -202,6 +203,21 @@ function CreateInvoiceForm({ onCreated }: { onCreated: () => void }) {
             value={description}
             onChange={e => setDescription(e.target.value)}
           />
+          <div className="mt-2">
+            <HasiAssistPanel
+              endpoint="invoice-description"
+              featureFlag="assistCompletionEnabled"
+              buttonLabel="Improve invoice description / Mejorar descripción de factura"
+              notesPlaceholder="Describe the work done for this invoice… / Describe el trabajo realizado para esta factura…"
+              onApprove={text => setDescription(text)}
+              extractText={draft => {
+                const d = draft as { lineItems: Array<{ description: string }>; notes: string };
+                if (d.lineItems?.length) return d.lineItems.map((li) => li.description).join('\n');
+                return d.notes ?? '';
+              }}
+              showTranslate
+            />
+          </div>
         </div>
 
         {/* Line items */}

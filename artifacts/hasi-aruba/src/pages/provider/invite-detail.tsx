@@ -14,6 +14,7 @@ import {
   AlertCircle, ArrowLeft, Calendar, CheckCircle2, Clock,
   DollarSign, Edit2, Eye, FileText, Loader2, Lock, MapPin, Plus, Trash2, X, ImageIcon,
 } from 'lucide-react';
+import { HasiAssistPanel } from '@/components/hasi-assist/HasiAssistPanel';
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -252,12 +253,14 @@ function QuoteForm({
   loading,
   initialValues,
   submitLabel,
+  relatedRecordId,
 }: {
   inspectionAccepted: boolean | undefined;
   onSubmit: (data: Record<string, unknown>) => void;
   loading: boolean;
   initialValues?: ExistingQuote | null;
   submitLabel?: string;
+  relatedRecordId?: string | null;
 }) {
   const { t } = useI18n();
   const [quoteTitle, setQuoteTitle] = useState(initialValues?.quoteTitle ?? '');
@@ -528,6 +531,18 @@ function QuoteForm({
           value={notes}
           onChange={e => setNotes(e.target.value)}
         />
+        <div className="mt-2">
+          <HasiAssistPanel
+            endpoint="provider-response"
+            featureFlag="assistProviderEnabled"
+            buttonLabel="Improve quotation explanation / Mejorar la explicación de cotización"
+            notesPlaceholder="Describe the work, scope, and any key points you want to highlight… / Describe el trabajo, alcance, y puntos clave…"
+            onApprove={text => setNotes(text)}
+            relatedRecordId={relatedRecordId}
+            extractText={draft => (draft as { body: string }).body ?? ''}
+            showTranslate
+          />
+        </div>
       </div>
 
       <Button
@@ -544,7 +559,7 @@ function QuoteForm({
 
 // ─── Inspection form ──────────────────────────────────────────────────────────
 
-function InspectionForm({ onSubmit, loading }: { onSubmit: (data: Record<string, unknown>) => void; loading: boolean }) {
+function InspectionForm({ onSubmit, loading, relatedRecordId }: { onSubmit: (data: Record<string, unknown>) => void; loading: boolean; relatedRecordId?: string | null }) {
   const { t } = useI18n();
   const [explanation, setExplanation] = useState('');
   const [inspectionType, setInspectionType] = useState<'free' | 'paid' | 'deducted'>('free');
@@ -574,6 +589,24 @@ function InspectionForm({ onSubmit, loading }: { onSubmit: (data: Record<string,
           value={explanation}
           onChange={e => setExplanation(e.target.value)}
         />
+        <div className="mt-2">
+          <HasiAssistPanel
+            endpoint="inspection-response"
+            featureFlag="assistProviderEnabled"
+            buttonLabel="Write an inspection response / Redactar respuesta de inspección"
+            notesPlaceholder="Describe your inspection findings and observations… / Describe tus hallazgos e inspección…"
+            onApprove={text => setExplanation(text)}
+            relatedRecordId={relatedRecordId}
+            extractText={draft => {
+              const d = draft as { summary: string; findings: string[]; recommendations: string[] };
+              const parts: string[] = [d.summary ?? ''];
+              if (d.findings?.length) parts.push('Findings:\n' + d.findings.map((f: string) => '• ' + f).join('\n'));
+              if (d.recommendations?.length) parts.push('Recommendations:\n' + d.recommendations.map((r: string) => '• ' + r).join('\n'));
+              return parts.filter(Boolean).join('\n\n');
+            }}
+            showTranslate
+          />
+        </div>
       </div>
 
       <div>
@@ -628,7 +661,7 @@ function InspectionForm({ onSubmit, loading }: { onSubmit: (data: Record<string,
 
 // ─── Clarification form ───────────────────────────────────────────────────────
 
-function ClarificationForm({ onSubmit, loading }: { onSubmit: (data: Record<string, unknown>) => void; loading: boolean }) {
+function ClarificationForm({ onSubmit, loading, relatedRecordId }: { onSubmit: (data: Record<string, unknown>) => void; loading: boolean; relatedRecordId?: string | null }) {
   const { t } = useI18n();
   const [question, setQuestion] = useState('');
 
@@ -653,6 +686,18 @@ function ClarificationForm({ onSubmit, loading }: { onSubmit: (data: Record<stri
           value={question}
           onChange={e => setQuestion(e.target.value)}
         />
+        <div className="mt-2">
+          <HasiAssistPanel
+            endpoint="provider-response"
+            featureFlag="assistProviderEnabled"
+            buttonLabel="Improve my question / Mejorar mi pregunta"
+            notesPlaceholder="What do you need clarified? / ¿Qué necesitas aclarar?"
+            onApprove={text => setQuestion(text)}
+            relatedRecordId={relatedRecordId}
+            extractText={draft => (draft as { body: string }).body ?? ''}
+            showTranslate
+          />
+        </div>
       </div>
       <Button
         className="w-full"
@@ -1012,6 +1057,7 @@ export default function ProviderInviteDetailPage() {
                 onSubmit={handleEditSubmit}
                 loading={submitting}
                 submitLabel={t('invite.submit.updateQuote')}
+                relatedRecordId={jobId || undefined}
               />
             </CardContent>
           </Card>
@@ -1041,6 +1087,7 @@ export default function ProviderInviteDetailPage() {
                 onSubmit={handleSubmit}
                 loading={submitting}
                 submitLabel={t('invite.submit.submitFinalQuote')}
+                relatedRecordId={jobId || undefined}
               />
             </CardContent>
           </Card>
@@ -1100,13 +1147,14 @@ export default function ProviderInviteDetailPage() {
                     inspectionAccepted={req?.inspectionAccepted}
                     onSubmit={handleSubmit}
                     loading={submitting}
+                    relatedRecordId={jobId || undefined}
                   />
                 )}
                 {responseType === 'inspection' && (
-                  <InspectionForm onSubmit={handleSubmit} loading={submitting} />
+                  <InspectionForm onSubmit={handleSubmit} loading={submitting} relatedRecordId={jobId || undefined} />
                 )}
                 {responseType === 'clarification' && (
-                  <ClarificationForm onSubmit={handleSubmit} loading={submitting} />
+                  <ClarificationForm onSubmit={handleSubmit} loading={submitting} relatedRecordId={jobId || undefined} />
                 )}
                 {responseType === 'interested' && (
                   <InterestedForm onSubmit={handleSubmit} loading={submitting} />

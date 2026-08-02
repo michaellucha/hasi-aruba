@@ -16,6 +16,7 @@ import {
   Plus, Trash2, ImageIcon, FileText, MessageSquare, Flag,
   Loader2, ImagePlus, X as XIcon,
 } from 'lucide-react';
+import { HasiAssistPanel } from '@/components/hasi-assist/HasiAssistPanel';
 
 interface ProgressNote {
   id: string;
@@ -698,6 +699,16 @@ export default function ProviderDirectDetailPage() {
                         rows={3}
                         className="text-sm"
                       />
+                      <HasiAssistPanel
+                        endpoint="progress-update"
+                        featureFlag="assistProviderEnabled"
+                        buttonLabel="Improve progress update / Mejorar actualización de progreso"
+                        notesPlaceholder="Describe what you've completed so far… / Describe lo que has completado hasta ahora…"
+                        onApprove={text => setProgressText(text)}
+                        relatedRecordId={data.id}
+                        extractText={draft => (draft as { update: string }).update ?? ''}
+                        showTranslate
+                      />
                       <div className="flex gap-2">
                         <Button size="sm" onClick={handleProgressSubmit} disabled={progressBusy || !progressText.trim()}>
                           {t('direct.submitNote')}
@@ -773,6 +784,17 @@ export default function ProviderDirectDetailPage() {
                         placeholder={t('direct.completionDescHint')}
                         rows={4}
                         className="text-sm"
+                      />
+                      <HasiAssistPanel
+                        endpoint="completion-description"
+                        featureFlag="assistCompletionEnabled"
+                        buttonLabel="Organize completion report / Organizar informe de finalización"
+                        notesPlaceholder="Describe the work you completed… / Describe el trabajo que completaste…"
+                        onApprove={text => setCompletionDesc(text)}
+                        relatedRecordId={data.id}
+                        extractText={draft => (draft as { description: string }).description ?? ''}
+                        requireCompletionConfirmation
+                        showTranslate
                       />
                       <p className="text-xs text-muted-foreground">{t('direct.completionDescWarning')}</p>
                     </div>
@@ -944,6 +966,16 @@ export default function ProviderDirectDetailPage() {
                 <CardContent className="pt-4 space-y-2">
                   <Label className="text-xs">{t('direct.clarificationMessage')}</Label>
                   <Textarea value={clarificationMsg} onChange={e => setClarificationMsg(e.target.value)} placeholder="Your question…" rows={3} className="text-sm" />
+                  <HasiAssistPanel
+                    endpoint="provider-response"
+                    featureFlag="assistProviderEnabled"
+                    buttonLabel="Improve my question / Mejorar mi pregunta"
+                    notesPlaceholder="What do you need clarified? / ¿Qué necesitas aclarar?"
+                    onApprove={text => setClarificationMsg(text)}
+                    relatedRecordId={data.id}
+                    extractText={draft => (draft as { body: string }).body ?? ''}
+                    showTranslate
+                  />
                   <div className="flex gap-2">
                     <Button size="sm" onClick={() => handleSendMessage('clarification')} disabled={msgBusy || !clarificationMsg.trim()}>{t('direct.sendMessage')}</Button>
                     <Button size="sm" variant="ghost" onClick={() => { setShowClarification(false); setClarificationMsg(''); }}>Cancel</Button>
@@ -956,6 +988,16 @@ export default function ProviderDirectDetailPage() {
                 <CardContent className="pt-4 space-y-2">
                   <Label className="text-xs">{t('direct.problemMessage')}</Label>
                   <Textarea value={problemMsg} onChange={e => setProblemMsg(e.target.value)} placeholder="Describe the problem…" rows={3} className="text-sm" />
+                  <HasiAssistPanel
+                    endpoint="delay-update"
+                    featureFlag="assistProviderEnabled"
+                    buttonLabel="Explain a delay / Explicar un retraso"
+                    notesPlaceholder="Describe what happened, the cause of the delay, and your revised timeline… / Describe lo que ocurrió, la causa del retraso y tu nuevo cronograma…"
+                    onApprove={text => setProblemMsg(text)}
+                    relatedRecordId={data.id}
+                    extractText={draft => (draft as { message: string }).message ?? ''}
+                    showTranslate
+                  />
                   <div className="flex gap-2">
                     <Button size="sm" variant="destructive" onClick={() => handleSendMessage('problem')} disabled={msgBusy || !problemMsg.trim()}>{t('direct.sendMessage')}</Button>
                     <Button size="sm" variant="ghost" onClick={() => { setShowProblem(false); setProblemMsg(''); }}>Cancel</Button>
