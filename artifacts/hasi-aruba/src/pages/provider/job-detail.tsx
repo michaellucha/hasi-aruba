@@ -7,7 +7,7 @@ import { Button } from '@/components/ui/button';
 import { useI18n } from '@/contexts/i18n-context';
 import {
   ArrowLeft, Briefcase, MapPin, Tag, DollarSign, Clock, Phone, Mail,
-  CheckCircle2, AlertTriangle, Loader2, Search, User, FileText,
+  CheckCircle2, AlertTriangle, Loader2, Search, User, FileText, Edit2, Eye, Lock,
 } from 'lucide-react';
 import { format } from 'date-fns';
 
@@ -33,6 +33,10 @@ interface Job {
   contactRevealedAt?: string | null;
   inspectionCompletedAt?: string | null;
   completionNotes?: string | null;
+  inviteToken?: string | null;
+  finalQuoteStatus?: string | null;
+  finalQuoteTotalClientPrice?: number | null;
+  finalQuoteEditable?: boolean;
   request?: JobRequest | null;
 }
 
@@ -239,10 +243,45 @@ export default function ProviderJobDetailPage() {
                 </>
               )}
 
-              {isInspectionCompleted && !markSuccess && (
-                <p className="text-sm text-blue-800">
-                  Now submit your final quote using your original invite link so the customer can accept it.
-                </p>
+              {isInspectionCompleted && typedJob.inviteToken && (
+                <div className="space-y-3">
+                  {!typedJob.finalQuoteStatus ? (
+                    <>
+                      <p className="text-sm text-blue-800">{t('jobs.detail.noFinalQuote')}</p>
+                      <Button
+                        onClick={() => navigate(`/provider/invites/${typedJob.inviteToken}`)}
+                        className="gap-2"
+                      >
+                        <FileText className="h-4 w-4" />{t('jobs.detail.submitFinalQuote')}
+                      </Button>
+                    </>
+                  ) : (
+                    <>
+                      <p className="text-sm text-blue-800">
+                        {typedJob.finalQuoteEditable
+                          ? 'Your final quote has been submitted. You can view or edit it below.'
+                          : t('jobs.detail.finalQuoteLocked')}
+                      </p>
+                      <div className="flex gap-2 flex-wrap">
+                        <Button
+                          variant="outline"
+                          onClick={() => navigate(`/provider/invites/${typedJob.inviteToken}?mode=view&jobId=${typedJob.id}`)}
+                          className="gap-2"
+                        >
+                          <Eye className="h-4 w-4" />{t('jobs.detail.viewFinalQuote')}
+                        </Button>
+                        {typedJob.finalQuoteEditable && (
+                          <Button
+                            onClick={() => navigate(`/provider/invites/${typedJob.inviteToken}?mode=edit&jobId=${typedJob.id}`)}
+                            className="gap-2"
+                          >
+                            <Edit2 className="h-4 w-4" />{t('jobs.detail.editFinalQuote')}
+                          </Button>
+                        )}
+                      </div>
+                    </>
+                  )}
+                </div>
               )}
             </CardContent>
           </Card>

@@ -1,5 +1,5 @@
-import { useState, useEffect, useCallback } from 'react';
-import { useParams, Link } from 'wouter';
+import React, { useState, useEffect, useCallback } from 'react';
+import { useParams, Link, useLocation } from 'wouter';
 import { ProviderLayout } from '@/components/provider-layout';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
@@ -12,7 +12,7 @@ import { useI18n } from '@/contexts/i18n-context';
 import { useToast } from '@/hooks/use-toast';
 import {
   AlertCircle, ArrowLeft, Calendar, CheckCircle2, Clock,
-  DollarSign, Loader2, MapPin, Plus, Trash2, X, ImageIcon,
+  DollarSign, Edit2, Eye, FileText, Loader2, Lock, MapPin, Plus, Trash2, X, ImageIcon,
 } from 'lucide-react';
 
 // ─── Types ────────────────────────────────────────────────────────────────────
@@ -21,6 +21,23 @@ type LineItemType = 'labour' | 'materials' | 'additional' | 'discount';
 interface LineItem { type: LineItemType; description: string; qty: string; unitPrice: string }
 
 interface InviteMedia { id: string; url: string; mediaType: string }
+
+interface ExistingQuote {
+  id: string;
+  status: string;
+  quoteTitle: string | null;
+  lineItemsJson: string | null;
+  totalClientPrice: number | null;
+  whatsIncluded: string | null;
+  whatsExcluded: string | null;
+  estimatedDuration: string | null;
+  earliestAvailability: string | null;
+  paymentTerms: string | null;
+  depositRequired: number | null;
+  warrantyInfo: string | null;
+  quoteExpiresAt: string | null;
+  providerNotes: string | null;
+}
 
 interface InviteDetail {
   id: string;
@@ -32,6 +49,9 @@ interface InviteDetail {
   categoryName: string | null;
   areaName: string | null;
   photos: InviteMedia[];
+  existingQuote: ExistingQuote | null;
+  canSubmitFinalQuote: boolean;
+  quoteEditable: boolean;
   request: {
     requestNumber: string;
     title: string;
@@ -44,6 +64,7 @@ interface InviteDetail {
     hasAccess?: boolean;
     inspectionAccepted?: boolean;
     budgetAwg?: number | null;
+    status?: string | null;
   } | null;
 }
 
@@ -130,6 +151,97 @@ function AuthMedia({ url, mediaType, token }: { url: string; mediaType: string; 
   );
 }
 
+// ─── Helpers ──────────────────────────────────────────────────────────────────
+
+function parseLineItemsFromJson(json: string | null | undefined): LineItem[] {
+  if (!json) return [{ type: 'labour', description: '', qty: '1', unitPrice: '' }];
+  try {
+    const items = JSON.parse(json);
+    if (!Array.isArray(items) || items.length === 0) return [{ type: 'labour', description: '', qty: '1', unitPrice: '' }];
+    return items.map(i => ({
+      type: (i.type as LineItemType) ?? 'labour',
+      description: String(i.description ?? ''),
+      qty: String(i.qty ?? '1'),
+      unitPrice: String(i.unitPrice ?? ''),
+    }));
+  } catch {
+    return [{ type: 'labour', description: '', qty: '1', unitPrice: '' }];
+  }
+}
+
+// ─── Quote read-only view ─────────────────────────────────────────────────────
+
+function QuoteReadOnly({ quote, locked }: { quote: ExistingQuote; locked?: boolean }) {
+  const { t } = useI18n();
+  const lineItems = React.useMemo(() => {
+    try {
+      const items = JSON.parse(quote.lineItemsJson ?? '[]');
+      return Array.isArray(items) ? items as { type: string; description: string; qty: number; unitPrice: number; amountAwg: number }[] : [];
+    } catch { return []; }
+  }, [quote.lineItemsJson]);
+  const grandTotal = lineItems.reduce((s, li) => s + (li.amountAwg ?? 0), 0);
+
+  return (
+    <Card className={locked ? 'border-muted' : 'border-secondary/30'}>
+      <CardHeader className="pb-3">
+        <CardTitle className="text-base flex items-center gap-2">
+          <FileText className="h-4 w-4" />
+          {quote.quoteTitle ?? t('invite.finalQuoteSection')}
+        </CardTitle>
+        {locked && (
+          <p className="text-xs text-muted-foreground flex items-center gap-1.5">
+            <Lock className="h-3 w-3" />{t('jobs.detail.finalQuoteLocked')}
+          </p>
+        )}
+      </CardHeader>
+      <CardContent className="space-y-4">
+        {lineItems.length > 0 && (
+          <div className="space-y-1.5">
+            {lineItems.map((li, i) => (
+              <div key={i} className="flex items-center justify-between text-sm">
+                <span className="text-muted-foreground">{li.description}</span>
+                <span className={li.amountAwg < 0 ? 'text-red-600' : ''}>
+                  AWG {(li.amountAwg ?? 0).toFixed(2)}
+                </span>
+              </div>
+            ))}
+            <div className="flex items-center justify-between text-sm font-semibold pt-2 border-t">
+              <span>Total</span>
+              <span>AWG {grandTotal.toFixed(2)}</span>
+            </div>
+          </div>
+        )}
+        <div className="grid grid-cols-2 gap-3 text-sm text-muted-foreground">
+          {quote.earliestAvailability && (
+            <div><span className="font-medium text-foreground">Availability:</span><br />{quote.earliestAvailability}</div>
+          )}
+          {quote.estimatedDuration && (
+            <div><span className="font-medium text-foreground">Duration:</span><br />{quote.estimatedDuration}</div>
+          )}
+          {quote.paymentTerms && (
+            <div><span className="font-medium text-foreground">Payment:</span><br />{quote.paymentTerms}</div>
+          )}
+          {quote.depositRequired != null && (
+            <div><span className="font-medium text-foreground">Deposit:</span><br />AWG {quote.depositRequired.toFixed(2)}</div>
+          )}
+          {quote.whatsIncluded && (
+            <div className="col-span-2"><span className="font-medium text-foreground">Included:</span><br />{quote.whatsIncluded}</div>
+          )}
+          {quote.whatsExcluded && (
+            <div className="col-span-2"><span className="font-medium text-foreground">Excluded:</span><br />{quote.whatsExcluded}</div>
+          )}
+          {quote.warrantyInfo && (
+            <div className="col-span-2"><span className="font-medium text-foreground">Warranty:</span><br />{quote.warrantyInfo}</div>
+          )}
+          {quote.providerNotes && (
+            <div className="col-span-2"><span className="font-medium text-foreground">Notes:</span><br />{quote.providerNotes}</div>
+          )}
+        </div>
+      </CardContent>
+    </Card>
+  );
+}
+
 // ─── Quote form ───────────────────────────────────────────────────────────────
 
 const LINE_TYPES: LineItemType[] = ['labour', 'materials', 'additional', 'discount'];
@@ -138,25 +250,29 @@ function QuoteForm({
   inspectionAccepted,
   onSubmit,
   loading,
+  initialValues,
+  submitLabel,
 }: {
   inspectionAccepted: boolean | undefined;
   onSubmit: (data: Record<string, unknown>) => void;
   loading: boolean;
+  initialValues?: ExistingQuote | null;
+  submitLabel?: string;
 }) {
   const { t } = useI18n();
-  const [quoteTitle, setQuoteTitle] = useState('');
-  const [lineItems, setLineItems] = useState<LineItem[]>([
-    { type: 'labour', description: '', qty: '1', unitPrice: '' },
-  ]);
-  const [whatsIncluded, setWhatsIncluded] = useState('');
-  const [whatsExcluded, setWhatsExcluded] = useState('');
-  const [duration, setDuration] = useState('');
-  const [availability, setAvailability] = useState('');
-  const [paymentTerms, setPaymentTerms] = useState('');
-  const [deposit, setDeposit] = useState('');
-  const [warranty, setWarranty] = useState('');
-  const [expiresAt, setExpiresAt] = useState('');
-  const [notes, setNotes] = useState('');
+  const [quoteTitle, setQuoteTitle] = useState(initialValues?.quoteTitle ?? '');
+  const [lineItems, setLineItems] = useState<LineItem[]>(
+    parseLineItemsFromJson(initialValues?.lineItemsJson),
+  );
+  const [whatsIncluded, setWhatsIncluded] = useState(initialValues?.whatsIncluded ?? '');
+  const [whatsExcluded, setWhatsExcluded] = useState(initialValues?.whatsExcluded ?? '');
+  const [duration, setDuration] = useState(initialValues?.estimatedDuration ?? '');
+  const [availability, setAvailability] = useState(initialValues?.earliestAvailability ?? '');
+  const [paymentTerms, setPaymentTerms] = useState(initialValues?.paymentTerms ?? '');
+  const [deposit, setDeposit] = useState(initialValues?.depositRequired != null ? String(initialValues.depositRequired) : '');
+  const [warranty, setWarranty] = useState(initialValues?.warrantyInfo ?? '');
+  const [expiresAt, setExpiresAt] = useState(initialValues?.quoteExpiresAt ?? '');
+  const [notes, setNotes] = useState(initialValues?.providerNotes ?? '');
 
   const lineTotal = (li: LineItem) => {
     const qty = Number(li.qty) || 0;
@@ -420,7 +536,7 @@ function QuoteForm({
         disabled={loading || !quoteTitle.trim() || !availability.trim() || (lineItems.some(li => li.unitPrice !== '') && grandTotal <= 0)}
       >
         {loading ? <Loader2 className="h-4 w-4 animate-spin mr-2" /> : null}
-        {t('invite.submit.quote')}
+        {submitLabel ?? t('invite.submit.quote')}
       </Button>
     </div>
   );
@@ -637,6 +753,12 @@ export default function ProviderInviteDetailPage() {
   const { token: authToken } = useAuth();
   const { t } = useI18n();
   const { toast } = useToast();
+  const [, navigate] = useLocation();
+
+  // Parse ?mode and ?jobId from URL
+  const urlParams = new URLSearchParams(typeof window !== 'undefined' ? window.location.search : '');
+  const mode = urlParams.get('mode') as 'edit' | 'view' | null;
+  const jobId = urlParams.get('jobId');
 
   const [invite, setInvite] = useState<InviteDetail | null>(null);
   const [loading, setLoading] = useState(true);
@@ -685,6 +807,29 @@ export default function ProviderInviteDetailPage() {
     }
   };
 
+  const handleEditSubmit = async (data: Record<string, unknown>) => {
+    if (!authToken || !token) return;
+    setSubmitting(true);
+    try {
+      const r = await fetch(`/api/provider/invites/${token}/respond`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${authToken}` },
+        body: JSON.stringify(data),
+      });
+      if (!r.ok) {
+        const body = await r.json().catch(() => ({}));
+        throw new Error(body.error ?? 'Failed to update quote');
+      }
+      toast({ title: t('invite.editMode.updateSuccess') });
+      await fetchInvite();
+      if (jobId) navigate(`/provider/jobs/${jobId}`);
+    } catch (e) {
+      toast({ title: e instanceof Error ? e.message : 'Failed to update', variant: 'destructive' });
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
   if (loading) {
     return (
       <ProviderLayout>
@@ -728,10 +873,19 @@ export default function ProviderInviteDetailPage() {
   return (
     <ProviderLayout>
       <div className="max-w-2xl mx-auto space-y-6 pb-12">
-        {/* Back link */}
-        <Link href="/provider/invites" className="inline-flex items-center gap-1.5 text-sm text-muted-foreground hover:text-foreground">
-          <ArrowLeft className="h-4 w-4" /> {t('invite.backToInvites')}
-        </Link>
+        {/* Back link — context-aware */}
+        {jobId ? (
+          <button
+            onClick={() => navigate(`/provider/jobs/${jobId}`)}
+            className="inline-flex items-center gap-1.5 text-sm text-muted-foreground hover:text-foreground transition-colors"
+          >
+            <ArrowLeft className="h-4 w-4" /> {t('invite.editMode.back')}
+          </button>
+        ) : (
+          <Link href="/provider/invites" className="inline-flex items-center gap-1.5 text-sm text-muted-foreground hover:text-foreground">
+            <ArrowLeft className="h-4 w-4" /> {t('invite.backToInvites')}
+          </Link>
+        )}
 
         {/* Header */}
         <div className="flex items-start justify-between gap-3 flex-wrap">
@@ -831,8 +985,67 @@ export default function ProviderInviteDetailPage() {
           </Card>
         ) : null}
 
-        {/* Response section */}
-        {expired && !responded ? (
+        {/* Response section — context-aware routing */}
+        {/* 1. View mode: read-only quote */}
+        {mode === 'view' && invite.existingQuote ? (
+          <QuoteReadOnly quote={invite.existingQuote} locked={!invite.quoteEditable} />
+        ) : mode === 'view' && !invite.existingQuote ? (
+          <Card className="border-muted">
+            <CardContent className="p-6 flex items-start gap-3">
+              <AlertCircle className="h-5 w-5 text-muted-foreground shrink-0 mt-0.5" />
+              <p className="text-sm text-muted-foreground">No final quote found for this invite.</p>
+            </CardContent>
+          </Card>
+        ) : mode === 'edit' && invite.existingQuote && invite.quoteEditable ? (
+          /* 2. Edit mode: pre-filled QuoteForm → PUT */
+          <Card>
+            <CardHeader className="pb-3">
+              <CardTitle className="text-base flex items-center gap-2">
+                <Edit2 className="h-4 w-4" />{t('invite.editMode.title')}
+              </CardTitle>
+            </CardHeader>
+            <CardContent>
+              <QuoteForm
+                key={invite.existingQuote.id}
+                initialValues={invite.existingQuote}
+                inspectionAccepted={req?.inspectionAccepted}
+                onSubmit={handleEditSubmit}
+                loading={submitting}
+                submitLabel={t('invite.submit.updateQuote')}
+              />
+            </CardContent>
+          </Card>
+        ) : mode === 'edit' && invite.existingQuote && !invite.quoteEditable ? (
+          /* 3. Edit mode but locked */
+          <>
+            <Card className="border-amber-200 bg-amber-50/30">
+              <CardContent className="p-6 flex items-start gap-3">
+                <Lock className="h-5 w-5 text-amber-600 shrink-0 mt-0.5" />
+                <p className="text-sm text-amber-800">{t('invite.viewMode.readOnly')}</p>
+              </CardContent>
+            </Card>
+            <QuoteReadOnly quote={invite.existingQuote} locked />
+          </>
+        ) : invite.canSubmitFinalQuote ? (
+          /* 4. Submit initial final quote after inspection */
+          <Card>
+            <CardHeader className="pb-3">
+              <CardTitle className="text-base flex items-center gap-2">
+                <FileText className="h-4 w-4" />{t('invite.finalQuoteSection')}
+              </CardTitle>
+              <p className="text-xs text-muted-foreground">{t('invite.finalQuotePendingBanner')}</p>
+            </CardHeader>
+            <CardContent>
+              <QuoteForm
+                inspectionAccepted={req?.inspectionAccepted}
+                onSubmit={handleSubmit}
+                loading={submitting}
+                submitLabel={t('invite.submit.submitFinalQuote')}
+              />
+            </CardContent>
+          </Card>
+        ) : expired && !responded ? (
+          /* 5. Expired */
           <Card className="border-red-200">
             <CardContent className="p-6 flex items-start gap-3">
               <AlertCircle className="h-5 w-5 text-destructive shrink-0 mt-0.5" />
@@ -840,22 +1053,27 @@ export default function ProviderInviteDetailPage() {
             </CardContent>
           </Card>
         ) : responded ? (
-          <Card className="border-green-200 bg-green-50/30">
-            <CardContent className="p-6 flex items-start gap-3">
-              <CheckCircle2 className="h-5 w-5 text-green-600 shrink-0 mt-0.5" />
-              <div>
-                <p className="font-medium text-green-800 text-sm">{t('invite.responded')}</p>
-                <p className="text-sm text-green-700 mt-0.5">{t('invite.respondedDesc')}</p>
-              </div>
-            </CardContent>
-          </Card>
+          /* 6. Responded: show quote if present, else generic confirmation */
+          invite.existingQuote ? (
+            <QuoteReadOnly quote={invite.existingQuote} locked={!invite.quoteEditable} />
+          ) : (
+            <Card className="border-green-200 bg-green-50/30">
+              <CardContent className="p-6 flex items-start gap-3">
+                <CheckCircle2 className="h-5 w-5 text-green-600 shrink-0 mt-0.5" />
+                <div>
+                  <p className="font-medium text-green-800 text-sm">{t('invite.responded')}</p>
+                  <p className="text-sm text-green-700 mt-0.5">{t('invite.respondedDesc')}</p>
+                </div>
+              </CardContent>
+            </Card>
+          )
         ) : (
+          /* 7. Normal pending invite — full response tabs */
           <Card>
             <CardHeader className="pb-3">
               <CardTitle className="text-base">{t('invite.responseType')}</CardTitle>
             </CardHeader>
             <CardContent className="space-y-5">
-              {/* Tab selector */}
               <div className="flex flex-wrap gap-2">
                 {TABS.map(tab => (
                   <button

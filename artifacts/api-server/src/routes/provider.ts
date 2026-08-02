@@ -344,7 +344,7 @@ router.get("/invites/:token", async (req, res) => {
   const [request] = await db.select().from(customerRequestsTable)
     .where(eq(customerRequestsTable.id, invite.requestId)).limit(1);
 
-  const [categoryRows, areaRows, photos] = await Promise.all([
+  const [categoryRows, areaRows, photos, existingQuoteRows, priorInspRows] = await Promise.all([
     request?.categoryId
       ? db.select({ name: serviceCategoriesTable.name }).from(serviceCategoriesTable).where(eq(serviceCategoriesTable.id, request.categoryId)).limit(1)
       : Promise.resolve([]),
@@ -353,18 +353,65 @@ router.get("/invites/:token", async (req, res) => {
       : Promise.resolve([]),
     db.select({ id: requestMediaTable.id, url: requestMediaTable.url, mediaType: requestMediaTable.mediaType })
       .from(requestMediaTable).where(eq(requestMediaTable.requestId, invite.requestId)),
+    // Existing final-quote response, if any
+    db.select().from(providerResponsesTable)
+      .where(and(
+        eq(providerResponsesTable.inviteId, invite.id),
+        eq(providerResponsesTable.providerId, pid),
+        eq(providerResponsesTable.responseType, "quote"),
+      ))
+      .limit(1),
+    // Check if this invite was previously responded to via inspection
+    db.select({ id: providerResponsesTable.id }).from(providerResponsesTable)
+      .where(and(
+        eq(providerResponsesTable.inviteId, invite.id),
+        eq(providerResponsesTable.providerId, pid),
+        eq(providerResponsesTable.responseType, "inspection"),
+      ))
+      .limit(1),
   ]);
+
+  const existingQuote = existingQuoteRows[0] ?? null;
+  const hadInspection = (priorInspRows[0] ?? null) !== null;
+  // Provider can submit a final quote when the invite was claimed by an inspection response
+  // and no quote has been submitted yet
+  const canSubmitFinalQuote = invite.status === "responded" && hadInspection && !existingQuote;
+  // Existing quote is editable when not locked by customer decision and request not closed
+  const LOCKED_RESP_INV = ["selected", "not_selected", "withdrawn"];
+  const LOCKED_REQ_INV = ["completed", "cancelled"];
+  const quoteEditable = !!(existingQuote &&
+    !LOCKED_RESP_INV.includes(existingQuote.status) &&
+    !LOCKED_REQ_INV.includes(request?.status ?? ""));
 
   res.json({
     ...invite,
     categoryName: categoryRows[0]?.name ?? null,
     areaName: areaRows[0]?.name ?? null,
     photos,
+    existingQuote: existingQuote ? {
+      id: existingQuote.id,
+      status: existingQuote.status,
+      quoteTitle: existingQuote.quoteTitle,
+      lineItemsJson: existingQuote.lineItemsJson,
+      totalClientPrice: existingQuote.totalClientPrice,
+      whatsIncluded: existingQuote.whatsIncluded,
+      whatsExcluded: existingQuote.whatsExcluded,
+      estimatedDuration: existingQuote.estimatedDuration,
+      earliestAvailability: existingQuote.earliestAvailability,
+      paymentTerms: existingQuote.paymentTerms,
+      depositRequired: existingQuote.depositRequired,
+      warrantyInfo: existingQuote.warrantyInfo,
+      quoteExpiresAt: existingQuote.quoteExpiresAt,
+      providerNotes: existingQuote.providerNotes,
+    } : null,
+    canSubmitFinalQuote,
+    quoteEditable,
     request: request ? {
       requestNumber: request.requestNumber, title: request.title, description: request.description,
       categoryId: request.categoryId, areaId: request.areaId, preferredDate: request.preferredDate,
       isFlexibleDate: request.isFlexibleDate, isUrgent: request.isUrgent, hasAccess: request.hasAccess,
       inspectionAccepted: request.inspectionAccepted, budgetAwg: request.budgetAwg,
+      status: request.status,
     } : null,
   });
 });
@@ -473,6 +520,75 @@ router.post("/invites/:token/respond", async (req, res) => {
   // transition is atomic even if the invite expires mid-flight.
   try {
     const responseId = generateId();
+
+    // ── Final-quote path after inspection ────────────────────────────────────
+    // When an invite has already been claimed by an inspection response, the
+    // invite status is "responded" — we cannot re-claim it.  Instead we insert
+    // a new quote response directly, without touching the invite status.
+    if (responseType === "quote" && invite.status === "responded") {
+      const [priorInspResp] = await db.select({ id: providerResponsesTable.id })
+        .from(providerResponsesTable)
+        .where(and(
+          eq(providerResponsesTable.inviteId, invite.id),
+          eq(providerResponsesTable.providerId, pid),
+          eq(providerResponsesTable.responseType, "inspection"),
+        ))
+        .limit(1);
+
+      if (!priorInspResp) {
+        res.status(409).json({ error: "Cannot submit a quote for an already-responded invite unless a prior inspection response exists" });
+        return;
+      }
+
+      // Atomically check-then-insert to prevent duplicate final quotes on concurrent submissions
+      const { lineItems: validLineItemsFQ, total: computedTotalFQ } = validateAndComputeLineItems(body.lineItemsJson);
+
+      try {
+        await db.transaction(async (txFQ) => {
+          const [existingQuoteInTx] = await txFQ.select({ id: providerResponsesTable.id })
+            .from(providerResponsesTable)
+            .where(and(
+              eq(providerResponsesTable.inviteId, invite.id),
+              eq(providerResponsesTable.responseType, "quote"),
+            ))
+            .limit(1);
+          if (existingQuoteInTx) {
+            throw Object.assign(new Error("A final quote has already been submitted for this inspection. Use the edit endpoint to update it."), { httpStatus: 409 });
+          }
+          await txFQ.insert(providerResponsesTable).values({
+            id: responseId,
+            requestId: invite.requestId,
+            providerId: pid,
+            inviteId: invite.id,
+            responseType: "quote",
+            status: "submitted",
+            quoteTitle: toStr(body.quoteTitle),
+            lineItemsJson: validLineItemsFQ.length > 0 ? JSON.stringify(validLineItemsFQ) : "[]",
+            totalClientPrice: computedTotalFQ > 0 ? computedTotalFQ : null,
+            whatsIncluded: toStr(body.whatsIncluded),
+            whatsExcluded: toStr(body.whatsExcluded),
+            earliestAvailability: toStr(body.earliestAvailability),
+            estimatedDuration: toStr(body.estimatedDuration),
+            paymentTerms: toStr(body.paymentTerms),
+            depositRequired: strictNum(body.depositRequired, "depositRequired"),
+            warrantyInfo: toStr(body.warrantyInfo),
+            quoteExpiresAt: toStr(body.quoteExpiresAt),
+            providerNotes: toStr(body.providerNotes),
+            inspectionType: null, inspectionFee: null, clarificationMessage: null,
+            declineReason: null, appointmentOptionsJson: null,
+            estimatedHasiFee: null, estimatedProviderEarnings: null, pricingSnapshotJson: null,
+          });
+        });
+      } catch (e: unknown) {
+        const err = e as { httpStatus?: number; message?: string };
+        if (err.httpStatus === 409) { res.status(409).json({ error: err.message }); return; }
+        throw e;
+      }
+
+      res.status(201).json({ responseId, message: "Final quote submitted" });
+      autoPublishResponse(responseId, invite.requestId, "quote").catch(() => {});
+      return;
+    }
 
     if (responseType === "interested") {
       // ── Non-terminal path: signal interest, keep invite pending ──────────
@@ -639,6 +755,154 @@ router.post("/invites/:token/respond", async (req, res) => {
   }
 });
 
+// PUT /api/provider/invites/:token/respond — edit an existing quote response
+router.put("/invites/:token/respond", async (req, res) => {
+  const pid = providerId(req);
+  const [agrCheckPut] = await db.select({ id: providerAgreementsTable.id })
+    .from(providerAgreementsTable)
+    .where(and(eq(providerAgreementsTable.providerId, pid), eq(providerAgreementsTable.agreementVersion, AGREEMENT_VERSION)))
+    .limit(1);
+  if (!agrCheckPut) { res.status(403).json({ error: "agreement_required", currentVersion: AGREEMENT_VERSION }); return; }
+
+  const [invite] = await db.select().from(requestProviderInvitesTable)
+    .where(eq(requestProviderInvitesTable.inviteToken, req.params.token)).limit(1);
+  if (!invite || invite.providerId !== pid) { res.status(404).json({ error: "Invite not found" }); return; }
+
+  const body = req.body as Record<string, unknown>;
+  if (body.responseType && body.responseType !== "quote") {
+    res.status(400).json({ error: "PUT /respond only supports editing quote responses" }); return;
+  }
+
+  const toStr = (v: unknown): string | null => typeof v === "string" && v.trim() ? v.trim() : null;
+  const strictNum = (v: unknown, field: string): number | null => {
+    if (v === null || v === undefined || v === "") return null;
+    const n = Number(v);
+    if (!isFinite(n) || n < 0) throw Object.assign(new Error(`${field} must be a non-negative number`), { httpStatus: 400 });
+    return n;
+  };
+  const VALID_LINE_TYPES_PUT = ["labour", "materials", "additional", "discount"] as const;
+  const validateAndComputeLineItemsPut = (items: unknown) => {
+    if (!Array.isArray(items) || items.length === 0) return { lineItems: [], total: 0 };
+    const lineItems = items.map((item, i) => {
+      if (typeof item !== "object" || !item) throw Object.assign(new Error(`lineItemsJson[${i}]: invalid format`), { httpStatus: 400 });
+      const li = item as Record<string, unknown>;
+      const desc = toStr(li.description);
+      if (!desc) throw Object.assign(new Error(`lineItemsJson[${i}]: description is required`), { httpStatus: 400 });
+      const lineType = typeof li.type === "string" ? li.type : "additional";
+      if (!VALID_LINE_TYPES_PUT.includes(lineType as typeof VALID_LINE_TYPES_PUT[number])) {
+        throw Object.assign(new Error(`lineItemsJson[${i}]: type must be one of: ${VALID_LINE_TYPES_PUT.join(", ")}`), { httpStatus: 400 });
+      }
+      const qty = Number(li.qty);
+      if (!isFinite(qty) || qty <= 0) throw Object.assign(new Error(`lineItemsJson[${i}]: qty must be positive`), { httpStatus: 400 });
+      const unitPrice = Number(li.unitPrice);
+      if (!isFinite(unitPrice) || unitPrice < 0) throw Object.assign(new Error(`lineItemsJson[${i}]: unitPrice must be non-negative`), { httpStatus: 400 });
+      const amountAwg = lineType === "discount" ? -(qty * unitPrice) : qty * unitPrice;
+      return { type: lineType, description: desc, qty, unitPrice, amountAwg };
+    });
+    return { lineItems, total: lineItems.reduce((s, li) => s + li.amountAwg, 0) };
+  };
+
+  try {
+    if (!toStr(body.quoteTitle)) { res.status(400).json({ error: "quoteTitle is required" }); return; }
+    if (!toStr(body.earliestAvailability)) { res.status(400).json({ error: "earliestAvailability is required" }); return; }
+    strictNum(body.depositRequired, "depositRequired");
+    if (!Array.isArray(body.lineItemsJson) || body.lineItemsJson.length === 0) {
+      res.status(400).json({ error: "At least one line item is required" }); return;
+    }
+    const { total } = validateAndComputeLineItemsPut(body.lineItemsJson);
+    if (total <= 0) { res.status(400).json({ error: "Computed quote total must be positive" }); return; }
+  } catch (e: unknown) {
+    const err = e as { httpStatus?: number; message?: string };
+    res.status(err.httpStatus ?? 400).json({ error: err.message ?? "Validation error" }); return;
+  }
+
+  const [existingResponse] = await db.select()
+    .from(providerResponsesTable)
+    .where(and(
+      eq(providerResponsesTable.inviteId, invite.id),
+      eq(providerResponsesTable.providerId, pid),
+      eq(providerResponsesTable.responseType, "quote"),
+    ))
+    .limit(1);
+  if (!existingResponse) { res.status(404).json({ error: "No existing quote found for this invite" }); return; }
+
+  const LOCKED_RESP_PUT = ["selected", "not_selected", "withdrawn"];
+  const LOCKED_REQ_PUT = ["completed", "cancelled"];
+  if (LOCKED_RESP_PUT.includes(existingResponse.status)) {
+    res.status(409).json({ error: "Quote is locked — customer has already accepted or declined" }); return;
+  }
+  const [requestCheck] = await db.select({ status: customerRequestsTable.status })
+    .from(customerRequestsTable).where(eq(customerRequestsTable.id, invite.requestId)).limit(1);
+  if (requestCheck && LOCKED_REQ_PUT.includes(requestCheck.status)) {
+    res.status(409).json({ error: "Request is closed — the quote cannot be edited" }); return;
+  }
+
+  const { lineItems: validLineItemsPut, total: computedTotalPut } = validateAndComputeLineItemsPut(body.lineItemsJson);
+
+  // Recompute platform-fee snapshot on every edit so billing reflects the revised total
+  let estimatedHasiFee: number | null = existingResponse.estimatedHasiFee ?? null;
+  let estimatedProviderEarnings: number | null = existingResponse.estimatedProviderEarnings ?? null;
+  let pricingSnapshotJson: string | null = existingResponse.pricingSnapshotJson ?? null;
+  if (computedTotalPut > 0) {
+    try {
+      const [settings] = await db.select().from(platformSettingsTable).where(eq(platformSettingsTable.id, "singleton")).limit(1).catch(() => [null]);
+      const configuredTiers = await db.select().from(pricingTiersTable).catch(() => [] as typeof pricingTiersTable.$inferSelect[]);
+      const useTiers = configuredTiers.length > 0 ? (configuredTiers as import("../lib/pricing").PricingTierConfig[]) : undefined;
+      const feeCap = (settings as any)?.feeCap2500 ?? 500;
+      const foundingEnabled = (settings as any)?.foundingProviderEnabled ?? true;
+      const foundingFreeJobs = (settings as any)?.foundingProviderFreeJobs ?? 2;
+      const [prov] = await db.select({ isFoundingProvider: providerProfilesTable.isFoundingProvider, foundingJobsUsed: providerProfilesTable.foundingJobsUsed })
+        .from(providerProfilesTable).where(eq(providerProfilesTable.id, pid)).limit(1);
+      const foundingCtx = {
+        isFoundingProvider: prov?.isFoundingProvider ?? false,
+        foundingJobsUsed: prov?.foundingJobsUsed ?? 0,
+        foundingJobsAllowed: foundingFreeJobs,
+        foundingProviderEnabled: foundingEnabled,
+      };
+      const breakdown = calculatePricingBreakdown(computedTotalPut, useTiers, feeCap, foundingCtx);
+      estimatedHasiFee = breakdown.hasiFee;
+      estimatedProviderEarnings = breakdown.providerEarnings;
+      pricingSnapshotJson = JSON.stringify(breakdown);
+    } catch {
+      // Non-fatal: keep existing snapshot; billing engine can recalculate later
+    }
+  }
+
+  // If the quote was already customer-visible (approved), reset to submitted then
+  // re-publish atomically so the customer always sees up-to-date pricing.
+  const wasApproved = existingResponse.status === "approved";
+
+  await db.update(providerResponsesTable)
+    .set({
+      quoteTitle: toStr(body.quoteTitle),
+      lineItemsJson: validLineItemsPut.length > 0 ? JSON.stringify(validLineItemsPut) : "[]",
+      totalClientPrice: computedTotalPut > 0 ? computedTotalPut : null,
+      whatsIncluded: toStr(body.whatsIncluded),
+      whatsExcluded: toStr(body.whatsExcluded),
+      earliestAvailability: toStr(body.earliestAvailability),
+      estimatedDuration: toStr(body.estimatedDuration),
+      paymentTerms: toStr(body.paymentTerms),
+      depositRequired: strictNum(body.depositRequired, "depositRequired"),
+      warrantyInfo: toStr(body.warrantyInfo),
+      quoteExpiresAt: toStr(body.quoteExpiresAt),
+      providerNotes: toStr(body.providerNotes),
+      estimatedHasiFee,
+      estimatedProviderEarnings,
+      pricingSnapshotJson,
+      // Reset so autoPublish can re-approve and propagate updated pricing to the customer
+      status: wasApproved ? "submitted" : existingResponse.status,
+      updatedAt: new Date(),
+    })
+    .where(eq(providerResponsesTable.id, existingResponse.id));
+
+  res.json({ responseId: existingResponse.id, message: "Quote updated" });
+
+  // Re-publish immediately so the customer comparison page reflects the new total
+  if (wasApproved) {
+    autoPublishResponse(existingResponse.id, invite.requestId, "quote").catch(() => {});
+  }
+});
+
 // GET /api/provider/responses — enriched with request context
 router.get("/responses", async (req, res) => {
   const pid = providerId(req);
@@ -680,18 +944,53 @@ router.get("/jobs", async (req, res) => {
     : eq(jobsTable.providerId, pid);
   const jobs = await db.select().from(jobsTable).where(whereClause).orderBy(desc(jobsTable.createdAt));
 
-  // Enrich with category and area names from the linked request
+  const LOCKED_RESP_STATUSES = ["selected", "not_selected", "withdrawn"];
+  const LOCKED_REQ_STATUSES_LIST = ["completed", "cancelled"];
+
+  // Enrich with category/area names, invite token, and final-quote status
   const enriched = await Promise.all(jobs.map(async (job) => {
     const [request] = await db.select({
       requestNumber: customerRequestsTable.requestNumber,
       title: customerRequestsTable.title,
       categoryId: customerRequestsTable.categoryId,
       areaId: customerRequestsTable.areaId,
+      status: customerRequestsTable.status,
     }).from(customerRequestsTable).where(eq(customerRequestsTable.id, job.requestId)).limit(1);
-    if (!request) return { ...job, categoryName: null, areaName: null, requestNumber: null };
-    const [cat] = await db.select({ name: serviceCategoriesTable.name }).from(serviceCategoriesTable).where(eq(serviceCategoriesTable.id, request.categoryId)).limit(1);
-    const [area] = await db.select({ name: arubaAreasTable.name }).from(arubaAreasTable).where(eq(arubaAreasTable.id, request.areaId)).limit(1);
-    return { ...job, categoryName: cat?.name ?? null, areaName: area?.name ?? null, requestNumber: request.requestNumber, title: request.title };
+    if (!request) return { ...job, categoryName: null, areaName: null, requestNumber: null, inviteToken: null, finalQuoteStatus: null, finalQuoteTotalClientPrice: null, finalQuoteEditable: false };
+
+    const [catRows, areaRows, inviteRows, fqRows] = await Promise.all([
+      db.select({ name: serviceCategoriesTable.name }).from(serviceCategoriesTable).where(eq(serviceCategoriesTable.id, request.categoryId)).limit(1),
+      db.select({ name: arubaAreasTable.name }).from(arubaAreasTable).where(eq(arubaAreasTable.id, request.areaId)).limit(1),
+      db.select({ inviteToken: requestProviderInvitesTable.inviteToken })
+        .from(requestProviderInvitesTable)
+        .where(and(eq(requestProviderInvitesTable.requestId, job.requestId), eq(requestProviderInvitesTable.providerId, pid)))
+        .limit(1),
+      db.select({ status: providerResponsesTable.status, totalClientPrice: providerResponsesTable.totalClientPrice })
+        .from(providerResponsesTable)
+        .where(and(
+          eq(providerResponsesTable.requestId, job.requestId),
+          eq(providerResponsesTable.providerId, pid),
+          eq(providerResponsesTable.responseType, "quote"),
+        ))
+        .limit(1),
+    ]);
+
+    const fq = fqRows[0] ?? null;
+    const finalQuoteEditable = !!(fq &&
+      !LOCKED_RESP_STATUSES.includes(fq.status) &&
+      !LOCKED_REQ_STATUSES_LIST.includes(request.status));
+
+    return {
+      ...job,
+      categoryName: catRows[0]?.name ?? null,
+      areaName: areaRows[0]?.name ?? null,
+      requestNumber: request.requestNumber,
+      title: request.title,
+      inviteToken: inviteRows[0]?.inviteToken ?? null,
+      finalQuoteStatus: fq?.status ?? null,
+      finalQuoteTotalClientPrice: fq?.totalClientPrice ?? null,
+      finalQuoteEditable,
+    };
   }));
 
   res.json(enriched);
@@ -702,21 +1001,53 @@ router.get("/jobs/:id", async (req, res) => {
   const pid = providerId(req);
   const [job] = await db.select().from(jobsTable).where(and(eq(jobsTable.id, req.params.id), eq(jobsTable.providerId, pid))).limit(1);
   if (!job) { res.status(404).json({ error: "Job not found" }); return; }
-  const [request] = await db.select().from(customerRequestsTable).where(eq(customerRequestsTable.id, job.requestId)).limit(1);
-  const history = await db.select().from(jobStatusHistoryTable).where(eq(jobStatusHistoryTable.jobId, job.id)).orderBy(jobStatusHistoryTable.createdAt);
-  const [cat] = request?.categoryId ? await db.select({ name: serviceCategoriesTable.name }).from(serviceCategoriesTable).where(eq(serviceCategoriesTable.id, request.categoryId)).limit(1) : [null];
-  const [area] = request?.areaId ? await db.select({ name: arubaAreasTable.name }).from(arubaAreasTable).where(eq(arubaAreasTable.id, request.areaId)).limit(1) : [null];
-  // Customer contact details are revealed when contactRevealedAt is set (inspection accepted / provider selected)
+
+  const [request, history] = await Promise.all([
+    db.select().from(customerRequestsTable).where(eq(customerRequestsTable.id, job.requestId)).limit(1).then(r => r[0] ?? null),
+    db.select().from(jobStatusHistoryTable).where(eq(jobStatusHistoryTable.jobId, job.id)).orderBy(jobStatusHistoryTable.createdAt),
+  ]);
+
+  const [catRows, areaRows, inviteRows, fqRows] = await Promise.all([
+    request?.categoryId ? db.select({ name: serviceCategoriesTable.name }).from(serviceCategoriesTable).where(eq(serviceCategoriesTable.id, request.categoryId)).limit(1) : Promise.resolve([]),
+    request?.areaId ? db.select({ name: arubaAreasTable.name }).from(arubaAreasTable).where(eq(arubaAreasTable.id, request.areaId)).limit(1) : Promise.resolve([]),
+    db.select({ inviteToken: requestProviderInvitesTable.inviteToken })
+      .from(requestProviderInvitesTable)
+      .where(and(eq(requestProviderInvitesTable.requestId, job.requestId), eq(requestProviderInvitesTable.providerId, pid)))
+      .limit(1),
+    db.select({
+      status: providerResponsesTable.status,
+      totalClientPrice: providerResponsesTable.totalClientPrice,
+    })
+      .from(providerResponsesTable)
+      .where(and(
+        eq(providerResponsesTable.requestId, job.requestId),
+        eq(providerResponsesTable.providerId, pid),
+        eq(providerResponsesTable.responseType, "quote"),
+      ))
+      .limit(1),
+  ]);
+
+  const fq = fqRows[0] ?? null;
+  const LOCKED_RESP = ["selected", "not_selected", "withdrawn"];
+  const LOCKED_REQ = ["completed", "cancelled"];
+  const finalQuoteEditable = !!(fq &&
+    !LOCKED_RESP.includes(fq.status) &&
+    !LOCKED_REQ.includes(request?.status ?? ""));
+
   const revealContact = !!job.contactRevealedAt;
   res.json({
     ...job,
+    inviteToken: inviteRows[0]?.inviteToken ?? null,
+    finalQuoteStatus: fq?.status ?? null,
+    finalQuoteTotalClientPrice: fq?.totalClientPrice ?? null,
+    finalQuoteEditable,
     request: request ? {
       requestNumber: request.requestNumber,
       title: request.title,
       categoryId: request.categoryId,
       areaId: request.areaId,
-      categoryName: cat?.name ?? null,
-      areaName: area?.name ?? null,
+      categoryName: catRows[0]?.name ?? null,
+      areaName: areaRows[0]?.name ?? null,
       customerName: revealContact ? request.fullName : null,
       customerWhatsapp: revealContact ? request.whatsapp : null,
       customerEmail: revealContact ? request.email : null,
