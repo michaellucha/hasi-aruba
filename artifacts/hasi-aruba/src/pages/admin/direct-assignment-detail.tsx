@@ -27,7 +27,7 @@ interface Detail {
   propertyName: string; title: string; description: string;
   priority: string | null; estimatedBudget: number | null;
   requestedCompletionDate: string | null; appointmentDatetime: string | null;
-  accessInstructions: string | null; adminNotes: string | null; mediaJson: string;
+  mapLink: string | null; locationNote: string | null; adminNotes: string | null; mediaJson: string;
   clientOrg: { id: string; name: string; defaultCurrency?: string } | null;
   assignedProvider: { id: string; displayName: string; logoUrl: string | null } | null;
   invites: Invite[];
@@ -877,12 +877,24 @@ export default function AdminDirectAssignmentDetailPage() {
               </CardContent>
             </Card>
 
-            {/* ── Access Instructions ── */}
-            {data.accessInstructions && (
+            {/* ── Map Link + Location note ── */}
+            {(data.mapLink || data.locationNote) && (
               <Card>
-                <CardHeader className="pb-2"><CardTitle className="text-sm">Access Instructions</CardTitle></CardHeader>
-                <CardContent>
-                  <p className="text-sm whitespace-pre-wrap">{data.accessInstructions}</p>
+                <CardHeader className="pb-2"><CardTitle className="text-sm">Map Link &amp; Location</CardTitle></CardHeader>
+                <CardContent className="space-y-2">
+                  {data.mapLink && (
+                    <a
+                      href={data.mapLink}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="text-sm text-secondary underline underline-offset-2 break-all hover:opacity-80"
+                    >
+                      {data.mapLink}
+                    </a>
+                  )}
+                  {data.locationNote && (
+                    <p className="text-sm text-muted-foreground">{data.locationNote}</p>
+                  )}
                 </CardContent>
               </Card>
             )}

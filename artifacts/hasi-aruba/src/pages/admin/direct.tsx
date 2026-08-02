@@ -59,7 +59,7 @@ export default function AdminDirectPage() {
     clientOrgId: '', assignmentType: 'direct', propertyName: '', title: '',
     description: '', priority: 'normal', estimatedBudget: '',
     requestedCompletionDate: '', appointmentDatetime: '',
-    accessInstructions: '', adminNotes: '', providerIds: [] as string[],
+    mapLink: '', locationNote: '', adminNotes: '', providerIds: [] as string[],
     sendToAll: false,
   });
   const [saving, setSaving] = useState(false);
@@ -112,7 +112,7 @@ export default function AdminDirectPage() {
       const created = await res.json();
       toast({ title: 'Assignment created', description: `${created.assignmentNumber} — ${created.title}` });
       setShowCreateDialog(false);
-      setForm({ clientOrgId: '', assignmentType: 'direct', propertyName: '', title: '', description: '', priority: 'normal', estimatedBudget: '', requestedCompletionDate: '', appointmentDatetime: '', accessInstructions: '', adminNotes: '', providerIds: [], sendToAll: false });
+      setForm({ clientOrgId: '', assignmentType: 'direct', propertyName: '', title: '', description: '', priority: 'normal', estimatedBudget: '', requestedCompletionDate: '', appointmentDatetime: '', mapLink: '', locationNote: '', adminNotes: '', providerIds: [], sendToAll: false });
       loadData();
     } catch {
       toast({ title: 'Error', description: 'Failed to create assignment.', variant: 'destructive' });
@@ -316,9 +316,28 @@ export default function AdminDirectPage() {
               <Input className="mt-1" type="datetime-local" value={form.appointmentDatetime} onChange={e => setForm(f => ({ ...f, appointmentDatetime: e.target.value }))} />
             </div>
 
-            <div className="sm:col-span-2">
-              <Label>Access Instructions</Label>
-              <Input className="mt-1" placeholder="Gate codes, parking, contact person…" value={form.accessInstructions} onChange={e => setForm(f => ({ ...f, accessInstructions: e.target.value }))} />
+            <div>
+              <Label>Map Link</Label>
+              <Input
+                className="mt-1"
+                type="url"
+                placeholder="https://maps.google.com/…"
+                value={form.mapLink}
+                onChange={e => setForm(f => ({ ...f, mapLink: e.target.value }))}
+              />
+              <p className="text-xs text-muted-foreground mt-1">Paste a Google Maps or similar link — providers can open it directly.</p>
+            </div>
+
+            <div>
+              <Label>Location note <span className="text-muted-foreground font-normal">(optional)</span></Label>
+              <Input
+                className="mt-1"
+                placeholder="Unit 3, second floor · Blue gate at back…"
+                maxLength={150}
+                value={form.locationNote}
+                onChange={e => setForm(f => ({ ...f, locationNote: e.target.value }))}
+              />
+              <p className="text-xs text-muted-foreground mt-1">Plain text only, max 150 characters. Do not include access codes — share those via WhatsApp.</p>
             </div>
 
             <div className="sm:col-span-2">

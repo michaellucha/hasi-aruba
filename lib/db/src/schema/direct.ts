@@ -52,7 +52,9 @@ export const directAssignmentsTable = pgTable("direct_assignments", {
   estimatedBudget: real("estimated_budget"),
   requestedCompletionDate: text("requested_completion_date"),
   appointmentDatetime: text("appointment_datetime"),
-  accessInstructions: text("access_instructions"), // revealed only after acceptance
+  // Location details — revealed only after acceptance
+  mapLink: text("map_link"),         // URL to Google Maps or similar; open directly on mobile
+  locationNote: text("location_note"), // short plain-text location context, max 150 chars
 
   // Internal — NEVER exposed to providers or clients
   adminNotes: text("admin_notes"),

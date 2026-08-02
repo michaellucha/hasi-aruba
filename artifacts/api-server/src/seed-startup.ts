@@ -621,6 +621,26 @@ export async function runSeed(): Promise<void> {
     logger.warn({ err }, "reviews direct-assignment migration check failed (may already exist)");
   }
 
+  // Migration: Task #128 — replace access_instructions with map_link + location_note
+  try {
+    await db.execute(sql`
+      ALTER TABLE direct_assignments
+        ADD COLUMN IF NOT EXISTS map_link text,
+        ADD COLUMN IF NOT EXISTS location_note text
+    `);
+    // One-time data migration: copy existing access_instructions into location_note (fallback)
+    await db.execute(sql`
+      UPDATE direct_assignments
+         SET location_note = access_instructions
+       WHERE access_instructions IS NOT NULL
+         AND access_instructions <> ''
+         AND location_note IS NULL
+    `);
+    logger.info("Schema migration applied: direct_assignments map_link + location_note columns");
+  } catch (err) {
+    logger.warn({ err }, "direct_assignments map_link/location_note migration failed (may already exist)");
+  }
+
   // Migration: Task #111 — unique constraint on direct_invoice_jobs.eligible_job_id
   // An eligible job must belong to at most one invoice row at any time.
   // We previously dropped this constraint (thinking finalization-time locking was enough),

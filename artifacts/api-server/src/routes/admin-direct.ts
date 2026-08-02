@@ -172,10 +172,20 @@ router.post("/assignments", async (req, res) => {
   const {
     clientOrgId, assignmentType, propertyName, title, description,
     categoryId, areaId, priority, estimatedBudget, requestedCompletionDate,
-    appointmentDatetime, accessInstructions, adminNotes, mediaJson,
+    appointmentDatetime, mapLink, locationNote, adminNotes, mediaJson,
     providerIds, // array of provider IDs to invite
     sendToAll,   // broadcast to all approved Hasi Direct providers
   } = req.body as Record<string, any>;
+
+  // Validate optional URL field
+  if (mapLink && typeof mapLink === "string" && mapLink.trim()) {
+    try { new URL(mapLink.trim()); } catch {
+      res.status(400).json({ error: "mapLink must be a valid URL" }); return;
+    }
+  }
+  if (locationNote && typeof locationNote === "string" && locationNote.length > 150) {
+    res.status(400).json({ error: "locationNote must be 150 characters or less" }); return;
+  }
 
   if (!clientOrgId || !propertyName || !title || !description) {
     res.status(400).json({ error: "clientOrgId, propertyName, title, and description are required" });
@@ -218,7 +228,8 @@ router.post("/assignments", async (req, res) => {
     estimatedBudget: estimatedBudget ?? null,
     requestedCompletionDate: requestedCompletionDate ?? null,
     appointmentDatetime: appointmentDatetime ?? null,
-    accessInstructions: accessInstructions ?? null,
+    mapLink: (mapLink && typeof mapLink === "string" && mapLink.trim()) ? mapLink.trim() : null,
+    locationNote: (locationNote && typeof locationNote === "string" && locationNote.trim()) ? locationNote.trim() : null,
     adminNotes: adminNotes ?? null,
     mediaJson: typeof mediaJson === "string" ? mediaJson : (Array.isArray(mediaJson) ? JSON.stringify(mediaJson) : "[]"),
     assignedProviderId,
@@ -344,7 +355,16 @@ router.patch("/assignments/:id", async (req, res) => {
     }
   }
 
-  const METADATA_FIELDS = ["propertyName","title","description","categoryId","areaId","priority","estimatedBudget","requestedCompletionDate","appointmentDatetime","accessInstructions","adminNotes","mediaJson","assignedProviderId"];
+  const METADATA_FIELDS = ["propertyName","title","description","categoryId","areaId","priority","estimatedBudget","requestedCompletionDate","appointmentDatetime","mapLink","locationNote","adminNotes","mediaJson","assignedProviderId"];
+  // Validate optional URL field when provided in PATCH
+  if (req.body.mapLink !== undefined && req.body.mapLink && String(req.body.mapLink).trim()) {
+    try { new URL(String(req.body.mapLink).trim()); } catch {
+      res.status(400).json({ error: "mapLink must be a valid URL" }); return;
+    }
+  }
+  if (req.body.locationNote !== undefined && typeof req.body.locationNote === "string" && req.body.locationNote.length > 150) {
+    res.status(400).json({ error: "locationNote must be 150 characters or less" }); return;
+  }
   const updates: Record<string, unknown> = {};
   for (const k of METADATA_FIELDS) { if (req.body[k] !== undefined) updates[k] = req.body[k]; }
 

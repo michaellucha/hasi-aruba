@@ -124,8 +124,11 @@ router.get("/assignments", async (req, res) => {
       estimatedBudget: r.assignment.estimatedBudget,
       requestedCompletionDate: r.assignment.requestedCompletionDate,
       appointmentDatetime: r.assignment.appointmentDatetime,
-      accessInstructions: ACTIVE_INVITE_STATUSES.includes(r.invite.status)
-        ? r.assignment.accessInstructions
+      mapLink: ACTIVE_INVITE_STATUSES.includes(r.invite.status)
+        ? r.assignment.mapLink
+        : null,
+      locationNote: ACTIVE_INVITE_STATUSES.includes(r.invite.status)
+        ? r.assignment.locationNote
         : null,
       mediaJson: r.assignment.mediaJson,
       clientOrg: { id: r.org?.id, name: r.org?.name },
@@ -191,7 +194,8 @@ router.get("/assignments/:id", async (req, res) => {
     estimatedBudget: a.estimatedBudget,
     requestedCompletionDate: a.requestedCompletionDate,
     appointmentDatetime: a.appointmentDatetime,
-    accessInstructions: showAccess ? a.accessInstructions : null,
+    mapLink: showAccess ? a.mapLink : null,
+    locationNote: showAccess ? a.locationNote : null,
     mediaJson: a.mediaJson,
     clientOrg: { id: row.org?.id, name: row.org?.name },
     // Completion/progress/review data — only visible to the assigned provider

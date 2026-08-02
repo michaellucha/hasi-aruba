@@ -46,7 +46,8 @@ interface DirectAssignmentDetail {
   estimatedBudget: number | null;
   requestedCompletionDate: string | null;
   appointmentDatetime: string | null;
-  accessInstructions: string | null;
+  mapLink: string | null;
+  locationNote: string | null;
   mediaJson: string;
   clientOrg: { id: string | undefined; name: string | undefined };
   inviteId: string;
@@ -615,17 +616,29 @@ export default function ProviderDirectDetailPage() {
               </Card>
             )}
 
-            {/* ── Access Instructions ── */}
-            {data.accessInstructions ? (
+            {/* ── Map Link + Location note ── */}
+            {(data.mapLink || data.locationNote) ? (
               <Card>
                 <CardHeader className="pb-2">
                   <CardTitle className="text-sm flex items-center gap-2">
                     <MapPin className="h-4 w-4 text-secondary" />
-                    {t('direct.accessInstructions')}
+                    {t('direct.mapLink')}
                   </CardTitle>
                 </CardHeader>
-                <CardContent>
-                  <p className="text-sm whitespace-pre-wrap">{data.accessInstructions}</p>
+                <CardContent className="space-y-2">
+                  {data.mapLink && (
+                    <a
+                      href={data.mapLink}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="text-sm text-secondary underline underline-offset-2 break-all hover:opacity-80"
+                    >
+                      {data.mapLink}
+                    </a>
+                  )}
+                  {data.locationNote && (
+                    <p className="text-sm text-muted-foreground">{data.locationNote}</p>
+                  )}
                 </CardContent>
               </Card>
             ) : data.inviteStatus === 'invited' && (
