@@ -34,6 +34,8 @@ import ProviderBalancePage from '@/pages/provider/balance';
 import ProviderStatementsPage from '@/pages/provider/statements';
 import ProviderReviewsPage from '@/pages/provider/reviews';
 import ProviderMyProfilePage from '@/pages/provider/profile';
+import ProviderDirectPage from '@/pages/provider/direct';
+import ProviderDirectDetailPage from '@/pages/provider/direct-detail';
 
 // Admin portal
 import AdminLoginPage from '@/pages/admin/login';
@@ -50,6 +52,9 @@ import AdminStatementsPage from '@/pages/admin/statements';
 import AdminWhatsAppQueuePage from '@/pages/admin/whatsapp-queue';
 import AdminAuditLogsPage from '@/pages/admin/audit-logs';
 import AdminEmailOutboxPage from '@/pages/admin/email-outbox';
+import AdminDirectPage from '@/pages/admin/direct';
+import AdminDirectClientOrgsPage from '@/pages/admin/direct-client-orgs';
+import AdminDirectAssignmentDetailPage from '@/pages/admin/direct-assignment-detail';
 
 import MyRequestsPage from '@/pages/my-requests';
 import FindRequestPage from '@/pages/find-request';
@@ -151,6 +156,16 @@ function Router() {
           <ProviderMyProfilePage />
         </ProtectedRoute>
       </Route>
+      <Route path="/provider/direct/:id">
+        <ProtectedRoute requiredRole="provider" redirectTo="/provider/login">
+          <ProviderDirectDetailPage />
+        </ProtectedRoute>
+      </Route>
+      <Route path="/provider/direct">
+        <ProtectedRoute requiredRole="provider" redirectTo="/provider/login">
+          <ProviderDirectPage />
+        </ProtectedRoute>
+      </Route>
 
       {/* Admin portal */}
       <Route path="/admin/login" component={AdminLoginPage} />
@@ -217,6 +232,21 @@ function Router() {
       <Route path="/admin/email-outbox">
         <ProtectedRoute requiredRole="admin" redirectTo="/admin/login">
           <AdminEmailOutboxPage />
+        </ProtectedRoute>
+      </Route>
+      <Route path="/admin/direct/client-orgs">
+        <ProtectedRoute requiredRole="admin" redirectTo="/admin/login">
+          <AdminDirectClientOrgsPage />
+        </ProtectedRoute>
+      </Route>
+      <Route path="/admin/direct/assignments/:id">
+        <ProtectedRoute requiredRole="admin" redirectTo="/admin/login">
+          <AdminDirectAssignmentDetailPage />
+        </ProtectedRoute>
+      </Route>
+      <Route path="/admin/direct">
+        <ProtectedRoute requiredRole="admin" redirectTo="/admin/login">
+          <AdminDirectPage />
         </ProtectedRoute>
       </Route>
 

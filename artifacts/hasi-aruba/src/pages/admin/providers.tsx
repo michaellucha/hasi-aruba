@@ -35,6 +35,7 @@ interface Provider {
   preferredLanguage?: string;
   badgeHasiPreferred?: boolean;
   servesAllAruba?: boolean;
+  hasDirectApproved?: boolean;
 }
 
 const STATUS_LABELS: Record<string, { label: string; color: string; icon: typeof Clock }> = {
@@ -108,6 +109,26 @@ export default function AdminProvidersPage() {
       }
     } finally {
       setDetailLoading(false);
+    }
+  };
+
+  const toggleDirectAccess = async (value: boolean) => {
+    if (!selected) return;
+    setActionLoading(true);
+    try {
+      const res = await fetch(`/api/admin/direct/providers/${selected.id}/approval`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        body: JSON.stringify({ approved: value }),
+      });
+      if (res.ok) {
+        setSelected(prev => prev ? { ...prev, hasDirectApproved: value } : null);
+        setActionSuccess(value ? 'Hasi Direct access granted.' : 'Hasi Direct access revoked.');
+        fetchProviders();
+      }
+    } finally {
+      setActionLoading(false);
     }
   };
 
@@ -339,6 +360,28 @@ export default function AdminProvidersPage() {
                         <dd className="font-medium">{selected.inspectionPolicy === 'required' ? '✓ Yes' : '✗ No'}</dd>
                       </div>
                     </dl>
+                  </section>
+
+                  {/* Hasi Direct Access */}
+                  <section className="border-t pt-5">
+                    <h3 className="text-sm font-semibold mb-3 flex items-center gap-1.5">
+                      🤝 Hasi Direct
+                    </h3>
+                    <div className="flex items-center justify-between gap-4 text-sm">
+                      <div>
+                        <p className="font-medium">Hasi Direct access</p>
+                        <p className="text-xs text-muted-foreground mt-0.5">
+                          Grants the provider access to the Hasi Direct private-assignment portal.
+                        </p>
+                      </div>
+                      <button
+                        onClick={() => toggleDirectAccess(!selected.hasDirectApproved)}
+                        disabled={actionLoading}
+                        className={`relative inline-flex h-6 w-11 items-center rounded-full transition-colors ${selected.hasDirectApproved ? 'bg-secondary' : 'bg-gray-200'}`}
+                      >
+                        <span className={`inline-block h-4 w-4 transform rounded-full bg-white transition-transform ${selected.hasDirectApproved ? 'translate-x-6' : 'translate-x-1'}`} />
+                      </button>
+                    </div>
                   </section>
 
                   {/* Preferred Provider */}

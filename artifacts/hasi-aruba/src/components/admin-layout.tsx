@@ -19,6 +19,7 @@ import {
   Mail,
   LogOut,
   Menu,
+  Handshake,
 } from 'lucide-react';
 import { NotificationBell } from '@/components/notification-bell';
 import { PushOnboardingBanner } from '@/components/push-onboarding-banner';
@@ -55,6 +56,13 @@ export function AdminLayout({ children }: AdminLayoutProps) {
         { name: t('admin.whatsapp'),    href: '/admin/whatsapp-queue',    icon: MessageSquare   },
         { name: t('admin.emails'),      href: '/admin/email-outbox',      icon: Mail            },
         { name: t('admin.audit'),       href: '/admin/audit-logs',        icon: FileSearch      },
+      ],
+    },
+    {
+      label: 'Hasi Direct',
+      items: [
+        { name: t('admin.direct'),      href: '/admin/direct',            icon: Handshake       },
+        { name: t('admin.directOrgs'),  href: '/admin/direct/client-orgs',icon: Users           },
       ],
     },
     {

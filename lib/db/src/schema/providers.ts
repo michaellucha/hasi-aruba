@@ -53,6 +53,7 @@ export const providerProfilesTable = pgTable("provider_profiles", {
   badgeCertificationVerified: boolean("badge_certification_verified").notNull().default(false),
   badgeHasiPreferred: boolean("badge_hasi_preferred").notNull().default(false),
   servesAllAruba: boolean("serves_all_aruba").notNull().default(false),
+  hasDirectApproved: boolean("has_direct_approved").notNull().default(false),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow().$onUpdate(() => new Date()),
 });

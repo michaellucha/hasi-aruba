@@ -11,3 +11,4 @@ export * from "./platform";
 export * from "./notifications";
 export * from "./push_subscriptions";
 export * from "./customer_push_subscriptions";
+export * from "./direct";

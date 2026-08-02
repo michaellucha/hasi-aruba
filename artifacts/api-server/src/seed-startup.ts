@@ -2,7 +2,7 @@
  * Startup seed — runs on every server boot, idempotent.
  * Only inserts if tables are empty.
  */
-import { db, serviceCategoriesTable, arubaAreasTable, adminAccountsTable, platformSettingsTable, pricingTiersTable } from "@workspace/db";
+import { db, serviceCategoriesTable, arubaAreasTable, adminAccountsTable, platformSettingsTable, pricingTiersTable, directClientOrganizationsTable, directAssignmentSequenceTable } from "@workspace/db";
 import { eq, sql } from "drizzle-orm";
 import { createHash } from "crypto";
 import { logger } from "./lib/logger";
@@ -233,7 +233,87 @@ async function runSchemaMigrations(): Promise<void> {
     ADD COLUMN IF NOT EXISTS deactivated_at timestamptz
   `);
 
-  logger.info("Schema migration applied: Preferred Provider early-access columns");
+  // Migration: Hasi Direct — client orgs, assignments, invites, audit + provider approval flag
+  await db.execute(sql`ALTER TABLE provider_profiles ADD COLUMN IF NOT EXISTS has_direct_approved boolean NOT NULL DEFAULT false`);
+  await db.execute(sql`
+    CREATE TABLE IF NOT EXISTS direct_client_organizations (
+      id text PRIMARY KEY,
+      name text NOT NULL,
+      finance_email text NOT NULL,
+      general_contact_email text,
+      contact_phone text,
+      billing_address text,
+      default_currency text NOT NULL DEFAULT 'AWG',
+      preferred_invoice_language text NOT NULL DEFAULT 'en',
+      invoice_cutoff_day integer NOT NULL DEFAULT 25,
+      invoice_schedule text NOT NULL DEFAULT 'monthly',
+      payment_processing_notes text,
+      invoice_requirements text,
+      admin_notes text,
+      is_active boolean NOT NULL DEFAULT true,
+      created_at timestamptz NOT NULL DEFAULT now(),
+      updated_at timestamptz NOT NULL DEFAULT now()
+    )
+  `);
+  await db.execute(sql`
+    CREATE TABLE IF NOT EXISTS direct_assignment_sequence (
+      id text PRIMARY KEY DEFAULT 'singleton',
+      last_number integer NOT NULL DEFAULT 0
+    )
+  `);
+  await db.execute(sql`
+    CREATE TABLE IF NOT EXISTS direct_assignments (
+      id text PRIMARY KEY,
+      assignment_number text NOT NULL UNIQUE,
+      client_org_id text NOT NULL REFERENCES direct_client_organizations(id),
+      assignment_type text NOT NULL DEFAULT 'direct',
+      status text NOT NULL DEFAULT 'draft',
+      property_name text NOT NULL,
+      title text NOT NULL,
+      description text NOT NULL,
+      category_id text,
+      area_id text,
+      priority text,
+      estimated_budget real,
+      requested_completion_date text,
+      appointment_datetime text,
+      access_instructions text,
+      admin_notes text,
+      media_json text NOT NULL DEFAULT '[]',
+      assigned_provider_id text REFERENCES provider_profiles(id),
+      created_by text NOT NULL,
+      created_at timestamptz NOT NULL DEFAULT now(),
+      updated_at timestamptz NOT NULL DEFAULT now()
+    )
+  `);
+  await db.execute(sql`
+    CREATE TABLE IF NOT EXISTS direct_assignment_invites (
+      id text PRIMARY KEY,
+      assignment_id text NOT NULL REFERENCES direct_assignments(id),
+      provider_id text NOT NULL REFERENCES provider_profiles(id),
+      status text NOT NULL DEFAULT 'invited',
+      invited_at timestamptz NOT NULL DEFAULT now(),
+      responded_at timestamptz,
+      notes text,
+      created_at timestamptz NOT NULL DEFAULT now()
+    )
+  `);
+  await db.execute(sql`CREATE INDEX IF NOT EXISTS dai_assignment_id_idx ON direct_assignment_invites(assignment_id)`);
+  await db.execute(sql`CREATE INDEX IF NOT EXISTS dai_provider_id_idx ON direct_assignment_invites(provider_id)`);
+  await db.execute(sql`
+    CREATE TABLE IF NOT EXISTS direct_assignment_audit (
+      id text PRIMARY KEY,
+      assignment_id text NOT NULL REFERENCES direct_assignments(id),
+      actor text NOT NULL,
+      actor_role text NOT NULL DEFAULT 'admin',
+      action text NOT NULL,
+      description text NOT NULL,
+      created_at timestamptz NOT NULL DEFAULT now()
+    )
+  `);
+  await db.execute(sql`CREATE INDEX IF NOT EXISTS daa_assignment_id_idx ON direct_assignment_audit(assignment_id)`);
+
+  logger.info("Schema migration applied: Hasi Direct tables + provider approval flag");
 }
 
 const SALT = process.env.PASSWORD_SALT ?? "hasi-aruba-salt";
@@ -326,6 +406,24 @@ export async function runSeed(): Promise<void> {
   if (existingSettings.length === 0) {
     await db.insert(platformSettingsTable).values({ id: "singleton" });
     logger.info("Created platform settings");
+  }
+
+  // Seed: Lucha Aruba client organization
+  const existingLuchaAruba = await db.select({ id: directClientOrganizationsTable.id })
+    .from(directClientOrganizationsTable).where(eq(directClientOrganizationsTable.id, "org-lucha-aruba")).limit(1);
+  if (existingLuchaAruba.length === 0) {
+    await db.insert(directClientOrganizationsTable).values({
+      id: "org-lucha-aruba",
+      name: "Lucha Aruba",
+      financeEmail: "finance@luchaaruba.com",
+      generalContactEmail: "info@luchaaruba.com",
+      defaultCurrency: "AWG",
+      preferredInvoiceLanguage: "en",
+      invoiceCutoffDay: 25,
+      invoiceSchedule: "monthly",
+      isActive: true,
+    });
+    logger.info("Seeded Lucha Aruba client organization");
   }
 
   const existingTiers = await db.select({ id: pricingTiersTable.id }).from(pricingTiersTable).limit(1);

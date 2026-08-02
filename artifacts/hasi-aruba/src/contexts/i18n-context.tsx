@@ -223,6 +223,27 @@ const translations: Record<Language, Record<string, string>> = {
     'provider.statements': 'Statements',
     'provider.reviews': 'Reviews',
     'provider.profile': 'Profile',
+    'provider.direct': 'Hasi Direct',
+
+    // Hasi Direct — provider portal
+    'direct.title': 'Hasi Direct',
+    'direct.subtitle': 'Private client assignments',
+    'direct.noAccess': 'You do not have access to Hasi Direct. Contact admin.',
+    'direct.loadError': 'Failed to load assignments.',
+    'direct.noAssignments': 'No assignments yet',
+    'direct.noAssignmentsHint': 'Assignments from managed clients will appear here once you are invited.',
+    'direct.dueBy': 'Due',
+    'direct.backToList': 'Back to Hasi Direct',
+    'direct.property': 'Property',
+    'direct.description': 'Description',
+    'direct.estimatedBudget': 'Estimated Budget',
+    'direct.completionDate': 'Completion Date',
+    'direct.appointment': 'Appointment',
+    'direct.accessInstructions': 'Access Instructions',
+    'direct.accessLocked': 'Access instructions will be available once you accept this assignment.',
+    'direct.media': 'Photos & Documents',
+    'direct.document': 'Document',
+    'direct.invitedAt': 'Invited',
 
     // Invite detail & response
     'invite.backToInvites': 'Back to Invites',
@@ -331,6 +352,13 @@ const translations: Record<Language, Record<string, string>> = {
     'admin.categories': 'Categories',
     'admin.areas': 'Areas',
     'admin.emails': 'Email Outbox',
+    'admin.direct': 'Assignments',
+    'admin.directOrgs': 'Client Orgs',
+    'admin.directApproval': 'Hasi Direct Access',
+    'admin.directApproveBtn': 'Grant Access',
+    'admin.directRevokeBtn': 'Revoke Access',
+    'admin.directApproved': 'Direct Access Granted',
+    'admin.directNotApproved': 'No Direct Access',
 
     // My Requests & Find Request
     'myRequests.title': 'My Requests',
@@ -1021,6 +1049,27 @@ const translations: Record<Language, Record<string, string>> = {
     'provider.statements': 'Estados de Cuenta',
     'provider.reviews': 'Reseñas',
     'provider.profile': 'Perfil',
+    'provider.direct': 'Hasi Direct',
+
+    // Hasi Direct — provider portal (ES)
+    'direct.title': 'Hasi Direct',
+    'direct.subtitle': 'Asignaciones privadas de clientes',
+    'direct.noAccess': 'No tienes acceso a Hasi Direct. Contacta al administrador.',
+    'direct.loadError': 'Error al cargar las asignaciones.',
+    'direct.noAssignments': 'Aún no hay asignaciones',
+    'direct.noAssignmentsHint': 'Las asignaciones de clientes gestionados aparecerán aquí cuando seas invitado.',
+    'direct.dueBy': 'Fecha límite',
+    'direct.backToList': 'Volver a Hasi Direct',
+    'direct.property': 'Propiedad',
+    'direct.description': 'Descripción',
+    'direct.estimatedBudget': 'Presupuesto estimado',
+    'direct.completionDate': 'Fecha de finalización',
+    'direct.appointment': 'Cita',
+    'direct.accessInstructions': 'Instrucciones de acceso',
+    'direct.accessLocked': 'Las instrucciones de acceso estarán disponibles una vez que aceptes esta asignación.',
+    'direct.media': 'Fotos y documentos',
+    'direct.document': 'Documento',
+    'direct.invitedAt': 'Invitado',
 
     // Invite detail & response (ES)
     'invite.backToInvites': 'Volver a Invitaciones',
@@ -1129,6 +1178,13 @@ const translations: Record<Language, Record<string, string>> = {
     'admin.categories': 'Categorías',
     'admin.areas': 'Áreas',
     'admin.emails': 'Bandeja de Correo',
+    'admin.direct': 'Asignaciones',
+    'admin.directOrgs': 'Organizaciones',
+    'admin.directApproval': 'Acceso Hasi Direct',
+    'admin.directApproveBtn': 'Conceder acceso',
+    'admin.directRevokeBtn': 'Revocar acceso',
+    'admin.directApproved': 'Acceso Direct activo',
+    'admin.directNotApproved': 'Sin acceso Direct',
 
     // My Requests & Find Request (ES)
     'myRequests.title': 'Mis Solicitudes',

@@ -1,0 +1,104 @@
+import { pgTable, text, boolean, timestamp, real, integer } from "drizzle-orm/pg-core";
+import { providerProfilesTable } from "./providers";
+import { serviceCategoriesTable } from "./categories";
+import { arubaAreasTable } from "./areas";
+
+// ─── Client Organizations ────────────────────────────────────────────────────
+
+export const directClientOrganizationsTable = pgTable("direct_client_organizations", {
+  id: text("id").primaryKey(),
+  name: text("name").notNull(),
+  financeEmail: text("finance_email").notNull(),
+  generalContactEmail: text("general_contact_email"),
+  contactPhone: text("contact_phone"),
+  billingAddress: text("billing_address"),
+  defaultCurrency: text("default_currency").notNull().default("AWG"),
+  preferredInvoiceLanguage: text("preferred_invoice_language").notNull().default("en"),
+  invoiceCutoffDay: integer("invoice_cutoff_day").notNull().default(25),
+  invoiceSchedule: text("invoice_schedule").notNull().default("monthly"), // 'monthly' | 'weekly' | 'manual'
+  paymentProcessingNotes: text("payment_processing_notes"),
+  invoiceRequirements: text("invoice_requirements"),
+  adminNotes: text("admin_notes"),
+  isActive: boolean("is_active").notNull().default(true),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow().$onUpdate(() => new Date()),
+});
+
+// ─── Assignment Sequence ─────────────────────────────────────────────────────
+
+export const directAssignmentSequenceTable = pgTable("direct_assignment_sequence", {
+  id: text("id").primaryKey().default("singleton"),
+  lastNumber: integer("last_number").notNull().default(0),
+});
+
+// ─── Assignments ─────────────────────────────────────────────────────────────
+
+export const directAssignmentsTable = pgTable("direct_assignments", {
+  id: text("id").primaryKey(),
+  assignmentNumber: text("assignment_number").notNull().unique(), // HD-0001
+  clientOrgId: text("client_org_id").notNull().references(() => directClientOrganizationsTable.id),
+  assignmentType: text("assignment_type").notNull().default("direct"), // 'direct' | 'private_opportunity'
+  status: text("status").notNull().default("draft"),
+  // draft | invited | accepted | declined | in_progress | provider_marked_complete
+  // changes_requested | completion_rejected | admin_approved | ready_for_invoice | invoiced | cancelled
+
+  // Job details (always visible to assigned providers)
+  propertyName: text("property_name").notNull(),
+  title: text("title").notNull(),
+  description: text("description").notNull(),
+  categoryId: text("category_id").references(() => serviceCategoriesTable.id),
+  areaId: text("area_id").references(() => arubaAreasTable.id),
+  priority: text("priority"), // 'low' | 'normal' | 'high' | 'urgent'
+  estimatedBudget: real("estimated_budget"),
+  requestedCompletionDate: text("requested_completion_date"),
+  appointmentDatetime: text("appointment_datetime"),
+  accessInstructions: text("access_instructions"), // revealed only after acceptance
+
+  // Internal — NEVER exposed to providers or clients
+  adminNotes: text("admin_notes"),
+
+  // Media: JSON array of {url, mediaType: 'photo'|'document'}
+  mediaJson: text("media_json").notNull().default("[]"),
+
+  // For direct assignments — the single assigned provider
+  assignedProviderId: text("assigned_provider_id").references(() => providerProfilesTable.id),
+
+  // Audit
+  createdBy: text("created_by").notNull(), // admin email
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow().$onUpdate(() => new Date()),
+});
+
+// ─── Per-Provider Invites ────────────────────────────────────────────────────
+// Used for both direct (one row) and private_opportunity (multiple rows) types.
+
+export const directAssignmentInvitesTable = pgTable("direct_assignment_invites", {
+  id: text("id").primaryKey(),
+  assignmentId: text("assignment_id").notNull().references(() => directAssignmentsTable.id),
+  providerId: text("provider_id").notNull().references(() => providerProfilesTable.id),
+  // invited | accepted | declined | locked_out (another provider accepted first)
+  status: text("status").notNull().default("invited"),
+  invitedAt: timestamp("invited_at", { withTimezone: true }).notNull().defaultNow(),
+  respondedAt: timestamp("responded_at", { withTimezone: true }),
+  notes: text("notes"),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+// ─── Assignment Audit ────────────────────────────────────────────────────────
+
+export const directAssignmentAuditTable = pgTable("direct_assignment_audit", {
+  id: text("id").primaryKey(),
+  assignmentId: text("assignment_id").notNull().references(() => directAssignmentsTable.id),
+  actor: text("actor").notNull(),
+  actorRole: text("actor_role").notNull().default("admin"), // 'admin' | 'provider' | 'system'
+  action: text("action").notNull(),
+  description: text("description").notNull(),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+// ─── Types ───────────────────────────────────────────────────────────────────
+
+export type DirectClientOrg = typeof directClientOrganizationsTable.$inferSelect;
+export type DirectAssignment = typeof directAssignmentsTable.$inferSelect;
+export type DirectAssignmentInvite = typeof directAssignmentInvitesTable.$inferSelect;
+export type DirectAssignmentAudit = typeof directAssignmentAuditTable.$inferSelect;

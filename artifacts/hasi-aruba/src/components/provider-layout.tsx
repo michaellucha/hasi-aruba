@@ -16,7 +16,9 @@ import {
   LogOut,
   Menu,
   X,
+  Handshake,
 } from 'lucide-react';
+import { useGetMyProviderProfile } from '@workspace/api-client-react';
 import { NotificationBell } from '@/components/notification-bell';
 import { PushOnboardingBanner } from '@/components/push-onboarding-banner';
 import { usePushNotifications } from '@/hooks/use-push-notifications';
@@ -35,6 +37,10 @@ export function ProviderLayout({ children }: ProviderLayoutProps) {
   // Single shared push state — all bells and the banner stay in sync
   const push = usePushNotifications();
 
+  // Hasi Direct access flag — fetched silently; layout renders regardless
+  const { data: profile } = useGetMyProviderProfile();
+  const hasDirectApproved = !!(profile as any)?.hasDirectApproved;
+
   const navigation = [
     { name: t('provider.dashboard'), href: '/provider/dashboard', icon: LayoutDashboard },
     { name: t('provider.invites'), href: '/provider/invites', icon: Mail },
@@ -45,6 +51,7 @@ export function ProviderLayout({ children }: ProviderLayoutProps) {
     { name: t('provider.statements'), href: '/provider/statements', icon: Receipt },
     { name: t('provider.reviews'), href: '/provider/reviews', icon: Star },
     { name: t('provider.profile'), href: '/provider/profile', icon: User },
+    ...(hasDirectApproved ? [{ name: t('provider.direct'), href: '/provider/direct', icon: Handshake }] : []),
   ];
 
   const NavContent = ({ onNavigate }: { onNavigate?: () => void }) => (
