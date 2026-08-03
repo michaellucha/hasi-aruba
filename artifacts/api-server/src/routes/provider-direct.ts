@@ -557,21 +557,30 @@ router.post("/assignments/:id/complete", async (req, res) => {
   }
 
   // Receipt ownership validation — two accepted paths:
-  //  1. New upload: provider supplies the server-issued uploadTokenId; we read the token
-  //     to get its objectPath now, then claim it AFTER the assignment update succeeds so
-  //     the token is never consumed if the completion submission is rejected (e.g. race/409).
+  //  Receipt handling — two accepted paths:
+  //  1. New upload: provider supplies the server-issued uploadTokenId.
+  //     We validate the stored object (MIME type, size) outside the transaction, then inside
+  //     the transaction we atomically claim the token AND update the assignment together.
+  //     If the assignment update fails (concurrent 409), the whole transaction rolls back and
+  //     the token is NOT consumed — the provider can retry.
   //  2. Resubmission retaining an existing receipt: provider re-sends the previously stored
   //     URL; we verify it is already registered in direct_assignment_media for this assignment
   //     so no foreign object path can slip through.
+  const RECEIPT_ALLOWED_TYPES = new Set(["image/jpeg", "image/jpg", "image/png", "image/webp", "image/gif", "image/heic", "image/heif"]);
+  const RECEIPT_MAX_BYTES = 10 * 1024 * 1024; // 10 MB
+
   let normalizedReceiptUrl: string | null = null;
-  let tokenIdToClaim: string | null = null;
+  let receiptTokenId: string | null = null; // non-null only for new uploads; drives in-transaction claim
+
   if (receiptUploadTokenId?.trim()) {
-    // Read the token (don't claim yet — claiming happens after the assignment update succeeds)
+    const tid = receiptUploadTokenId.trim();
+
+    // Read the token to obtain the object path (the actual claim happens inside the transaction).
     const [tokenRow] = await db
       .select({ objectPath: mediaUploadTokensTable.objectPath })
       .from(mediaUploadTokensTable)
       .where(and(
-        eq(mediaUploadTokensTable.id, receiptUploadTokenId.trim()),
+        eq(mediaUploadTokensTable.id, tid),
         sql`${mediaUploadTokensTable.usedAt} IS NULL`,
         sql`${mediaUploadTokensTable.expiresAt} > NOW()`,
       ))
@@ -579,10 +588,30 @@ router.post("/assignments/:id/complete", async (req, res) => {
     if (!tokenRow) {
       res.status(400).json({ error: "Invalid or expired receipt upload token" }); return;
     }
+
+    // Validate the stored object before entering the transaction (network I/O, no DB writes).
+    // This confirms the file was actually uploaded and is a safe image — not client-declared metadata.
+    const { ObjectNotFoundError } = await import("../lib/objectStorage");
+    try {
+      const meta = await objectStorageService.getObjectEntityMetadata(tokenRow.objectPath);
+      const ct = meta.contentType.split(";")[0].trim().toLowerCase();
+      if (!RECEIPT_ALLOWED_TYPES.has(ct)) {
+        res.status(400).json({ error: "Receipt must be an image file" }); return;
+      }
+      if (meta.size > RECEIPT_MAX_BYTES) {
+        res.status(400).json({ error: "Receipt image must be 10 MB or smaller" }); return;
+      }
+    } catch (e) {
+      if (e instanceof ObjectNotFoundError) {
+        res.status(400).json({ error: "Receipt file not found in storage — please re-upload" }); return;
+      }
+      throw e;
+    }
+
     normalizedReceiptUrl = tokenRow.objectPath;
-    tokenIdToClaim = receiptUploadTokenId.trim();
+    receiptTokenId = tid;
   } else if (receiptUrl?.trim()) {
-    // Re-submission retaining a previously uploaded receipt — verify it belongs to this assignment.
+    // Resubmission retaining a previously uploaded receipt — verify it belongs to this assignment.
     const normalized = objectStorageService.normalizeObjectEntityPath(receiptUrl.trim());
     const [existing] = await db
       .select({ url: directAssignmentMediaTable.url })
@@ -598,55 +627,75 @@ router.post("/assignments/:id/complete", async (req, res) => {
     normalizedReceiptUrl = normalized;
   }
 
+  // Wrap token-claim + assignment update + media registration in a single transaction.
+  // If the assignment update returns 0 rows (concurrent status change → 409), we throw
+  // inside the transaction so the token claim rolls back and the provider can retry.
   const now = new Date();
-  const completeUpdated = await db.update(directAssignmentsTable)
-    .set({
-      status: "provider_marked_complete",
-      completionFinalAmount: parsedFinalAmount,
-      completionDate,
-      completionDescription: description.trim(),
-      completionImagesJson: JSON.stringify(imageUrls),
-      completionBreakdownJson: JSON.stringify(breakdown ?? []),
-      completionReceiptUrl: normalizedReceiptUrl,
-      completionSubmittedAt: now,
-      // Clear any previous changes_requested data
-      changesRequestedNotes: null,
-      changesRequestedAt: null,
-    })
-    .where(and(
-      eq(directAssignmentsTable.id, req.params.id),
-      inArray(directAssignmentsTable.status, ["in_progress", "changes_requested"]),
-      eq(directAssignmentsTable.assignedProviderId, pid),
-    ))
-    .returning({ id: directAssignmentsTable.id });
+  let assignmentUpdated = false;
+  try {
+    await db.transaction(async (tx) => {
+      // For new receipt uploads: atomically claim the token inside the transaction.
+      // The WHERE usedAt IS NULL guard prevents double-use by concurrent submissions.
+      if (receiptTokenId) {
+        const claimed = await tx.update(mediaUploadTokensTable)
+          .set({ usedAt: now })
+          .where(and(
+            eq(mediaUploadTokensTable.id, receiptTokenId),
+            sql`${mediaUploadTokensTable.usedAt} IS NULL`,
+          ))
+          .returning({ id: mediaUploadTokensTable.id });
+        if (claimed.length === 0) {
+          throw Object.assign(new Error("RECEIPT_TOKEN_ALREADY_USED"), { receiptTokenAlreadyUsed: true });
+        }
+      }
 
-  if (completeUpdated.length === 0) {
-    // Assignment status changed concurrently — the token is NOT consumed so the provider can retry.
-    res.status(409).json({ error: "Assignment status has changed" }); return;
+      const updated = await tx.update(directAssignmentsTable)
+        .set({
+          status: "provider_marked_complete",
+          completionFinalAmount: parsedFinalAmount,
+          completionDate,
+          completionDescription: description.trim(),
+          completionImagesJson: JSON.stringify(imageUrls),
+          completionBreakdownJson: JSON.stringify(breakdown ?? []),
+          completionReceiptUrl: normalizedReceiptUrl,
+          completionSubmittedAt: now,
+          changesRequestedNotes: null,
+          changesRequestedAt: null,
+        })
+        .where(and(
+          eq(directAssignmentsTable.id, req.params.id),
+          inArray(directAssignmentsTable.status, ["in_progress", "changes_requested"]),
+          eq(directAssignmentsTable.assignedProviderId, pid),
+        ))
+        .returning({ id: directAssignmentsTable.id });
+
+      if (updated.length === 0) {
+        // Throw to roll back the transaction (and the token claim with it).
+        throw Object.assign(new Error("ASSIGNMENT_STATUS_CONFLICT"), { statusConflict: true });
+      }
+
+      // Register completion photos + receipt so the storage auth route can serve them.
+      const mediaRows: { id: string; assignmentId: string; url: string; mediaType: 'photo' | 'document' }[] = [
+        ...imageUrls.map(url => ({ id: generateId(), assignmentId: req.params.id, url, mediaType: 'photo' as const })),
+        ...(normalizedReceiptUrl ? [{ id: generateId(), assignmentId: req.params.id, url: normalizedReceiptUrl, mediaType: 'photo' as const }] : []),
+      ];
+      if (mediaRows.length > 0) {
+        await tx.insert(directAssignmentMediaTable).values(mediaRows).onConflictDoNothing();
+      }
+
+      assignmentUpdated = true;
+    });
+  } catch (err: unknown) {
+    if (err instanceof Error && (err as { statusConflict?: boolean }).statusConflict) {
+      res.status(409).json({ error: "Assignment status has changed" }); return;
+    }
+    if (err instanceof Error && (err as { receiptTokenAlreadyUsed?: boolean }).receiptTokenAlreadyUsed) {
+      res.status(400).json({ error: "Receipt upload token was already used" }); return;
+    }
+    throw err;
   }
 
-  // Assignment update succeeded — now atomically claim the receipt upload token (if any).
-  // By claiming after a successful update we ensure the token is never burnt on a failed submission.
-  if (tokenIdToClaim) {
-    await db.update(mediaUploadTokensTable)
-      .set({ usedAt: new Date() })
-      .where(and(
-        eq(mediaUploadTokensTable.id, tokenIdToClaim),
-        sql`${mediaUploadTokensTable.usedAt} IS NULL`,
-      ));
-  }
-
-  // Register completion photos in directAssignmentMediaTable so the storage
-  // auth route can serve them.  On re-submission (changes_requested → re-submit)
-  // we upsert by url so stale rows don't accumulate.
-  const mediaRows: { id: string; assignmentId: string; url: string; mediaType: 'photo' | 'document' }[] = [
-    ...imageUrls.map(url => ({ id: generateId(), assignmentId: req.params.id, url, mediaType: 'photo' as const })),
-    // Also register the receipt so the auth route can serve it for future display
-    ...(normalizedReceiptUrl ? [{ id: generateId(), assignmentId: req.params.id, url: normalizedReceiptUrl, mediaType: 'photo' as const }] : []),
-  ];
-  if (mediaRows.length > 0) {
-    await db.insert(directAssignmentMediaTable).values(mediaRows).onConflictDoNothing();
-  }
+  if (!assignmentUpdated) { res.status(409).json({ error: "Assignment status has changed" }); return; }
 
   await db.insert(directAssignmentAuditTable).values({
     id: generateId(), assignmentId: req.params.id, actor: pid, actorRole: "provider",

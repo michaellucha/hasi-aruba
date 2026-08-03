@@ -314,6 +314,80 @@ router.get("/assignments/:id", async (req, res) => {
   });
 });
 
+// GET /api/admin/direct/assignments/:id/pdf/proof
+router.get("/assignments/:id/pdf/proof", async (req, res) => {
+  const [row] = await db
+    .select({
+      assignment: directAssignmentsTable,
+      org: directClientOrganizationsTable,
+      provider: { id: providerProfilesTable.id, displayName: providerProfilesTable.displayName },
+    })
+    .from(directAssignmentsTable)
+    .leftJoin(directClientOrganizationsTable, eq(directAssignmentsTable.clientOrgId, directClientOrganizationsTable.id))
+    .leftJoin(providerProfilesTable, eq(directAssignmentsTable.assignedProviderId, providerProfilesTable.id))
+    .where(eq(directAssignmentsTable.id, req.params.id))
+    .limit(1);
+
+  if (!row) { res.status(404).json({ error: "Not found" }); return; }
+
+  const a = row.assignment;
+  const COMPLETION_STATUSES = ["provider_marked_complete", "changes_requested", "admin_approved", "ready_for_invoice", "invoiced"];
+  if (!COMPLETION_STATUSES.includes(a.status) || !a.completionDate) {
+    res.status(409).json({ error: "Assignment has no completion data yet" }); return;
+  }
+
+  const proofStorage = new ObjectStorageService();
+  const today = new Date().toISOString().slice(0, 10);
+
+  const parsedImages: unknown[] = (() => { try { return JSON.parse(a.completionImagesJson ?? "[]"); } catch { return []; } })();
+  const photoUrls: string[] = parsedImages.flatMap(entry => {
+    if (typeof entry === "string") return [entry];
+    if (entry && typeof (entry as Record<string, unknown>).url === "string") return [(entry as Record<string, unknown>).url as string];
+    return [];
+  });
+
+  const photoBuffers: { buffer: Buffer; mimeType: string }[] = [];
+  for (const rawUrl of photoUrls.slice(0, 6)) {
+    const norm = proofStorage.normalizeObjectEntityPath(rawUrl);
+    if (!norm.startsWith("/objects/")) continue;
+    try {
+      const [downloaded] = await (await proofStorage.getObjectEntityFile(norm)).download();
+      photoBuffers.push({ buffer: await sharp(downloaded as unknown as Buffer).jpeg({ quality: 85 }).toBuffer(), mimeType: "image/jpeg" });
+    } catch { /* skip */ }
+  }
+
+  let receiptPhotoBuffer: { buffer: Buffer; mimeType: string } | undefined;
+  if (a.completionReceiptUrl) {
+    const norm = proofStorage.normalizeObjectEntityPath(a.completionReceiptUrl);
+    if (norm.startsWith("/objects/")) {
+      try {
+        const [downloaded] = await (await proofStorage.getObjectEntityFile(norm)).download();
+        receiptPhotoBuffer = { buffer: await sharp(downloaded as unknown as Buffer).jpeg({ quality: 85 }).toBuffer(), mimeType: "image/jpeg" };
+      } catch { /* skip */ }
+    }
+  }
+
+  const breakdownItems: { label: string; amount: number }[] = (() => { try { return JSON.parse(a.completionBreakdownJson ?? "[]"); } catch { return []; } })();
+
+  try {
+    const pdfBuffer = await generateProofOfWorkPdf({
+      providerName: row.provider?.displayName ?? "Provider",
+      clientOrgName: row.org?.name ?? "Client",
+      invoiceNumber: a.assignmentNumber ?? req.params.id,
+      invoiceDate: today,
+      currency: row.org?.defaultCurrency ?? "AWG",
+      jobs: [{ assignmentNumber: a.assignmentNumber ?? "", propertyName: a.propertyName ?? "", completionDate: a.completionDate, description: a.completionDescription ?? "", breakdownItems, completionPhotoBuffers: photoBuffers, receiptPhotoBuffer }],
+    });
+    const filename = `proof-${a.assignmentNumber ?? req.params.id}-${today}.pdf`;
+    res.setHeader("Content-Type", "application/pdf");
+    res.setHeader("Content-Disposition", `attachment; filename="${filename}"`);
+    res.send(pdfBuffer);
+  } catch (err) {
+    req.log?.error({ err }, "Failed to generate on-demand proof PDF");
+    res.status(500).json({ error: "Failed to generate PDF" });
+  }
+});
+
 // PATCH /api/admin/direct/assignments/:id
 //
 // Allowed via PATCH:
