@@ -12,7 +12,7 @@ import { Label } from '@/components/ui/label';
 import {
   FileText, Download, ArrowLeft, CheckCircle2, AlertCircle,
   Clock, ChevronRight, Copy, Check, Building2, Receipt,
-  Send, DollarSign, Info,
+  Send, DollarSign, Info, RefreshCw,
 } from 'lucide-react';
 
 // ─── Types ────────────────────────────────────────────────────────────────────
@@ -531,6 +531,8 @@ function InvoiceDetail({
   const [error, setError] = useState<string | null>(null);
   const [downloadingInvoice, setDownloadingInvoice] = useState(false);
   const [downloadingProof, setDownloadingProof] = useState(false);
+  const [regenerating, setRegenerating] = useState(false);
+  const [regenerateSuccess, setRegenerateSuccess] = useState(false);
   const [clientFinanceEmail, setClientFinanceEmail] = useState<string | null>(null);
 
   useEffect(() => {
@@ -615,6 +617,30 @@ function InvoiceDetail({
     }
   }
 
+  async function handleRegeneratePdf() {
+    setRegenerating(true);
+    setError(null);
+    setRegenerateSuccess(false);
+    try {
+      const res = await fetch(`/api/provider/direct/invoices/${invoiceId}/regenerate-pdf`, {
+        method: 'POST', headers: ah(),
+      });
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        setError(data.error ?? t('direct.invoice.regeneratePdfError'));
+        return;
+      }
+      // Reload so download buttons reflect new PDF keys
+      const refreshed = await fetch(`/api/provider/direct/invoices/${invoiceId}`, { headers: ah() });
+      if (refreshed.ok) setInv(await refreshed.json());
+      setRegenerateSuccess(true);
+    } catch {
+      setError(t('direct.invoice.regeneratePdfError'));
+    } finally {
+      setRegenerating(false);
+    }
+  }
+
   if (loading) {
     return (
       <div className="py-16 text-center text-muted-foreground">
@@ -635,6 +661,8 @@ function InvoiceDetail({
 
   const POST_FINALIZED_STATUSES: InvoiceStatus[] = ['finalized', 'downloaded', 'provider_marked_sent', 'paid', 'corrected'];
   const isPostFinalized = (POST_FINALIZED_STATUSES as string[]).includes(inv.status);
+  const REGENERABLE_STATUSES: InvoiceStatus[] = ['finalized', 'downloaded', 'provider_marked_sent'];
+  const canRegeneratePdf = (REGENERABLE_STATUSES as string[]).includes(inv.status);
   const canMarkSent = inv.status === 'downloaded' || inv.status === 'finalized';
   const isMarkedSent = inv.status === 'provider_marked_sent';
   const isPaid = inv.status === 'paid';
@@ -711,7 +739,30 @@ function InvoiceDetail({
                   {markingSent ? t('direct.invoice.markingAsSent') : t('direct.invoice.markAsSent')}
                 </Button>
               )}
+
+              {/* Regenerate PDF — available for issued invoices not yet paid */}
+              {canRegeneratePdf && (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={handleRegeneratePdf}
+                  disabled={regenerating}
+                  className="border-amber-300 bg-white text-amber-800 hover:bg-amber-50"
+                  title={t('direct.invoice.regeneratePdfHint')}
+                >
+                  <RefreshCw className={`h-4 w-4 mr-2 ${regenerating ? 'animate-spin' : ''}`} />
+                  {regenerating ? t('direct.invoice.regeneratingPdf') : t('direct.invoice.regeneratePdf')}
+                </Button>
+              )}
             </div>
+
+            {/* Regenerate success banner */}
+            {regenerateSuccess && (
+              <div className="flex items-center gap-2 p-3 rounded-lg bg-amber-50 border border-amber-200 text-sm text-amber-800">
+                <CheckCircle2 className="h-4 w-4 text-amber-600 flex-shrink-0" />
+                {t('direct.invoice.regeneratePdfDone')}
+              </div>
+            )}
 
             {/* Provider-reported sent label */}
             {isMarkedSent && inv.markedSentAt && (

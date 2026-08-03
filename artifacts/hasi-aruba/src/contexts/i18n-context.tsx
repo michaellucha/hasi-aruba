@@ -293,6 +293,11 @@ const translations: Record<Language, Record<string, string>> = {
     'direct.invoice.markedSentAt': 'Reported sent on',
     'direct.invoice.cutoffNote': 'Invoices must be submitted no later than the 25th. Payment may be processed by the 10th of the following month.',
     'direct.invoice.downloadFirst': 'Download the invoice PDF first, then you can mark it as sent.',
+    'direct.invoice.regeneratePdf': 'Regenerate PDFs',
+    'direct.invoice.regeneratingPdf': 'Regenerating…',
+    'direct.invoice.regeneratePdfError': 'Failed to regenerate PDFs. Make sure your invoice template is complete.',
+    'direct.invoice.regeneratePdfDone': 'PDFs regenerated successfully.',
+    'direct.invoice.regeneratePdfHint': 'Rebuilds both PDFs using your current template settings (logo, bank details, etc.). The invoice number and amounts are not changed.',
 
     // Hasi Direct — provider portal
     'direct.title': 'Hasi Direct',
@@ -1346,6 +1351,11 @@ const translations: Record<Language, Record<string, string>> = {
     'direct.invoice.markedSentAt': 'Reportado enviado el',
     'direct.invoice.cutoffNote': 'Las facturas deben enviarse a más tardar el día 25. El pago puede procesarse para el día 10 del mes siguiente.',
     'direct.invoice.downloadFirst': 'Descarga el PDF de la factura primero para poder marcarla como enviada.',
+    'direct.invoice.regeneratePdf': 'Regenerar PDFs',
+    'direct.invoice.regeneratingPdf': 'Regenerando…',
+    'direct.invoice.regeneratePdfError': 'Error al regenerar los PDFs. Asegúrate de que tu plantilla de factura esté completa.',
+    'direct.invoice.regeneratePdfDone': 'PDFs regenerados correctamente.',
+    'direct.invoice.regeneratePdfHint': 'Reconstruye ambos PDFs usando la configuración actual de tu plantilla (logo, datos bancarios, etc.). El número de factura y los importes no cambian.',
 
     // Hasi Direct — provider portal (ES)
     'direct.title': 'Hasi Direct',

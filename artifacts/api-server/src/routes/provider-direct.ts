@@ -1488,6 +1488,230 @@ router.get("/invoices/:id/pdf/proof", async (req, res) => {
   }
 });
 
+// POST /api/provider/direct/invoices/:id/regenerate-pdf
+// Rebuilds both the invoice PDF and proof-of-work PDF using the provider's current template.
+// Only available for issued invoices (finalized, downloaded, provider_marked_sent).
+// Does NOT change amounts, line items, invoice number, or status.
+router.post("/invoices/:id/regenerate-pdf", async (req, res) => {
+  const pid = providerId(req as unknown as AuthenticatedRequest);
+  const inv = await getProviderInvoice(req.params.id, pid);
+  if (!inv) { res.status(404).json({ error: "Invoice not found" }); return; }
+
+  const ALLOWED_STATUSES = ["finalized", "downloaded", "provider_marked_sent"];
+  if (!ALLOWED_STATUSES.includes(inv.status)) {
+    res.status(400).json({ error: `Cannot regenerate PDF for an invoice with status '${inv.status}'` });
+    return;
+  }
+
+  // Load current template, org, and profile
+  const [template] = await db.select().from(providerInvoiceTemplatesTable)
+    .where(eq(providerInvoiceTemplatesTable.providerId, pid)).limit(1);
+  if (!template || (!template.kvkNumber && !template.persoonsnummer)) {
+    res.status(422).json({ error: "Invoice template is incomplete. Please add KVK number or Persoonsnummer before regenerating." });
+    return;
+  }
+  if (!template.bankAccountNumber || !template.accountHolderName) {
+    res.status(422).json({ error: "Invoice template is missing bank account details. Please complete your invoice template." });
+    return;
+  }
+
+  const [org] = await db.select().from(directClientOrganizationsTable)
+    .where(eq(directClientOrganizationsTable.id, inv.clientOrgId)).limit(1);
+  if (!org) { res.status(422).json({ error: "Client organization not found" }); return; }
+
+  const [profile] = await db.select({ displayName: providerProfilesTable.displayName })
+    .from(providerProfilesTable).where(eq(providerProfilesTable.id, pid)).limit(1);
+
+  // Load job snapshot
+  const jobSnapshot = await getInvoiceJobs(inv.id);
+  if (jobSnapshot.length === 0) {
+    res.status(422).json({ error: "Invoice has no jobs" });
+    return;
+  }
+
+  const invoiceNumber = inv.invoiceNumber ?? "";
+  const invoiceDate = inv.invoiceDate ?? new Date().toISOString().slice(0, 10);
+
+  const kvkDisplay = template.kvkNumber
+    ? `KVK: ${template.kvkNumber}`
+    : template.persoonsnummer
+      ? `Persoonsnummer: ${template.persoonsnummer}`
+      : undefined;
+
+  // Build line items
+  const lineItems = jobSnapshot.map(r => {
+    const breakdownMaterials: { label: string; amount: number }[] = (() => {
+      try { return JSON.parse(r.completionBreakdownJson ?? "[]"); } catch { return []; }
+    })();
+    return {
+      assignmentNumber: r.assignmentNumber ?? "",
+      propertyName: r.propertyName ?? "",
+      completionDate: r.completionDate ?? invoiceDate,
+      description: r.completionDescription ?? "",
+      amount: r.job.approvedAmount,
+      materials: breakdownMaterials.length > 0 ? breakdownMaterials : undefined,
+    };
+  });
+
+  // Generate PDFs
+  let invoicePdfBuffer: Buffer;
+  let proofPdfBuffer: Buffer;
+  try {
+    const proofJobs = await Promise.all(jobSnapshot.map(async r => {
+      const parsedImages: unknown[] = (() => {
+        try { return JSON.parse(r.completionImagesJson ?? "[]"); } catch { return []; }
+      })();
+      const photoUrls: string[] = parsedImages.flatMap(entry => {
+        if (typeof entry === "string") return [entry];
+        if (entry && typeof (entry as Record<string, unknown>).url === "string") return [(entry as Record<string, unknown>).url as string];
+        return [];
+      });
+      const breakdownRaw: { label: string; amount: number }[] = (() => {
+        try { return JSON.parse(r.completionBreakdownJson ?? "[]"); } catch { return []; }
+      })();
+      const photoBuffers: { buffer: Buffer; mimeType: string }[] = [];
+      for (const rawUrl of photoUrls.slice(0, 6)) {
+        const normalizedUrl = objectStorageService.normalizeObjectEntityPath(rawUrl);
+        if (!normalizedUrl.startsWith("/objects/")) continue;
+        let rawBuffer: Buffer;
+        try {
+          const file = await objectStorageService.getObjectEntityFile(normalizedUrl);
+          const [downloaded] = await file.download();
+          rawBuffer = downloaded as unknown as Buffer;
+        } catch { continue; }
+        try {
+          const jpegBuffer = await sharp(rawBuffer).jpeg({ quality: 85 }).toBuffer();
+          photoBuffers.push({ buffer: jpegBuffer, mimeType: "image/jpeg" });
+        } catch { continue; }
+      }
+      let receiptPhotoBuffer: { buffer: Buffer; mimeType: string } | undefined;
+      const receiptUrl = r.completionReceiptUrl;
+      if (receiptUrl) {
+        const normalizedReceiptUrl = objectStorageService.normalizeObjectEntityPath(receiptUrl);
+        if (normalizedReceiptUrl.startsWith("/objects/")) {
+          try {
+            const file = await objectStorageService.getObjectEntityFile(normalizedReceiptUrl);
+            const [downloaded] = await file.download();
+            const jpegBuffer = await sharp(downloaded as unknown as Buffer).jpeg({ quality: 85 }).toBuffer();
+            receiptPhotoBuffer = { buffer: jpegBuffer, mimeType: "image/jpeg" };
+          } catch { /* skip */ }
+        }
+      }
+      return {
+        assignmentNumber: r.assignmentNumber ?? "",
+        propertyName: r.propertyName ?? "",
+        completionDate: r.completionDate ?? invoiceDate,
+        description: r.completionDescription ?? "",
+        breakdownItems: breakdownRaw,
+        completionPhotoBuffers: photoBuffers,
+        receiptPhotoBuffer,
+      };
+    }));
+
+    let logoBuffer: Buffer | undefined;
+    const rawLogoUrl = (template as unknown as { logoUrl?: string | null }).logoUrl;
+    if (rawLogoUrl) {
+      try {
+        const logoFile = await objectStorageService.getObjectEntityFile(rawLogoUrl);
+        const [downloaded] = await logoFile.download();
+        logoBuffer = await sharp(downloaded as unknown as Buffer)
+          .flatten({ background: { r: 255, g: 255, b: 255 } })
+          .jpeg({ quality: 90 })
+          .toBuffer();
+      } catch { /* Non-fatal */ }
+    }
+
+    [invoicePdfBuffer, proofPdfBuffer] = await Promise.all([
+      generateInvoicePdf({
+        legalName: template.legalName ?? profile?.displayName ?? "Provider",
+        kvkOrPersoonsnummer: kvkDisplay,
+        businessAddress: template.businessAddress ?? undefined,
+        invoiceEmail: template.invoiceEmail ?? undefined,
+        invoicePhone: template.invoicePhone ?? undefined,
+        accountHolderName: template.accountHolderName ?? undefined,
+        bankName: template.bankName ?? undefined,
+        bankAccountNumber: template.bankAccountNumber ?? undefined,
+        paymentInstructions: template.paymentInstructions ?? undefined,
+        invoiceNotes: template.invoiceNotes ?? undefined,
+        invoiceColor: (template as unknown as { invoiceColor?: string }).invoiceColor ?? "#1a56db",
+        logoBuffer,
+        invoiceNumber,
+        invoiceDate,
+        billingPeriod: inv.billingPeriod ?? undefined,
+        currency: inv.currency,
+        language: inv.language,
+        clientOrgName: org.name,
+        clientOrgAddress: org.billingAddress ?? undefined,
+        clientFinanceEmail: org.financeEmail,
+        lineItems,
+        subtotal: inv.subtotal,
+        taxAmount: 0,
+        taxDescription: undefined,
+        totalAmount: inv.subtotal,
+      }),
+      generateProofOfWorkPdf({
+        providerName: template.legalName ?? profile?.displayName ?? "Provider",
+        clientOrgName: org.name,
+        invoiceNumber,
+        invoiceDate,
+        currency: inv.currency,
+        jobs: proofJobs,
+      }),
+    ]);
+  } catch (err) {
+    console.error("Direct invoice: PDF regeneration failed", err);
+    res.status(500).json({ error: "Failed to regenerate invoice PDFs. Please try again." });
+    return;
+  }
+
+  // Upload new PDFs to object storage
+  let invoicePdfKey: string;
+  let proofPdfKey: string;
+  try {
+    const uuid1 = generateId();
+    const uuid2 = generateId();
+    [invoicePdfKey, proofPdfKey] = await Promise.all([
+      objectStorageService.saveBufferAsPrivateObject(
+        invoicePdfBuffer, `direct-invoices/${inv.id}/${uuid1}-invoice.pdf`, "application/pdf"
+      ),
+      objectStorageService.saveBufferAsPrivateObject(
+        proofPdfBuffer, `direct-invoices/${inv.id}/${uuid2}-proof.pdf`, "application/pdf"
+      ),
+    ]);
+  } catch (err) {
+    console.error("Direct invoice: PDF upload failed during regeneration", err);
+    res.status(500).json({ error: "Failed to store regenerated PDFs. Please try again." });
+    return;
+  }
+
+  // Update the invoice record with the new PDF keys — conditional on status still being
+  // in the allowed set so a concurrent admin mark-paid cannot be silently overwritten.
+  const REGEN_ALLOWED = ["finalized", "downloaded", "provider_marked_sent"];
+  const [updated] = await db.update(directInvoicesTable)
+    .set({ pdfStorageKey: invoicePdfKey, proofOfWorkPdfStorageKey: proofPdfKey })
+    .where(and(
+      eq(directInvoicesTable.id, inv.id),
+      inArray(directInvoicesTable.status, REGEN_ALLOWED),
+    ))
+    .returning();
+
+  if (!updated) {
+    // Status changed between the pre-check and now (e.g. admin marked paid).
+    // Best-effort cleanup of the freshly uploaded objects.
+    try {
+      const [f1, f2] = await Promise.all([
+        objectStorageService.getObjectEntityFile(invoicePdfKey).catch(() => null),
+        objectStorageService.getObjectEntityFile(proofPdfKey).catch(() => null),
+      ]);
+      await Promise.all([f1?.delete().catch(() => null), f2?.delete().catch(() => null)]);
+    } catch { /* best-effort */ }
+    res.status(409).json({ error: "Invoice status changed while PDFs were being regenerated. Please refresh and try again." });
+    return;
+  }
+
+  res.json({ ok: true, pdfStorageKey: updated.pdfStorageKey, proofOfWorkPdfStorageKey: updated.proofOfWorkPdfStorageKey });
+});
+
 // POST /api/provider/direct/invoices/:id/mark-sent
 // Provider self-reports that they have sent the invoice to the client.
 // Valid from: finalized, downloaded (not from draft or already paid/cancelled).
