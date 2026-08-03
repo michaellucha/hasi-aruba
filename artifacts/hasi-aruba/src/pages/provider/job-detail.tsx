@@ -6,6 +6,7 @@ import { Card, CardContent } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { useI18n } from '@/contexts/i18n-context';
 import { useAuth } from '@/contexts/auth-context';
+import { useAutoPushPermission } from '@/hooks/use-auto-push-permission';
 import {
   ArrowLeft, Briefcase, MapPin, Tag, DollarSign, Clock, Phone, Mail,
   CheckCircle2, AlertTriangle, Loader2, Search, User, FileText, Edit2, Eye, Lock,
@@ -74,6 +75,7 @@ export default function ProviderJobDetailPage() {
   const [markSuccess, setMarkSuccess] = React.useState(false);
   const [activeTab, setActiveTab] = useState<'details' | 'messages'>('details');
   const authHeaders = token ? { Authorization: `Bearer ${token}` } : undefined;
+  const { trigger: triggerPushPermission } = useAutoPushPermission();
 
   // Conversation discovery — uses job.requestId (FK to customer_requests)
   const typedJobForDiscovery = job as unknown as Job;
@@ -185,7 +187,7 @@ export default function ProviderJobDetailPage() {
               {t('chat.tab.details')}
             </button>
             <button
-              onClick={() => setActiveTab('messages')}
+              onClick={() => { setActiveTab('messages'); void triggerPushPermission(); }}
               className={`flex-1 py-2.5 text-sm font-medium flex items-center justify-center gap-1.5 transition-colors ${
                 activeTab === 'messages'
                   ? 'bg-background text-foreground shadow-sm'

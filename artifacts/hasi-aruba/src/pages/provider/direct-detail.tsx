@@ -4,6 +4,7 @@ import { ProviderLayout } from '@/components/provider-layout';
 import { AuthImage } from '@/components/auth-image';
 import { useI18n } from '@/contexts/i18n-context';
 import { useAuth } from '@/contexts/auth-context';
+import { useAutoPushPermission } from '@/hooks/use-auto-push-permission';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -322,6 +323,7 @@ export default function ProviderDirectDetailPage() {
   const [error, setError] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState<'details' | 'messages'>('details');
   const authHeaders = token ? { Authorization: `Bearer ${token}` } : undefined;
+  const { trigger: triggerPushPermission } = useAutoPushPermission();
   const { data: conversationDiscovery } = useAssignmentConversation(params.id, authHeaders);
 
   // Build conversation metadata for display
@@ -609,7 +611,7 @@ export default function ProviderDirectDetailPage() {
                   {t('chat.tab.details')}
                 </button>
                 <button
-                  onClick={() => setActiveTab('messages')}
+                  onClick={() => { setActiveTab('messages'); void triggerPushPermission(); }}
                   className={`flex-1 py-2.5 text-sm font-medium flex items-center justify-center gap-1.5 transition-colors ${
                     activeTab === 'messages'
                       ? 'bg-background text-foreground shadow-sm'
