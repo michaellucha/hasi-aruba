@@ -135,7 +135,7 @@ export async function generateInvoicePdf(data: InvoicePdfData): Promise<Buffer> 
       const scale = Math.min(maxLogoW / nativeW, maxLogoH / nativeH);
       const renderedH = nativeH * scale;
       doc.image(data.logoBuffer, PAGE_MARGIN, headerY, { fit: [maxLogoW, maxLogoH] });
-      logoHeight = renderedH + 8; // 8 px gap between logo bottom and provider name
+      logoHeight = Math.ceil(renderedH) + 14; // 14pt gap (ceil guards float rounding so name never overlaps logo)
     } catch {
       // If logo embedding fails, continue without it
     }
@@ -207,8 +207,10 @@ export async function generateInvoicePdf(data: InvoicePdfData): Promise<Buffer> 
   // ── Line Items Table ─────────────────────────────────────────────────────────
   currentY = doc.y + 24;
 
-  // Column layout — description gets the widest slot now that it shows full text + materials
-  const colW = { ref: 70, property: 120, date: 70, desc: 155, amount: 80 };
+  // Column layout
+  // colX.amount = pageWidth - PAGE_MARGIN - colW.amount = 595.28 - 50 - 80 = 465.28
+  // colX.description + colW.desc must stay below colX.amount — currently 325 + 130 = 455, giving a 10pt gap.
+  const colW = { ref: 70, property: 120, date: 70, desc: 130, amount: 80 };
   const colX = {
     ref: PAGE_MARGIN,
     property: PAGE_MARGIN + colW.ref + 5,
@@ -295,7 +297,8 @@ export async function generateInvoicePdf(data: InvoicePdfData): Promise<Buffer> 
           doc.font(FONT_REGULAR).fontSize(7).fillColor(COLORS.medGray)
             .text(formatAmount(mat.amount, data.currency),
               colX.description, matY,
-              { width: colW.desc + (colX.amount - colX.description - colW.desc) + colW.amount - 4, align: "right" });
+              // Span from description column start to right edge of amount column
+              { width: colX.amount - colX.description + colW.amount - 4, align: "right" });
         } else {
           doc.text(matLabel, colX.description, matY, { width: colW.desc + 80 });
         }
