@@ -390,6 +390,19 @@ export default function ProviderProfilePage() {
   const completedCount = completionChecks.filter(c => c.done).length;
   const completionPct = Math.round((completedCount / completionChecks.length) * 100);
 
+  const [linkCopied, setLinkCopied] = useState(false);
+  const profileSlug = profile.profileSlug;
+  const shareUrl = typeof window !== 'undefined'
+    ? `${window.location.origin}/providers/${profileSlug || profile.id}`
+    : `/providers/${profileSlug || profile.id}`;
+
+  const handleCopyLink = () => {
+    navigator.clipboard.writeText(shareUrl).then(() => {
+      setLinkCopied(true);
+      setTimeout(() => setLinkCopied(false), 2000);
+    }).catch(() => {});
+  };
+
   return (
     <ProviderLayout>
       <div className="space-y-6">
@@ -399,7 +412,7 @@ export default function ProviderProfilePage() {
             <p className="text-sm text-muted-foreground mt-1">{t('profile.subtitle')}</p>
           </div>
           <a
-            href={`/providers/${profile.id}`}
+            href={`/providers/${profileSlug || profile.id}`}
             target="_blank"
             rel="noopener noreferrer"
             className="shrink-0 inline-flex items-center gap-1.5 text-xs font-medium px-3 py-1.5 rounded-lg border border-secondary/30 text-secondary bg-[#EAF9F7] hover:bg-secondary/20 transition-colors"
@@ -410,6 +423,41 @@ export default function ProviderProfilePage() {
             {t('profile.viewPublic')}
           </a>
         </div>
+
+        {/* ── Share card ── */}
+        <Card className="border-secondary/20 bg-gradient-to-r from-[#EAF9F7] to-white">
+          <CardContent className="p-4 sm:p-5">
+            <div className="flex flex-col sm:flex-row sm:items-center gap-3">
+              <div className="flex-1 min-w-0">
+                <p className="text-sm font-semibold text-[#062B4F]">{t('profile.share.title')}</p>
+                <p className="text-xs text-muted-foreground mt-0.5">{t('profile.share.subtitle')}</p>
+                <p className="text-xs font-mono mt-1.5 truncate text-secondary">{shareUrl}</p>
+              </div>
+              <Button
+                size="sm"
+                variant={linkCopied ? 'default' : 'outline'}
+                onClick={handleCopyLink}
+                className="shrink-0 gap-1.5 transition-all"
+              >
+                {linkCopied ? (
+                  <>
+                    <svg className="h-3.5 w-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 13l4 4L19 7" />
+                    </svg>
+                    {t('profile.share.copied')}
+                  </>
+                ) : (
+                  <>
+                    <svg className="h-3.5 w-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M8 16H6a2 2 0 01-2-2V6a2 2 0 012-2h8a2 2 0 012 2v2m-6 12h8a2 2 0 002-2v-8a2 2 0 00-2-2h-8a2 2 0 00-2 2v8a2 2 0 002 2z" />
+                    </svg>
+                    {t('profile.share.copy')}
+                  </>
+                )}
+              </Button>
+            </div>
+          </CardContent>
+        </Card>
 
         {/* Completion bar */}
         {completionPct < 100 && (

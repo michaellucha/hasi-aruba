@@ -43,6 +43,7 @@ async function getProviderPublic(providerId: string) {
 
   return {
     id: profile.id,
+    profileSlug: profile.profileSlug ?? null,
     displayName: profile.displayName,
     bio: profile.bio,
     logoUrl: profile.logoUrl,
@@ -110,9 +111,17 @@ router.get("/", async (req, res) => {
   res.json({ providers: providers.filter(Boolean), total: totalCount.count, page: pageNum, limit: limitNum });
 });
 
-// GET /api/providers/:id — public profile
+// GET /api/providers/:id — public profile; :id may be an internal ID or a profileSlug
 router.get("/:id", async (req, res) => {
-  const provider = await getProviderPublic(req.params.id);
+  let provider = await getProviderPublic(req.params.id);
+  if (!provider) {
+    // Try slug lookup — allows shareable URLs like /providers/johns-cleaning
+    const [bySlug] = await db.select({ id: providerProfilesTable.id })
+      .from(providerProfilesTable)
+      .where(eq(providerProfilesTable.profileSlug, req.params.id))
+      .limit(1);
+    if (bySlug) provider = await getProviderPublic(bySlug.id);
+  }
   if (!provider) { res.status(404).json({ error: "Provider not found" }); return; }
   res.json(provider);
 });

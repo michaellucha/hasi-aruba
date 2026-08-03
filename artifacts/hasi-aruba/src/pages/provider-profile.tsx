@@ -111,7 +111,7 @@ export default function ProviderProfilePage() {
 
               {/* CTA */}
               <div className="flex-shrink-0">
-                <Link href="/request">
+                <Link href={`/request?provider=${provider.id}&providerName=${encodeURIComponent(provider.displayName)}`}>
                   <Button
                     size="lg"
                     className="gap-2 h-12 px-6 font-semibold shadow-lg"
@@ -308,7 +308,7 @@ export default function ProviderProfilePage() {
             <p className="text-sm mb-6" style={{ color: '#60758A' }}>
               {t('providerProfile.ctaText')}
             </p>
-            <Link href="/request">
+            <Link href={`/request?provider=${provider.id}&providerName=${encodeURIComponent(provider.displayName)}`}>
               <Button
                 size="lg"
                 className="gap-2 h-12 px-8 font-semibold shadow-md"

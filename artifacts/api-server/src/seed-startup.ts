@@ -2,7 +2,7 @@
  * Startup seed — runs on every server boot, idempotent.
  * Only inserts if tables are empty.
  */
-import { db, serviceCategoriesTable, arubaAreasTable, adminAccountsTable, platformSettingsTable, pricingTiersTable, directClientOrganizationsTable, directAssignmentSequenceTable, directAssignmentsTable, directEligibleJobsTable, directInvoiceJobsTable, directInvoicesTable, providerInvoiceTemplatesTable } from "@workspace/db";
+import { db, serviceCategoriesTable, arubaAreasTable, adminAccountsTable, platformSettingsTable, pricingTiersTable, directClientOrganizationsTable, directAssignmentSequenceTable, directAssignmentsTable, directEligibleJobsTable, directInvoiceJobsTable, directInvoicesTable, providerInvoiceTemplatesTable, providerProfilesTable } from "@workspace/db";
 import { eq, and, isNull, inArray, sql } from "drizzle-orm";
 import { createHash } from "crypto";
 import { logger } from "./lib/logger";
@@ -380,6 +380,35 @@ async function runSchemaMigrations(): Promise<void> {
   `);
 
   logger.info("Schema migration applied: Hasi Direct tables + provider approval flag");
+
+  // Migration: provider profileSlug + preferredProviderId on customer_requests
+  await db.execute(sql`ALTER TABLE provider_profiles ADD COLUMN IF NOT EXISTS profile_slug text`);
+  await db.execute(sql`CREATE UNIQUE INDEX IF NOT EXISTS provider_profiles_profile_slug_idx ON provider_profiles(profile_slug) WHERE profile_slug IS NOT NULL`);
+  await db.execute(sql`ALTER TABLE customer_requests ADD COLUMN IF NOT EXISTS preferred_provider_id text`);
+
+  // Backfill slugs for providers that don't have one yet
+  function toSlug(name: string): string {
+    return name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').replace(/-+/g, '-') || 'provider';
+  }
+  const providersWithoutSlug = await db.select({ id: providerProfilesTable.id, displayName: providerProfilesTable.displayName })
+    .from(providerProfilesTable)
+    .where(isNull(providerProfilesTable.profileSlug));
+  for (const p of providersWithoutSlug) {
+    const base = toSlug(p.displayName);
+    let slug = base;
+    let n = 2;
+    // eslint-disable-next-line no-constant-condition
+    while (true) {
+      const [existing] = await db.select({ id: providerProfilesTable.id })
+        .from(providerProfilesTable).where(eq(providerProfilesTable.profileSlug, slug)).limit(1);
+      if (!existing) break;
+      slug = `${base}-${n++}`;
+    }
+    await db.update(providerProfilesTable).set({ profileSlug: slug }).where(eq(providerProfilesTable.id, p.id));
+  }
+  if (providersWithoutSlug.length > 0) {
+    logger.info(`Backfilled profileSlug for ${providersWithoutSlug.length} provider(s)`);
+  }
 }
 
 const SALT = process.env.PASSWORD_SALT ?? "hasi-aruba-salt";

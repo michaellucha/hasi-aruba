@@ -15,7 +15,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Checkbox } from '@/components/ui/checkbox';
 import { ArrowRight, ArrowLeft, CheckCircle2, MessageCircle, ImagePlus, X, Loader2, AlertCircle, BadgeCheck, Clock } from 'lucide-react';
 import { InstallBanner } from '@/components/install-banner';
-import { Link } from 'wouter';
+import { Link, useSearch } from 'wouter';
 import { saveRequest } from '@/hooks/useRequestHistory';
 
 // ── Schema ─────────────────────────────────────────────────────────────────
@@ -174,6 +174,11 @@ function PhotoUpload({
 // ── Main page ───────────────────────────────────────────────────────────────
 export default function RequestPage() {
   const { t, lang } = useI18n();
+  const search = useSearch();
+  const searchParams = new URLSearchParams(search);
+  const preferredProviderId = searchParams.get('provider') ?? undefined;
+  const preferredProviderName = searchParams.get('providerName') ?? undefined;
+
   const [step, setStep] = useState(1);
   const [photos, setPhotos] = useState<UploadedPhoto[]>([]);
   const [submittedRequest, setSubmittedRequest] = useState<{
@@ -228,6 +233,8 @@ export default function RequestPage() {
           inspectionAccepted: false,
           budgetAwg: data.budgetAwg ? Number(data.budgetAwg) : undefined,
           uploadTokenIds,
+          // Pass through preferred provider if customer arrived via a provider's share link
+          ...(preferredProviderId ? { preferredProviderId } : {}),
         } as Parameters<typeof submitRequest.mutate>[0]['data'],
       },
       {
@@ -319,6 +326,20 @@ export default function RequestPage() {
       <Header />
       <main className="flex-1 py-8 sm:py-14">
         <div className="container mx-auto px-4 sm:px-6 lg:px-8 max-w-xl">
+
+          {/* Preferred provider banner — shown when arriving from a provider's share link */}
+          {preferredProviderId && preferredProviderName && (
+            <div className="mb-5 flex items-center gap-3 px-4 py-3 rounded-xl bg-secondary/10 border border-secondary/20">
+              <div className="flex-shrink-0 flex h-8 w-8 items-center justify-center rounded-full bg-secondary/20">
+                <svg className="h-4 w-4 text-secondary" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z" />
+                </svg>
+              </div>
+              <p className="text-sm font-medium text-secondary">
+                {t('request.preferredProvider.banner').replace('{name}', preferredProviderName)}
+              </p>
+            </div>
+          )}
 
           {/* Page heading */}
           <div className="mb-5">

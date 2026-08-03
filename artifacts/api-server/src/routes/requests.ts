@@ -13,7 +13,7 @@ const ALLOWED_IMAGE_CONTENT_TYPES = new Set([
 const MAX_FILE_SIZE_BYTES = 10 * 1024 * 1024;
 import { generateId, generateSecureToken, formatRequestNumber } from "../lib/tokens";
 import { logAudit } from "../lib/audit";
-import { sendEmail, customerRequestConfirmation, completionConfirmationEmail, reviewInvitationEmail, providerSelectedEmail, customerSelectionConfirmationEmail, preferredProviderOpportunityEmail, inspectionScheduledEmail, antiBypassQuestionEmail, inspectionCompletedEmail, providerDeclinedByCustomerEmail } from "../lib/email";
+import { sendEmail, customerRequestConfirmation, completionConfirmationEmail, reviewInvitationEmail, providerSelectedEmail, customerSelectionConfirmationEmail, preferredProviderOpportunityEmail, providerInviteEmail, inspectionScheduledEmail, antiBypassQuestionEmail, inspectionCompletedEmail, providerDeclinedByCustomerEmail } from "../lib/email";
 import { logger } from "../lib/logger";
 import { triggerGeneralRelease, inviteMoreProviders } from "../lib/autoRelease";
 import { autoPublishResponse } from "../lib/autoPublish";
@@ -64,6 +64,7 @@ router.post("/", async (req, res) => {
     hasAccess?: boolean; inspectionAccepted?: boolean;
     budgetAwg?: number; preferredLanguage?: string; address?: string;
     uploadTokenIds?: string[]; // server-issued tokens from POST /api/storage/uploads/request-url
+    preferredProviderId?: string; // set when customer arrives via a provider's direct booking link
   };
 
   if (!body.fullName || !body.email || !body.whatsapp || !body.categoryId || !body.areaId || !body.title || !body.description) {
@@ -95,6 +96,7 @@ router.post("/", async (req, res) => {
     hasAccess: body.hasAccess ?? true,
     inspectionAccepted: body.inspectionAccepted ?? false,
     budgetAwg: body.budgetAwg,
+    preferredProviderId: body.preferredProviderId ?? null,
     status: "received",
     statusToken,
   });
@@ -187,6 +189,17 @@ router.post("/", async (req, res) => {
     } catch (releaseErr) {
       logger.error({ err: releaseErr }, "General release fallback also failed — background job will retry on next tick");
     }
+  }
+
+  // If the customer arrived via a provider's direct share link, ensure that provider receives
+  // an invite immediately (even if they weren't in the early-access pool). Fire-and-forget;
+  // invalid/tampered provider IDs are rejected silently inside the function.
+  if (body.preferredProviderId) {
+    dispatchDirectBookingInvite({
+      requestId, requestNumber,
+      categoryId: body.categoryId, areaId: body.areaId,
+      publicUrl, preferredProviderId: body.preferredProviderId,
+    }).catch(err => logger.error({ err }, "Direct booking invite dispatch failed"));
   }
 
   res.status(201).json({ requestNumber, requestId, statusToken, statusUrl });
@@ -1081,6 +1094,94 @@ router.post("/review/:token", async (req, res) => {
 });
 
 // ─── Early-access grant for Hasi Preferred Providers ──────────────────────────
+
+// dispatchDirectBookingInvite — ensures the preferred provider (from a direct share link)
+// always receives an invite, even if they weren't selected by the normal early-access flow.
+async function dispatchDirectBookingInvite({
+  requestId, requestNumber, categoryId, areaId, publicUrl, preferredProviderId,
+}: {
+  requestId: string; requestNumber: string; categoryId: string;
+  areaId: string; publicUrl: string; preferredProviderId: string;
+}): Promise<void> {
+  // Validate the provider is active and has accepted the platform agreement
+  const [profile] = await db.select({
+    id: providerProfilesTable.id,
+    status: providerProfilesTable.status,
+    isPaused: providerProfilesTable.isPaused,
+    accountId: providerProfilesTable.accountId,
+  }).from(providerProfilesTable)
+    .where(eq(providerProfilesTable.id, preferredProviderId)).limit(1);
+
+  if (!profile || profile.status !== "active" || profile.isPaused) {
+    logger.info({ requestId, preferredProviderId }, "Direct booking: preferred provider not active — clearing attribution");
+    // Clear the attribution so it doesn't mislead admins with a stale/forged ID
+    await db.update(customerRequestsTable)
+      .set({ preferredProviderId: null })
+      .where(eq(customerRequestsTable.id, requestId)).catch(() => {});
+    return;
+  }
+
+  const [agr] = await db.select({ id: providerAgreementsTable.id })
+    .from(providerAgreementsTable)
+    .where(and(
+      eq(providerAgreementsTable.providerId, preferredProviderId),
+      eq(providerAgreementsTable.agreementVersion, AGREEMENT_VERSION),
+    )).limit(1);
+  if (!agr) {
+    logger.info({ requestId, preferredProviderId }, "Direct booking: preferred provider has not signed agreement — skipping invite");
+    return;
+  }
+
+  // Skip if already invited by the early-access flow
+  const [existing] = await db.select({ id: requestProviderInvitesTable.id })
+    .from(requestProviderInvitesTable)
+    .where(and(
+      eq(requestProviderInvitesTable.requestId, requestId),
+      eq(requestProviderInvitesTable.providerId, preferredProviderId),
+    )).limit(1);
+  if (existing) {
+    logger.info({ requestId, preferredProviderId }, "Direct booking: preferred provider already invited by early-access — no duplicate needed");
+    return;
+  }
+
+  const inviteToken = generateSecureToken();
+  await db.insert(requestProviderInvitesTable).values({
+    id: generateId(), requestId, providerId: preferredProviderId, inviteToken,
+    expiresAt: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000),
+    sentAt: new Date(), isEarlyAccess: false,
+  });
+
+  const [[catRow], [areaRow]] = await Promise.all([
+    db.select({ name: serviceCategoriesTable.name }).from(serviceCategoriesTable).where(eq(serviceCategoriesTable.id, categoryId)).limit(1),
+    db.select({ name: arubaAreasTable.name }).from(arubaAreasTable).where(eq(arubaAreasTable.id, areaId)).limit(1),
+  ]);
+
+  if (profile.accountId) {
+    const [acct] = await db.select({ email: providerAccountsTable.email, preferredLanguage: providerAccountsTable.preferredLanguage })
+      .from(providerAccountsTable).where(eq(providerAccountsTable.id, profile.accountId)).limit(1);
+    if (acct?.email) {
+      const providerLang = (acct.preferredLanguage === "es" ? "es" : "en") as "en" | "es";
+      const responseUrl = `${publicUrl}/provider/invites/${inviteToken}`;
+      const html = providerInviteEmail(providerLang, requestNumber, catRow?.name ?? "", areaRow?.name ?? "", responseUrl);
+      sendEmail({
+        to: acct.email,
+        subject: providerLang === "es" ? `Solicitud directa — ${requestNumber}` : `Direct booking request — ${requestNumber}`,
+        html,
+      }).catch(() => {});
+    }
+  }
+
+  notify({
+    recipientType: "provider",
+    recipientId: preferredProviderId,
+    eventKey: `directbooking:${requestId}:${preferredProviderId}`,
+    title: "📬 Direct booking request",
+    body: `A customer specifically requested you for a ${catRow?.name ?? "service"} job.`,
+    linkPath: `/provider/invites`,
+  }).catch(() => {});
+
+  logger.info({ requestId, preferredProviderId }, "Direct booking invite dispatched to preferred provider");
+}
 
 async function grantEarlyAccess({ requestId, requestNumber, categoryId, areaId, lang, publicUrl }: {
   requestId: string; requestNumber: string; categoryId: string;

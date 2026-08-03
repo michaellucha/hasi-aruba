@@ -55,6 +55,8 @@ import { pgTable, text, boolean, timestamp, real, integer } from "drizzle-orm/pg
     firstInspectionNotifiedAt: timestamp("first_inspection_notified_at", { withTimezone: true }),
     /** Set each time the background grouped-notifications job sends a "new option" email */
     lastOptionNotifiedAt: timestamp("last_option_notified_at", { withTimezone: true }),
+    /** Optional: ID of the provider the customer came from when using a direct profile booking link */
+    preferredProviderId: text("preferred_provider_id"),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow().$onUpdate(() => new Date()),
     });

@@ -70,6 +70,8 @@ export type ProviderProfileWorkPhotosItem = {
 
 export interface ProviderProfile {
   id: string;
+  /** Human-readable URL slug; present after slug backfill runs on first boot. @nullable */
+  profileSlug?: string | null;
   /** @nullable */
   userId?: string | null;
   isCompany?: boolean;
@@ -266,6 +268,8 @@ export interface ServiceRequestInput {
   budgetAwg?: number | null;
   /** Server-issued upload token IDs from POST /api/storage/uploads/request-url. Each token is validated, claimed atomically, and linked as a media row. */
   uploadTokenIds?: string[];
+  /** Optional: ID of the provider whose direct booking link the customer used. Server validates the provider is active before recording. */
+  preferredProviderId?: string;
   agreeToTerms: boolean;
 }
 
