@@ -409,6 +409,167 @@ async function runSchemaMigrations(): Promise<void> {
   if (providersWithoutSlug.length > 0) {
     logger.info(`Backfilled profileSlug for ${providersWithoutSlug.length} provider(s)`);
   }
+
+  // Migration: Chat tables — job-specific live messaging
+  // Supports both Marketplace (request_id → customer_requests) and
+  // Hasi Direct (direct_assignment_id → direct_assignments) job types.
+  //
+  // Fresh install: creates the table with the dual-FK schema.
+  // Upgrade path: if a prior boot created job_conversations with a single
+  //   `job_id NOT NULL` column, the ALTER TABLE statements below add the new
+  //   columns, backfill marketplace rows, and add the CHECK constraint.
+  await db.execute(sql`
+    CREATE TABLE IF NOT EXISTS job_conversations (
+      id text PRIMARY KEY,
+      job_type text NOT NULL DEFAULT 'marketplace',
+      request_id text REFERENCES customer_requests(id) ON DELETE CASCADE,
+      direct_assignment_id text REFERENCES direct_assignments(id) ON DELETE CASCADE,
+      provider_id text,
+      conversation_type text NOT NULL DEFAULT 'marketplace',
+      conversation_status text NOT NULL DEFAULT 'active',
+      created_at timestamptz NOT NULL DEFAULT now(),
+      closed_at timestamptz,
+      read_only_at timestamptz
+    )
+  `);
+  // Upgrade path: add columns introduced by the dual-FK redesign (no-op if they
+  // already exist, either from a fresh install above or a prior upgrade run).
+  await db.execute(sql`ALTER TABLE job_conversations ADD COLUMN IF NOT EXISTS job_type text NOT NULL DEFAULT 'marketplace'`);
+  await db.execute(sql`ALTER TABLE job_conversations ADD COLUMN IF NOT EXISTS request_id text REFERENCES customer_requests(id) ON DELETE CASCADE`);
+  await db.execute(sql`ALTER TABLE job_conversations ADD COLUMN IF NOT EXISTS direct_assignment_id text REFERENCES direct_assignments(id) ON DELETE CASCADE`);
+  await db.execute(sql`ALTER TABLE job_conversations ADD COLUMN IF NOT EXISTS provider_id text`);
+  await db.execute(sql`ALTER TABLE job_conversations ADD COLUMN IF NOT EXISTS read_only_at timestamptz`);
+  // Backfill: if rows exist from the old single-FK schema (job_id column), copy
+  // job_id → request_id and mark them as marketplace type.
+  await db.execute(sql`
+    DO $$ BEGIN
+      IF EXISTS (
+        SELECT 1 FROM information_schema.columns
+        WHERE table_name = 'job_conversations' AND column_name = 'job_id'
+      ) THEN
+        UPDATE job_conversations
+        SET request_id = job_id, job_type = 'marketplace'
+        WHERE request_id IS NULL AND job_id IS NOT NULL;
+        -- Drop the old job_id column now that request_id is populated
+        ALTER TABLE job_conversations DROP COLUMN IF EXISTS job_id;
+      END IF;
+    END $$
+  `);
+  // XOR CHECK constraint: ensures exactly one job reference is set and matches job_type
+  await db.execute(sql`
+    DO $$ BEGIN
+      IF NOT EXISTS (
+        SELECT 1 FROM information_schema.table_constraints
+        WHERE table_name = 'job_conversations'
+          AND constraint_name = 'job_conversations_job_type_xor_chk'
+      ) THEN
+        ALTER TABLE job_conversations ADD CONSTRAINT job_conversations_job_type_xor_chk
+          CHECK (
+            (job_type = 'marketplace' AND request_id IS NOT NULL AND direct_assignment_id IS NULL)
+            OR (job_type = 'direct' AND direct_assignment_id IS NOT NULL AND request_id IS NULL)
+          );
+      END IF;
+    END $$
+  `);
+  await db.execute(sql`CREATE INDEX IF NOT EXISTS job_conversations_request_id_idx ON job_conversations(request_id)`);
+  await db.execute(sql`CREATE INDEX IF NOT EXISTS job_conversations_direct_assignment_id_idx ON job_conversations(direct_assignment_id)`);
+  await db.execute(sql`
+    CREATE UNIQUE INDEX IF NOT EXISTS job_conversations_active_request_provider_idx
+    ON job_conversations(request_id, provider_id)
+    WHERE request_id IS NOT NULL AND provider_id IS NOT NULL AND conversation_status <> 'cancelled'
+  `);
+  await db.execute(sql`
+    CREATE UNIQUE INDEX IF NOT EXISTS job_conversations_active_direct_assignment_idx
+    ON job_conversations(direct_assignment_id)
+    WHERE direct_assignment_id IS NOT NULL AND conversation_status <> 'cancelled'
+  `);
+
+  await db.execute(sql`
+    CREATE TABLE IF NOT EXISTS job_conversation_participants (
+      id text PRIMARY KEY,
+      conversation_id text NOT NULL REFERENCES job_conversations(id) ON DELETE CASCADE,
+      participant_type text NOT NULL,
+      user_id text,
+      guest_access_id text REFERENCES secure_tokens(id) ON DELETE SET NULL,
+      organization_id text,
+      joined_at timestamptz NOT NULL DEFAULT now(),
+      removed_at timestamptz,
+      last_read_message_id text,
+      last_read_at timestamptz,
+      unread_count integer NOT NULL DEFAULT 0
+    )
+  `);
+  await db.execute(sql`CREATE INDEX IF NOT EXISTS jcp_conversation_id_user_id_idx ON job_conversation_participants(conversation_id, user_id)`);
+  await db.execute(sql`CREATE INDEX IF NOT EXISTS jcp_conversation_id_guest_access_id_idx ON job_conversation_participants(conversation_id, guest_access_id)`);
+  await db.execute(sql`CREATE INDEX IF NOT EXISTS jcp_organization_id_idx ON job_conversation_participants(organization_id)`);
+
+  await db.execute(sql`
+    CREATE TABLE IF NOT EXISTS job_messages (
+      id text PRIMARY KEY,
+      conversation_id text NOT NULL REFERENCES job_conversations(id) ON DELETE CASCADE,
+      sender_type text NOT NULL,
+      sender_user_id text,
+      sender_guest_access_id text,
+      client_message_id text,
+      message_type text NOT NULL DEFAULT 'text',
+      body text,
+      edited_at timestamptz,
+      removed_at timestamptz,
+      created_at timestamptz NOT NULL DEFAULT now()
+    )
+  `);
+  await db.execute(sql`CREATE INDEX IF NOT EXISTS job_messages_conversation_id_created_at_idx ON job_messages(conversation_id, created_at)`);
+  await db.execute(sql`
+    CREATE UNIQUE INDEX IF NOT EXISTS job_messages_conversation_client_message_id_idx
+    ON job_messages(conversation_id, client_message_id)
+    WHERE client_message_id IS NOT NULL
+  `);
+
+  await db.execute(sql`
+    CREATE TABLE IF NOT EXISTS job_message_attachments (
+      id text PRIMARY KEY,
+      message_id text NOT NULL REFERENCES job_messages(id) ON DELETE CASCADE,
+      storage_key text NOT NULL,
+      media_type text NOT NULL,
+      original_file_name text,
+      safe_file_name text,
+      file_size integer,
+      width integer,
+      height integer,
+      created_at timestamptz NOT NULL DEFAULT now()
+    )
+  `);
+
+  await db.execute(sql`
+    CREATE TABLE IF NOT EXISTS job_message_reports (
+      id text PRIMARY KEY,
+      message_id text NOT NULL REFERENCES job_messages(id) ON DELETE CASCADE,
+      reported_by_user_id text,
+      reported_by_guest_access_id text,
+      reason text NOT NULL,
+      explanation text,
+      status text NOT NULL DEFAULT 'pending',
+      reviewed_by text,
+      reviewed_at timestamptz,
+      created_at timestamptz NOT NULL DEFAULT now()
+    )
+  `);
+  await db.execute(sql`CREATE INDEX IF NOT EXISTS job_message_reports_message_id_idx ON job_message_reports(message_id)`);
+  await db.execute(sql`CREATE INDEX IF NOT EXISTS job_message_reports_status_idx ON job_message_reports(status)`);
+
+  await db.execute(sql`
+    CREATE TABLE IF NOT EXISTS job_chat_admin_access (
+      id text PRIMARY KEY,
+      conversation_id text NOT NULL REFERENCES job_conversations(id) ON DELETE CASCADE,
+      administrator_id text NOT NULL,
+      access_reason text NOT NULL,
+      sent_message boolean NOT NULL DEFAULT false,
+      accessed_at timestamptz NOT NULL DEFAULT now()
+    )
+  `);
+  await db.execute(sql`CREATE INDEX IF NOT EXISTS job_chat_admin_access_conversation_id_idx ON job_chat_admin_access(conversation_id)`);
+
+  logger.info("Schema migration applied: Chat tables (job_conversations, participants, messages, attachments, reports, admin_access)");
 }
 
 const SALT = process.env.PASSWORD_SALT ?? "hasi-aruba-salt";

@@ -1,0 +1,132 @@
+import { pgTable, text, boolean, timestamp, integer, index, uniqueIndex, check } from "drizzle-orm/pg-core";
+import { sql } from "drizzle-orm";
+import { customerRequestsTable, secureTokensTable } from "./requests";
+import { directAssignmentsTable } from "./direct";
+
+// job_conversations — one conversation thread per job (marketplace or direct)
+// Exactly one of request_id / direct_assignment_id is set; job_type discriminates.
+// The CHECK constraint enforces the XOR invariant at the DB level.
+export const jobConversationsTable = pgTable("job_conversations", {
+  id: text("id").primaryKey(),
+  /** 'marketplace' | 'direct' — discriminates which FK is set */
+  jobType: text("job_type").notNull(),
+  /** Set when job_type = 'marketplace'; FK to customer_requests */
+  requestId: text("request_id").references(() => customerRequestsTable.id, { onDelete: "cascade" }),
+  /** Set when job_type = 'direct'; FK to direct_assignments */
+  directAssignmentId: text("direct_assignment_id").references(() => directAssignmentsTable.id, { onDelete: "cascade" }),
+  /** Denormalized provider FK for marketplace conversations; NULL for org/admin direct channels */
+  providerId: text("provider_id"),
+  conversationType: text("conversation_type").notNull().default("marketplace"), // 'marketplace' | 'direct'
+  conversationStatus: text("conversation_status").notNull().default("active"), // 'active' | 'read_only' | 'cancelled'
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  closedAt: timestamp("closed_at", { withTimezone: true }),
+  readOnlyAt: timestamp("read_only_at", { withTimezone: true }),
+}, (t) => [
+  // XOR: exactly one job reference is set and it matches job_type
+  check(
+    "job_conversations_job_type_xor_chk",
+    sql`(job_type = 'marketplace' AND request_id IS NOT NULL AND direct_assignment_id IS NULL)
+        OR (job_type = 'direct' AND direct_assignment_id IS NOT NULL AND request_id IS NULL)`,
+  ),
+  index("job_conversations_request_id_idx").on(t.requestId),
+  index("job_conversations_direct_assignment_id_idx").on(t.directAssignmentId),
+  // At most one active (non-cancelled) conversation per marketplace request+provider pair
+  uniqueIndex("job_conversations_active_request_provider_idx")
+    .on(t.requestId, t.providerId)
+    .where(sql`request_id IS NOT NULL AND provider_id IS NOT NULL AND conversation_status <> 'cancelled'`),
+  // At most one active (non-cancelled) conversation per direct assignment
+  uniqueIndex("job_conversations_active_direct_assignment_idx")
+    .on(t.directAssignmentId)
+    .where(sql`direct_assignment_id IS NOT NULL AND conversation_status <> 'cancelled'`),
+]);
+
+// job_conversation_participants — who can read and write in a conversation
+export const jobConversationParticipantsTable = pgTable("job_conversation_participants", {
+  id: text("id").primaryKey(),
+  conversationId: text("conversation_id").notNull().references(() => jobConversationsTable.id, { onDelete: "cascade" }),
+  participantType: text("participant_type").notNull(), // 'customer' | 'provider' | 'org_user' | 'admin'
+  userId: text("user_id"),
+  guestAccessId: text("guest_access_id").references(() => secureTokensTable.id, { onDelete: "set null" }),
+  organizationId: text("organization_id"),
+  joinedAt: timestamp("joined_at", { withTimezone: true }).notNull().defaultNow(),
+  removedAt: timestamp("removed_at", { withTimezone: true }),
+  lastReadMessageId: text("last_read_message_id"),
+  lastReadAt: timestamp("last_read_at", { withTimezone: true }),
+  unreadCount: integer("unread_count").notNull().default(0),
+}, (t) => [
+  index("jcp_conversation_id_user_id_idx").on(t.conversationId, t.userId),
+  index("jcp_conversation_id_guest_access_id_idx").on(t.conversationId, t.guestAccessId),
+  index("jcp_organization_id_idx").on(t.organizationId),
+]);
+
+// job_messages — individual messages in a conversation
+export const jobMessagesTable = pgTable("job_messages", {
+  id: text("id").primaryKey(),
+  conversationId: text("conversation_id").notNull().references(() => jobConversationsTable.id, { onDelete: "cascade" }),
+  senderType: text("sender_type").notNull(), // 'customer' | 'provider' | 'org_user' | 'admin' | 'system'
+  senderUserId: text("sender_user_id"),
+  senderGuestAccessId: text("sender_guest_access_id"),
+  /** Client-supplied idempotency key; unique within a conversation when set */
+  clientMessageId: text("client_message_id"),
+  messageType: text("message_type").notNull().default("text"), // 'text' | 'photo' | 'system'
+  body: text("body"),
+  editedAt: timestamp("edited_at", { withTimezone: true }),
+  removedAt: timestamp("removed_at", { withTimezone: true }),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+}, (t) => [
+  index("job_messages_conversation_id_created_at_idx").on(t.conversationId, t.createdAt),
+  uniqueIndex("job_messages_conversation_client_message_id_idx")
+    .on(t.conversationId, t.clientMessageId)
+    .where(sql`client_message_id IS NOT NULL`),
+]);
+
+// job_message_attachments — photo/file attachments on messages
+export const jobMessageAttachmentsTable = pgTable("job_message_attachments", {
+  id: text("id").primaryKey(),
+  messageId: text("message_id").notNull().references(() => jobMessagesTable.id, { onDelete: "cascade" }),
+  storageKey: text("storage_key").notNull(),
+  mediaType: text("media_type").notNull(),
+  originalFileName: text("original_file_name"),
+  safeFileName: text("safe_file_name"),
+  fileSize: integer("file_size"),
+  width: integer("width"),
+  height: integer("height"),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+// job_message_reports — abuse/safety reports on individual messages
+export const jobMessageReportsTable = pgTable("job_message_reports", {
+  id: text("id").primaryKey(),
+  messageId: text("message_id").notNull().references(() => jobMessagesTable.id, { onDelete: "cascade" }),
+  reportedByUserId: text("reported_by_user_id"),
+  reportedByGuestAccessId: text("reported_by_guest_access_id"),
+  /** 'inappropriate' | 'harassment' | 'unsafe_request' | 'suspected_fraud' | 'private_information' | 'other' */
+  reason: text("reason").notNull(),
+  explanation: text("explanation"),
+  status: text("status").notNull().default("pending"), // 'pending' | 'reviewed' | 'dismissed'
+  reviewedBy: text("reviewed_by"),
+  reviewedAt: timestamp("reviewed_at", { withTimezone: true }),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+}, (t) => [
+  index("job_message_reports_message_id_idx").on(t.messageId),
+  index("job_message_reports_status_idx").on(t.status),
+]);
+
+// job_chat_admin_access — audit trail of admin access to conversations
+export const jobChatAdminAccessTable = pgTable("job_chat_admin_access", {
+  id: text("id").primaryKey(),
+  conversationId: text("conversation_id").notNull().references(() => jobConversationsTable.id, { onDelete: "cascade" }),
+  administratorId: text("administrator_id").notNull(),
+  accessReason: text("access_reason").notNull(),
+  sentMessage: boolean("sent_message").notNull().default(false),
+  accessedAt: timestamp("accessed_at", { withTimezone: true }).notNull().defaultNow(),
+}, (t) => [
+  index("job_chat_admin_access_conversation_id_idx").on(t.conversationId),
+]);
+
+export type JobConversation = typeof jobConversationsTable.$inferSelect;
+export type JobConversationParticipant = typeof jobConversationParticipantsTable.$inferSelect;
+export type JobMessage = typeof jobMessagesTable.$inferSelect;
+export type JobMessageAttachment = typeof jobMessageAttachmentsTable.$inferSelect;
+export type JobMessageReport = typeof jobMessageReportsTable.$inferSelect;
+export type JobChatAdminAccess = typeof jobChatAdminAccessTable.$inferSelect;
