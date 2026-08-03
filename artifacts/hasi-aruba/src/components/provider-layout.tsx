@@ -18,7 +18,7 @@ import {
   X,
   Handshake,
 } from 'lucide-react';
-import { useGetMyProviderProfile } from '@workspace/api-client-react';
+import { useGetMyProviderProfile, useGetProviderDashboardOverview, getGetProviderDashboardOverviewQueryOptions } from '@workspace/api-client-react';
 import { NotificationBell } from '@/components/notification-bell';
 import { PushOnboardingBanner } from '@/components/push-onboarding-banner';
 import { usePushNotifications } from '@/hooks/use-push-notifications';
@@ -41,11 +41,17 @@ export function ProviderLayout({ children }: ProviderLayoutProps) {
   const { data: profile } = useGetMyProviderProfile();
   const hasDirectApproved = !!(profile as any)?.hasDirectApproved;
 
+  // Unread chat count — polled every 30 s so the badge stays fresh while the provider is active
+  const { data: overview } = useGetProviderDashboardOverview({
+    query: { ...getGetProviderDashboardOverviewQueryOptions(), refetchInterval: 30_000 },
+  });
+  const unreadChat = overview?.unreadChatMessages ?? 0;
+
   const navigation = [
     { name: t('provider.dashboard'), href: '/provider/dashboard', icon: LayoutDashboard },
     { name: t('provider.invites'), href: '/provider/invites', icon: Mail },
     { name: t('provider.responses'), href: '/provider/responses', icon: FileText },
-    { name: t('provider.jobs'), href: '/provider/jobs', icon: Briefcase },
+    { name: t('provider.jobs'), href: '/provider/jobs', icon: Briefcase, badge: unreadChat > 0 ? unreadChat : undefined },
     { name: t('provider.invoices'), href: '/provider/invoices', icon: FileSpreadsheet },
     { name: t('provider.balance'), href: '/provider/balance', icon: DollarSign },
     { name: t('provider.statements'), href: '/provider/statements', icon: Receipt },
@@ -94,9 +100,15 @@ export function ProviderLayout({ children }: ProviderLayoutProps) {
               >
                 <Icon className={['h-4 w-4 shrink-0', isActive ? 'text-secondary' : ''].join(' ')} />
                 <span className="truncate">{item.name}</span>
-                {isActive && (
-                  <div className="ml-auto h-1.5 w-1.5 rounded-full bg-secondary shrink-0" />
-                )}
+                <div className="ml-auto flex items-center shrink-0">
+                  {(item as any).badge ? (
+                    <span className="flex h-4 min-w-[1rem] items-center justify-center rounded-full bg-secondary text-[10px] font-bold text-secondary-foreground px-0.5">
+                      {(item as any).badge > 99 ? '99+' : (item as any).badge}
+                    </span>
+                  ) : isActive ? (
+                    <div className="h-1.5 w-1.5 rounded-full bg-secondary" />
+                  ) : null}
+                </div>
               </div>
             </Link>
           );

@@ -223,7 +223,7 @@ export default function StatusPage() {
           name: status?.selectedProviderName ?? 'Provider',
           role: 'provider',
         },
-        unreadCount: 0,
+        unreadCount: status?.unreadChatMessages ?? 0,
       }
     : null;
 

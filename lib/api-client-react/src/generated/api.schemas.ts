@@ -155,6 +155,7 @@ export interface ProviderOverview {
   /** @nullable */
   nextStatementDate?: string | null;
   newInvites: number;
+  unreadChatMessages?: number;
 }
 
 export interface ProviderInvite {
@@ -303,6 +304,8 @@ export interface CustomerRequestStatus {
   comparisonToken?: string | null;
   /** @nullable */
   selectedProviderName?: string | null;
+  unreadChatMessages?: number;
+  requestId?: string;
 }
 
 export interface ComparisonOption {
