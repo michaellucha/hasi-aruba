@@ -321,6 +321,7 @@ router.get("/status/:token", async (req, res) => {
 
   res.json({
     requestNumber: request.requestNumber,
+    requestId: request.id,
     title: request.title,
     status: request.status,
     statusLabel: STATUS_LABELS[request.status]?.en ?? request.status,

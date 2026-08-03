@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { useParams, Link } from 'wouter';
 import { useI18n } from '@/contexts/i18n-context';
 import { useGetRequestStatus } from '@workspace/api-client-react';
@@ -18,6 +19,9 @@ import {
   AlertCircle,
 } from 'lucide-react';
 import { format } from 'date-fns';
+import { useMarketplaceConversation } from '@/lib/chat-hooks';
+import { ChatHeader, ChatView } from '@/components/chat';
+import type { Conversation } from '@/components/chat/types';
 
 // ── Status → journey step mapping ──────────────────────────────────────────
 // Collapsed 6-step visual journey (some internal states merge into one visible step)
@@ -198,6 +202,30 @@ export default function StatusPage() {
   const { token } = useParams<{ token: string }>();
   const { t, lang } = useI18n();
   const { data: status, isLoading, isError } = useGetRequestStatus(token!);
+  const [activeTab, setActiveTab] = useState<'details' | 'messages'>('details');
+
+  // Conversation discovery — requestId is returned by the status API
+  const statusRequestId = status ? (status as unknown as Record<string, unknown>).requestId as string | undefined : undefined;
+  const { data: conversationDiscovery } = useMarketplaceConversation(
+    statusRequestId,
+    token ? { 'x-guest-token': token } : undefined,
+  );
+
+  // Build conversation metadata from local context + discovery result
+  const conversation: Conversation | null = conversationDiscovery
+    ? {
+        id: conversationDiscovery.conversationId,
+        conversationStatus: conversationDiscovery.conversationStatus,
+        jobTitle: status?.title ?? null,
+        jobNumber: status?.requestNumber ?? null,
+        jobStatus: status?.status ?? null,
+        otherParticipant: {
+          name: status?.selectedProviderName ?? 'Provider',
+          role: 'provider',
+        },
+        unreadCount: 0,
+      }
+    : null;
 
   if (isLoading) return <LoadingState />;
   if (isError || !status) return <ErrorState t={t} />;
@@ -222,11 +250,67 @@ export default function StatusPage() {
     `Hi Hasi Aruba, I have a question about request ${status.requestNumber}`
   );
 
+  // Full-screen messages view for mobile
+  if (activeTab === 'messages' && conversation) {
+    return (
+      <div className="min-h-screen flex flex-col bg-background">
+        <Header />
+        <div className="flex-1 flex flex-col overflow-hidden">
+          <ChatHeader
+            conversation={conversation}
+            showBack
+            onBack={() => setActiveTab('details')}
+          />
+          <div className="flex-1 relative overflow-hidden">
+            <ChatView
+              conversationId={conversationDiscovery!.conversationId}
+              conversation={conversation!}
+              currentSenderType="customer"
+              guestToken={token ?? undefined}
+            />
+          </div>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="min-h-screen flex flex-col bg-background">
       <Header />
       <main className="flex-1 py-10 sm:py-16">
         <div className="container mx-auto px-4 sm:px-6 lg:px-8 max-w-2xl">
+
+          {/* ── Tab navigation (only when conversation exists) ── */}
+          {conversation && (
+            <div className="flex gap-0 border rounded-xl overflow-hidden mb-6 bg-muted/40">
+              <button
+                onClick={() => setActiveTab('details')}
+                className={`flex-1 py-2.5 text-sm font-medium transition-colors ${
+                  activeTab === 'details'
+                    ? 'bg-background text-foreground shadow-sm'
+                    : 'text-muted-foreground hover:text-foreground'
+                }`}
+              >
+                {t('chat.tab.details')}
+              </button>
+              <button
+                onClick={() => setActiveTab('messages')}
+                className={`flex-1 py-2.5 text-sm font-medium flex items-center justify-center gap-1.5 transition-colors ${
+                  activeTab === 'messages'
+                    ? 'bg-background text-foreground shadow-sm'
+                    : 'text-muted-foreground hover:text-foreground'
+                }`}
+              >
+                <MessageCircle className="h-3.5 w-3.5" />
+                {t('chat.tab.messages')}
+                {(conversation.unreadCount ?? 0) > 0 && (
+                  <span className="flex h-4 w-4 items-center justify-center rounded-full bg-secondary text-[10px] font-bold text-secondary-foreground">
+                    {conversation.unreadCount}
+                  </span>
+                )}
+              </button>
+            </div>
+          )}
 
           {/* ── Page header ── */}
           <div className="mb-8">

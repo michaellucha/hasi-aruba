@@ -1,15 +1,20 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { useParams, useLocation } from 'wouter';
 import { ProviderLayout } from '@/components/provider-layout';
 import { useGetMyJob, useMarkInspectionComplete } from '@workspace/api-client-react';
 import { Card, CardContent } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { useI18n } from '@/contexts/i18n-context';
+import { useAuth } from '@/contexts/auth-context';
 import {
   ArrowLeft, Briefcase, MapPin, Tag, DollarSign, Clock, Phone, Mail,
   CheckCircle2, AlertTriangle, Loader2, Search, User, FileText, Edit2, Eye, Lock,
+  MessageCircle,
 } from 'lucide-react';
 import { format } from 'date-fns';
+import { useMarketplaceConversation } from '@/lib/chat-hooks';
+import { ChatHeader, ChatView } from '@/components/chat';
+import type { Conversation } from '@/components/chat/types';
 
 interface JobRequest {
   requestNumber?: string | null;
@@ -27,6 +32,7 @@ interface Job {
   id: string;
   jobNumber: string;
   status: string;
+  requestId?: string | null;
   finalPrice?: number | null;
   scheduledDate?: string | null;
   createdAt?: string;
@@ -51,13 +57,43 @@ const STATUS_BADGE: Record<string, { label: string; cls: string }> = {
   cancelled:             { label: 'Cancelled',            cls: 'bg-muted text-muted-foreground/70 border-border' },
 };
 
+function decodeJwtSub(token: string | null): string {
+  if (!token) return '';
+  try {
+    return JSON.parse(atob(token.split('.')[1]))?.sub ?? '';
+  } catch { return ''; }
+}
+
 export default function ProviderJobDetailPage() {
   const { id } = useParams<{ id: string }>();
   const [, navigate] = useLocation();
   const { t } = useI18n();
+  const { token } = useAuth();
   const { data: job, isLoading, isError, refetch } = useGetMyJob(id!);
   const markComplete = useMarkInspectionComplete();
   const [markSuccess, setMarkSuccess] = React.useState(false);
+  const [activeTab, setActiveTab] = useState<'details' | 'messages'>('details');
+  const authHeaders = token ? { Authorization: `Bearer ${token}` } : undefined;
+
+  // Conversation discovery — uses job.requestId (FK to customer_requests)
+  const typedJobForDiscovery = job as unknown as Job;
+  const { data: conversationDiscovery } = useMarketplaceConversation(
+    typedJobForDiscovery?.requestId ?? undefined,
+    authHeaders,
+  );
+
+  // Build conversation metadata for display
+  const conversation: Conversation | null = conversationDiscovery
+    ? {
+        id: conversationDiscovery.conversationId,
+        conversationStatus: conversationDiscovery.conversationStatus,
+        jobTitle: (typedJobForDiscovery?.request?.title as string | undefined) ?? null,
+        jobNumber: typedJobForDiscovery?.jobNumber ?? null,
+        jobStatus: typedJobForDiscovery?.status ?? null,
+        otherParticipant: { name: 'Customer', role: 'customer' },
+        unreadCount: 0,
+      }
+    : null;
 
   if (isLoading) {
     return (
@@ -84,7 +120,7 @@ export default function ProviderJobDetailPage() {
     );
   }
 
-  const typedJob = job as unknown as Job;
+  const typedJob = typedJobForDiscovery;
   const statusBadge = STATUS_BADGE[typedJob.status] ?? { label: typedJob.status, cls: 'bg-muted text-muted-foreground border-border' };
   const request = typedJob.request;
 
@@ -100,6 +136,29 @@ export default function ProviderJobDetailPage() {
     });
   };
 
+  // Full-screen messages view
+  if (activeTab === 'messages' && conversation) {
+    return (
+      <ProviderLayout>
+        <div className="flex flex-col -mx-4 sm:-mx-6" style={{ height: 'calc(100vh - 64px)' }}>
+          <ChatHeader
+            conversation={conversation}
+            showBack
+            onBack={() => setActiveTab('details')}
+          />
+          <div className="flex-1 relative overflow-hidden">
+            <ChatView
+              conversationId={conversationDiscovery!.conversationId}
+              conversation={conversation!}
+              currentSenderType="provider"
+              authHeaders={authHeaders}
+            />
+          </div>
+        </div>
+      </ProviderLayout>
+    );
+  }
+
   return (
     <ProviderLayout>
       <div className="space-y-6 max-w-xl">
@@ -111,6 +170,38 @@ export default function ProviderJobDetailPage() {
           <ArrowLeft className="h-4 w-4" />
           {t('jobs.detail.back')}
         </button>
+
+        {/* Tab navigation */}
+        {conversation && (
+          <div className="flex gap-0 border rounded-xl overflow-hidden bg-muted/40">
+            <button
+              onClick={() => setActiveTab('details')}
+              className={`flex-1 py-2.5 text-sm font-medium transition-colors ${
+                activeTab === 'details'
+                  ? 'bg-background text-foreground shadow-sm'
+                  : 'text-muted-foreground hover:text-foreground'
+              }`}
+            >
+              {t('chat.tab.details')}
+            </button>
+            <button
+              onClick={() => setActiveTab('messages')}
+              className={`flex-1 py-2.5 text-sm font-medium flex items-center justify-center gap-1.5 transition-colors ${
+                activeTab === 'messages'
+                  ? 'bg-background text-foreground shadow-sm'
+                  : 'text-muted-foreground hover:text-foreground'
+              }`}
+            >
+              <MessageCircle className="h-3.5 w-3.5" />
+              {t('chat.tab.messages')}
+              {(conversation.unreadCount ?? 0) > 0 && (
+                <span className="flex h-4 w-4 items-center justify-center rounded-full bg-secondary text-[10px] font-bold text-secondary-foreground">
+                  {conversation.unreadCount}
+                </span>
+              )}
+            </button>
+          </div>
+        )}
 
         {/* Header */}
         <div>

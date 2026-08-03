@@ -1,13 +1,13 @@
 import { Readable } from 'stream';
 import { RequestUploadUrlBody, RequestUploadUrlResponse } from '@workspace/api-zod';
 import { Router, type IRouter, type Request, type Response } from 'express';
-import { eq, and } from 'drizzle-orm';
+import { eq, and, sql } from 'drizzle-orm';
 import {
   ObjectNotFoundError,
   ObjectStorageService,
 } from '../lib/objectStorage';
-import { requireAuth, type AuthenticatedRequest } from '../lib/auth';
-import { db, requestMediaTable, requestProviderInvitesTable, providerResponsesTable, mediaUploadTokensTable, directAssignmentMediaTable, directAssignmentsTable, providerWorkPhotosTable, providerInvoiceTemplatesTable } from '@workspace/db';
+import { requireAuth, verifyToken, type AuthenticatedRequest } from '../lib/auth';
+import { db, requestMediaTable, requestProviderInvitesTable, providerResponsesTable, mediaUploadTokensTable, directAssignmentMediaTable, directAssignmentsTable, providerWorkPhotosTable, providerInvoiceTemplatesTable, jobMessageAttachmentsTable, jobMessagesTable, jobConversationParticipantsTable, jobConversationsTable, customerRequestsTable } from '@workspace/db';
 import { generateId } from '../lib/tokens';
 
 const router: IRouter = Router();
@@ -355,6 +355,168 @@ router.get('/storage/objects/*path', requireAuth(), async (req: Request, res: Re
     }
     req.log.error({ err: error }, 'Error serving object');
     res.status(500).json({ error: 'Failed to serve object' });
+  }
+});
+
+// ── Helper: stream an object to the response ─────────────────────────────────
+async function serveObject(objectPath: string, res: Response): Promise<void> {
+  const objectFile = await objectStorageService.getObjectEntityFile(objectPath);
+  const response = await objectStorageService.downloadObject(objectFile);
+  res.status(response.status);
+  response.headers.forEach((value, key) => res.setHeader(key, value));
+  if (response.body) {
+    const nodeStream = Readable.fromWeb(response.body as ReadableStream<Uint8Array>);
+    nodeStream.pipe(res);
+  } else {
+    res.end();
+  }
+}
+
+/**
+ * GET /storage/chat-objects/*path
+ *
+ * Serves chat message attachment images.
+ * Auth: Bearer JWT (provider/admin) OR x-guest-token header / ?guestToken query param (customer).
+ * Authorization: verified via jobMessageAttachmentsTable → jobMessagesTable → conversation participant check.
+ */
+router.get('/storage/chat-objects/*path', async (req: Request, res: Response) => {
+  try {
+    const raw = req.params.path;
+    const wildcardPath = Array.isArray(raw) ? raw.join('/') : raw;
+    const objectPath = `/objects/${wildcardPath}`;
+
+    // ── Resolve caller identity ──────────────────────────────────────────────
+    const authHeader = req.headers.authorization;
+    const bearerToken = authHeader?.startsWith('Bearer ') ? authHeader.slice(7) : null;
+    const guestToken =
+      (req.headers['x-guest-token'] as string | undefined) ??
+      (req.query.guestToken as string | undefined);
+
+    if (!bearerToken && !guestToken) {
+      res.status(401).json({ error: 'Authentication required' });
+      return;
+    }
+
+    // ── Look up the attachment ───────────────────────────────────────────────
+    const [attachment] = await db
+      .select({ messageId: jobMessageAttachmentsTable.messageId })
+      .from(jobMessageAttachmentsTable)
+      .where(eq(jobMessageAttachmentsTable.storageKey, objectPath))
+      .limit(1);
+
+    if (!attachment) {
+      res.status(404).json({ error: 'Attachment not found' });
+      return;
+    }
+
+    // ── Look up conversation ─────────────────────────────────────────────────
+    const [msg] = await db
+      .select({ conversationId: jobMessagesTable.conversationId })
+      .from(jobMessagesTable)
+      .where(eq(jobMessagesTable.id, attachment.messageId))
+      .limit(1);
+
+    if (!msg) {
+      res.status(404).json({ error: 'Message not found' });
+      return;
+    }
+
+    const { conversationId } = msg;
+
+    // ── Authorize ────────────────────────────────────────────────────────────
+    if (bearerToken) {
+      const payload = verifyToken(bearerToken);
+      if (!payload) {
+        res.status(401).json({ error: 'Invalid token' });
+        return;
+      }
+
+      const { role, providerId } = payload as { role: string; providerId?: string; sub?: string };
+
+      if (role === 'admin' || role === 'staff') {
+        // Admin/staff: must have an explicit participant row (same policy as authorizeConversation
+        // in chat.ts — there is NO automatic bypass for admins).
+        const userId = (payload as { sub?: string }).sub;
+        if (!userId) {
+          res.status(403).json({ error: 'Forbidden' });
+          return;
+        }
+        const [adminParticipant] = await db
+          .select({ id: jobConversationParticipantsTable.id })
+          .from(jobConversationParticipantsTable)
+          .where(
+            and(
+              eq(jobConversationParticipantsTable.conversationId, conversationId),
+              sql`${jobConversationParticipantsTable.participantType} IN ('admin', 'org_user')`,
+              eq(jobConversationParticipantsTable.userId, userId),
+              sql`${jobConversationParticipantsTable.removedAt} IS NULL`,
+            ),
+          )
+          .limit(1);
+        if (!adminParticipant) {
+          res.status(403).json({ error: 'Forbidden' });
+          return;
+        }
+      } else if (role === 'provider' && providerId) {
+        // Provider: must be a participant in this conversation
+        const [participant] = await db
+          .select({ id: jobConversationParticipantsTable.id })
+          .from(jobConversationParticipantsTable)
+          .where(
+            and(
+              eq(jobConversationParticipantsTable.conversationId, conversationId),
+              eq(jobConversationParticipantsTable.participantType, 'provider'),
+              eq(jobConversationParticipantsTable.userId, providerId),
+              sql`${jobConversationParticipantsTable.removedAt} IS NULL`,
+            ),
+          )
+          .limit(1);
+        if (!participant) {
+          res.status(403).json({ error: 'Forbidden' });
+          return;
+        }
+      } else {
+        res.status(403).json({ error: 'Forbidden' });
+        return;
+      }
+    } else if (guestToken) {
+      // Guest customer: verify the statusToken belongs to the conversation's request
+      const [conversation] = await db
+        .select({ requestId: jobConversationsTable.requestId })
+        .from(jobConversationsTable)
+        .where(eq(jobConversationsTable.id, conversationId))
+        .limit(1);
+
+      if (!conversation?.requestId) {
+        res.status(403).json({ error: 'Forbidden' });
+        return;
+      }
+
+      const [request] = await db
+        .select({ id: customerRequestsTable.id })
+        .from(customerRequestsTable)
+        .where(
+          and(
+            eq(customerRequestsTable.id, conversation.requestId),
+            eq(customerRequestsTable.statusToken, guestToken),
+          ),
+        )
+        .limit(1);
+
+      if (!request) {
+        res.status(403).json({ error: 'Forbidden' });
+        return;
+      }
+    }
+
+    // ── Serve the object ─────────────────────────────────────────────────────
+    await serveObject(objectPath, res);
+  } catch (error) {
+    if (error instanceof ObjectNotFoundError) {
+      res.status(404).json({ error: 'Attachment not found' });
+      return;
+    }
+    res.status(500).json({ error: 'Failed to serve chat attachment' });
   }
 });
 

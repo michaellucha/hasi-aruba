@@ -1,0 +1,385 @@
+import React, { useEffect, useRef, useState, useCallback } from 'react';
+import { differenceInMinutes, isSameDay } from 'date-fns';
+import { MessageSquare, Loader2, ChevronDown } from 'lucide-react';
+import { useQueryClient } from '@tanstack/react-query';
+import { useI18n } from '@/contexts/i18n-context';
+import {
+  useJobMessages,
+  useSendMessage,
+  useEditMessage,
+  useRemoveMessage,
+  useReportMessage,
+  useMarkMessageRead,
+  useChatStream,
+  requestAttachmentUploadUrl,
+} from '@/lib/chat-hooks';
+import { MessageBubble } from './MessageBubble';
+import { SystemMessage } from './SystemMessage';
+import { DateSeparator } from './DateSeparator';
+import { NewMessagesDivider } from './NewMessagesDivider';
+import { MessageComposer } from './MessageComposer';
+import { ReportMessageModal } from './ReportMessageModal';
+import type { Conversation, ChatMessage, MessagesPage } from './types';
+
+// Approximate height of the fixed composer (px)
+const COMPOSER_HEIGHT = 140;
+
+interface ChatViewProps {
+  /** Conversation UUID from discovery — used for all API calls */
+  conversationId: string;
+  /** Conversation metadata for display (built by parent from local context) */
+  conversation: Conversation;
+  /** Determines sent (self) vs received (other) bubble direction */
+  currentSenderType: 'customer' | 'provider';
+  /** Customer status token — used for guest SSE auth (?guestToken=) */
+  guestToken?: string;
+  /** Provider / admin auth headers — used for fetch-based SSE and API calls */
+  authHeaders?: Record<string, string>;
+}
+
+export function ChatView({
+  conversationId,
+  conversation,
+  currentSenderType,
+  guestToken,
+  authHeaders,
+}: ChatViewProps) {
+  const { t } = useI18n();
+  const queryClient = useQueryClient();
+
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const prevScrollHeightRef = useRef<number>(0);
+  const [isAtBottom, setIsAtBottom] = useState(true);
+  const [newCount, setNewCount] = useState(0);
+  const firstUnreadId = useRef<string | null>(null);
+  const hasInitialScrolled = useRef(false);
+
+  const [editingMessage, setEditingMessage] = useState<ChatMessage | null>(null);
+  const [reportMessageId, setReportMessageId] = useState<string | null>(null);
+
+  // ── Effective auth headers ───────────────────────────────────────────────
+  // Providers pass a Bearer JWT via authHeaders; customers pass a guestToken.
+  // All REST hooks receive the same merged object so both auth paths work.
+  const effectiveHeaders: Record<string, string> | undefined =
+    authHeaders ?? (guestToken ? { 'x-guest-token': guestToken } : undefined);
+
+  // ── Data ────────────────────────────────────────────────────────────────────
+  const {
+    data,
+    fetchNextPage,
+    hasNextPage,
+    isFetchingNextPage,
+    isLoading,
+  } = useJobMessages(conversationId, effectiveHeaders);
+
+  const sendMessage = useSendMessage(conversationId, effectiveHeaders);
+  const editMessage = useEditMessage(conversationId, effectiveHeaders);
+  const removeMessage = useRemoveMessage(conversationId, effectiveHeaders);
+  const reportMessage = useReportMessage(conversationId, effectiveHeaders);
+  const markRead = useMarkMessageRead(conversationId, effectiveHeaders);
+
+  // Flatten pages — pages[0] = latest, reverse so oldest page first for display
+  const allMessages: ChatMessage[] = React.useMemo(() => {
+    if (!data) return [];
+    return [...data.pages].reverse().flatMap((p) => p.messages);
+  }, [data]);
+
+  // ── SSE — append / update / remove messages from stream ───────────────────
+  const handleSSEEvent = useCallback(
+    (eventType: string, payload: unknown) => {
+      const update = payload as ChatMessage & { id?: string; conversationId?: string };
+
+      queryClient.setQueryData(['messages', conversationId], (old: { pages: MessagesPage[]; pageParams: unknown[] } | undefined) => {
+        if (!old) return old;
+        const pages = [...old.pages];
+
+        if (eventType === 'message') {
+          // Append new message to the last (latest) page
+          const lastIdx = pages.length - 1;
+          const lastPage = { ...pages[lastIdx] };
+          const exists = lastPage.messages.some((m) => m.id === update.id);
+          if (!exists) {
+            lastPage.messages = [...lastPage.messages, update];
+            pages[lastIdx] = lastPage;
+            if (!isAtBottom) setNewCount((c) => c + 1);
+          }
+        } else if (eventType === 'message_edited') {
+          // Update body/edited fields on the matching message
+          for (let i = 0; i < pages.length; i++) {
+            const idx = pages[i].messages.findIndex((m) => m.id === update.id);
+            if (idx !== -1) {
+              const msgs = [...pages[i].messages];
+              msgs[idx] = { ...msgs[idx], ...update };
+              pages[i] = { ...pages[i], messages: msgs };
+              break;
+            }
+          }
+        } else if (eventType === 'message_removed') {
+          // Mark the message as removed
+          for (let i = 0; i < pages.length; i++) {
+            const idx = pages[i].messages.findIndex((m) => m.id === update.id);
+            if (idx !== -1) {
+              const msgs = [...pages[i].messages];
+              msgs[idx] = { ...msgs[idx], removed: true, body: null };
+              pages[i] = { ...pages[i], messages: msgs };
+              break;
+            }
+          }
+        }
+
+        return { ...old, pages };
+      });
+    },
+    [conversationId, queryClient, isAtBottom],
+  );
+
+  useChatStream(conversationId, handleSSEEvent, guestToken, authHeaders);
+
+  // ── Scroll tracking ─────────────────────────────────────────────────────────
+  const handleScroll = useCallback(() => {
+    const el = scrollRef.current;
+    if (!el) return;
+    const distFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
+    const atBottom = distFromBottom < 60;
+    setIsAtBottom(atBottom);
+
+    if (atBottom) {
+      setNewCount(0);
+      firstUnreadId.current = null;
+      // Mark last message read when scrolling to bottom
+      if (allMessages.length > 0) {
+        const lastMsg = allMessages[allMessages.length - 1];
+        if (!lastMsg.isOptimistic) {
+          markRead.mutate(lastMsg.id);
+        }
+      }
+    }
+
+    // Load older messages when scrolled to the top
+    if (el.scrollTop < 80 && hasNextPage && !isFetchingNextPage) {
+      prevScrollHeightRef.current = el.scrollHeight;
+      fetchNextPage();
+    }
+  }, [hasNextPage, isFetchingNextPage, fetchNextPage, allMessages, markRead]);
+
+  // Maintain scroll position when older messages are prepended
+  useEffect(() => {
+    if (isFetchingNextPage || !prevScrollHeightRef.current || !scrollRef.current) return;
+    const el = scrollRef.current;
+    const delta = el.scrollHeight - prevScrollHeightRef.current;
+    if (delta > 0) {
+      el.scrollTop += delta;
+      prevScrollHeightRef.current = 0;
+    }
+  }, [data?.pages.length, isFetchingNextPage]);
+
+  // Initial scroll to bottom + mark read
+  useEffect(() => {
+    if (!hasInitialScrolled.current && allMessages.length > 0 && scrollRef.current) {
+      scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
+      hasInitialScrolled.current = true;
+      // Initial page was loaded with ?markRead=true (handled by useJobMessages)
+    }
+  }, [allMessages.length]);
+
+  // Auto-scroll on new messages if already at bottom
+  useEffect(() => {
+    if (isAtBottom && scrollRef.current && hasInitialScrolled.current) {
+      scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
+    }
+  }, [allMessages.length, isAtBottom]);
+
+  const scrollToBottom = useCallback(() => {
+    scrollRef.current?.scrollTo({ top: scrollRef.current.scrollHeight, behavior: 'smooth' });
+    setNewCount(0);
+    firstUnreadId.current = null;
+    if (allMessages.length > 0) {
+      const last = allMessages[allMessages.length - 1];
+      if (!last.isOptimistic) markRead.mutate(last.id);
+    }
+  }, [allMessages, markRead]);
+
+  // ── Send / Edit / Remove / Report ──────────────────────────────────────────
+  const handleSend = useCallback(
+    async (body: string, uploadTokenId?: string) => {
+      const clientMessageId = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+      await sendMessage.mutateAsync({
+        body,
+        clientMessageId,
+        uploadTokenIds: uploadTokenId ? [uploadTokenId] : undefined,
+      });
+      setTimeout(scrollToBottom, 50);
+    },
+    [sendMessage, scrollToBottom],
+  );
+
+  const handleEditSave = useCallback(
+    async (body: string) => {
+      if (!editingMessage) return;
+      await editMessage.mutateAsync({ messageId: editingMessage.id, body });
+      setEditingMessage(null);
+    },
+    [editingMessage, editMessage],
+  );
+
+  const handleRemove = useCallback(
+    async (messageId: string) => {
+      await removeMessage.mutateAsync(messageId);
+    },
+    [removeMessage],
+  );
+
+  const handleReport = useCallback(
+    async (reason: string, explanation?: string) => {
+      if (!reportMessageId) return;
+      await reportMessage.mutateAsync({ messageId: reportMessageId, reason, explanation });
+      setReportMessageId(null);
+    },
+    [reportMessageId, reportMessage],
+  );
+
+  // ── Build render list ───────────────────────────────────────────────────────
+  type RenderItem =
+    | { type: 'message'; msg: ChatMessage; isSelf: boolean; canEdit: boolean }
+    | { type: 'date'; date: Date }
+    | { type: 'system'; content: string }
+    | { type: 'newDivider' };
+
+  const renderItems: RenderItem[] = React.useMemo(() => {
+    const items: RenderItem[] = [];
+    let lastDate: Date | null = null;
+
+    for (const msg of allMessages) {
+      const msgDate = new Date(msg.createdAt);
+
+      // Date separator
+      if (!lastDate || !isSameDay(lastDate, msgDate)) {
+        items.push({ type: 'date', date: msgDate });
+        lastDate = msgDate;
+      }
+
+      // System messages
+      if (msg.messageType === 'system' || msg.senderType === 'system') {
+        items.push({ type: 'system', content: msg.body ?? '' });
+        continue;
+      }
+
+      // Unread divider above first unread message from the other party
+      if (
+        msg.senderType !== currentSenderType &&
+        conversation.lastReadAt &&
+        new Date(msg.createdAt) > new Date(conversation.lastReadAt) &&
+        firstUnreadId.current === null
+      ) {
+        firstUnreadId.current = msg.id;
+        items.push({ type: 'newDivider' });
+      }
+
+      const isSelf = msg.senderType === currentSenderType;
+      const canEdit =
+        isSelf && !msg.removed && differenceInMinutes(new Date(), new Date(msg.createdAt)) < 5;
+
+      items.push({ type: 'message', msg, isSelf, canEdit });
+    }
+
+    return items;
+  }, [allMessages, currentSenderType, conversation.lastReadAt]);
+
+  // ── Render ───────────────────────────────────────────────────────────────────
+  if (isLoading) {
+    return (
+      <div className="flex flex-col items-center justify-center h-64 gap-3 text-muted-foreground">
+        <Loader2 className="h-5 w-5 animate-spin" />
+        <span className="text-sm">{t('common.loading')}</span>
+      </div>
+    );
+  }
+
+  return (
+    <div className="relative flex flex-col" style={{ height: '100%' }}>
+      {/* Scrollable message area */}
+      <div
+        ref={scrollRef}
+        onScroll={handleScroll}
+        className="flex-1 overflow-y-auto overscroll-contain"
+        style={{ paddingBottom: COMPOSER_HEIGHT }}
+      >
+        {/* Load older messages spinner */}
+        {isFetchingNextPage && (
+          <div className="flex justify-center py-3">
+            <Loader2 className="h-4 w-4 animate-spin text-muted-foreground" />
+          </div>
+        )}
+
+        {/* Empty state */}
+        {renderItems.length === 0 && (
+          <div className="flex flex-col items-center justify-center h-64 gap-3 text-muted-foreground px-6 text-center">
+            <div className="flex h-14 w-14 items-center justify-center rounded-full bg-muted/60">
+              <MessageSquare className="h-6 w-6 text-muted-foreground/40" />
+            </div>
+            <p className="font-medium text-sm">{t('chat.emptyState')}</p>
+            <p className="text-xs text-muted-foreground">{t('chat.emptyStateHint')}</p>
+          </div>
+        )}
+
+        {/* Message list */}
+        {renderItems.map((item, i) => {
+          if (item.type === 'date') {
+            return <DateSeparator key={`date-${i}`} date={item.date} />;
+          }
+          if (item.type === 'system') {
+            return <SystemMessage key={`sys-${i}`} content={item.content} />;
+          }
+          if (item.type === 'newDivider') {
+            return <NewMessagesDivider key="newDivider" />;
+          }
+          const { msg, isSelf, canEdit } = item;
+          return (
+            <MessageBubble
+              key={msg.id}
+              message={msg}
+              isSelf={isSelf}
+              canEdit={canEdit}
+              onEdit={setEditingMessage}
+              onRemove={handleRemove}
+              onReport={(id) => setReportMessageId(id)}
+              onRetry={(m) => handleSend(m.body ?? '', undefined)}
+              guestToken={guestToken}
+              authHeaders={authHeaders}
+            />
+          );
+        })}
+      </div>
+
+      {/* "New messages ↓" floating button */}
+      {!isAtBottom && newCount > 0 && (
+        <button
+          onClick={scrollToBottom}
+          className="absolute bottom-36 left-1/2 -translate-x-1/2 flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-secondary text-secondary-foreground text-xs font-semibold shadow-lg hover:bg-secondary/90 transition-colors"
+        >
+          <ChevronDown className="h-3.5 w-3.5" />
+          {t('chat.scrollToNew')}
+        </button>
+      )}
+
+      {/* Composer */}
+      <MessageComposer
+        conversationId={conversationId}
+        authHeaders={effectiveHeaders}
+        onSend={editingMessage ? handleEditSave : handleSend}
+        disabled={sendMessage.isPending}
+        initialValue={editingMessage?.body ?? ''}
+        editMode={!!editingMessage}
+        onCancelEdit={() => setEditingMessage(null)}
+      />
+
+      {/* Report modal */}
+      <ReportMessageModal
+        open={!!reportMessageId}
+        onClose={() => setReportMessageId(null)}
+        onSubmit={handleReport}
+        isPending={reportMessage.isPending}
+      />
+    </div>
+  );
+}

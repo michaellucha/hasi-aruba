@@ -1,4 +1,4 @@
-import { useEffect, useState, useRef } from 'react';
+import { useEffect, useState, useRef, useCallback } from 'react';
 import { useLocation, useParams } from 'wouter';
 import { ProviderLayout } from '@/components/provider-layout';
 import { AuthImage } from '@/components/auth-image';
@@ -14,9 +14,12 @@ import {
   ArrowLeft, Building2, CalendarDays, MapPin, AlertCircle, Lock,
   CheckCircle2, Clock, AlertTriangle, ChevronDown, ChevronUp,
   Plus, Trash2, ImageIcon, FileText, MessageSquare, Flag,
-  Loader2, ImagePlus, X as XIcon,
+  Loader2, ImagePlus, X as XIcon, MessageCircle,
 } from 'lucide-react';
 import { HasiAssistPanel } from '@/components/hasi-assist/HasiAssistPanel';
+import { useAssignmentConversation } from '@/lib/chat-hooks';
+import { ChatHeader, ChatView } from '@/components/chat';
+import type { Conversation } from '@/components/chat/types';
 
 interface ProgressNote {
   id: string;
@@ -302,6 +305,11 @@ function ReceiptUpload({ photo, onChange }: { photo: UploadedPhoto | null; onCha
   );
 }
 
+function decodeJwtSub(token: string | null): string {
+  if (!token) return '';
+  try { return JSON.parse(atob(token.split('.')[1]))?.sub ?? ''; } catch { return ''; }
+}
+
 export default function ProviderDirectDetailPage() {
   const { t } = useI18n();
   const [, navigate] = useLocation();
@@ -312,6 +320,25 @@ export default function ProviderDirectDetailPage() {
   const [data, setData] = useState<DirectAssignmentDetail | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [activeTab, setActiveTab] = useState<'details' | 'messages'>('details');
+  const authHeaders = token ? { Authorization: `Bearer ${token}` } : undefined;
+  const { data: conversationDiscovery } = useAssignmentConversation(params.id, authHeaders);
+
+  // Build conversation metadata for display
+  const conversation: Conversation | null = (conversationDiscovery && data)
+    ? {
+        id: conversationDiscovery.conversationId,
+        conversationStatus: conversationDiscovery.conversationStatus,
+        jobTitle: data.title ?? null,
+        jobNumber: data.assignmentNumber ?? null,
+        jobStatus: data.status ?? null,
+        otherParticipant: {
+          name: data.clientOrg?.name ?? 'Organization',
+          role: 'customer' as const,
+        },
+        unreadCount: 0,
+      }
+    : null;
 
   // Accept / decline
   const [declineReason, setDeclineReason] = useState('');
@@ -504,6 +531,29 @@ export default function ProviderDirectDetailPage() {
   const canActAsProvider = data?.inviteStatus === 'accepted';
   const showWorkActions = canActAsProvider && ['in_progress', 'changes_requested'].includes(data?.status ?? '');
 
+  // Full-screen messages view
+  if (activeTab === 'messages' && conversation) {
+    return (
+      <ProviderLayout>
+        <div className="flex flex-col -mx-4 sm:-mx-6" style={{ height: 'calc(100vh - 64px)' }}>
+          <ChatHeader
+            conversation={conversation}
+            showBack
+            onBack={() => setActiveTab('details')}
+          />
+          <div className="flex-1 relative overflow-hidden">
+            <ChatView
+              conversationId={conversationDiscovery!.conversationId}
+              conversation={conversation!}
+              currentSenderType="provider"
+              authHeaders={authHeaders}
+            />
+          </div>
+        </div>
+      </ProviderLayout>
+    );
+  }
+
   return (
     <ProviderLayout>
       <div className="max-w-3xl">
@@ -544,6 +594,38 @@ export default function ProviderDirectDetailPage() {
 
         {!loading && !error && data && !['locked_out', 'declined'].includes(data.inviteStatus) && (
           <div className="space-y-5">
+
+            {/* ── Tab navigation (when conversation exists) ── */}
+            {conversation && (
+              <div className="flex gap-0 border rounded-xl overflow-hidden bg-muted/40">
+                <button
+                  onClick={() => setActiveTab('details')}
+                  className={`flex-1 py-2.5 text-sm font-medium transition-colors ${
+                    activeTab === 'details'
+                      ? 'bg-background text-foreground shadow-sm'
+                      : 'text-muted-foreground hover:text-foreground'
+                  }`}
+                >
+                  {t('chat.tab.details')}
+                </button>
+                <button
+                  onClick={() => setActiveTab('messages')}
+                  className={`flex-1 py-2.5 text-sm font-medium flex items-center justify-center gap-1.5 transition-colors ${
+                    activeTab === 'messages'
+                      ? 'bg-background text-foreground shadow-sm'
+                      : 'text-muted-foreground hover:text-foreground'
+                  }`}
+                >
+                  <MessageCircle className="h-3.5 w-3.5" />
+                  {t('chat.tab.messages')}
+                  {(conversation.unreadCount ?? 0) > 0 && (
+                    <span className="flex h-4 w-4 items-center justify-center rounded-full bg-secondary text-[10px] font-bold text-secondary-foreground">
+                      {conversation.unreadCount}
+                    </span>
+                  )}
+                </button>
+              </div>
+            )}
 
             {/* ── Header ── */}
             <Card>
