@@ -1,0 +1,967 @@
+/**
+ * Chat API — conversation and message endpoints
+ *
+ * All endpoints are mounted under /api/jobs/:jobId/... where jobId is the
+ * job_conversations.id (conversation identifier).
+ *
+ * Authentication:
+ *   - JWT bearer → provider / admin / staff
+ *   - x-guest-token header / guestToken query param → customer (statusToken)
+ *
+ * Authorization helper resolves caller identity and confirms they are a
+ * participant in the requested conversation before any data is returned.
+ */
+import { Router, type Request, type Response } from "express";
+import {
+  db,
+  jobConversationsTable,
+  jobConversationParticipantsTable,
+  jobMessagesTable,
+  jobMessageAttachmentsTable,
+  jobMessageReportsTable,
+  jobChatAdminAccessTable,
+  customerRequestsTable,
+  mediaUploadTokensTable,
+} from "@workspace/db";
+import { ObjectNotFoundError } from "../lib/objectStorage";
+import { eq, and, lt, sql, desc, inArray } from "drizzle-orm";
+import { verifyToken, extractBearerToken } from "../lib/auth";
+import {
+  registerSse,
+  unregisterSse,
+  fanOutSse,
+  serializeMessage,
+  postSystemMessage as _postSystemMessage,
+  markConversationReadOnly,
+} from "../lib/chatService";
+import { generateId } from "../lib/tokens";
+import { logger } from "../lib/logger";
+import { ObjectStorageService } from "../lib/objectStorage";
+
+const router = Router();
+const objectStorageService = new ObjectStorageService();
+
+const ALLOWED_CHAT_IMAGE_TYPES = new Set(["image/jpeg", "image/jpg", "image/png", "image/webp"]);
+const MAX_CHAT_FILE_SIZE = 10 * 1024 * 1024; // 10 MB
+
+// ── Auth / Authorization helper ───────────────────────────────────────────────
+
+interface CallerIdentity {
+  /** 'provider' | 'admin' | 'staff' | 'customer' */
+  role: string;
+  /** JWT sub for providers/admins */
+  userId?: string;
+  providerId?: string;
+  /** statusToken used by guest customers */
+  guestToken?: string;
+}
+
+interface ConversationCtx {
+  conversation: typeof jobConversationsTable.$inferSelect;
+  participant: typeof jobConversationParticipantsTable.$inferSelect;
+  caller: CallerIdentity;
+}
+
+/**
+ * Resolve caller identity from the request (JWT or guest token).
+ * Returns null if neither is present/valid.
+ */
+function resolveCaller(req: Request): CallerIdentity | null {
+  // 1. Try JWT bearer
+  const token = extractBearerToken(req);
+  if (token) {
+    const payload = verifyToken(token);
+    if (payload) {
+      return {
+        role: payload.role,
+        userId: payload.sub,
+        providerId: payload.providerId,
+      };
+    }
+  }
+
+  // 2. Try guest token (x-guest-token header or ?guestToken query param)
+  const guestToken =
+    (req.headers["x-guest-token"] as string | undefined) ??
+    (req.query.guestToken as string | undefined);
+  if (guestToken) {
+    return { role: "customer", guestToken };
+  }
+
+  return null;
+}
+
+/**
+ * Full authorization check:
+ * 1. Resolve conversation by conversationId param.
+ * 2. Confirm caller is a participant.
+ * Returns ConversationCtx or sends 401/403/404.
+ */
+async function authorizeConversation(
+  req: Request,
+  res: Response,
+): Promise<ConversationCtx | null> {
+  const conversationId = String(req.params.jobId);
+
+  const caller = resolveCaller(req);
+  if (!caller) {
+    res.status(401).json({ error: "Authentication required" });
+    return null;
+  }
+
+  // Load conversation
+  const [conversation] = await db
+    .select()
+    .from(jobConversationsTable)
+    .where(eq(jobConversationsTable.id, conversationId))
+    .limit(1);
+
+  if (!conversation) {
+    res.status(404).json({ error: "Conversation not found" });
+    return null;
+  }
+
+  // Admin/staff: must have an explicit participant row (added by POST /conversations/admin-access
+  // or as an org_user on a Hasi Direct assignment). There is NO automatic bypass — admins who have
+  // not been granted access to a specific conversation get 403 just like anyone else.
+  if (caller.role === "admin" || caller.role === "staff") {
+    const [participant] = await db
+      .select()
+      .from(jobConversationParticipantsTable)
+      .where(
+        and(
+          eq(jobConversationParticipantsTable.conversationId, conversationId),
+          eq(jobConversationParticipantsTable.userId, caller.userId ?? ""),
+          sql`${jobConversationParticipantsTable.participantType} IN ('admin', 'org_user')`,
+          sql`${jobConversationParticipantsTable.removedAt} IS NULL`,
+        ),
+      )
+      .limit(1);
+    if (!participant) {
+      res.status(403).json({ error: "Not a participant in this conversation. Use POST /conversations/admin-access to request access." });
+      return null;
+    }
+    return { conversation, participant, caller };
+  }
+
+  // Provider participant check
+  if (caller.role === "provider" && caller.providerId) {
+    const [participant] = await db
+      .select()
+      .from(jobConversationParticipantsTable)
+      .where(
+        and(
+          eq(jobConversationParticipantsTable.conversationId, conversationId),
+          eq(jobConversationParticipantsTable.participantType, "provider"),
+          eq(jobConversationParticipantsTable.userId, caller.providerId),
+          sql`${jobConversationParticipantsTable.removedAt} IS NULL`,
+        ),
+      )
+      .limit(1);
+    if (!participant) {
+      res.status(403).json({ error: "Not a participant in this conversation" });
+      return null;
+    }
+    return { conversation, participant, caller };
+  }
+
+  // Guest customer participant check
+  if (caller.role === "customer" && caller.guestToken) {
+    // Verify the token belongs to the conversation's request
+    if (conversation.requestId) {
+      const [request] = await db
+        .select({ id: customerRequestsTable.id })
+        .from(customerRequestsTable)
+        .where(
+          and(
+            eq(customerRequestsTable.id, conversation.requestId),
+            eq(customerRequestsTable.statusToken, caller.guestToken),
+          ),
+        )
+        .limit(1);
+      if (!request) {
+        res.status(403).json({ error: "Not a participant in this conversation" });
+        return null;
+      }
+      // Customer participants store requestId in userId (no FK violation — guestAccessId is reserved
+      // for secure_tokens FK which customers don't use).
+      const [participant] = await db
+        .select()
+        .from(jobConversationParticipantsTable)
+        .where(
+          and(
+            eq(jobConversationParticipantsTable.conversationId, conversationId),
+            eq(jobConversationParticipantsTable.participantType, "customer"),
+            eq(jobConversationParticipantsTable.userId, request.id),
+            sql`${jobConversationParticipantsTable.removedAt} IS NULL`,
+          ),
+        )
+        .limit(1);
+      if (!participant) {
+        res.status(403).json({ error: "Not a participant in this conversation" });
+        return null;
+      }
+      return { conversation, participant, caller };
+    }
+    res.status(403).json({ error: "Guest access not supported for this conversation type" });
+    return null;
+  }
+
+  res.status(403).json({ error: "Insufficient permissions" });
+  return null;
+}
+
+// ── Conversation discovery endpoints ─────────────────────────────────────────
+
+/**
+ * GET /api/jobs/by-request/:requestId/conversation
+ * Resolve the active conversation for a marketplace job given the customer's requestId.
+ * Auth: JWT provider/admin, or guest x-guest-token (statusToken).
+ */
+router.get("/by-request/:requestId/conversation", async (req: Request, res: Response) => {
+  const requestId = String(req.params.requestId);
+
+  const caller = resolveCaller(req);
+  if (!caller) {
+    res.status(401).json({ error: "Authentication required" });
+    return;
+  }
+
+  // For guests, verify their statusToken belongs to this requestId
+  if (caller.role === "customer") {
+    if (!caller.guestToken) {
+      res.status(401).json({ error: "Authentication required" });
+      return;
+    }
+    const [request] = await db
+      .select({ id: customerRequestsTable.id })
+      .from(customerRequestsTable)
+      .where(
+        and(
+          eq(customerRequestsTable.id, requestId),
+          eq(customerRequestsTable.statusToken, caller.guestToken),
+        ),
+      )
+      .limit(1);
+    if (!request) {
+      res.status(403).json({ error: "Forbidden" });
+      return;
+    }
+  }
+
+  // For providers, ensure they are listed as providerId on the conversation
+  const conditions: ReturnType<typeof eq>[] = [eq(jobConversationsTable.requestId, requestId)];
+  if (caller.role === "provider" && caller.providerId) {
+    conditions.push(eq(jobConversationsTable.providerId, caller.providerId));
+  }
+
+  const [conversation] = await db
+    .select()
+    .from(jobConversationsTable)
+    .where(
+      and(
+        ...conditions,
+        sql`${jobConversationsTable.conversationStatus} <> 'cancelled'`,
+      ),
+    )
+    .limit(1);
+
+  if (!conversation) {
+    res.status(404).json({ error: "Conversation not found" });
+    return;
+  }
+
+  res.json({ conversationId: conversation.id, conversationStatus: conversation.conversationStatus });
+});
+
+/**
+ * GET /api/jobs/by-assignment/:assignmentId/conversation
+ * Resolve the active conversation for a Hasi Direct assignment.
+ * Auth: JWT provider/admin/staff only.
+ */
+router.get("/by-assignment/:assignmentId/conversation", async (req: Request, res: Response) => {
+  const assignmentId = String(req.params.assignmentId);
+
+  const caller = resolveCaller(req);
+  if (!caller) {
+    res.status(401).json({ error: "Authentication required" });
+    return;
+  }
+  if (caller.role !== "admin" && caller.role !== "staff" && caller.role !== "provider") {
+    res.status(403).json({ error: "Forbidden" });
+    return;
+  }
+
+  const conditions: ReturnType<typeof eq>[] = [
+    eq(jobConversationsTable.directAssignmentId, assignmentId),
+  ];
+  // Providers can only see their own conversation
+  if (caller.role === "provider" && caller.providerId) {
+    conditions.push(eq(jobConversationsTable.providerId, caller.providerId));
+  }
+
+  const [conversation] = await db
+    .select()
+    .from(jobConversationsTable)
+    .where(
+      and(
+        ...conditions,
+        sql`${jobConversationsTable.conversationStatus} <> 'cancelled'`,
+      ),
+    )
+    .limit(1);
+
+  if (!conversation) {
+    res.status(404).json({ error: "Conversation not found" });
+    return;
+  }
+
+  res.json({ conversationId: conversation.id, conversationStatus: conversation.conversationStatus });
+});
+
+// ── SSE stream endpoint ───────────────────────────────────────────────────────
+
+/**
+ * GET /api/jobs/:jobId/messages/stream
+ * Real-time SSE delivery. Client must reconnect on drop (retry hint sent).
+ */
+router.get("/:jobId/messages/stream", async (req: Request, res: Response) => {
+  const ctx = await authorizeConversation(req, res);
+  if (!ctx) return;
+
+  const conversationId = ctx.conversation.id;
+
+  res.writeHead(200, {
+    "Content-Type": "text/event-stream",
+    "Cache-Control": "no-cache",
+    Connection: "keep-alive",
+    "X-Accel-Buffering": "no",
+  });
+
+  // Reconnection hint
+  res.write("retry: 3000\n\n");
+
+  registerSse(conversationId, res);
+
+  // Heartbeat every 25 seconds
+  const heartbeat = setInterval(() => {
+    try {
+      res.write(": heartbeat\n\n");
+    } catch {
+      clearInterval(heartbeat);
+    }
+  }, 25_000);
+
+  req.on("close", () => {
+    clearInterval(heartbeat);
+    unregisterSse(conversationId, res);
+  });
+});
+
+// ── GET messages (paginated) ──────────────────────────────────────────────────
+
+/**
+ * GET /api/jobs/:jobId/messages
+ * Query params: before (cursor message ID), limit (default 50), markRead=true
+ */
+router.get("/:jobId/messages", async (req: Request, res: Response) => {
+  const ctx = await authorizeConversation(req, res);
+  if (!ctx) return;
+
+  const conversationId = ctx.conversation.id;
+  const { before, markRead } = req.query as { before?: string; markRead?: string };
+  const limit = Math.min(parseInt((req.query.limit as string) ?? "50", 10) || 50, 100);
+
+  // Cursor: messages created before the given message id
+  let cursorDate: Date | null = null;
+  if (before) {
+    const [cursorMsg] = await db
+      .select({ createdAt: jobMessagesTable.createdAt })
+      .from(jobMessagesTable)
+      .where(
+        and(
+          eq(jobMessagesTable.id, before),
+          eq(jobMessagesTable.conversationId, conversationId),
+        ),
+      )
+      .limit(1);
+    if (cursorMsg) cursorDate = cursorMsg.createdAt;
+  }
+
+  const conditions = [eq(jobMessagesTable.conversationId, conversationId)];
+  if (cursorDate) conditions.push(lt(jobMessagesTable.createdAt, cursorDate));
+
+  const messages = await db
+    .select()
+    .from(jobMessagesTable)
+    .where(and(...conditions))
+    .orderBy(desc(jobMessagesTable.createdAt))
+    .limit(limit);
+
+  // Reverse so oldest-first
+  messages.reverse();
+
+  // Load attachments for all messages in one query
+  const msgIds = messages.map((m) => m.id);
+  const attachments =
+    msgIds.length > 0
+      ? await db
+          .select()
+          .from(jobMessageAttachmentsTable)
+          .where(inArray(jobMessageAttachmentsTable.messageId, msgIds))
+          .catch(() => [] as (typeof jobMessageAttachmentsTable.$inferSelect)[])
+      : [];
+
+  // Group attachments by messageId
+  const attachmentsByMsgId = new Map<string, (typeof jobMessageAttachmentsTable.$inferSelect)[]>();
+  for (const a of attachments) {
+    const list = attachmentsByMsgId.get(a.messageId) ?? [];
+    list.push(a);
+    attachmentsByMsgId.set(a.messageId, list);
+  }
+
+  const serialized = messages.map((m) =>
+    serializeMessage(m, (attachmentsByMsgId.get(m.id) ?? []).map((a) => ({
+      id: a.id,
+      storageKey: a.storageKey,
+      mediaType: a.mediaType,
+      originalFileName: a.originalFileName,
+      fileSize: a.fileSize,
+    }))),
+  );
+
+  // Mark read: update participant's last_read_message_id if viewing latest page (no cursor)
+  if (markRead === "true" && !before && messages.length > 0 && ctx.participant.id !== "admin") {
+    const lastMsg = messages[messages.length - 1];
+    await db
+      .update(jobConversationParticipantsTable)
+      .set({
+        lastReadMessageId: lastMsg.id,
+        lastReadAt: new Date(),
+        unreadCount: 0,
+      })
+      .where(eq(jobConversationParticipantsTable.id, ctx.participant.id));
+  }
+
+  res.json({
+    messages: serialized,
+    hasMore: messages.length === limit,
+    oldestCursor: messages.length > 0 ? messages[0].id : null,
+  });
+});
+
+// ── POST message ──────────────────────────────────────────────────────────────
+
+/**
+ * POST /api/jobs/:jobId/messages
+ * Body: { body, messageType?, clientMessageId? }
+ */
+router.post("/:jobId/messages", async (req: Request, res: Response) => {
+  const ctx = await authorizeConversation(req, res);
+  if (!ctx) return;
+
+  if (ctx.conversation.conversationStatus === "cancelled") {
+    res.status(403).json({ error: "Conversation is cancelled" });
+    return;
+  }
+  if (ctx.conversation.conversationStatus === "read_only") {
+    res.status(403).json({ error: "Conversation is read-only" });
+    return;
+  }
+
+  const conversationId = ctx.conversation.id;
+  const { body, messageType, clientMessageId, uploadTokenIds } = req.body as {
+    body?: string;
+    messageType?: string;
+    clientMessageId?: string;
+    /** Server-issued token IDs from POST /messages/attachments/upload-url */
+    uploadTokenIds?: string[];
+  };
+
+  if (!body && (!uploadTokenIds || uploadTokenIds.length === 0)) {
+    res.status(400).json({ error: "body or uploadTokenIds is required" });
+    return;
+  }
+
+  // Determine sender identity
+  const senderType =
+    ctx.caller.role === "admin" || ctx.caller.role === "staff"
+      ? ctx.caller.role
+      : ctx.caller.role === "provider"
+      ? "provider"
+      : "customer";
+
+  const msgId = generateId();
+
+  // Idempotent insert via ON CONFLICT DO NOTHING on (conversation_id, client_message_id)
+  if (clientMessageId) {
+    await db
+      .insert(jobMessagesTable)
+      .values({
+        id: msgId,
+        conversationId,
+        senderType,
+        senderUserId: ctx.caller.providerId ?? ctx.caller.userId ?? null,
+        senderGuestAccessId: null,
+        clientMessageId,
+        messageType: messageType ?? "text",
+        body: body ?? null,
+      })
+      .onConflictDoNothing();
+  } else {
+    await db.insert(jobMessagesTable).values({
+      id: msgId,
+      conversationId,
+      senderType,
+      senderUserId: ctx.caller.providerId ?? ctx.caller.userId ?? null,
+      senderGuestAccessId: null,
+      clientMessageId: null,
+      messageType: messageType ?? "text",
+      body: body ?? null,
+    });
+  }
+
+  // Reload the saved message (handles both insert and idempotent no-op cases)
+  let savedMsg = await db
+    .select()
+    .from(jobMessagesTable)
+    .where(
+      clientMessageId
+        ? and(
+            eq(jobMessagesTable.conversationId, conversationId),
+            eq(jobMessagesTable.clientMessageId, clientMessageId),
+          )
+        : eq(jobMessagesTable.id, msgId),
+    )
+    .limit(1)
+    .then((rows) => rows[0] ?? null);
+
+  if (!savedMsg) {
+    res.status(500).json({ error: "Failed to save message" });
+    return;
+  }
+
+  // Validate, claim, and persist attachments from server-issued upload tokens.
+  // Each token ID must: exist, not be expired, not already be claimed, and the
+  // uploaded GCS object must exist with an allowed MIME type and within size limits.
+  const savedAttachments: Array<{ id: string; storageKey: string; mediaType: string; originalFileName: string | null; fileSize: number | null }> = [];
+  if (uploadTokenIds && uploadTokenIds.length > 0) {
+    const now = new Date();
+    for (const tokenId of uploadTokenIds.slice(0, 5)) {
+      // Fetch token
+      const [token] = await db
+        .select()
+        .from(mediaUploadTokensTable)
+        .where(eq(mediaUploadTokensTable.id, tokenId))
+        .limit(1);
+
+      if (!token || token.expiresAt < now) continue; // expired or not found
+
+      // Verify actual GCS object metadata
+      let actualContentType: string;
+      let actualSize: number;
+      try {
+        const meta = await objectStorageService.getObjectEntityMetadata(token.objectPath);
+        actualContentType = meta.contentType.split(";")[0].trim().toLowerCase();
+        actualSize = meta.size;
+      } catch (err) {
+        if (err instanceof ObjectNotFoundError) continue; // not uploaded yet
+        throw err;
+      }
+
+      if (!ALLOWED_CHAT_IMAGE_TYPES.has(actualContentType)) continue;
+      if (actualSize > MAX_CHAT_FILE_SIZE) continue;
+
+      // Atomic claim: set usedAt only if still unclaimed and not expired
+      const claimed = await db
+        .update(mediaUploadTokensTable)
+        .set({ usedAt: now })
+        .where(
+          and(
+            eq(mediaUploadTokensTable.id, tokenId),
+            sql`${mediaUploadTokensTable.usedAt} IS NULL`,
+            sql`${mediaUploadTokensTable.expiresAt} > NOW()`,
+          ),
+        )
+        .returning({ objectPath: mediaUploadTokensTable.objectPath });
+
+      if (claimed.length === 0) continue; // already claimed by another request
+
+      const objectPath = claimed[0].objectPath;
+      const attId = generateId();
+      await db.insert(jobMessageAttachmentsTable).values({
+        id: attId,
+        messageId: savedMsg.id,
+        storageKey: objectPath,
+        mediaType: actualContentType,
+        originalFileName: null,
+        safeFileName: null,
+        fileSize: actualSize,
+      });
+      savedAttachments.push({ id: attId, storageKey: objectPath, mediaType: actualContentType, originalFileName: null, fileSize: actualSize });
+    }
+  }
+
+  // Increment unread_count for all other participants
+  await db.execute(sql`
+    UPDATE job_conversation_participants
+    SET unread_count = unread_count + 1
+    WHERE conversation_id = ${conversationId}
+      AND id <> ${ctx.participant.id}
+      AND removed_at IS NULL
+  `);
+
+  const serialized = serializeMessage(savedMsg, savedAttachments);
+
+  // Fan out via SSE
+  fanOutSse(conversationId, "message", serialized);
+
+  res.status(201).json(serialized);
+});
+
+// ── POST mark read ────────────────────────────────────────────────────────────
+
+router.post("/:jobId/messages/:messageId/read", async (req: Request, res: Response) => {
+  const ctx = await authorizeConversation(req, res);
+  if (!ctx) return;
+
+  const messageId = String(req.params.messageId);
+
+  // Verify message belongs to this conversation
+  const [msg] = await db
+    .select({ id: jobMessagesTable.id })
+    .from(jobMessagesTable)
+    .where(
+      and(
+        eq(jobMessagesTable.id, messageId),
+        eq(jobMessagesTable.conversationId, ctx.conversation.id),
+      ),
+    )
+    .limit(1);
+
+  if (!msg) {
+    res.status(404).json({ error: "Message not found" });
+    return;
+  }
+
+  if (ctx.participant.id !== "admin") {
+    await db
+      .update(jobConversationParticipantsTable)
+      .set({ lastReadMessageId: messageId, lastReadAt: new Date(), unreadCount: 0 })
+      .where(eq(jobConversationParticipantsTable.id, ctx.participant.id));
+  }
+
+  res.json({ ok: true });
+});
+
+// ── POST edit message ─────────────────────────────────────────────────────────
+
+router.post("/:jobId/messages/:messageId/edit", async (req: Request, res: Response) => {
+  const ctx = await authorizeConversation(req, res);
+  if (!ctx) return;
+
+  const messageId = String(req.params.messageId);
+  const { body } = req.body as { body?: string };
+
+  if (!body) {
+    res.status(400).json({ error: "body is required" });
+    return;
+  }
+
+  const [msg] = await db
+    .select()
+    .from(jobMessagesTable)
+    .where(
+      and(
+        eq(jobMessagesTable.id, messageId),
+        eq(jobMessagesTable.conversationId, ctx.conversation.id),
+      ),
+    )
+    .limit(1);
+
+  if (!msg) {
+    res.status(404).json({ error: "Message not found" });
+    return;
+  }
+
+  // Only sender can edit
+  const isOwner =
+    msg.senderUserId === (ctx.caller.providerId ?? ctx.caller.userId) ||
+    (ctx.caller.role === "customer" && msg.senderType === "customer");
+  if (!isOwner) {
+    res.status(403).json({ error: "Cannot edit another user's message" });
+    return;
+  }
+
+  // System messages cannot be edited
+  if (msg.messageType === "system" || msg.senderType === "system") {
+    res.status(403).json({ error: "System messages cannot be edited" });
+    return;
+  }
+
+  // Removed messages cannot be edited
+  if (msg.removedAt) {
+    res.status(403).json({ error: "Removed messages cannot be edited" });
+    return;
+  }
+
+  // 5-minute window
+  const ageMs = Date.now() - msg.createdAt.getTime();
+  if (ageMs > 5 * 60 * 1000) {
+    res.status(403).json({ error: "Edit window has passed (5 minutes)" });
+    return;
+  }
+
+  const now = new Date();
+  await db
+    .update(jobMessagesTable)
+    .set({ body, editedAt: now })
+    .where(eq(jobMessagesTable.id, messageId));
+
+  const updated = { ...msg, body, editedAt: now };
+  const serialized = serializeMessage(updated, []);
+  fanOutSse(ctx.conversation.id, "message_edited", serialized);
+
+  res.json(serialized);
+});
+
+// ── POST remove message ───────────────────────────────────────────────────────
+
+router.post("/:jobId/messages/:messageId/remove", async (req: Request, res: Response) => {
+  const ctx = await authorizeConversation(req, res);
+  if (!ctx) return;
+
+  const messageId = String(req.params.messageId);
+
+  const [msg] = await db
+    .select()
+    .from(jobMessagesTable)
+    .where(
+      and(
+        eq(jobMessagesTable.id, messageId),
+        eq(jobMessagesTable.conversationId, ctx.conversation.id),
+      ),
+    )
+    .limit(1);
+
+  if (!msg) {
+    res.status(404).json({ error: "Message not found" });
+    return;
+  }
+
+  // System messages cannot be removed
+  if (msg.messageType === "system" || msg.senderType === "system") {
+    res.status(403).json({ error: "System messages cannot be removed" });
+    return;
+  }
+
+  // Only sender or admin/staff can remove
+  const isOwner =
+    msg.senderUserId === (ctx.caller.providerId ?? ctx.caller.userId) ||
+    (ctx.caller.role === "customer" && msg.senderType === "customer");
+  const isAdminOrStaff = ctx.caller.role === "admin" || ctx.caller.role === "staff";
+
+  if (!isOwner && !isAdminOrStaff) {
+    res.status(403).json({ error: "Cannot remove another user's message" });
+    return;
+  }
+
+  if (msg.removedAt) {
+    res.json({ ok: true, message: "Already removed" });
+    return;
+  }
+
+  await db
+    .update(jobMessagesTable)
+    .set({ removedAt: new Date(), body: null })
+    .where(eq(jobMessagesTable.id, messageId));
+
+  fanOutSse(ctx.conversation.id, "message_removed", { id: messageId, conversationId: ctx.conversation.id });
+
+  res.json({ ok: true });
+});
+
+// ── POST report message ───────────────────────────────────────────────────────
+
+router.post("/:jobId/messages/:messageId/report", async (req: Request, res: Response) => {
+  const ctx = await authorizeConversation(req, res);
+  if (!ctx) return;
+
+  const messageId = String(req.params.messageId);
+  const { reason, explanation } = req.body as { reason?: string; explanation?: string };
+
+  const VALID_REASONS = [
+    "inappropriate",
+    "harassment",
+    "unsafe_request",
+    "suspected_fraud",
+    "private_information",
+    "other",
+  ];
+  if (!reason || !VALID_REASONS.includes(reason)) {
+    res.status(400).json({ error: `reason must be one of: ${VALID_REASONS.join(", ")}` });
+    return;
+  }
+
+  const [msg] = await db
+    .select({ id: jobMessagesTable.id })
+    .from(jobMessagesTable)
+    .where(
+      and(
+        eq(jobMessagesTable.id, messageId),
+        eq(jobMessagesTable.conversationId, ctx.conversation.id),
+      ),
+    )
+    .limit(1);
+
+  if (!msg) {
+    res.status(404).json({ error: "Message not found" });
+    return;
+  }
+
+  await db.insert(jobMessageReportsTable).values({
+    id: generateId(),
+    messageId,
+    reportedByUserId: ctx.caller.providerId ?? ctx.caller.userId ?? null,
+    reportedByGuestAccessId: null,
+    reason,
+    explanation: explanation ?? null,
+    status: "pending",
+  });
+
+  res.status(201).json({ ok: true });
+});
+
+// ── POST attachment upload URL ────────────────────────────────────────────────
+
+/**
+ * POST /api/jobs/:jobId/messages/attachments/upload-url
+ * Returns a presigned GCS PUT URL for a chat photo.
+ */
+router.post("/:jobId/messages/attachments/upload-url", async (req: Request, res: Response) => {
+  const ctx = await authorizeConversation(req, res);
+  if (!ctx) return;
+
+  if (ctx.conversation.conversationStatus !== "active") {
+    res.status(403).json({ error: "Conversation is not active" });
+    return;
+  }
+
+  const { contentType, size, name } = req.body as {
+    contentType?: string;
+    size?: number;
+    name?: string;
+  };
+
+  if (!contentType || !size) {
+    res.status(400).json({ error: "contentType and size are required" });
+    return;
+  }
+
+  const mimeBase = contentType.split(";")[0].trim().toLowerCase();
+  if (!ALLOWED_CHAT_IMAGE_TYPES.has(mimeBase)) {
+    res.status(400).json({ error: "Only image/jpeg, image/png, image/webp are accepted for chat attachments" });
+    return;
+  }
+
+  if (!Number.isFinite(size) || size <= 0 || size > MAX_CHAT_FILE_SIZE) {
+    res.status(400).json({ error: `File size must be between 1 byte and ${MAX_CHAT_FILE_SIZE / 1024 / 1024} MB` });
+    return;
+  }
+
+  try {
+    const uploadURL = await objectStorageService.getObjectEntityUploadURL();
+    const objectPath = objectStorageService.normalizeObjectEntityPath(uploadURL);
+
+    // Record token for validation
+    const tokenId = generateId();
+    const expiresAt = new Date(Date.now() + 2 * 60 * 60 * 1000);
+    await db.insert(mediaUploadTokensTable).values({
+      id: tokenId,
+      objectPath,
+      contentType: mimeBase,
+      sizeBytes: size,
+      expiresAt,
+    });
+
+    res.json({ uploadURL, objectPath, uploadTokenId: tokenId, metadata: { name, size, contentType } });
+  } catch (err) {
+    logger.error({ err }, "Failed to generate chat attachment upload URL");
+    res.status(500).json({ error: "Failed to generate upload URL" });
+  }
+});
+
+// ── POST admin access ─────────────────────────────────────────────────────────
+
+/**
+ * POST /api/jobs/:jobId/conversations/admin-access
+ * Requires admin/staff JWT. Records access and adds admin as participant.
+ */
+router.post("/:jobId/conversations/admin-access", async (req: Request, res: Response) => {
+  const caller = resolveCaller(req);
+  if (!caller) {
+    res.status(401).json({ error: "Authentication required" });
+    return;
+  }
+  if (caller.role !== "admin" && caller.role !== "staff") {
+    res.status(403).json({ error: "Admin or staff access required" });
+    return;
+  }
+
+  const conversationId = String(req.params.jobId);
+  const { reason } = req.body as { reason?: string };
+
+  if (!reason) {
+    res.status(400).json({ error: "reason is required" });
+    return;
+  }
+
+  const [conversation] = await db
+    .select()
+    .from(jobConversationsTable)
+    .where(eq(jobConversationsTable.id, conversationId))
+    .limit(1);
+
+  if (!conversation) {
+    res.status(404).json({ error: "Conversation not found" });
+    return;
+  }
+
+  const administratorId = caller.userId ?? "unknown";
+
+  // Record admin access
+  await db.insert(jobChatAdminAccessTable).values({
+    id: generateId(),
+    conversationId,
+    administratorId,
+    accessReason: reason,
+    sentMessage: false,
+  });
+
+  // Add admin as participant if not already present
+  await db
+    .insert(jobConversationParticipantsTable)
+    .values({
+      id: generateId(),
+      conversationId,
+      participantType: "admin",
+      userId: administratorId,
+      guestAccessId: null,
+      organizationId: null,
+    })
+    .onConflictDoNothing();
+
+  // Load message history
+  const messages = await db
+    .select()
+    .from(jobMessagesTable)
+    .where(eq(jobMessagesTable.conversationId, conversationId))
+    .orderBy(jobMessagesTable.createdAt);
+
+  const serialized = messages.map((m) => serializeMessage(m, []));
+
+  res.json({ conversation, messages: serialized });
+});
+
+export default router;
+export { markConversationReadOnly, postSystemMessage } from "../lib/chatService";

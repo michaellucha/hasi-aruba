@@ -9,6 +9,8 @@ import { eq, desc, and, isNull, inArray, sql, or, ne } from "drizzle-orm";
 import { requireAuth, type AuthenticatedRequest } from "../lib/auth";
 import { generateId } from "../lib/tokens";
 import { notify, notifyAdmin } from "../lib/notify";
+import { openJobConversation, postSystemMessage } from "../lib/chatService";
+import { logger } from "../lib/logger";
 import { sendEmail, directChangesRequestedEmail, directCompletionApprovedEmail, directCompletionRejectedEmail } from "../lib/email";
 import { ObjectStorageService } from "../lib/objectStorage";
 import { generateInvoicePdf, generateProofOfWorkPdf } from "../lib/directInvoicePdf";
@@ -321,7 +323,29 @@ router.post("/assignments/:id/accept", async (req, res) => {
     linkPath: `/admin/direct/assignments/${assignmentId}`,
   }).catch(() => {});
 
-  res.json({ ok: true });
+  // Open (or reactivate) the chat conversation for this direct assignment — awaited so
+  // conversationId is returned in the response. Non-fatal: failure is logged but does not block accept.
+  let chatConversationId: string | null = null;
+  try {
+    chatConversationId = await openJobConversation({
+      jobType: "direct",
+      directAssignmentId: assignmentId,
+      providerId: pid,
+      conversationType: "direct",
+      providerUserId: pid,
+      orgUserId: row.assignment.createdBy ?? undefined,
+      organizationId: row.assignment.clientOrgId ?? undefined,
+    });
+    postSystemMessage(
+      chatConversationId,
+      `direct_accepted:${assignmentId}:${pid}`,
+      `${row.assignment.assignmentNumber} — provider has accepted the assignment.`,
+    ).catch(() => {});
+  } catch (err) {
+    logger.warn({ err }, "openJobConversation failed after direct assignment acceptance");
+  }
+
+  res.json({ ok: true, conversationId: chatConversationId });
 });
 
 // ─── Decline assignment ───────────────────────────────────────────────────────

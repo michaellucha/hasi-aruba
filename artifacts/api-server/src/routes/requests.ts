@@ -18,6 +18,7 @@ import { logger } from "../lib/logger";
 import { triggerGeneralRelease, inviteMoreProviders } from "../lib/autoRelease";
 import { autoPublishResponse } from "../lib/autoPublish";
 import { notify, notifyCustomersByRequest, deactivateCustomerPushSubscriptions } from "../lib/notify";
+import { openJobConversation, postSystemMessage } from "../lib/chatService";
 
 const router = Router();
 
@@ -651,8 +652,30 @@ router.post("/comparison/:token/select", async (req, res) => {
   }
 
   await logAudit({ actor: request.email, action: "select_provider", entityType: "request", entityId: request.id, description: `Selected provider ${provider?.displayName}` });
+
+  // Open (or reactivate) the chat conversation for this job — awaited so conversationId
+  // is returned in the response. Non-fatal: failure is logged but does not block selection.
+  let conversationId: string | null = null;
+  try {
+    conversationId = await openJobConversation({
+      jobType: "marketplace",
+      requestId: request.id,
+      providerId: response.providerId,
+      conversationType: "marketplace",
+      customerRequestId: request.id,
+      providerUserId: response.providerId,
+    });
+    postSystemMessage(
+      conversationId,
+      `provider_selected:${request.id}:${response.providerId}`,
+      `${provider?.displayName ?? "Your provider"} has been selected for your request.`,
+    ).catch(() => {});
+  } catch (err) {
+    logger.error({ err }, "openJobConversation failed after provider selection");
+  }
+
   const returnedJobId = existingInspectionJob ? existingInspectionJob.id : jobId;
-  res.json({ message: "Provider selected", jobId: returnedJobId, confirmationToken });
+  res.json({ message: "Provider selected", jobId: returnedJobId, confirmationToken, conversationId });
 });
 
     // POST /api/requests/comparison/:token/accept-inspection
@@ -781,7 +804,28 @@ router.post("/comparison/:token/select", async (req, res) => {
     }
 
     await logAudit({ actor: request.email, action: "accept_inspection", entityType: "request", entityId: request.id, description: `Customer accepted inspection from ${provider?.displayName}` });
-    res.json({ message: "Inspection accepted" });
+
+    // Open inspection chat conversation — awaited so conversationId is returned in the response
+    let inspectionConversationId: string | null = null;
+    try {
+      inspectionConversationId = await openJobConversation({
+        jobType: "marketplace",
+        requestId: request.id,
+        providerId: response.providerId,
+        conversationType: "marketplace",
+        customerRequestId: request.id,
+        providerUserId: response.providerId,
+      });
+      postSystemMessage(
+        inspectionConversationId,
+        `inspection_accepted:${request.id}:${response.providerId}`,
+        `${provider?.displayName ?? "Your provider"} has been scheduled for an inspection.`,
+      ).catch(() => {});
+    } catch (err) {
+      logger.error({ err }, "openJobConversation failed after inspection acceptance");
+    }
+
+    res.json({ message: "Inspection accepted", conversationId: inspectionConversationId });
     });
 
 

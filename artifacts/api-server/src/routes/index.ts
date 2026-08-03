@@ -14,6 +14,7 @@ import settingsRouter from "./settings";
 import storageRouter from "./storage";
 import notificationsRouter from "./notifications";
 import hasiAssistRouter from "./hasi-assist";
+import chatRouter from "./chat";
 
 const router: IRouter = Router();
 
@@ -32,5 +33,6 @@ router.use("/settings", settingsRouter);
 router.use(storageRouter);
 router.use("/notifications", notificationsRouter);
 router.use("/hasi-assist", hasiAssistRouter);
+router.use("/jobs", chatRouter);
 
 export default router;

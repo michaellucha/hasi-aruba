@@ -18,6 +18,7 @@
 import {
   db, jobsTable, customerRequestsTable, providerProfilesTable,
   antiBypassResponsesTable, platformSettingsTable, providerResponsesTable,
+  jobConversationsTable,
 } from "@workspace/db";
 import { eq, and, isNull, isNotNull, lt, gt, sql, or } from "drizzle-orm";
 import { generateId } from "./tokens";
@@ -316,6 +317,54 @@ export async function sendGroupedOptionNotifications(): Promise<void> {
   }
 }
 
+// ─── Conversation follow-up period expiry ─────────────────────────────────────
+
+/**
+ * Mark conversations as read_only when the job has been completed and the
+ * configurable follow-up period (default 7 days) has elapsed.
+ */
+export async function expireCompletedConversations(): Promise<void> {
+  try {
+    // Marketplace: mark read_only when the request's completion status history entry
+    // is older than 7 days (using request_status_history.created_at as the
+    // completion timestamp — the most accurate signal available).
+    await db.execute(sql`
+      UPDATE job_conversations jc
+      SET conversation_status = 'read_only',
+          read_only_at = NOW()
+      WHERE jc.conversation_status = 'active'
+        AND jc.job_type = 'marketplace'
+        AND EXISTS (
+          SELECT 1
+          FROM request_status_history rsh
+          WHERE rsh.request_id = jc.request_id
+            AND rsh.status = 'completed'
+            AND rsh.created_at < NOW() - INTERVAL '7 days'
+        )
+    `);
+
+    // Direct: mark read_only when the assignment reached a terminal billing state
+    // (admin_approved / ready_for_invoice / invoiced) more than 7 days ago.
+    // Uses admin_approved_at as the most reliable completion timestamp.
+    await db.execute(sql`
+      UPDATE job_conversations jc
+      SET conversation_status = 'read_only',
+          read_only_at = NOW()
+      WHERE jc.conversation_status = 'active'
+        AND jc.job_type = 'direct'
+        AND EXISTS (
+          SELECT 1
+          FROM direct_assignments da
+          WHERE da.id = jc.direct_assignment_id
+            AND da.status IN ('admin_approved', 'ready_for_invoice', 'invoiced')
+            AND da.admin_approved_at < NOW() - INTERVAL '7 days'
+        )
+    `);
+  } catch (err) {
+    logger.error({ err }, "expireCompletedConversations failed");
+  }
+}
+
 /** Start all background jobs (call once on server startup). */
 export function startBackgroundJobs(): void {
   const run = async () => {
@@ -330,6 +379,9 @@ export function startBackgroundJobs(): void {
     );
     await sendGroupedOptionNotifications().catch(err =>
       logger.error({ err }, "Grouped option notifications job failed"),
+    );
+    await expireCompletedConversations().catch(err =>
+      logger.error({ err }, "Conversation expiry job failed"),
     );
   };
   run();
