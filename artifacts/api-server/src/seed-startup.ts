@@ -596,28 +596,31 @@ function hashPassword(plain: string): string {
 }
 
 const CATEGORIES = [
-  { id: "cat-001", name: "Plumbing", nameEs: "Plomería", slug: "plumbing", sortOrder: 1 },
-  { id: "cat-002", name: "Electrical", nameEs: "Electricidad", slug: "electrical", sortOrder: 2 },
-  { id: "cat-003", name: "Air Conditioning & Refrigeration", nameEs: "Aire Acondicionado y Refrigeración", slug: "ac-refrigeration", sortOrder: 3 },
-  { id: "cat-004", name: "Painting", nameEs: "Pintura", slug: "painting", sortOrder: 4 },
-  { id: "cat-005", name: "Tiling & Flooring", nameEs: "Azulejos y Pisos", slug: "tiling-flooring", sortOrder: 5 },
-  { id: "cat-006", name: "Carpentry & Woodwork", nameEs: "Carpintería", slug: "carpentry", sortOrder: 6 },
-  { id: "cat-007", name: "Masonry & Construction", nameEs: "Albañilería y Construcción", slug: "masonry", sortOrder: 7 },
-  { id: "cat-008", name: "Landscaping & Gardening", nameEs: "Jardinería y Paisajismo", slug: "landscaping", sortOrder: 8 },
-  { id: "cat-009", name: "Pool Maintenance", nameEs: "Mantenimiento de Piscinas", slug: "pool-maintenance", sortOrder: 9 },
-  { id: "cat-010", name: "Cleaning Services", nameEs: "Servicios de Limpieza", slug: "cleaning", sortOrder: 10 },
-  { id: "cat-011", name: "Moving & Hauling", nameEs: "Mudanzas y Transporte", slug: "moving", sortOrder: 11 },
-  { id: "cat-012", name: "Appliance Repair", nameEs: "Reparación de Electrodomésticos", slug: "appliance-repair", sortOrder: 12 },
-  { id: "cat-013", name: "IT & Electronics", nameEs: "Tecnología y Electrónica", slug: "it-electronics", sortOrder: 13 },
-  { id: "cat-014", name: "Security Systems", nameEs: "Sistemas de Seguridad", slug: "security", sortOrder: 14 },
-  { id: "cat-015", name: "Roofing & Waterproofing", nameEs: "Techos e Impermeabilización", slug: "roofing", sortOrder: 15 },
-  { id: "cat-016", name: "Pest Control", nameEs: "Control de Plagas", slug: "pest-control", sortOrder: 16 },
-  { id: "cat-017", name: "Vehicle Repair & Services", nameEs: "Reparación de Vehículos", slug: "vehicle-repair", sortOrder: 17 },
-  { id: "cat-018", name: "Healthcare & Wellness", nameEs: "Salud y Bienestar", slug: "healthcare", sortOrder: 18 },
-  { id: "cat-019", name: "Beauty & Personal Care", nameEs: "Belleza y Cuidado Personal", slug: "beauty", sortOrder: 19 },
-  { id: "cat-020", name: "Photography & Video", nameEs: "Fotografía y Video", slug: "photography", sortOrder: 20 },
-  { id: "cat-021", name: "Event Services", nameEs: "Servicios para Eventos", slug: "events", sortOrder: 21 },
-  { id: "cat-099", name: "Other", nameEs: "Otro", slug: "other", sortOrder: 99 },
+  // ── Active property-maintenance categories (launch order) ──────────────
+  { id: "cat-000", name: "General Handyman & Maintenance", nameEs: "Mantenimiento General del Hogar", slug: "general-handyman-maintenance", sortOrder: 1, isActive: true },
+  { id: "cat-001", name: "Plumbing", nameEs: "Plomería", slug: "plumbing", sortOrder: 2, isActive: true },
+  { id: "cat-002", name: "Electrical", nameEs: "Electricidad", slug: "electrical", sortOrder: 3, isActive: true },
+  { id: "cat-003", name: "Air Conditioning & Refrigeration", nameEs: "Aire Acondicionado y Refrigeración", slug: "ac-refrigeration", sortOrder: 4, isActive: true },
+  { id: "cat-012", name: "Appliance Repair", nameEs: "Reparación de Electrodomésticos", slug: "appliance-repair", sortOrder: 5, isActive: true },
+  { id: "cat-004", name: "Painting", nameEs: "Pintura", slug: "painting", sortOrder: 6, isActive: true },
+  { id: "cat-005", name: "Tiling & Flooring", nameEs: "Azulejos y Pisos", slug: "tiling-flooring", sortOrder: 7, isActive: true },
+  { id: "cat-006", name: "Carpentry & Woodwork", nameEs: "Carpintería", slug: "carpentry", sortOrder: 8, isActive: true },
+  { id: "cat-007", name: "Masonry & Construction", nameEs: "Albañilería y Construcción", slug: "masonry", sortOrder: 9, isActive: true },
+  { id: "cat-015", name: "Roofing & Waterproofing", nameEs: "Techos e Impermeabilización", slug: "roofing", sortOrder: 10, isActive: true },
+  { id: "cat-008", name: "Landscaping & Gardening", nameEs: "Jardinería y Paisajismo", slug: "landscaping", sortOrder: 11, isActive: true },
+  { id: "cat-009", name: "Pool Maintenance", nameEs: "Mantenimiento de Piscinas", slug: "pool-maintenance", sortOrder: 12, isActive: true },
+  { id: "cat-010", name: "Cleaning Services", nameEs: "Servicios de Limpieza", slug: "cleaning", sortOrder: 13, isActive: true },
+  { id: "cat-016", name: "Pest Control", nameEs: "Control de Plagas", slug: "pest-control", sortOrder: 14, isActive: true },
+  { id: "cat-014", name: "Security Systems", nameEs: "Sistemas de Seguridad", slug: "security", sortOrder: 15, isActive: true },
+  { id: "cat-011", name: "Moving & Hauling", nameEs: "Mudanzas y Transporte", slug: "moving", sortOrder: 16, isActive: true },
+  { id: "cat-013", name: "Home Electronics & Installation", nameEs: "Electrónica del Hogar e Instalación", slug: "home-electronics-installation", sortOrder: 17, isActive: true },
+  { id: "cat-099", name: "Other Property Maintenance", nameEs: "Otro Mantenimiento de Propiedad", slug: "other-property-maintenance", sortOrder: 18, isActive: true },
+  // ── Hidden (non-property) — preserved for possible future re-activation ──
+  { id: "cat-017", name: "Vehicle Repair & Services", nameEs: "Reparación de Vehículos", slug: "vehicle-repair", sortOrder: 19, isActive: false },
+  { id: "cat-018", name: "Healthcare & Wellness", nameEs: "Salud y Bienestar", slug: "healthcare", sortOrder: 20, isActive: false },
+  { id: "cat-019", name: "Beauty & Personal Care", nameEs: "Belleza y Cuidado Personal", slug: "beauty", sortOrder: 21, isActive: false },
+  { id: "cat-020", name: "Photography & Video", nameEs: "Fotografía y Video", slug: "photography", sortOrder: 22, isActive: false },
+  { id: "cat-021", name: "Event Services", nameEs: "Servicios para Eventos", slug: "events", sortOrder: 23, isActive: false },
 ];
 
 const AREAS = [
@@ -643,6 +646,68 @@ export async function runSeed(): Promise<void> {
   if (existingCats.length === 0) {
     await db.insert(serviceCategoriesTable).values(CATEGORIES);
     logger.info(`Seeded ${CATEGORIES.length} categories`);
+  }
+
+  // ── Category migration: property-maintenance launch list ──────────────────
+  // Runs on every boot; all operations are safe to re-run.
+  {
+    // Insert new General Handyman & Maintenance category if not present
+    await db.insert(serviceCategoriesTable)
+      .values({ id: "cat-000", name: "General Handyman & Maintenance", nameEs: "Mantenimiento General del Hogar", slug: "general-handyman-maintenance", sortOrder: 1, isActive: true })
+      .onConflictDoNothing();
+
+    // Rename IT & Electronics → Home Electronics & Installation
+    await db.update(serviceCategoriesTable)
+      .set({ name: "Home Electronics & Installation", nameEs: "Electrónica del Hogar e Instalación", slug: "home-electronics-installation", sortOrder: 17 })
+      .where(eq(serviceCategoriesTable.id, "cat-013"));
+
+    // Rename "Other" → "Other Property Maintenance"
+    // Legacy seed.ts used sequential IDs so "Other" may be cat-022 (not cat-099).
+    // Locate it by slug to cover both ID layouts, then fall back to inserting cat-099.
+    const legacyOther = await db
+      .select({ id: serviceCategoriesTable.id })
+      .from(serviceCategoriesTable)
+      .where(eq(serviceCategoriesTable.slug, "other"))
+      .limit(1);
+    if (legacyOther.length > 0) {
+      await db.update(serviceCategoriesTable)
+        .set({ name: "Other Property Maintenance", nameEs: "Otro Mantenimiento de Propiedad", slug: "other-property-maintenance", sortOrder: 18, isActive: true })
+        .where(eq(serviceCategoriesTable.id, legacyOther[0].id));
+    } else {
+      // cat-099 already has the right data (fresh install from new seed); ensure sortOrder is correct
+      await db.update(serviceCategoriesTable)
+        .set({ name: "Other Property Maintenance", nameEs: "Otro Mantenimiento de Propiedad", slug: "other-property-maintenance", sortOrder: 18 })
+        .where(eq(serviceCategoriesTable.id, "cat-099"));
+    }
+
+    // Update sort orders for reordered active categories
+    const sortUpdates: Array<{ id: string; sortOrder: number }> = [
+      { id: "cat-001", sortOrder: 2 },   // Plumbing
+      { id: "cat-002", sortOrder: 3 },   // Electrical
+      { id: "cat-003", sortOrder: 4 },   // Air Conditioning
+      { id: "cat-012", sortOrder: 5 },   // Appliance Repair
+      { id: "cat-004", sortOrder: 6 },   // Painting
+      { id: "cat-005", sortOrder: 7 },   // Tiling & Flooring
+      { id: "cat-006", sortOrder: 8 },   // Carpentry & Woodwork
+      { id: "cat-007", sortOrder: 9 },   // Masonry & Construction
+      { id: "cat-015", sortOrder: 10 },  // Roofing & Waterproofing
+      { id: "cat-008", sortOrder: 11 },  // Landscaping & Gardening
+      { id: "cat-009", sortOrder: 12 },  // Pool Maintenance
+      { id: "cat-010", sortOrder: 13 },  // Cleaning Services
+      { id: "cat-016", sortOrder: 14 },  // Pest Control
+      { id: "cat-014", sortOrder: 15 },  // Security Systems
+      { id: "cat-011", sortOrder: 16 },  // Moving & Hauling
+    ];
+    for (const { id, sortOrder } of sortUpdates) {
+      await db.update(serviceCategoriesTable).set({ sortOrder }).where(eq(serviceCategoriesTable.id, id));
+    }
+
+    // Hide non-property categories (preserved in DB; admin can re-enable)
+    await db.update(serviceCategoriesTable)
+      .set({ isActive: false })
+      .where(inArray(serviceCategoriesTable.id, ["cat-017", "cat-018", "cat-019", "cat-020", "cat-021"]));
+
+    logger.info("Category migration applied: property-maintenance launch list");
   }
 
   const existingAreas = await db.select({ id: arubaAreasTable.id }).from(arubaAreasTable).limit(1);

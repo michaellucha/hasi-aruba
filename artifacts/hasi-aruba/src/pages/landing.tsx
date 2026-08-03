@@ -20,21 +20,28 @@ import {
   Wrench,
 } from 'lucide-react';
 
-// Category icon map (best-effort by keyword)
+// Category icon map (keyword-matched against the localised category name)
 function categoryIcon(name: string) {
   const n = name.toLowerCase();
-  if (n.includes('clean')) return '🧹';
+  if (n.includes('handyman')) return '🔨';
   if (n.includes('plumb')) return '🔧';
-  if (n.includes('electr')) return '⚡';
+  // "electrical" but NOT "electronics" (electronics matched further down)
+  if (n.includes('electr') && !n.includes('electronics')) return '⚡';
+  if (n.includes('condition') || n.includes('refriger')) return '❄️';
+  if (n.includes('appliance')) return '⚙️';
   if (n.includes('paint')) return '🎨';
-  if (n.includes('garden') || n.includes('lawn')) return '🌿';
-  if (n.includes('ac') || n.includes('air') || n.includes('cool')) return '❄️';
-  if (n.includes('moving') || n.includes('transport')) return '📦';
+  if (n.includes('tile') || n.includes('tiling') || n.includes('floor')) return '🪟';
+  if (n.includes('carpent') || n.includes('woodwork')) return '🪚';
+  if (n.includes('mason') || n.includes('construc')) return '🧱';
+  if (n.includes('roof') || n.includes('waterproof')) return '🏗️';
+  if (n.includes('garden') || n.includes('landscap')) return '🌿';
+  if (n.includes('pool')) return '🏊';
+  if (n.includes('clean')) return '🧹';
   if (n.includes('pest')) return '🐛';
-  if (n.includes('tile') || n.includes('floor')) return '🏠';
-  if (n.includes('security') || n.includes('camera')) return '🔒';
-  if (n.includes('it') || n.includes('computer') || n.includes('tech')) return '💻';
-  if (n.includes('car') || n.includes('auto')) return '🚗';
+  if (n.includes('security')) return '🔒';
+  if (n.includes('moving') || n.includes('haul')) return '📦';
+  if (n.includes('electronics') || n.includes('home electron')) return '📺';
+  if (n.includes('vehicle') || n.includes('auto')) return '🚗';
   return '🛠️';
 }
 
