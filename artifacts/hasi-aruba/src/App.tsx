@@ -59,6 +59,8 @@ import AdminDirectClientOrgsPage from '@/pages/admin/direct-client-orgs';
 import AdminDirectAssignmentDetailPage from '@/pages/admin/direct-assignment-detail';
 import AdminDirectInvoicesPage from '@/pages/admin/direct-invoices';
 import AdminDirectInvoiceDetailPage from '@/pages/admin/direct-invoice-detail';
+import AdminReportedMessagesPage from '@/pages/admin/reported-messages';
+import AdminJobChatPage from '@/pages/admin/job-chat';
 
 import MyRequestsPage from '@/pages/my-requests';
 import FindRequestPage from '@/pages/find-request';
@@ -271,6 +273,16 @@ function Router() {
       <Route path="/admin/direct">
         <ProtectedRoute requiredRole="admin" redirectTo="/admin/login">
           <AdminDirectPage />
+        </ProtectedRoute>
+      </Route>
+      <Route path="/admin/reported-messages">
+        <ProtectedRoute requiredRole="admin" redirectTo="/admin/login">
+          <AdminReportedMessagesPage />
+        </ProtectedRoute>
+      </Route>
+      <Route path="/admin/conversations/:jobId">
+        <ProtectedRoute requiredRole="admin" redirectTo="/admin/login">
+          <AdminJobChatPage />
         </ProtectedRoute>
       </Route>
 

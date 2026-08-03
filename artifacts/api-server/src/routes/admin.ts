@@ -1,5 +1,5 @@
 import { Router } from "express";
-import { db, customerRequestsTable, providerAccountsTable, providerProfilesTable, providerServicesTable, providerAreasTable, requestProviderInvitesTable, providerResponsesTable, jobsTable, reviewsTable, monthlyStatementsTable, statementItemsTable, providerFeeEntriesTable, auditLogsTable, requestStatusHistoryTable, jobStatusHistoryTable, serviceCategoriesTable, arubaAreasTable, platformSettingsTable, requestMediaTable, requestOpportunityEventsTable, jobOriginRecordsTable, providerAgreementsTable, providerInvoiceTemplatesTable } from "@workspace/db";
+import { db, customerRequestsTable, providerAccountsTable, providerProfilesTable, providerServicesTable, providerAreasTable, requestProviderInvitesTable, providerResponsesTable, jobsTable, reviewsTable, monthlyStatementsTable, statementItemsTable, providerFeeEntriesTable, auditLogsTable, requestStatusHistoryTable, jobStatusHistoryTable, serviceCategoriesTable, arubaAreasTable, platformSettingsTable, requestMediaTable, requestOpportunityEventsTable, jobOriginRecordsTable, providerAgreementsTable, providerInvoiceTemplatesTable, jobConversationsTable, jobConversationParticipantsTable, jobMessagesTable, jobMessageAttachmentsTable, jobMessageReportsTable, jobChatAdminAccessTable } from "@workspace/db";
 import { eq, and, desc, count, sum, sql, gte, lt, lte, like, or, inArray, isNull } from "drizzle-orm";
 import { requireAuth, type AuthenticatedRequest } from "../lib/auth";
 import { generateId, generateSecureToken } from "../lib/tokens";
@@ -848,6 +848,331 @@ router.get("/billing-summary", async (req, res) => {
   };
 
   res.json({ month, rows, totals });
+});
+
+// ── Admin Chat / Conversation endpoints ──────────────────────────────────────
+
+const VALID_ACCESS_REASONS = ["support", "reported_issue", "dispute", "safety", "technical"];
+
+/**
+ * POST /api/admin/jobs/:jobId/conversations/access
+ * Admin enters a conversation; records access + adds admin as participant.
+ */
+router.post("/jobs/:jobId/conversations/access", async (req, res) => {
+  const conversationId = req.params.jobId;
+  const { reason } = req.body as { reason?: string };
+
+  if (!reason || !VALID_ACCESS_REASONS.includes(reason)) {
+    res.status(400).json({ error: `reason must be one of: ${VALID_ACCESS_REASONS.join(", ")}` });
+    return;
+  }
+
+  const [conversation] = await db
+    .select()
+    .from(jobConversationsTable)
+    .where(eq(jobConversationsTable.id, conversationId))
+    .limit(1);
+
+  if (!conversation) {
+    res.status(404).json({ error: "Conversation not found" });
+    return;
+  }
+
+  const administratorId = (req as any).auth.sub as string;
+
+  // Record admin access
+  await db.insert(jobChatAdminAccessTable).values({
+    id: generateId(),
+    conversationId,
+    administratorId,
+    accessReason: reason,
+    sentMessage: false,
+  });
+
+  // Add admin as participant only if not already an active participant.
+  // job_conversation_participants has no unique index on (conversationId, userId),
+  // so we guard with an explicit existence check to avoid phantom duplicates.
+  const [existingParticipant] = await db
+    .select({ id: jobConversationParticipantsTable.id })
+    .from(jobConversationParticipantsTable)
+    .where(
+      and(
+        eq(jobConversationParticipantsTable.conversationId, conversationId),
+        eq(jobConversationParticipantsTable.participantType, "admin"),
+        eq(jobConversationParticipantsTable.userId, administratorId),
+        sql`${jobConversationParticipantsTable.removedAt} IS NULL`,
+      ),
+    )
+    .limit(1);
+
+  if (!existingParticipant) {
+    await db.insert(jobConversationParticipantsTable).values({
+      id: generateId(),
+      conversationId,
+      participantType: "admin",
+      userId: administratorId,
+    });
+  }
+
+  await logAudit({
+    actor: actorEmail(req),
+    actorRole: "admin",
+    action: "admin_chat_access",
+    entityType: "conversation",
+    entityId: conversationId,
+    description: `Admin entered conversation. Reason: ${reason}`,
+  });
+
+  // Load messages
+  const messages = await db
+    .select()
+    .from(jobMessagesTable)
+    .where(eq(jobMessagesTable.conversationId, conversationId))
+    .orderBy(jobMessagesTable.createdAt);
+
+  res.json({ conversation, messages });
+});
+
+/**
+ * GET /api/admin/jobs/:jobId/conversations
+ * Conversation view for admins.
+ *
+ * Metadata (conversation, participants, access history) is always returned
+ * so the UI can render the access-gate prompt.
+ *
+ * Message content (messages, attachments, reports) is ONLY returned when the
+ * calling admin already has an active participant row — i.e. they have
+ * previously called POST /conversations/access and been added to the
+ * conversation.  Until that point `messages` is omitted from the response.
+ */
+router.get("/jobs/:jobId/conversations", async (req, res) => {
+  const conversationId = req.params.jobId;
+  const adminId = (req as unknown as AuthenticatedRequest).auth.sub;
+
+  const [conversation] = await db
+    .select()
+    .from(jobConversationsTable)
+    .where(eq(jobConversationsTable.id, conversationId))
+    .limit(1);
+
+  if (!conversation) {
+    res.status(404).json({ error: "Conversation not found" });
+    return;
+  }
+
+  const [participants, accessHistory] = await Promise.all([
+    db.select().from(jobConversationParticipantsTable)
+      .where(eq(jobConversationParticipantsTable.conversationId, conversationId)),
+    db.select().from(jobChatAdminAccessTable)
+      .where(eq(jobChatAdminAccessTable.conversationId, conversationId))
+      .orderBy(desc(jobChatAdminAccessTable.accessedAt)),
+  ]);
+
+  // Determine whether this admin is an active participant
+  const isParticipant = participants.some(
+    (p) => p.userId === adminId && p.participantType === "admin" && !p.removedAt,
+  );
+
+  // Only return sensitive message content to admins who have formally accessed
+  // this conversation (i.e. have an active participant row).
+  if (!isParticipant) {
+    res.json({ conversation, participants, accessHistory, isParticipant: false });
+    return;
+  }
+
+  const messages = await db
+    .select()
+    .from(jobMessagesTable)
+    .where(eq(jobMessagesTable.conversationId, conversationId))
+    .orderBy(jobMessagesTable.createdAt);
+
+  const msgIds = messages.map((m) => m.id);
+  const [attachments, reports] = await Promise.all([
+    msgIds.length > 0
+      ? db.select().from(jobMessageAttachmentsTable).where(inArray(jobMessageAttachmentsTable.messageId, msgIds))
+      : Promise.resolve([]),
+    msgIds.length > 0
+      ? db.select().from(jobMessageReportsTable).where(inArray(jobMessageReportsTable.messageId, msgIds))
+      : Promise.resolve([]),
+  ]);
+
+  const attachmentsByMsg = new Map<string, typeof attachments>();
+  for (const a of attachments) {
+    const list = attachmentsByMsg.get(a.messageId) ?? [];
+    list.push(a);
+    attachmentsByMsg.set(a.messageId, list);
+  }
+  const reportsByMsg = new Map<string, typeof reports>();
+  for (const r of reports) {
+    const list = reportsByMsg.get(r.messageId) ?? [];
+    list.push(r);
+    reportsByMsg.set(r.messageId, list);
+  }
+
+  const enrichedMessages = messages.map((m) => ({
+    ...m,
+    attachments: attachmentsByMsg.get(m.id) ?? [],
+    reports: reportsByMsg.get(m.id) ?? [],
+  }));
+
+  res.json({
+    conversation,
+    participants,
+    messages: enrichedMessages,
+    accessHistory,
+    isParticipant: true,
+  });
+});
+
+/**
+ * GET /api/admin/reports
+ * Paginated list of reported messages across all conversations.
+ *
+ * Authorization: any admin/staff may see report triage metadata (reason, status,
+ * reporter explanation, job context). However, the reported message body and
+ * sender details are PRIVATE chat content — they are only included when the
+ * calling admin is already an active participant in that conversation. This
+ * mirrors the same gate enforced by the conversation-detail endpoint.
+ */
+router.get("/reports", async (req, res) => {
+  const { status = "pending", page = "1", limit = "20" } = req.query as {
+    status?: string;
+    page?: string;
+    limit?: string;
+  };
+  const pageNum = Math.max(1, parseInt(page));
+  const limitNum = Math.min(100, Math.max(1, parseInt(limit)));
+  const offset = (pageNum - 1) * limitNum;
+  const adminId = (req as unknown as AuthenticatedRequest).auth.sub;
+
+  const whereClause = status !== "all" ? eq(jobMessageReportsTable.status, status) : undefined;
+
+  const [reports, [totalRow]] = await Promise.all([
+    db.select()
+      .from(jobMessageReportsTable)
+      .where(whereClause)
+      .orderBy(desc(jobMessageReportsTable.createdAt))
+      .limit(limitNum)
+      .offset(offset),
+    db.select({ count: count() }).from(jobMessageReportsTable).where(whereClause),
+  ]);
+
+  // Enrich with message + conversation context.
+  // Message body is only returned when the calling admin is an active participant
+  // in the corresponding conversation — otherwise it is redacted.
+  const enriched = await Promise.all(
+    reports.map(async (report) => {
+      const [message] = await db
+        .select()
+        .from(jobMessagesTable)
+        .where(eq(jobMessagesTable.id, report.messageId))
+        .limit(1);
+
+      const conversationId = message?.conversationId ?? null;
+      let requestId: string | null = null;
+      let requestNumber: string | null = null;
+
+      if (conversationId) {
+        const [conv] = await db
+          .select()
+          .from(jobConversationsTable)
+          .where(eq(jobConversationsTable.id, conversationId))
+          .limit(1);
+        if (conv?.requestId) {
+          requestId = conv.requestId;
+          const [reqRow] = await db
+            .select({ requestNumber: customerRequestsTable.requestNumber })
+            .from(customerRequestsTable)
+            .where(eq(customerRequestsTable.id, conv.requestId))
+            .limit(1);
+          requestNumber = reqRow?.requestNumber ?? null;
+        }
+      }
+
+      // Gate message body: only expose to admins who have accessed this conversation
+      let messageBody: string | null = null;
+      let messageSenderType: string | null = null;
+      let messageCreatedAt: Date | null = null;
+      let callerIsParticipant = false;
+
+      if (conversationId) {
+        const [participant] = await db
+          .select({ id: jobConversationParticipantsTable.id })
+          .from(jobConversationParticipantsTable)
+          .where(
+            and(
+              eq(jobConversationParticipantsTable.conversationId, conversationId),
+              eq(jobConversationParticipantsTable.participantType, "admin"),
+              eq(jobConversationParticipantsTable.userId, adminId),
+              sql`${jobConversationParticipantsTable.removedAt} IS NULL`,
+            ),
+          )
+          .limit(1);
+        callerIsParticipant = !!participant;
+      }
+
+      if (callerIsParticipant) {
+        messageBody = message?.body ?? null;
+        messageSenderType = message?.senderType ?? null;
+        messageCreatedAt = message?.createdAt ?? null;
+      }
+
+      return {
+        ...report,
+        messageBody,
+        messageSenderType,
+        messageCreatedAt,
+        conversationId,
+        requestId,
+        requestNumber,
+        // Let the UI know whether the admin can see full content or needs to access first
+        callerIsParticipant,
+      };
+    }),
+  );
+
+  res.json({ reports: enriched, total: totalRow.count, page: pageNum, limit: limitNum });
+});
+
+/**
+ * POST /api/admin/reports/:reportId/review
+ * Mark a report as reviewed or dismissed.
+ */
+router.post("/reports/:reportId/review", async (req, res) => {
+  const { action } = req.body as { action?: "reviewed" | "dismissed" };
+
+  if (!action || !["reviewed", "dismissed"].includes(action)) {
+    res.status(400).json({ error: "action must be 'reviewed' or 'dismissed'" });
+    return;
+  }
+
+  const [report] = await db
+    .select()
+    .from(jobMessageReportsTable)
+    .where(eq(jobMessageReportsTable.id, req.params.reportId))
+    .limit(1);
+
+  if (!report) {
+    res.status(404).json({ error: "Report not found" });
+    return;
+  }
+
+  const [updated] = await db
+    .update(jobMessageReportsTable)
+    .set({ status: action, reviewedBy: actorEmail(req), reviewedAt: new Date() })
+    .where(eq(jobMessageReportsTable.id, req.params.reportId))
+    .returning();
+
+  await logAudit({
+    actor: actorEmail(req),
+    actorRole: "admin",
+    action: `report_${action}`,
+    entityType: "message_report",
+    entityId: req.params.reportId,
+    description: `Report ${action} by admin`,
+  });
+
+  res.json(updated);
 });
 
 export default router;

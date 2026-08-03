@@ -20,6 +20,7 @@ import {
   LogOut,
   Menu,
   Handshake,
+  Flag,
 } from 'lucide-react';
 import { NotificationBell } from '@/components/notification-bell';
 import { PushOnboardingBanner } from '@/components/push-onboarding-banner';
@@ -54,9 +55,10 @@ export function AdminLayout({ children }: AdminLayoutProps) {
     {
       label: 'Communications',
       items: [
-        { name: t('admin.whatsapp'),    href: '/admin/whatsapp-queue',    icon: MessageSquare   },
-        { name: t('admin.emails'),      href: '/admin/email-outbox',      icon: Mail            },
-        { name: t('admin.audit'),       href: '/admin/audit-logs',        icon: FileSearch      },
+        { name: t('admin.whatsapp'),          href: '/admin/whatsapp-queue',       icon: MessageSquare },
+        { name: t('admin.emails'),            href: '/admin/email-outbox',         icon: Mail          },
+        { name: t('admin.reportedMessages'),  href: '/admin/reported-messages',    icon: Flag          },
+        { name: t('admin.audit'),             href: '/admin/audit-logs',           icon: FileSearch    },
       ],
     },
     {

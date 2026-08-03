@@ -645,6 +645,29 @@ router.post("/:jobId/messages", async (req: Request, res: Response) => {
 
   const serialized = serializeMessage(savedMsg, savedAttachments);
 
+  // If admin/staff, mark sentMessage = true on the LATEST access record for
+  // this admin/conversation pair only (not every historical row).
+  if (senderType === "admin" || senderType === "staff") {
+    const [latestAccess] = await db
+      .select({ id: jobChatAdminAccessTable.id })
+      .from(jobChatAdminAccessTable)
+      .where(
+        and(
+          eq(jobChatAdminAccessTable.conversationId, conversationId),
+          eq(jobChatAdminAccessTable.administratorId, ctx.caller.userId ?? ""),
+        ),
+      )
+      .orderBy(desc(jobChatAdminAccessTable.accessedAt))
+      .limit(1);
+
+    if (latestAccess) {
+      await db
+        .update(jobChatAdminAccessTable)
+        .set({ sentMessage: true })
+        .where(eq(jobChatAdminAccessTable.id, latestAccess.id));
+    }
+  }
+
   // Fan out via SSE
   fanOutSse(conversationId, "message", serialized);
 
@@ -964,6 +987,12 @@ router.post("/:jobId/conversations/admin-access", async (req: Request, res: Resp
     return;
   }
 
+  const VALID_ACCESS_REASONS = ["support", "reported_issue", "dispute", "safety", "technical"];
+  if (!VALID_ACCESS_REASONS.includes(reason)) {
+    res.status(400).json({ error: `reason must be one of: ${VALID_ACCESS_REASONS.join(", ")}` });
+    return;
+  }
+
   const administratorId = caller.userId ?? "unknown";
 
   // Record admin access
@@ -975,18 +1004,32 @@ router.post("/:jobId/conversations/admin-access", async (req: Request, res: Resp
     sentMessage: false,
   });
 
-  // Add admin as participant if not already present
-  await db
-    .insert(jobConversationParticipantsTable)
-    .values({
-      id: generateId(),
-      conversationId,
-      participantType: "admin",
-      userId: administratorId,
-      guestAccessId: null,
-      organizationId: null,
-    })
-    .onConflictDoNothing();
+  // Add admin as participant only if not already an active participant.
+  const [existingParticipant] = await db
+    .select({ id: jobConversationParticipantsTable.id })
+    .from(jobConversationParticipantsTable)
+    .where(
+      and(
+        eq(jobConversationParticipantsTable.conversationId, conversationId),
+        eq(jobConversationParticipantsTable.participantType, "admin"),
+        eq(jobConversationParticipantsTable.userId, administratorId),
+        sql`${jobConversationParticipantsTable.removedAt} IS NULL`,
+      ),
+    )
+    .limit(1);
+
+  if (!existingParticipant) {
+    await db
+      .insert(jobConversationParticipantsTable)
+      .values({
+        id: generateId(),
+        conversationId,
+        participantType: "admin",
+        userId: administratorId,
+        guestAccessId: null,
+        organizationId: null,
+      });
+  }
 
   // Load message history
   const messages = await db
