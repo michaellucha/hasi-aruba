@@ -7,6 +7,7 @@
  * Both return a Buffer you can upload to object storage.
  */
 import PDFDocument from "pdfkit";
+import sharp from "sharp";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -126,8 +127,15 @@ export async function generateInvoicePdf(data: InvoicePdfData): Promise<Buffer> 
     try {
       const maxLogoW = contentWidth * 0.35;
       const maxLogoH = 48;
+      // Read the intrinsic dimensions so we can calculate the actual rendered height.
+      // PDFKit's `fit` option scales proportionally, so a wide logo renders shorter than maxLogoH.
+      const imgMeta = await sharp(data.logoBuffer).metadata();
+      const nativeW = imgMeta.width ?? maxLogoW;
+      const nativeH = imgMeta.height ?? maxLogoH;
+      const scale = Math.min(maxLogoW / nativeW, maxLogoH / nativeH);
+      const renderedH = nativeH * scale;
       doc.image(data.logoBuffer, PAGE_MARGIN, headerY, { fit: [maxLogoW, maxLogoH] });
-      logoHeight = maxLogoH + 8;
+      logoHeight = renderedH + 8; // 8 px gap between logo bottom and provider name
     } catch {
       // If logo embedding fails, continue without it
     }

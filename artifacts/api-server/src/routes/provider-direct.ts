@@ -1274,7 +1274,10 @@ router.post("/invoices/:id/finalize", async (req, res) => {
         const logoFile = await objectStorageService.getObjectEntityFile(rawLogoUrl);
         const [downloaded] = await logoFile.download();
         // Convert to JPEG so PDFKit can always embed it
-        logoBuffer = await sharp(downloaded as unknown as Buffer).jpeg({ quality: 90 }).toBuffer();
+        logoBuffer = await sharp(downloaded as unknown as Buffer)
+          .flatten({ background: { r: 255, g: 255, b: 255 } }) // fill transparency before JPEG (JPEG has no alpha)
+          .jpeg({ quality: 90 })
+          .toBuffer();
       } catch {
         // Non-fatal: invoice generates without logo
       }
