@@ -1,0 +1,576 @@
+FINAL HASI ON-CALL REQUEST SYSTEM
+
+Replace all previous conflicting or incomplete on-call instructions with this consolidated version.
+
+On-call is a request option inside Hasi Aruba and Hasi Direct.
+
+It is not a service category.
+
+The purpose is simple:
+
+The customer or property manager submits an urgent maintenance issue, matching providers are notified immediately, interested providers respond, and the requester selects one.
+
+==================================================
+1. REQUEST OPTIONS
+==================================================
+
+After the user selects a maintenance service, ask:
+
+English:
+When do you need help?
+
+Spanish:
+¿Cuándo necesitas ayuda?
+
+Options:
+
+1. Schedule for later
+2. As soon as possible
+3. On-call now
+
+English labels:
+
+- Schedule for later
+- As soon as possible
+- On-call now
+
+Spanish labels:
+
+- Programar para más tarde
+- Lo antes posible
+- Servicio de guardia ahora
+
+Do not add “On-call” as a service category.
+
+==================================================
+2. ON-CALL REQUEST FORM
+==================================================
+
+When “On-call now” is selected, allow the requester to provide:
+
+- Service category
+- Short issue description
+- Photos
+- General area
+- Exact location or property
+- Map link
+- Preferred budget
+- Preferred hourly rate
+- Maximum authorized amount
+- Contact person
+- Contact number
+- Access instructions
+- Other relevant notes
+
+Protected information such as the exact address, access instructions, contact details, map link, and codes must remain hidden from providers until one provider is selected.
+
+Hasi Assist may organize the non-sensitive issue description through its existing sanitization and approval workflow.
+
+Hasi Assist must not automatically submit the request.
+
+==================================================
+3. WHICH PROVIDERS ARE NOTIFIED
+==================================================
+
+When an on-call request is submitted, immediately notify every provider who:
+
+- Is active
+- Is approved
+- Offers the requested service
+- Serves the requested area
+- Is eligible to receive jobs
+- Is not suspended, paused, or blocked
+
+Do not require providers to activate an “Available now” setting before receiving the alert.
+
+Every eligible provider may receive the on-call notification and decide whether to respond.
+
+==================================================
+4. PROVIDER NOTIFICATION
+==================================================
+
+Clearly label the alert:
+
+English:
+New on-call request
+
+Spanish:
+Nueva solicitud de guardia
+
+The notification may show:
+
+- Service category
+- General area
+- Short non-sensitive issue description
+- Preferred budget or rate when supplied
+- Time the request was submitted
+- Secure response link
+
+Before selection, do not show:
+
+- Exact property address
+- Map link
+- Access codes
+- Key or lockbox information
+- Customer phone number
+- Customer email
+- Guest information
+- Private company notes
+- Other protected information
+
+Send the alert through:
+
+- In-app notification
+- Push notification when enabled
+- Email fallback when necessary
+
+Push notification example:
+
+“New on-call AC request in Noord.”
+
+Do not place private information inside push notifications or emails.
+
+==================================================
+5. PROVIDER RESPONSE OPTIONS
+==================================================
+
+From the secure request link, providers may respond with:
+
+- Available now
+- Estimated arrival time
+- Call-out fee
+- Hourly rate
+- Fixed quotation
+- Inspection required
+- Ask a clarification question
+- Decline
+
+Providers should be able to enter a short note.
+
+Example:
+
+“I am available now and can arrive in approximately 45 minutes.”
+
+The provider response does not automatically assign the job.
+
+The provider must not see the exact address or protected access details before selection.
+
+==================================================
+6. PUBLIC HASI MARKETPLACE FLOW
+==================================================
+
+For public customers:
+
+1. Customer submits an on-call request.
+2. Matching providers are notified immediately.
+3. Providers submit their availability and pricing.
+4. The customer sees the valid responses.
+5. The customer selects one provider.
+6. The selected provider is assigned.
+7. The request closes to all other providers.
+8. The selected provider receives the protected job details.
+9. The private job conversation opens.
+10. The normal job workflow begins.
+
+Do not automatically assign the first provider who responds.
+
+The customer should remain in control of provider selection.
+
+Before selection, the customer may compare:
+
+- Provider response
+- Estimated arrival
+- Call-out fee
+- Hourly rate or quotation
+- Inspection requirement
+- Provider rating and public profile information
+
+==================================================
+7. HASI DIRECT FLOW
+==================================================
+
+For Hasi Direct:
+
+1. The authorized property manager selects a property.
+2. The property manager submits the on-call issue.
+3. Matching approved providers are notified.
+4. Providers respond with availability and pricing.
+5. The property manager selects one provider.
+6. The assignment closes to all other providers.
+7. The selected provider receives the protected property and access information.
+8. The private job conversation opens.
+9. Hasi Direct tracks the assignment through completion and invoicing.
+
+The provider later submits:
+
+- Completion description
+- Labour amount
+- Materials
+- Receipts
+- Completion photos
+- Final total
+
+The property manager marks the job complete.
+
+Only then does the job enter that provider’s invoice list.
+
+==================================================
+8. REQUESTER RESPONSE SCREEN
+==================================================
+
+After submitting an on-call request, show a clean mobile confirmation page.
+
+Include:
+
+- Confirmation message
+- Request reference
+- Current status
+- Number of provider responses when available
+- Track request button
+- Hasi support contact card
+
+Confirmation text:
+
+English:
+
+“Your on-call request has been submitted. Matching professionals have been notified, and you will receive an update when a provider responds.”
+
+Spanish:
+
+“Tu solicitud de guardia ha sido enviada. Los profesionales correspondientes han sido notificados y recibirás una actualización cuando un proveedor responda.”
+
+Buttons:
+
+- Track request
+- View provider responses
+- Call Hasi Aruba
+- Message Hasi Aruba
+
+==================================================
+9. HASI SUPPORT CONTACT
+==================================================
+
+After a valid on-call request is submitted, show:
+
+English:
+
+“Need help with your on-call request?”
+
+“Call Hasi Aruba at 5643480.”
+
+Spanish:
+
+“¿Necesitas ayuda con tu solicitud de guardia?”
+
+“Llama a Hasi Aruba al 5643480.”
+
+Call button:
+
+tel:+2975643480
+
+WhatsApp button:
+
+https://wa.me/2975643480
+
+Button labels:
+
+English:
+
+- Call Hasi Aruba
+- Message Hasi Aruba
+
+Spanish:
+
+- Llamar a Hasi Aruba
+- Enviar mensaje a Hasi Aruba
+
+Also include the Hasi support number in the on-call confirmation email.
+
+Do not present this number as an emergency-service number.
+
+==================================================
+10. LIVE UPDATES AND NOTIFICATIONS
+==================================================
+
+Notify the requester when:
+
+- A provider responds
+- A provider asks a clarification question
+- A provider is selected
+- The selected provider updates the job
+- A new chat message arrives
+- Completion is submitted
+
+Use:
+
+- In-app notifications
+- Push notifications when enabled
+- Limited email fallback
+
+Notification taps must open the exact authorized request or conversation.
+
+Group rapid notifications for the same request.
+
+Example:
+
+“3 providers responded to your on-call request.”
+
+Do not send one push notification for every minor update.
+
+==================================================
+11. PRIVATE JOB CHAT
+==================================================
+
+The private job chat opens only after a provider is selected.
+
+Participants:
+
+Public marketplace:
+
+- Customer
+- Selected provider
+
+Hasi Direct:
+
+- Authorized organization users
+- Selected provider
+
+Unselected providers must not access:
+
+- The chat
+- Exact address
+- Access information
+- Customer contact details
+- Messages
+- Attachments
+
+The chat should open directly from the job page and work cleanly on mobile.
+
+==================================================
+12. PRICING
+==================================================
+
+Do not automatically add an on-call surcharge.
+
+The provider may submit:
+
+- Call-out fee
+- Hourly rate
+- Fixed price
+- Inspection requirement
+
+The requester must see and accept the pricing through the normal structured workflow.
+
+A chat message mentioning a price must not count as official approval.
+
+Official pricing must be submitted and accepted using the quotation or price-approval controls.
+
+The normal Hasi platform fee applies only to the final approved labour or service amount.
+
+Materials, reimbursable expenses, and tax remain excluded from the Hasi platform-fee calculation.
+
+==================================================
+13. NO PROVIDER RESPONSE
+==================================================
+
+If no provider has responded after a configurable period, update the requester.
+
+Show:
+
+English:
+
+“No provider has responded yet. Hasi will continue checking for available professionals. You may also call Hasi Aruba at 5643480 for assistance.”
+
+Spanish:
+
+“Ningún proveedor ha respondido todavía. Hasi continuará buscando profesionales disponibles. También puedes llamar a Hasi Aruba al 5643480 para recibir asistencia.”
+
+Allow the requester to:
+
+- Continue waiting
+- Change it to “As soon as possible”
+- Schedule it for later
+- Cancel the request
+- Call Hasi Aruba
+
+Do not leave the requester without a status update.
+
+==================================================
+14. REQUEST STATUS
+==================================================
+
+Use simple on-call statuses:
+
+- on_call_open
+- provider_responses_available
+- provider_selected
+- in_progress
+- completion_submitted
+- completed
+- no_provider_response
+- cancelled
+
+Display user-friendly labels.
+
+English:
+
+- Looking for available professionals
+- Providers responded
+- Provider selected
+- Work in progress
+- Completion submitted
+- Completed
+- No provider response yet
+- Cancelled
+
+Spanish:
+
+- Buscando profesionales disponibles
+- Proveedores respondieron
+- Proveedor seleccionado
+- Trabajo en progreso
+- Finalización enviada
+- Completado
+- Aún no hay respuesta de proveedores
+- Cancelado
+
+==================================================
+15. SAFETY NOTICE
+==================================================
+
+Display this notice before submission:
+
+English:
+
+“On-call availability depends on the professionals who respond. Acceptance and arrival times are not guaranteed.”
+
+Spanish:
+
+“La disponibilidad de guardia depende de los profesionales que respondan. No se garantizan la aceptación ni el tiempo de llegada.”
+
+Also display:
+
+English:
+
+“Hasi on-call is for urgent property-maintenance needs. For medical, police, fire, gas-leak, or life-threatening emergencies, contact the appropriate emergency service.”
+
+Spanish:
+
+“El servicio de guardia de Hasi es para necesidades urgentes de mantenimiento de propiedades. Para emergencias médicas, policiales, incendios, fugas de gas o situaciones que pongan vidas en peligro, contacta al servicio de emergencia correspondiente.”
+
+Do not advertise Hasi as a medical, police, fire, or life-threatening emergency service.
+
+Do not claim guaranteed 24/7 coverage unless that service is formally available.
+
+==================================================
+16. MOBILE DESIGN
+==================================================
+
+The on-call experience must be mobile-first.
+
+The submission screen should include:
+
+- Clear “On-call now” selection card
+- On-call badge
+- Short explanation
+- Large submit button
+- Photo upload
+- Simple budget fields
+- Clear safety notice
+
+The tracking page should include:
+
+- Current status at the top
+- Provider-response cards
+- Estimated arrival and price
+- Select provider button
+- Track request button
+- Hasi support card
+- Call and WhatsApp buttons
+
+Use the existing Hasi Aruba design:
+
+- Navy
+- Turquoise
+- Sand
+- Yellow accents
+- Rounded cards
+- Clean spacing
+- Large mobile tap targets
+
+Do not overcrowd the page.
+
+==================================================
+17. SECURITY
+==================================================
+
+Enforce all access server-side.
+
+Providers must not access requests that do not match their eligibility or response permissions.
+
+Customers must access the request through:
+
+- Their customer account, or
+- A valid secure tracking token
+
+Organization users must belong to the organization responsible for the Hasi Direct request.
+
+Do not expose protected information through:
+
+- URLs
+- Push notifications
+- Emails
+- Provider-response pages
+- Application logs
+- Analytics
+
+Reveal protected job details only to the selected provider.
+
+==================================================
+18. ACCEPTANCE TESTS
+==================================================
+
+1. On-call appears as a request timing option, not a service category.
+2. Every active approved provider matching the service and area receives the alert.
+3. Providers do not need an “Available now” setting.
+4. Providers can respond with availability, arrival estimate, price, inspection, clarification, or decline.
+5. Providers cannot see the exact address before selection.
+6. Providers cannot see access codes before selection.
+7. Public customers choose one provider.
+8. Hasi Direct property managers choose one provider.
+9. Selecting a provider closes the request to all others.
+10. Unselected providers cannot access the chat.
+11. The selected provider receives protected details.
+12. The private chat opens after selection.
+13. The requester receives in-app and push updates.
+14. Notifications open the exact request.
+15. Pricing is not approved through ordinary chat.
+16. No automatic on-call surcharge is added.
+17. Normal platform fees apply only to approved labour.
+18. Materials and tax do not increase the platform fee.
+19. The confirmation page displays 5643480.
+20. The call button uses tel:+2975643480.
+21. The WhatsApp button uses https://wa.me/2975643480.
+22. The number is included in the confirmation email.
+23. No-response requests show an update and support options.
+24. Hasi does not promise guaranteed arrival.
+25. Mobile pages remain clean and easy to use.
+26. Existing standard and scheduled request flows continue working.
+
+==================================================
+19. FINAL USER EXPERIENCE
+==================================================
+
+The final experience should remain simple:
+
+1. User selects a maintenance service.
+2. User selects “On-call now.”
+3. User submits the issue.
+4. Matching providers receive an immediate alert.
+5. Providers respond with availability and price.
+6. The user selects one provider.
+7. The private job chat opens.
+8. The provider performs and documents the work.
+9. The job follows the normal completion and invoicing workflow.
+
+After submission, the requester can track the request or call Hasi Aruba at 5643480 for assistance.
