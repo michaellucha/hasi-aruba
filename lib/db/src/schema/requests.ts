@@ -33,7 +33,28 @@ import { pgTable, text, boolean, timestamp, real, integer } from "drizzle-orm/pg
     hasAccess: boolean("has_access").notNull().default(true),
     inspectionAccepted: boolean("inspection_accepted").notNull().default(false),
     budgetAwg: real("budget_awg"),
-    status: text("status").notNull().default("received"), // 12 statuses
+    status: text("status").notNull().default("received"), // standard statuses + on-call statuses
+    /**
+     * How the customer wants to be served.
+     * 'standard' = scheduled / normal flow (default, preserves backward compat)
+     * 'asap'     = as soon as possible
+     * 'on_call'  = on-call now — triggers immediate provider notification
+     */
+    timingType: text("timing_type").notNull().default("standard"),
+    // ── On-call protected fields ─────────────────────────────────────────────
+    // These are hidden from providers until one is selected (Section 4 / 17).
+    /** On-call: name of the on-site contact person */
+    contactPerson: text("contact_person"),
+    /** On-call: phone/WhatsApp of the on-site contact */
+    contactNumberOncall: text("contact_number_oncall"),
+    /** On-call: access codes, key location, entry instructions */
+    accessInstructionsOncall: text("access_instructions_oncall"),
+    /** On-call: Google Maps / Waze link to the property */
+    mapLinkOncall: text("map_link_oncall"),
+    /** On-call: customer's preferred hourly rate in AWG cents */
+    preferredHourlyRateAwg: integer("preferred_hourly_rate_awg"),
+    /** On-call: maximum amount the customer authorises, in AWG cents */
+    maxAuthorizedAmountAwg: integer("max_authorized_amount_awg"),
     clarificationNotes: text("clarification_notes"),
     statusToken: text("status_token").notNull(),
     comparisonToken: text("comparison_token"),
@@ -102,9 +123,41 @@ import { pgTable, text, boolean, timestamp, real, integer } from "drizzle-orm/pg
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     });
 
+    /**
+     * on_call_responses — one row per provider who responds to an on-call request.
+     * Protected job details (address, access, contact) are NEVER stored here;
+     * they live on customer_requests and are only revealed to the selected provider.
+     */
+    export const onCallResponsesTable = pgTable("on_call_responses", {
+      id: text("id").primaryKey(),
+      requestId: text("request_id").notNull().references(() => customerRequestsTable.id),
+      /** provider_profiles.id — text FK, no circular import */
+      providerId: text("provider_id").notNull(),
+      /**
+       * 'available_now' | 'estimated_arrival' | 'call_out_fee' | 'hourly_rate'
+       * | 'fixed_quote' | 'inspection_required' | 'clarification' | 'declined'
+       */
+      responseType: text("response_type").notNull(),
+      /** Estimated minutes until arrival */
+      arrivalEstimateMinutes: integer("arrival_estimate_minutes"),
+      /** Call-out fee in AWG cents */
+      calloutFeeAwg: integer("callout_fee_awg"),
+      /** Hourly rate in AWG cents */
+      hourlyRateAwg: integer("hourly_rate_awg"),
+      /** Fixed quote total in AWG cents */
+      fixedQuoteAwg: integer("fixed_quote_awg"),
+      inspectionRequired: boolean("inspection_required").notNull().default(false),
+      /** Short, non-sensitive provider note shown to the requester */
+      note: text("note"),
+      isSelected: boolean("is_selected").notNull().default(false),
+      selectedAt: timestamp("selected_at", { withTimezone: true }),
+      createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    });
+
     export const insertCustomerRequestSchema = createInsertSchema(customerRequestsTable).omit({ createdAt: true, updatedAt: true });
     export type CustomerRequest = typeof customerRequestsTable.$inferSelect;
     export type InsertCustomerRequest = z.infer<typeof insertCustomerRequestSchema>;
     export type SecureToken = typeof secureTokensTable.$inferSelect;
     export type RequestOpportunityEvent = typeof requestOpportunityEventsTable.$inferSelect;
+    export type OnCallResponse = typeof onCallResponsesTable.$inferSelect;
     

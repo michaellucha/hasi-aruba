@@ -990,7 +990,10 @@ export async function runSeed(): Promise<void> {
       return [{ ...row, correctTotal }];
     });
 
-    if (jobsToFix.length === 0) return;
+    if (jobsToFix.length === 0) {
+      // Nothing to backfill — skip the rest of the try block but continue with later migrations
+      logger.info("Backfill: no eligible jobs needed materials-amount correction");
+    } else {
 
     // Step 2: update eligible job approvedAmount for each job
     for (const job of jobsToFix) {
@@ -1049,6 +1052,7 @@ export async function runSeed(): Promise<void> {
       { jobsFixed: jobsToFix.length, draftInvoicesUpdated: affectedInvoiceIds.length },
       "Backfill: updated eligible job approved amounts to include materials",
     );
+    } // end else (jobsToFix.length > 0)
   } catch (err) {
     logger.warn({ err }, "Backfill for eligible job materials amounts failed — will retry on next boot");
   }
@@ -1102,4 +1106,52 @@ export async function runSeed(): Promise<void> {
 
   // Migration: optional receipt photo on direct assignment completion submissions.
   await db.execute(sql`ALTER TABLE direct_assignments ADD COLUMN IF NOT EXISTS completion_receipt_url text`);
+
+  // Migration: On-call request system — timing_type, on-call protected fields, on_call_responses table.
+  // All statements use IF NOT EXISTS / ADD COLUMN IF NOT EXISTS so they are idempotent.
+  for (const { label, stmt } of [
+    // ── customer_requests additions ──────────────────────────────────────────
+    { label: "ADD timing_type",
+      stmt: sql`ALTER TABLE customer_requests ADD COLUMN IF NOT EXISTS timing_type text NOT NULL DEFAULT 'standard'` },
+    { label: "ADD contact_person",
+      stmt: sql`ALTER TABLE customer_requests ADD COLUMN IF NOT EXISTS contact_person text` },
+    { label: "ADD contact_number_oncall",
+      stmt: sql`ALTER TABLE customer_requests ADD COLUMN IF NOT EXISTS contact_number_oncall text` },
+    { label: "ADD access_instructions_oncall",
+      stmt: sql`ALTER TABLE customer_requests ADD COLUMN IF NOT EXISTS access_instructions_oncall text` },
+    { label: "ADD map_link_oncall",
+      stmt: sql`ALTER TABLE customer_requests ADD COLUMN IF NOT EXISTS map_link_oncall text` },
+    { label: "ADD preferred_hourly_rate_awg",
+      stmt: sql`ALTER TABLE customer_requests ADD COLUMN IF NOT EXISTS preferred_hourly_rate_awg integer` },
+    { label: "ADD max_authorized_amount_awg",
+      stmt: sql`ALTER TABLE customer_requests ADD COLUMN IF NOT EXISTS max_authorized_amount_awg integer` },
+    // ── on_call_responses table ──────────────────────────────────────────────
+    { label: "CREATE on_call_responses",
+      stmt: sql`CREATE TABLE IF NOT EXISTS on_call_responses (
+        id text PRIMARY KEY,
+        request_id text NOT NULL REFERENCES customer_requests(id),
+        provider_id text NOT NULL,
+        response_type text NOT NULL,
+        arrival_estimate_minutes integer,
+        callout_fee_awg integer,
+        hourly_rate_awg integer,
+        fixed_quote_awg integer,
+        inspection_required boolean NOT NULL DEFAULT false,
+        note text,
+        is_selected boolean NOT NULL DEFAULT false,
+        selected_at timestamptz,
+        created_at timestamptz NOT NULL DEFAULT now()
+      )` },
+    { label: "INDEX on_call_responses request_id",
+      stmt: sql`CREATE INDEX IF NOT EXISTS on_call_responses_request_id_idx ON on_call_responses(request_id)` },
+    { label: "UNIQUE on_call_responses request+provider",
+      stmt: sql`CREATE UNIQUE INDEX IF NOT EXISTS on_call_responses_request_provider_idx ON on_call_responses(request_id, provider_id)` },
+  ] as const) {
+    try {
+      await db.execute(stmt);
+    } catch (err: any) {
+      logger.warn({ err, step: label }, "On-call schema migration step failed");
+    }
+  }
+  logger.info("Schema migration applied: on-call timing_type + on_call_responses table");
 }
