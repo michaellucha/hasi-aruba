@@ -33,7 +33,10 @@ import {
   serializeMessage,
   postSystemMessage as _postSystemMessage,
   markConversationReadOnly,
+  addActiveViewer,
+  removeActiveViewer,
 } from "../lib/chatService";
+import { notifyChatMessage } from "../lib/notify";
 import { generateId } from "../lib/tokens";
 import { logger } from "../lib/logger";
 import { ObjectStorageService } from "../lib/objectStorage";
@@ -342,6 +345,7 @@ router.get("/:jobId/messages/stream", async (req: Request, res: Response) => {
   res.write("retry: 3000\n\n");
 
   registerSse(conversationId, res);
+  addActiveViewer(conversationId, ctx.participant.id);
 
   // Heartbeat every 25 seconds
   const heartbeat = setInterval(() => {
@@ -355,6 +359,7 @@ router.get("/:jobId/messages/stream", async (req: Request, res: Response) => {
   req.on("close", () => {
     clearInterval(heartbeat);
     unregisterSse(conversationId, res);
+    removeActiveViewer(conversationId, ctx.participant.id);
   });
 });
 
@@ -439,6 +444,7 @@ router.get("/:jobId/messages", async (req: Request, res: Response) => {
         lastReadMessageId: lastMsg.id,
         lastReadAt: new Date(),
         unreadCount: 0,
+        unreadSince: null,
       })
       .where(eq(jobConversationParticipantsTable.id, ctx.participant.id));
   }
@@ -541,6 +547,29 @@ router.post("/:jobId/messages", async (req: Request, res: Response) => {
     return;
   }
 
+  // Detect idempotent retry: if the row already existed its id won't match the
+  // freshly-generated msgId.  Return the existing message without any side effects
+  // (no unread increment, no SSE fan-out, no push notifications).
+  if (clientMessageId && savedMsg.id !== msgId) {
+    const existingAtts = await db
+      .select()
+      .from(jobMessageAttachmentsTable)
+      .where(eq(jobMessageAttachmentsTable.messageId, savedMsg.id));
+    res.status(201).json(
+      serializeMessage(
+        savedMsg,
+        existingAtts.map((a) => ({
+          id: a.id,
+          storageKey: a.storageKey,
+          mediaType: a.mediaType,
+          originalFileName: a.originalFileName,
+          fileSize: a.fileSize,
+        })),
+      ),
+    );
+    return;
+  }
+
   // Validate, claim, and persist attachments from server-issued upload tokens.
   // Each token ID must: exist, not be expired, not already be claimed, and the
   // uploaded GCS object must exist with an allowed MIME type and within size limits.
@@ -602,10 +631,13 @@ router.post("/:jobId/messages", async (req: Request, res: Response) => {
     }
   }
 
-  // Increment unread_count for all other participants
+  // Increment unread_count for all other participants.
+  // Also set unread_since to the current time on the 0→1 transition so the
+  // fallback email job knows exactly when the unread streak started.
   await db.execute(sql`
     UPDATE job_conversation_participants
-    SET unread_count = unread_count + 1
+    SET unread_count = unread_count + 1,
+        unread_since = COALESCE(unread_since, NOW())
     WHERE conversation_id = ${conversationId}
       AND id <> ${ctx.participant.id}
       AND removed_at IS NULL
@@ -615,6 +647,11 @@ router.post("/:jobId/messages", async (req: Request, res: Response) => {
 
   // Fan out via SSE
   fanOutSse(conversationId, "message", serialized);
+
+  // Fire-and-forget: in-app + push notifications for all other participants
+  notifyChatMessage(conversationId, ctx.participant.id, savedMsg.id).catch(
+    (err) => logger.warn({ err, conversationId }, "notifyChatMessage fire-and-forget failed"),
+  );
 
   res.status(201).json(serialized);
 });
@@ -647,7 +684,7 @@ router.post("/:jobId/messages/:messageId/read", async (req: Request, res: Respon
   if (ctx.participant.id !== "admin") {
     await db
       .update(jobConversationParticipantsTable)
-      .set({ lastReadMessageId: messageId, lastReadAt: new Date(), unreadCount: 0 })
+      .set({ lastReadMessageId: messageId, lastReadAt: new Date(), unreadCount: 0, unreadSince: null })
       .where(eq(jobConversationParticipantsTable.id, ctx.participant.id));
   }
 

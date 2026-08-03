@@ -27,6 +27,20 @@ export function unregisterSse(conversationId: string, res: Response): void {
   if (bucket.size === 0) sseRegistry.delete(conversationId);
 }
 
+// ── Active viewer tracking (for push suppression) ─────────────────────────────
+// Tracks which participants currently have the conversation open via SSE.
+// Key format: "conversationId:participantId"
+// Used by notifyChatMessage() to skip push for participants who are actively viewing.
+export const activeChatViewers = new Set<string>();
+
+export function addActiveViewer(conversationId: string, participantId: string): void {
+  activeChatViewers.add(`${conversationId}:${participantId}`);
+}
+
+export function removeActiveViewer(conversationId: string, participantId: string): void {
+  activeChatViewers.delete(`${conversationId}:${participantId}`);
+}
+
 export function fanOutSse(conversationId: string, eventName: string, data: unknown): void {
   const bucket = sseRegistry.get(conversationId);
   if (!bucket || bucket.size === 0) return;

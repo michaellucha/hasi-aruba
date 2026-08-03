@@ -1,5 +1,5 @@
 import { Router } from "express";
-import { db, customerRequestsTable, requestStatusHistoryTable, requestSequenceTable, requestProviderInvitesTable, providerResponsesTable, providerProfilesTable, jobsTable, jobOriginRecordsTable, completionConfirmationsTable, reviewsTable, platformSettingsTable, requestMediaTable, mediaUploadTokensTable, providerFeeEntriesTable, requestOpportunityEventsTable, providerServicesTable, providerAreasTable, providerAccountsTable, serviceCategoriesTable, arubaAreasTable, providerAgreementsTable, antiBypassResponsesTable, circumventionFlagsTable, customerPushSubscriptionsTable } from "@workspace/db";
+import { db, customerRequestsTable, requestStatusHistoryTable, requestSequenceTable, requestProviderInvitesTable, providerResponsesTable, providerProfilesTable, jobsTable, jobOriginRecordsTable, completionConfirmationsTable, reviewsTable, platformSettingsTable, requestMediaTable, mediaUploadTokensTable, providerFeeEntriesTable, requestOpportunityEventsTable, providerServicesTable, providerAreasTable, providerAccountsTable, serviceCategoriesTable, arubaAreasTable, providerAgreementsTable, antiBypassResponsesTable, circumventionFlagsTable, customerPushSubscriptionsTable, jobConversationParticipantsTable, jobConversationsTable } from "@workspace/db";
 import { eq, and, sql, avg, count, or, isNull } from "drizzle-orm";
 import { ObjectStorageService, ObjectNotFoundError } from "../lib/objectStorage";
 import { AGREEMENT_VERSION } from "../lib/agreement";
@@ -319,6 +319,18 @@ router.get("/status/:token", async (req, res) => {
   const reviewingCount = Number(pendingInvRow?.cnt ?? 0);
   const optionsCount = Number(optionsRow?.cnt ?? 0);
 
+  // Unread chat message count for this customer's participant row(s)
+  const unreadChatResult = await db.execute<{ total: number }>(sql`
+    SELECT COALESCE(SUM(jcp.unread_count), 0)::int AS total
+    FROM job_conversation_participants jcp
+    JOIN job_conversations jc ON jc.id = jcp.conversation_id
+    WHERE jcp.participant_type = 'customer'
+      AND jcp.user_id = ${request.id}
+      AND jcp.removed_at IS NULL
+      AND jc.conversation_status = 'active'
+  `);
+  const unreadChatMessages = Number(unreadChatResult.rows[0]?.total ?? 0);
+
   res.json({
     requestNumber: request.requestNumber,
     requestId: request.id,
@@ -341,6 +353,7 @@ router.get("/status/:token", async (req, res) => {
     isUrgent: request.isUrgent,
     reviewingCount,
     optionsCount,
+    unreadChatMessages,
   });
 });
 

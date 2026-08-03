@@ -18,11 +18,11 @@
 import {
   db, jobsTable, customerRequestsTable, providerProfilesTable,
   antiBypassResponsesTable, platformSettingsTable, providerResponsesTable,
-  jobConversationsTable,
+  jobConversationsTable, providerAccountsTable, adminAccountsTable,
 } from "@workspace/db";
 import { eq, and, isNull, isNotNull, lt, gt, sql, or } from "drizzle-orm";
 import { generateId } from "./tokens";
-import { sendEmail, completionReminderEmail, antiBypassQuestionEmail, newOptionAvailableEmail } from "./email";
+import { sendEmail, completionReminderEmail, antiBypassQuestionEmail, newOptionAvailableEmail, chatMessageFallbackEmail } from "./email";
 import { logger } from "./logger";
 
 async function getPublicUrl(): Promise<string> {
@@ -365,6 +365,165 @@ export async function expireCompletedConversations(): Promise<void> {
   }
 }
 
+// ─── Chat message email fallback ──────────────────────────────────────────────
+
+/**
+ * Chat fallback email thresholds (all in milliseconds).
+ * Configurable via environment variables for easier testing/tuning.
+ */
+const CHAT_FALLBACK_UNREAD_THRESHOLD_MS =
+  parseInt(process.env.CHAT_FALLBACK_UNREAD_THRESHOLD_MINUTES ?? "12", 10) * 60 * 1000;
+const CHAT_FALLBACK_COOLDOWN_MS =
+  parseInt(process.env.CHAT_FALLBACK_COOLDOWN_MINUTES ?? "60", 10) * 60 * 1000;
+
+interface FallbackParticipantRow extends Record<string, unknown> {
+  participantId: string;
+  participantType: string;
+  userId: string | null;
+  conversationId: string;
+  requestId: string | null;
+  directAssignmentId: string | null;
+  jobType: string;
+}
+
+/**
+ * Every background run: find participants with unread chat messages older than
+ * the threshold and send a single privacy-safe fallback email per participant
+ * per conversation (rate-limited by the cooldown).
+ *
+ * Privacy contract: emails contain only the job reference number and a CTA link.
+ * No message body, customer name, address, or contact info is included.
+ */
+export async function sendChatFallbackEmails(): Promise<void> {
+  const publicUrl = await getPublicUrl();
+  const thresholdAgo = new Date(Date.now() - CHAT_FALLBACK_UNREAD_THRESHOLD_MS);
+  const cooldownAgo = new Date(Date.now() - CHAT_FALLBACK_COOLDOWN_MS);
+
+  // Find participants with stale unread messages in active conversations
+  // that haven't received a fallback email within the cooldown window.
+  const rows = await db.execute<FallbackParticipantRow>(sql`
+    SELECT
+      jcp.id AS "participantId",
+      jcp.participant_type AS "participantType",
+      jcp.user_id AS "userId",
+      jcp.conversation_id AS "conversationId",
+      jc.request_id AS "requestId",
+      jc.direct_assignment_id AS "directAssignmentId",
+      jc.job_type AS "jobType"
+    FROM job_conversation_participants jcp
+    JOIN job_conversations jc ON jc.id = jcp.conversation_id
+    WHERE jcp.unread_count > 0
+      AND jc.conversation_status = 'active'
+      AND jcp.removed_at IS NULL
+      AND jcp.unread_since IS NOT NULL
+      AND jcp.unread_since < ${thresholdAgo}
+      AND (
+        jcp.last_fallback_email_at IS NULL
+        OR jcp.last_fallback_email_at < ${cooldownAgo}
+      )
+  `);
+
+  for (const row of rows.rows) {
+    try {
+      // Resolve job reference number
+      let jobRef = "your job";
+      let lang: "en" | "es" = "en";
+      if (row.requestId) {
+        const [req] = await db
+          .select({ requestNumber: customerRequestsTable.requestNumber, lang: customerRequestsTable.preferredLanguage })
+          .from(customerRequestsTable)
+          .where(eq(customerRequestsTable.id, row.requestId))
+          .limit(1);
+        if (req) {
+          jobRef = req.requestNumber;
+          lang = (req.lang as "en" | "es") ?? "en";
+        }
+      } else if (row.directAssignmentId) {
+        const asgnResult = await db
+          .execute<{ assignment_number: string }>(sql`
+            SELECT assignment_number FROM direct_assignments WHERE id = ${row.directAssignmentId} LIMIT 1
+          `);
+        if (asgnResult.rows[0]) jobRef = asgnResult.rows[0].assignment_number;
+      }
+
+      // Resolve recipient email address based on participant type
+      let recipientEmail: string | null = null;
+      let viewUrl: string;
+
+      if (row.participantType === "customer" && row.userId) {
+        // userId = requestId for customers; look up email from customer_requests
+        const [req] = await db
+          .select({ email: customerRequestsTable.email, statusToken: customerRequestsTable.statusToken })
+          .from(customerRequestsTable)
+          .where(eq(customerRequestsTable.id, row.userId))
+          .limit(1);
+        recipientEmail = req?.email ?? null;
+        viewUrl = req?.statusToken ? `${publicUrl}/status/${req.statusToken}` : publicUrl;
+      } else if (row.participantType === "provider" && row.userId) {
+        // userId = provider profile ID; join to provider_accounts for email
+        const provAcctResult = await db.execute<{ email: string }>(sql`
+          SELECT pa.email FROM provider_accounts pa
+          JOIN provider_profiles pp ON pp.account_id = pa.id
+          WHERE pp.id = ${row.userId}
+          LIMIT 1
+        `);
+        recipientEmail = provAcctResult.rows[0]?.email ?? null;
+        viewUrl = row.requestId
+          ? `${publicUrl}/provider/jobs/${row.requestId}`
+          : `${publicUrl}/provider/direct/${row.directAssignmentId}`;
+      } else if (
+        (row.participantType === "admin" || row.participantType === "org_user") &&
+        row.userId
+      ) {
+        // userId = admin account ID
+        const [acct] = await db
+          .select({ email: adminAccountsTable.email })
+          .from(adminAccountsTable)
+          .where(eq(adminAccountsTable.id, row.userId))
+          .limit(1);
+        recipientEmail = acct?.email ?? null;
+        viewUrl = row.directAssignmentId
+          ? `${publicUrl}/admin/direct/assignments/${row.directAssignmentId}`
+          : `${publicUrl}/admin/requests`;
+      } else {
+        continue; // Unknown participant type — skip
+      }
+
+      if (!recipientEmail) continue;
+
+      // Re-check to avoid a concurrent run sending a duplicate
+      const recheck = await db.execute<{ last_fallback: Date | null }>(sql`
+        SELECT last_fallback_email_at AS last_fallback
+        FROM job_conversation_participants
+        WHERE id = ${row.participantId}
+        LIMIT 1
+      `);
+      const lastFallback = recheck.rows[0]?.last_fallback;
+      if (lastFallback && new Date(lastFallback) > cooldownAgo) continue;
+
+      const html = chatMessageFallbackEmail(lang, jobRef, viewUrl);
+      const subject =
+        lang === "es"
+          ? `Nuevo mensaje — ${jobRef}`
+          : `New message — ${jobRef}`;
+
+      await sendEmail({ to: recipientEmail, subject, html });
+
+      // Record delivery time AFTER successful send
+      await db.execute(sql`
+        UPDATE job_conversation_participants
+        SET last_fallback_email_at = NOW()
+        WHERE id = ${row.participantId}
+          AND (last_fallback_email_at IS NULL OR last_fallback_email_at < ${cooldownAgo})
+      `);
+
+      logger.info({ participantId: row.participantId, jobRef }, "Chat fallback email sent");
+    } catch (err) {
+      logger.error({ err, participantId: row.participantId }, "Failed to send chat fallback email");
+    }
+  }
+}
+
 /** Start all background jobs (call once on server startup). */
 export function startBackgroundJobs(): void {
   const run = async () => {
@@ -382,6 +541,9 @@ export function startBackgroundJobs(): void {
     );
     await expireCompletedConversations().catch(err =>
       logger.error({ err }, "Conversation expiry job failed"),
+    );
+    await sendChatFallbackEmails().catch(err =>
+      logger.error({ err }, "Chat fallback email job failed"),
     );
   };
   run();

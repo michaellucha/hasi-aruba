@@ -53,6 +53,14 @@ export const jobConversationParticipantsTable = pgTable("job_conversation_partic
   lastReadMessageId: text("last_read_message_id"),
   lastReadAt: timestamp("last_read_at", { withTimezone: true }),
   unreadCount: integer("unread_count").notNull().default(0),
+  /**
+   * Set to NOW() when unread_count transitions from 0 → 1 (first unread message);
+   * cleared back to NULL when the participant marks messages read.
+   * Used by the fallback email job as the accurate start-of-unread timestamp.
+   */
+  unreadSince: timestamp("unread_since", { withTimezone: true }),
+  /** Set after each fallback email send; enforces per-conversation per-participant cooldown. */
+  lastFallbackEmailAt: timestamp("last_fallback_email_at", { withTimezone: true }),
 }, (t) => [
   index("jcp_conversation_id_user_id_idx").on(t.conversationId, t.userId),
   index("jcp_conversation_id_guest_access_id_idx").on(t.conversationId, t.guestAccessId),

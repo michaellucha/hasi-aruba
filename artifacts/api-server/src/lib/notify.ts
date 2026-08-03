@@ -12,10 +12,11 @@
  *  - Missing VAPID credentials do not crash startup — push is simply skipped.
  */
 import webpush from "web-push";
-import { db, notificationsTable, pushSubscriptionsTable, customerPushSubscriptionsTable, customerRequestsTable } from "@workspace/db";
-import { eq, and } from "drizzle-orm";
+import { db, notificationsTable, pushSubscriptionsTable, customerPushSubscriptionsTable, customerRequestsTable, jobConversationsTable, jobConversationParticipantsTable, directAssignmentsTable, providerProfilesTable, providerAccountsTable, adminAccountsTable } from "@workspace/db";
+import { eq, and, sql } from "drizzle-orm";
 import { generateId } from "./tokens";
 import { logger } from "./logger";
+import { activeChatViewers } from "./chatService";
 
 const VAPID_PUBLIC = process.env.VAPID_PUBLIC_KEY;
 const VAPID_PRIVATE = process.env.VAPID_PRIVATE_KEY;
@@ -189,6 +190,290 @@ export async function notifyCustomersByRequest(
     }
   } catch (err) {
     logger.error({ err, requestId, eventKey: opts.eventKey }, "notifyCustomersByRequest() internal error");
+  }
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Chat message notifications
+// ─────────────────────────────────────────────────────────────────────────────
+
+/**
+ * Per-conversation debounce state for push notifications.
+ * Multiple rapid messages within the window are batched into one push.
+ */
+interface PushDebounceEntry {
+  count: number;
+  timer: ReturnType<typeof setTimeout>;
+}
+const pushDebounce = new Map<string, PushDebounceEntry>();
+
+/**
+ * Notify all conversation participants (except the sender) about a new message.
+ * - Inserts an in-app notification for provider/admin/org_user participants.
+ * - Debounces and sends push notifications, skipping active viewers.
+ * - Never throws.
+ */
+export async function notifyChatMessage(
+  conversationId: string,
+  senderParticipantId: string,
+  messageId: string,
+): Promise<void> {
+  try {
+    // Load conversation for job reference info
+    const [conversation] = await db
+      .select()
+      .from(jobConversationsTable)
+      .where(eq(jobConversationsTable.id, conversationId))
+      .limit(1);
+    if (!conversation) return;
+
+    // Resolve privacy-safe job reference number (never expose customer details)
+    let jobRef = "a job";
+    if (conversation.requestId) {
+      const [req] = await db
+        .select({ requestNumber: customerRequestsTable.requestNumber })
+        .from(customerRequestsTable)
+        .where(eq(customerRequestsTable.id, conversation.requestId))
+        .limit(1);
+      if (req) jobRef = req.requestNumber;
+    } else if (conversation.directAssignmentId) {
+      const [asgn] = await db
+        .select({ assignmentNumber: directAssignmentsTable.assignmentNumber })
+        .from(directAssignmentsTable)
+        .where(eq(directAssignmentsTable.id, conversation.directAssignmentId))
+        .limit(1);
+      if (asgn) jobRef = asgn.assignmentNumber;
+    }
+
+    // Load all active participants except the sender
+    const participants = await db
+      .select()
+      .from(jobConversationParticipantsTable)
+      .where(
+        and(
+          eq(jobConversationParticipantsTable.conversationId, conversationId),
+          sql`${jobConversationParticipantsTable.id} <> ${senderParticipantId}`,
+          sql`${jobConversationParticipantsTable.removedAt} IS NULL`,
+        ),
+      );
+
+    if (participants.length === 0) return;
+
+    // Insert in-app notifications for provider/admin/org_user participants (not customers)
+    for (const participant of participants) {
+      if (participant.participantType === "customer") continue;
+      const recipientType = participant.participantType === "provider" ? "provider" : "admin";
+      const recipientId = participant.userId ?? null;
+      // eventKey is per-message-per-recipient; idempotent via DB unique constraint
+      const eventKey = `chat_msg:${messageId}:${participant.id}`;
+
+      // Route to the correct app page based on participant role and job type
+      let linkPath: string;
+      if (participant.participantType === "provider") {
+        linkPath = conversation.requestId
+          ? `/provider/jobs/${conversation.requestId}`
+          : `/provider/direct/${conversation.directAssignmentId}`;
+      } else {
+        // admin / org_user
+        linkPath = conversation.requestId
+          ? `/admin/requests`
+          : `/admin/direct/assignments/${conversation.directAssignmentId}`;
+      }
+
+      await db
+        .insert(notificationsTable)
+        .values({
+          id: generateId(),
+          recipientType,
+          recipientId,
+          eventKey,
+          title: `New message about ${jobRef}`,
+          body: "You have a new message",
+          linkPath,
+        })
+        .onConflictDoNothing({ target: notificationsTable.eventKey });
+    }
+
+    // Schedule debounced push — if no VAPID, skip entirely
+    if (!VAPID_PUBLIC || !VAPID_PRIVATE) return;
+
+    // Always delete entry before firing so stale state is never reused across bursts
+    const makeTimer = (): ReturnType<typeof setTimeout> =>
+      setTimeout(() => {
+        const e = pushDebounce.get(conversationId);
+        const cnt = e?.count ?? 1;
+        pushDebounce.delete(conversationId);
+        // Re-query participants at fire time — recipient set may have changed during window
+        _fireChatPush(conversationId, cnt, jobRef, senderParticipantId).catch(
+          (err) => logger.warn({ err, conversationId }, "Chat push dispatch failed"),
+        );
+      }, 5_000);
+
+    const existing = pushDebounce.get(conversationId);
+    if (existing) {
+      // Another message arrived before the timer fired — increment count, reset timer
+      clearTimeout(existing.timer);
+      existing.count += 1;
+      existing.timer = makeTimer();
+    } else {
+      pushDebounce.set(conversationId, { count: 1, timer: makeTimer() });
+    }
+  } catch (err) {
+    logger.error({ err, conversationId, messageId }, "notifyChatMessage() internal error");
+  }
+}
+
+/**
+ * Fire the batched push notification after the debounce window.
+ * Re-queries participants and conversation at fire time (state may have changed
+ * during the 5-second window). Skips active viewers. Privacy-safe payload only.
+ */
+async function _fireChatPush(
+  conversationId: string,
+  messageCount: number,
+  jobRef: string,
+  senderParticipantId: string,
+): Promise<void> {
+  // Re-load conversation for routing
+  const [conversation] = await db
+    .select()
+    .from(jobConversationsTable)
+    .where(eq(jobConversationsTable.id, conversationId))
+    .limit(1);
+  if (!conversation) return;
+
+  // Re-query current non-sender participants at fire time
+  const participants = await db
+    .select()
+    .from(jobConversationParticipantsTable)
+    .where(
+      and(
+        eq(jobConversationParticipantsTable.conversationId, conversationId),
+        sql`${jobConversationParticipantsTable.id} <> ${senderParticipantId}`,
+        sql`${jobConversationParticipantsTable.removedAt} IS NULL`,
+      ),
+    );
+
+  if (participants.length === 0) return;
+
+  // Pre-fetch customer statusToken for accurate CTA URLs (marketplace only)
+  let customerStatusToken: string | null = null;
+  if (conversation.requestId) {
+    const [req] = await db
+      .select({ statusToken: customerRequestsTable.statusToken })
+      .from(customerRequestsTable)
+      .where(eq(customerRequestsTable.id, conversation.requestId))
+      .limit(1);
+    customerStatusToken = req?.statusToken ?? null;
+  }
+
+  const title =
+    messageCount === 1
+      ? `New message about ${jobRef}`
+      : `${messageCount} new messages about ${jobRef}`;
+  const body = "Tap to view";
+
+  for (const participant of participants) {
+    // Skip participants who currently have the conversation open
+    if (activeChatViewers.has(`${conversationId}:${participant.id}`)) continue;
+
+    // Build per-participant CTA URL (specific to their role and job type)
+    let url: string;
+    if (participant.participantType === "provider") {
+      url = conversation.requestId
+        ? `/provider/jobs/${conversation.requestId}`
+        : `/provider/direct/${conversation.directAssignmentId}`;
+    } else if (participant.participantType === "admin" || participant.participantType === "org_user") {
+      url = conversation.requestId
+        ? `/admin/requests`
+        : `/admin/direct/assignments/${conversation.directAssignmentId}`;
+    } else {
+      // customer: link to their tokenized status page
+      url = customerStatusToken ? `/status/${customerStatusToken}` : `/status`;
+    }
+
+    const payload = JSON.stringify({ title, body, url });
+
+    try {
+      if (participant.participantType === "provider" && participant.userId) {
+        const subs = await db
+          .select()
+          .from(pushSubscriptionsTable)
+          .where(
+            and(
+              eq(pushSubscriptionsTable.recipientType, "provider"),
+              eq(pushSubscriptionsTable.recipientId, participant.userId),
+            ),
+          );
+        for (const sub of subs) {
+          webpush
+            .sendNotification(
+              { endpoint: sub.endpoint, keys: { p256dh: sub.p256dh, auth: sub.auth } },
+              payload,
+            )
+            .catch((err: any) => {
+              if (err?.statusCode === 410) {
+                db.delete(pushSubscriptionsTable).where(eq(pushSubscriptionsTable.id, sub.id)).catch(() => {});
+              }
+              logger.warn({ endpoint: sub.endpoint, status: err?.statusCode }, "Chat push (provider) failed");
+            });
+        }
+      } else if (
+        (participant.participantType === "admin" || participant.participantType === "org_user") &&
+        participant.userId
+      ) {
+        const subs = await db
+          .select()
+          .from(pushSubscriptionsTable)
+          .where(
+            and(
+              eq(pushSubscriptionsTable.recipientType, "admin"),
+              eq(pushSubscriptionsTable.recipientId, participant.userId),
+            ),
+          );
+        for (const sub of subs) {
+          webpush
+            .sendNotification(
+              { endpoint: sub.endpoint, keys: { p256dh: sub.p256dh, auth: sub.auth } },
+              payload,
+            )
+            .catch((err: any) => {
+              if (err?.statusCode === 410) {
+                db.delete(pushSubscriptionsTable).where(eq(pushSubscriptionsTable.id, sub.id)).catch(() => {});
+              }
+              logger.warn({ endpoint: sub.endpoint, status: err?.statusCode }, "Chat push (admin) failed");
+            });
+        }
+      } else if (participant.participantType === "customer" && participant.userId) {
+        // Customer push subscriptions keyed by requestId (stored in userId)
+        const subs = await db
+          .select()
+          .from(customerPushSubscriptionsTable)
+          .where(
+            and(
+              eq(customerPushSubscriptionsTable.requestId, participant.userId),
+              eq(customerPushSubscriptionsTable.active, true),
+            ),
+          );
+        for (const sub of subs) {
+          webpush
+            .sendNotification(
+              { endpoint: sub.endpoint, keys: { p256dh: sub.p256dh, auth: sub.auth } },
+              payload,
+            )
+            .catch((err: any) => {
+              if (err?.statusCode === 410) {
+                db.delete(customerPushSubscriptionsTable)
+                  .where(eq(customerPushSubscriptionsTable.id, sub.id))
+                  .catch(() => {});
+              }
+              logger.warn({ endpoint: sub.endpoint, status: err?.statusCode }, "Chat push (customer) failed");
+            });
+        }
+      }
+    } catch (err) {
+      logger.warn({ err, participantId: participant.id }, "Chat push dispatch error for participant");
+    }
   }
 }
 

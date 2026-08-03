@@ -1,5 +1,5 @@
 import { Router } from "express";
-import { db, providerProfilesTable, providerServicesTable, providerAreasTable, requestProviderInvitesTable, providerResponsesTable, customerRequestsTable, jobsTable, jobStatusHistoryTable, reviewsTable, invoicesTable, invoiceSequenceTable, monthlyStatementsTable, statementItemsTable, providerFeeEntriesTable, requestStatusHistoryTable, platformSettingsTable, pricingTiersTable, serviceCategoriesTable, arubaAreasTable, requestMediaTable, providerWorkPhotosTable, mediaUploadTokensTable, providerAgreementsTable, antiBypassResponsesTable, providerInvoiceTemplatesTable } from "@workspace/db";
+import { db, providerProfilesTable, providerServicesTable, providerAreasTable, requestProviderInvitesTable, providerResponsesTable, customerRequestsTable, jobsTable, jobStatusHistoryTable, reviewsTable, invoicesTable, invoiceSequenceTable, monthlyStatementsTable, statementItemsTable, providerFeeEntriesTable, requestStatusHistoryTable, platformSettingsTable, pricingTiersTable, serviceCategoriesTable, arubaAreasTable, requestMediaTable, providerWorkPhotosTable, mediaUploadTokensTable, providerAgreementsTable, antiBypassResponsesTable, providerInvoiceTemplatesTable, jobConversationParticipantsTable } from "@workspace/db";
 import { AGREEMENT_VERSION } from "../lib/agreement";
 import { eq, and, desc, sql, avg, count, sum, isNull, gt, or } from "drizzle-orm";
 import { requireAuth, type AuthenticatedRequest } from "../lib/auth";
@@ -26,7 +26,7 @@ router.get("/dashboard/overview", async (req, res) => {
   const [profile] = await db.select().from(providerProfilesTable).where(eq(providerProfilesTable.id, pid)).limit(1);
   if (!profile) { res.status(404).json({ error: "Provider not found" }); return; }
 
-  const [ratingRow, jobRow, inviteTotal, inviteResponded, newInvitesRow, unbilledRow] = await Promise.all([
+  const [ratingRow, jobRow, inviteTotal, inviteResponded, newInvitesRow, unbilledRow, unreadChatRow] = await Promise.all([
     db.select({ avg: avg(reviewsTable.overallRating), cnt: count() })
       .from(reviewsTable).where(and(eq(reviewsTable.providerId, pid), eq(reviewsTable.isHidden, false))),
     db.select({ total: count(), completed: sql<number>`count(*) filter (where status = 'completed')` })
@@ -37,6 +37,13 @@ router.get("/dashboard/overview", async (req, res) => {
       .where(and(eq(requestProviderInvitesTable.providerId, pid), eq(requestProviderInvitesTable.status, "pending"))),
     db.select({ total: sql<number>`COALESCE(SUM(amount_awg), 0)` })
       .from(providerFeeEntriesTable).where(and(eq(providerFeeEntriesTable.providerId, pid), eq(providerFeeEntriesTable.isBilled, false))),
+    db.select({ total: sql<number>`COALESCE(SUM(unread_count), 0)::int` })
+      .from(jobConversationParticipantsTable)
+      .where(and(
+        eq(jobConversationParticipantsTable.participantType, "provider"),
+        eq(jobConversationParticipantsTable.userId, pid),
+        sql`${jobConversationParticipantsTable.removedAt} IS NULL`,
+      )),
   ]);
 
   const totalInvites = inviteTotal[0]?.cnt ?? 0;
@@ -57,6 +64,7 @@ router.get("/dashboard/overview", async (req, res) => {
     pendingBalanceAwg: Math.round(Number(unbilledRow[0]?.total ?? 0) * 100) / 100,
     nextStatementDate,
     newInvites: newInvitesRow[0]?.cnt ?? 0,
+    unreadChatMessages: Number(unreadChatRow[0]?.total ?? 0),
   });
 });
 

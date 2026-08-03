@@ -570,6 +570,23 @@ async function runSchemaMigrations(): Promise<void> {
   await db.execute(sql`CREATE INDEX IF NOT EXISTS job_chat_admin_access_conversation_id_idx ON job_chat_admin_access(conversation_id)`);
 
   logger.info("Schema migration applied: Chat tables (job_conversations, participants, messages, attachments, reports, admin_access)");
+
+  // Migration: Chat notification fallback — last_fallback_email_at + unread_since on participants
+  await db.execute(sql`
+    ALTER TABLE job_conversation_participants
+    ADD COLUMN IF NOT EXISTS last_fallback_email_at timestamptz
+  `);
+  await db.execute(sql`
+    CREATE INDEX IF NOT EXISTS jcp_last_fallback_email_at_idx
+    ON job_conversation_participants(last_fallback_email_at)
+    WHERE last_fallback_email_at IS NOT NULL
+  `);
+  // unread_since: set when unread_count goes 0→1, cleared on read.
+  // Gives the fallback job an accurate "since when is this unread" timestamp.
+  await db.execute(sql`
+    ALTER TABLE job_conversation_participants
+    ADD COLUMN IF NOT EXISTS unread_since timestamptz
+  `);
 }
 
 const SALT = process.env.PASSWORD_SALT ?? "hasi-aruba-salt";

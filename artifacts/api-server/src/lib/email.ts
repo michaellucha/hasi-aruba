@@ -108,6 +108,40 @@ body { font-family: Arial, sans-serif; background: #f5f5f5; margin: 0; padding: 
 </html>`;
 }
 
+// ─────────────────────────────────────────────────────────────────────────────
+// Chat message fallback email
+// ─────────────────────────────────────────────────────────────────────────────
+
+/**
+ * Privacy-safe fallback email for unread chat messages.
+ * Contains only: job reference number, a neutral "you have a message" prompt,
+ * and a call-to-action link. No message body, address, or contact details.
+ */
+export function chatMessageFallbackEmail(
+  lang: "en" | "es",
+  jobRef: string,
+  viewUrl: string,
+): string {
+  const en = `
+    <h2>New Message Waiting — ${jobRef}</h2>
+    <p>You have a new message waiting for job <strong>${jobRef}</strong>.</p>
+    <p>Log in to view and reply:</p>
+    <p><a href="${viewUrl}" class="btn">View Job Messages</a></p>
+    <p style="font-size:12px;color:#999;">You are receiving this because you have unread messages on job ${jobRef}.</p>`;
+  const es = `
+    <h2>Nuevo Mensaje en Espera — ${jobRef}</h2>
+    <p>Tienes un nuevo mensaje esperando para el trabajo <strong>${jobRef}</strong>.</p>
+    <p>Inicia sesión para ver y responder:</p>
+    <p><a href="${viewUrl}" class="btn">Ver Mensajes del Trabajo</a></p>
+    <p style="font-size:12px;color:#999;">Recibes esto porque tienes mensajes sin leer en el trabajo ${jobRef}.</p>`;
+  const content = lang === "es" ? es : en;
+  const subject =
+    lang === "es"
+      ? `Nuevo mensaje — ${jobRef}`
+      : `New message — ${jobRef}`;
+  return buildEmail(lang, subject, content);
+}
+
 export function customerRequestConfirmation(lang: "en" | "es", requestNumber: string, statusUrl: string, whatsapp: string): string {
   const findRequestUrl = statusUrl.replace(/\/status\/[^?#/]+$/, '/find-request');
   const en = `
