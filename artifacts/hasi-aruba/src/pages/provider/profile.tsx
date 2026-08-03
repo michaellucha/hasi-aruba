@@ -34,13 +34,13 @@ function useGoogleStatus(token: string | null) {
 function useWorkPhotos(token: string | null) {
   const [photos, setPhotos] = useState<WorkPhoto[]>([]);
   const load = () => {
-    if (!token) return;
-    fetch('/api/provider/me/work-photos', { headers: { Authorization: `Bearer ${token}` } })
+    if (!token) return Promise.resolve();
+    return fetch('/api/provider/me/work-photos', { headers: { Authorization: `Bearer ${token}` } })
       .then((r) => (r.ok ? r.json() : []))
       .then((d: WorkPhoto[]) => setPhotos(d))
       .catch(() => {});
   };
-  useEffect(load, [token]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { load(); }, [token]); // eslint-disable-line react-hooks/exhaustive-deps
   return { photos, reload: load };
 }
 
@@ -139,10 +139,6 @@ export default function ProviderProfilePage() {
 
   const handlePhotoUpload = async (file: File) => {
     if (!token) return;
-    if (workPhotos.length >= 5) {
-      toast({ title: t('profile.photos.max'), variant: 'destructive' });
-      return;
-    }
     setUploadingPhoto(true);
     try {
       // 1. Get presigned upload URL via provider-authenticated endpoint
@@ -164,12 +160,17 @@ export default function ProviderProfilePage() {
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
         body: JSON.stringify({ url: objectPath, uploadTokenId }),
       });
-      if (!saveRes.ok) throw new Error('Failed to save photo');
+      if (!saveRes.ok) {
+        const body = await saveRes.json().catch(() => ({})) as { error?: string };
+        throw new Error(body.error ?? 'Failed to save photo');
+      }
 
-      reloadPhotos();
+      // Await reload so the Add button only re-enables once the fresh list is known.
+      await reloadPhotos();
       toast({ title: t('profile.photos.saved') });
-    } catch {
-      toast({ title: t('common.error'), variant: 'destructive' });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      toast({ title: msg || t('common.error'), variant: 'destructive' });
     } finally {
       setUploadingPhoto(false);
     }
@@ -618,14 +619,13 @@ export default function ProviderProfilePage() {
         <Card>
           <CardHeader>
             <CardTitle className="text-lg">{t('profile.photos.title')}</CardTitle>
-            <p className="text-sm text-muted-foreground">{t('profile.photos.max')}</p>
           </CardHeader>
           <CardContent>
             <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 mb-4">
               {workPhotos.map((photo) => (
                 <div key={photo.id} className="relative group aspect-square rounded-lg overflow-hidden border bg-muted">
                   <AuthImage
-                    src={photo.url}
+                    src={photo.url.replace(/^\/objects\//, '')}
                     alt={photo.caption ?? 'Work photo'}
                     className="w-full h-full object-cover"
                     fallback={
@@ -646,7 +646,7 @@ export default function ProviderProfilePage() {
                 </div>
               ))}
 
-              {workPhotos.length < 5 && (
+              {!uploadingPhoto && (
                 <button
                   type="button"
                   onClick={() => fileInputRef.current?.click()}

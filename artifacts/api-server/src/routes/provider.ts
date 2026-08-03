@@ -219,19 +219,9 @@ router.post("/me/work-photos", async (req, res) => {
     res.status(400).json({ error: "Upload token is invalid, expired, already used, or path mismatch" }); return;
   }
 
-  // Enforce max photo count and insert inside a transaction to prevent races
-  let photo: typeof providerWorkPhotosTable.$inferSelect;
-  try {
-    [photo] = await db.transaction(async (tx) => {
-      const [countRow] = await tx.select({ count: count() }).from(providerWorkPhotosTable).where(eq(providerWorkPhotosTable.providerId, pid));
-      if ((countRow?.count ?? 0) >= 5) throw Object.assign(new Error("Maximum 5 work photos allowed"), { httpStatus: 400 });
-      return tx.insert(providerWorkPhotosTable).values({ id: generateId(), providerId: pid, url, caption: caption ?? null }).returning();
-    });
-  } catch (e: unknown) {
-    const err = e as { httpStatus?: number; message?: string };
-    if (err.httpStatus === 400) { res.status(400).json({ error: err.message }); return; }
-    throw e;
-  }
+  const [photo] = await db.insert(providerWorkPhotosTable)
+    .values({ id: generateId(), providerId: pid, url, caption: caption ?? null })
+    .returning();
   res.json(photo);
 });
 
