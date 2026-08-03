@@ -1,0 +1,953 @@
+BUILD JOB-SPECIFIC LIVE CHAT FOR HASI ARUBA
+
+Create a secure, mobile-first live messaging feature inside active Hasi Marketplace and Hasi Direct jobs.
+
+Public-facing name:
+
+English:
+Messages
+
+Spanish:
+Mensajes
+
+The conversation must belong to one specific job. Do not create a public chatroom or allow unrelated users to message each other.
+
+The objective is to let the customer, guest, provider, and authorized organization users communicate from the job page while keeping all communication connected to the correct maintenance request.
+
+The design must be clean, modern, simple, and optimized for mobile phones.
+
+==================================================
+1. WHEN A CONVERSATION OPENS
+==================================================
+
+PUBLIC HASI MARKETPLACE
+
+Create the private conversation only after one of these events:
+
+1. The customer selects a provider’s quotation.
+2. The customer accepts a provider’s inspection request.
+
+Do not allow customers to privately chat with every invited or interested provider before selection.
+
+Before provider selection, continue using the existing structured actions:
+
+- Submit quotation
+- Request inspection
+- Ask clarification question
+- Show interest
+- Decline
+
+When an inspection is accepted, the conversation opens between that customer and provider for inspection coordination.
+
+Accepting an inspection does not mean that the provider has received the final job.
+
+If the inspection ends and the provider is not selected:
+
+- Preserve the conversation.
+- Make it read-only.
+- Do not give the provider access to another provider’s conversation.
+
+If the same provider later receives the final job, reopen the existing conversation.
+
+HASI DIRECT
+
+Create the private conversation after the assigned provider accepts the Hasi Direct assignment.
+
+Participants may include:
+
+- The assigned provider
+- Authorized users from the client organization
+- The property manager responsible for the job
+- An authorized Hasi support administrator when necessary
+
+If a Hasi Direct opportunity was sent to several selected providers, only the provider who accepts or receives the assignment may enter the conversation.
+
+The other invited providers must not see:
+
+- The conversation
+- Messages
+- Attachments
+- Organization replies
+- Assigned-provider information
+
+==================================================
+2. PARTICIPANTS AND ACCESS
+==================================================
+
+Every conversation must be connected to:
+
+- Job ID
+- Conversation ID
+- Customer or guest
+- Selected or assigned provider
+- Client organization when applicable
+- Authorized organization users
+- Conversation status
+
+Enforce all access rules on the server.
+
+Never trust only:
+
+- Job ID supplied by the browser
+- Provider ID supplied by the browser
+- Organization ID supplied by the browser
+- Guest token without server validation
+
+PUBLIC CUSTOMER OR GUEST
+
+A customer must be able to use the conversation through their secure job-tracking link without being forced to create an account.
+
+Validate:
+
+- Secure tracking token
+- Related job
+- Selected provider
+- Conversation access
+- Token status
+- Token expiration or revocation
+
+A customer account may also access the conversation when the account owns the request.
+
+PROVIDER
+
+Require provider authentication.
+
+Confirm server-side that the logged-in provider is the provider selected or assigned to that exact job.
+
+ORGANIZATION USER
+
+Confirm server-side that:
+
+- The user belongs to the organization responsible for the job.
+- The user has permission to view or manage maintenance jobs.
+- The job belongs to the same organization.
+
+ADMINISTRATOR
+
+Hasi administrators must not automatically appear as participants in every conversation.
+
+Allow an authorized administrator to open a conversation only for:
+
+- Support
+- Reported issue
+- Dispute
+- Safety concern
+- Technical investigation
+
+Record:
+
+- Administrator
+- Reason for access
+- Date and time
+- Whether the administrator sent a message
+
+==================================================
+3. MOBILE-FIRST DESIGN
+==================================================
+
+The chat must look especially clean and easy to use on a phone.
+
+Add a “Messages” tab or section directly inside the job page.
+
+Suggested job-page navigation:
+
+- Details
+- Messages
+- Photos
+- Activity
+- Invoice, when applicable
+
+Do not display tabs that are irrelevant to the current job or user role.
+
+CHAT HEADER
+
+Show:
+
+- Job title
+- Job reference
+- Current job status
+- Other participant’s display name
+- Other participant’s role, such as Provider, Customer, or Property Manager
+- Back button on mobile
+- Unread-message count when applicable
+
+Do not show sensitive information in the header.
+
+MESSAGE AREA
+
+Include:
+
+- Full-height mobile conversation area
+- Rounded message bubbles
+- Clear difference between sent and received messages
+- Small timestamps
+- Date separators
+- “New messages” divider
+- Delivered status
+- Read status when available
+- Smooth jump to newest message
+- Floating “New messages” button when the user has scrolled upward
+- Loading state for older messages
+- Empty-state message when no messages exist
+
+SYSTEM UPDATES
+
+Show system-generated events as small centered notices instead of regular chat bubbles.
+
+Examples:
+
+- Provider accepted the assignment
+- Inspection was accepted
+- Inspection was scheduled
+- Quotation was selected
+- Work started
+- Completion was submitted
+- Property manager marked the job complete
+- Correction was requested
+- Job was reopened
+- Job was cancelled
+
+System messages cannot be edited or removed by participants.
+
+MESSAGE COMPOSER
+
+Keep the composer fixed at the bottom of the screen.
+
+Include:
+
+- Multiline text field
+- Photo attachment button
+- Send button
+- Character limit
+- Sending indicator
+- Failed-message retry
+- Mobile keyboard-safe positioning
+- Safe-area spacing for modern phones
+
+The keyboard must not cover the message field or send button.
+
+Use a compact layout. Do not overcrowd the screen with unnecessary buttons.
+
+VISUAL STYLE
+
+Use the existing Hasi Aruba design:
+
+- Navy
+- Turquoise
+- Sand
+- Yellow accents
+- Rounded cards
+- Clean spacing
+- Clear typography
+- Mobile-first responsive layout
+
+Suggested bubble styling:
+
+- Current user: turquoise or navy-tinted bubble
+- Other participant: light sand or neutral background
+- System messages: small neutral centered label
+- Failed messages: clear warning state with retry button
+
+Do not make the chat look like an unrelated third-party application.
+
+==================================================
+4. PHASE 1 MESSAGE TYPES
+==================================================
+
+Support:
+
+- Plain text messages
+- Photo attachments
+- System messages
+
+Do not build in Phase 1:
+
+- Voice notes
+- Video attachments
+- Calls
+- Reactions
+- Stickers
+- GIF search
+- Document attachments
+- General conversations unrelated to a job
+- Group chats with unassigned providers
+
+==================================================
+5. STRUCTURED JOB ACTIONS MUST REMAIN SEPARATE
+==================================================
+
+Chat is for communication only.
+
+A chat message must never automatically:
+
+- Accept or decline a job
+- Approve a quotation
+- Approve additional work
+- Change a price
+- Change the budget
+- Confirm an appointment
+- Schedule an inspection
+- Mark work started
+- Submit completion
+- Mark a job complete
+- Add a job to an invoice
+- Confirm payment
+- Create a platform fee
+- Finalize or email an invoice
+
+Example:
+
+A provider may write:
+
+“The repair requires an additional AWG 50.”
+
+That message does not authorize the additional amount.
+
+The provider must still submit an official revised quotation or additional-work request.
+
+The customer or property manager must approve it through the appropriate structured action.
+
+When a message appears to discuss additional cost, show a non-binding prompt such as:
+
+“This message may refer to an additional cost. Use the official price-change request to request approval.”
+
+Do not automatically extract, calculate, submit, or approve the amount.
+
+==================================================
+6. REAL-TIME DELIVERY
+==================================================
+
+Use a secure real-time method compatible with the existing application architecture.
+
+Requirements:
+
+- Authenticate every live connection.
+- Authorize every conversation subscription server-side.
+- Deliver new messages without manual refresh.
+- Reconnect automatically after temporary connection loss.
+- Prevent duplicate messages after reconnecting.
+- Use idempotency keys when sending.
+- Preserve message order.
+- Show sending, sent, delivered, failed, and read states.
+- Allow failed messages to be retried safely.
+
+Provide a fallback method that refreshes messages when real-time delivery is temporarily unavailable.
+
+The existing job workflow must continue working even if the chat service is temporarily unavailable.
+
+==================================================
+7. NOTIFICATIONS
+==================================================
+
+When a participant sends a new message:
+
+1. Save the message.
+2. Deliver it to currently connected participants.
+3. Update unread-message counts.
+4. Create an in-app notification.
+5. Send a push notification when enabled.
+6. Use a limited email fallback when needed.
+
+IN-APP NOTIFICATIONS
+
+Show unread-message badges on:
+
+- Notification bell
+- Provider dashboard
+- Provider Jobs page
+- Organization dashboard
+- Organization jobs list
+- Customer tracking page
+- Messages tab on the job page
+
+Tapping the notification must open the exact authorized job conversation.
+
+PUSH NOTIFICATIONS
+
+Use the existing Hasi push-notification infrastructure and configured VAPID keys.
+
+Provider and organization notifications should open the authenticated job conversation.
+
+Guest or customer notifications should open the secure tracking-link conversation.
+
+Do not request browser notification permission automatically.
+
+Show a user-controlled option such as:
+
+“Enable message notifications”
+
+Only display the browser permission request after the user selects that option.
+
+PRIVACY-SAFE PUSH CONTENT
+
+Use:
+
+“New message about job HA-1042”
+
+or:
+
+“3 new messages about job HA-1042”
+
+Do not include in push notifications:
+
+- Full message text
+- Property address
+- Access codes
+- Guest information
+- Phone numbers
+- Email addresses
+- Financial information
+- Bank information
+- Map links
+
+ACTIVE-CONVERSATION RULE
+
+Do not send unnecessary push notifications when the recipient is actively viewing that conversation.
+
+MESSAGE GROUPING
+
+When several messages arrive close together:
+
+- Group them by conversation.
+- Avoid sending one push notification for every rapid message.
+- Update the unread count.
+
+EMAIL FALLBACK
+
+Do not email the recipient for every message.
+
+Send a fallback email only when:
+
+- The conversation relates to an active job.
+- The message remains unread after a configurable period.
+- Push notification is unavailable, disabled, or unsuccessful.
+- Email notifications are enabled.
+- A recent fallback email was not already sent for the same conversation.
+
+Suggested default unread period:
+
+10 to 15 minutes
+
+The email should contain:
+
+- Job reference
+- Notice that a new message is waiting
+- Secure “View job messages” button
+
+Do not place:
+
+- The full conversation
+- Access information
+- Private contact information
+- Financial details
+
+inside the email.
+
+==================================================
+8. READ AND UNREAD STATUS
+==================================================
+
+Track read status independently for each participant.
+
+Store:
+
+- Last-read message ID
+- Last-read date and time
+- Unread count
+- Last delivered message ID when useful
+
+Mark messages as read only when:
+
+- The conversation is open.
+- The message area is visible.
+- The user is actively viewing the newest messages.
+
+Do not mark all messages as read merely because the job page was opened.
+
+Show:
+
+- Sent
+- Delivered
+- Read
+
+where supported.
+
+Do not show read status for system messages.
+
+==================================================
+9. PHOTO ATTACHMENTS
+==================================================
+
+Allow image attachments in Phase 1.
+
+Supported examples:
+
+- JPG
+- JPEG
+- PNG
+- WEBP
+
+Requirements:
+
+- Validate file type server-side.
+- Validate file size.
+- Reject executable or unsupported files.
+- Use secure storage.
+- Do not expose permanent public file URLs.
+- Generate mobile-friendly previews.
+- Allow authorized users to open the full image.
+- Preserve sender and upload time.
+- Compress oversized images when appropriate without destroying useful detail.
+- Remove unsafe file names and metadata when appropriate.
+
+Photos sent in chat are not automatically official job evidence.
+
+Provide a separate confirmed action for the provider:
+
+“Add to completion evidence”
+
+Only after provider confirmation may a chat photo be copied or linked into official completion evidence.
+
+Receipts must continue to use the official receipt-upload section, not ordinary chat attachments.
+
+==================================================
+10. PRIVACY AND SENSITIVE INFORMATION
+==================================================
+
+Show a short reminder near the message field:
+
+English:
+
+“Keep access codes and sensitive information in the protected job fields, not in chat.”
+
+Spanish:
+
+“Mantén los códigos de acceso y la información sensible en los campos protegidos del trabajo, no en el chat.”
+
+Do not automatically send chat content to Hasi Assist.
+
+A participant may manually select their own draft text and choose:
+
+“Improve with Hasi Assist”
+
+The existing Hasi Assist rules must apply:
+
+- Remove protected information first.
+- Show the sanitized preview.
+- Send only minimum necessary wording.
+- Create an editable draft.
+- Require user approval.
+- Never send the message automatically.
+
+Hasi Assist must not read the full conversation or summarize private chat history in Phase 1.
+
+==================================================
+11. CHAT LIFECYCLE
+==================================================
+
+Allow messaging during relevant active statuses, including:
+
+PUBLIC MARKETPLACE
+
+- Provider selected
+- Inspection accepted
+- Inspection scheduled
+- Inspection in progress
+- Final quotation pending
+- Scheduled
+- In progress
+- Completion pending
+- Issue reported
+- Reopened
+
+HASI DIRECT
+
+- Assignment accepted
+- Scheduled
+- In progress
+- Provider submitted completion
+- Awaiting property-manager confirmation
+- Correction requested
+- Issue reported
+- Reopened
+
+COMPLETED JOBS
+
+After a job is marked complete:
+
+- Keep messaging available for a configurable follow-up period.
+- Suggested default: seven days.
+- After the follow-up period, make the conversation read-only.
+
+CANCELLED JOBS
+
+When a job is cancelled:
+
+- Stop new participant messages.
+- Preserve the conversation.
+- Make it read-only.
+- Allow authorized support access when necessary.
+
+INSPECTION WITHOUT FINAL SELECTION
+
+When an inspection ends and that provider does not receive the job:
+
+- Preserve the conversation.
+- Make it read-only.
+- Prevent the provider from seeing communication with any later provider.
+
+Never permanently delete a conversation because the job status changes.
+
+==================================================
+12. MESSAGE EDITING AND REMOVAL
+==================================================
+
+Allow a sender to edit their own message for a short configurable period.
+
+Suggested default:
+
+Five minutes
+
+Show:
+
+“Edited”
+
+Do not allow editing of:
+
+- System messages
+- Messages after the edit period
+- Messages locked because of an active dispute
+
+When a participant removes their own message:
+
+- Replace it with “Message removed.”
+- Do not silently erase the event.
+- Preserve the original securely for authorized dispute review.
+- Record who removed it and when.
+
+Do not allow users to remove messages sent by another participant.
+
+==================================================
+13. MESSAGE REPORTING
+==================================================
+
+Allow a participant to report a message.
+
+Provide reasons such as:
+
+- Inappropriate content
+- Harassment
+- Unsafe request
+- Suspected fraud
+- Sharing private information
+- Other
+
+Store:
+
+- Reported message
+- Reporting participant
+- Reason
+- Optional explanation
+- Date and time
+- Review status
+
+An authorized Hasi administrator may review the reported content.
+
+The administrator must not modify the original participant message.
+
+==================================================
+14. DATA MODEL
+==================================================
+
+Suggested tables:
+
+job_conversations
+
+- id
+- job_id
+- conversation_type
+- conversation_status
+- created_at
+- closed_at
+- read_only_at
+
+job_conversation_participants
+
+- id
+- conversation_id
+- participant_type
+- user_id
+- guest_access_id
+- organization_id
+- joined_at
+- removed_at
+- last_read_message_id
+- last_read_at
+- unread_count
+
+job_messages
+
+- id
+- conversation_id
+- sender_type
+- sender_user_id
+- sender_guest_access_id
+- client_message_id
+- message_type
+- body
+- edited_at
+- removed_at
+- created_at
+
+job_message_attachments
+
+- id
+- message_id
+- storage_key
+- media_type
+- original_file_name
+- safe_file_name
+- file_size
+- width
+- height
+- created_at
+
+job_message_reports
+
+- id
+- message_id
+- reported_by_user_id
+- reported_by_guest_access_id
+- reason
+- explanation
+- status
+- reviewed_by
+- reviewed_at
+- created_at
+
+job_chat_admin_access
+
+- id
+- conversation_id
+- administrator_id
+- access_reason
+- sent_message
+- accessed_at
+
+Create appropriate database indexes for:
+
+- Job ID
+- Conversation ID and creation time
+- Participant lookup
+- User unread counts
+- Guest-access lookup
+- Organization lookup
+- Message pagination
+
+Prevent more than one active primary conversation for the same job and provider relationship.
+
+==================================================
+15. API AND AUTHORIZATION
+==================================================
+
+Create narrowly scoped authenticated endpoints, for example:
+
+GET /api/jobs/:jobId/messages
+
+POST /api/jobs/:jobId/messages
+
+POST /api/jobs/:jobId/messages/:messageId/read
+
+POST /api/jobs/:jobId/messages/:messageId/edit
+
+POST /api/jobs/:jobId/messages/:messageId/remove
+
+POST /api/jobs/:jobId/messages/:messageId/report
+
+POST /api/jobs/:jobId/messages/:messageId/attachments
+
+Every endpoint must:
+
+- Authenticate or validate secure guest access.
+- Confirm job ownership.
+- Confirm conversation participation.
+- Confirm provider or organization authorization.
+- Validate message length.
+- Validate attachment type and size.
+- Prevent cross-tenant access.
+- Return only authorized messages and attachments.
+- Use server-side timestamps.
+- Prevent duplicate messages through idempotency.
+
+Never allow a provider, guest, or organization user to request a conversation by changing only an ID in the URL.
+
+==================================================
+16. ADMIN SUPPORT VIEW
+==================================================
+
+Add an authorized support view containing:
+
+- Job reference
+- Conversation participants
+- Message timeline
+- System events
+- Attachments
+- Reported messages
+- Conversation status
+- Admin-access history
+
+Ordinary administrators must not edit participant messages.
+
+Admin messages should be clearly labeled:
+
+“Hasi Support”
+
+Record every administrator message in the audit history.
+
+==================================================
+17. TRANSLATIONS
+==================================================
+
+Create English and Spanish interface text.
+
+Important English labels:
+
+- Messages
+- New message
+- Send
+- Attach photo
+- Sending
+- Sent
+- Delivered
+- Read
+- Edited
+- Message removed
+- Failed to send
+- Tap to retry
+- New messages
+- Enable message notifications
+- View job messages
+- Add to completion evidence
+- Report message
+
+Important Spanish labels:
+
+- Mensajes
+- Nuevo mensaje
+- Enviar
+- Adjuntar foto
+- Enviando
+- Enviado
+- Entregado
+- Leído
+- Editado
+- Mensaje eliminado
+- No se pudo enviar
+- Toca para intentar de nuevo
+- Mensajes nuevos
+- Activar notificaciones de mensajes
+- Ver mensajes del trabajo
+- Añadir como evidencia de finalización
+- Reportar mensaje
+
+==================================================
+18. ACCEPTANCE TESTS
+==================================================
+
+1. A public customer cannot privately chat with providers before selecting one.
+2. Chat opens after the customer selects a quotation.
+3. Chat opens after the customer accepts an inspection.
+4. Unselected providers cannot access the conversation.
+5. An assigned Hasi Direct provider can chat after accepting the assignment.
+6. Invited but unassigned Direct providers cannot access the conversation.
+7. Authorized organization users can access their organization’s conversation.
+8. Another organization cannot access the conversation.
+9. A guest can access only the correct conversation through the secure tracking link.
+10. A provider cannot access another provider’s job by changing the job ID.
+11. New messages appear without manually refreshing.
+12. Temporary connection loss reconnects without duplicating messages.
+13. Failed messages can be retried safely.
+14. Unread-message badges update correctly.
+15. Messages are marked read only when the conversation is actively visible.
+16. Push notifications open the exact authorized conversation.
+17. Active conversation users do not receive unnecessary push notifications.
+18. Multiple rapid messages are grouped into one notification.
+19. Email fallback is not sent for every message.
+20. Push and email content do not expose private information.
+21. A chat message cannot approve a quotation or additional cost.
+22. Job-status and financial actions remain structured and separate.
+23. Photo attachments are visible only to authorized participants.
+24. Chat photos are not automatically added to completion evidence.
+25. Receipts remain in the official receipt section.
+26. Completed jobs become read-only after the configured follow-up period.
+27. Cancelled jobs preserve prior messages.
+28. Inspection conversations become read-only if the provider is not selected.
+29. Removed messages preserve an audit record.
+30. Reported messages become visible to authorized support.
+31. Administrator access is recorded.
+32. Hasi Assist never receives the complete conversation automatically.
+33. Mobile keyboard does not cover the composer.
+34. The chat layout works cleanly on small phone screens.
+35. Existing job workflows continue working when live messaging is unavailable.
+
+==================================================
+19. PHASE 1 SCOPE
+==================================================
+
+BUILD NOW:
+
+- One secure conversation per active job-provider relationship
+- Public guest access through secure tracking link
+- Provider authentication
+- Organization-user access
+- Text messages
+- Photo attachments
+- System messages
+- Real-time delivery
+- Sending and failure states
+- Read and unread tracking
+- In-app notification badges
+- Push notifications
+- Limited unread email fallback
+- Mobile-first full-screen chat design
+- Five-minute edit window
+- Message removal audit
+- Report-message feature
+- Read-only conversation history after closure
+- Admin support access with audit records
+- English and Spanish interface
+
+DO NOT BUILD YET:
+
+- Voice notes
+- Video attachments
+- Calls
+- Reactions
+- Stickers
+- GIFs
+- Document attachments
+- General user-to-user inbox
+- Messaging before provider selection
+- Messaging with unassigned providers
+- Automatic AI conversation summaries
+- AI reading the full conversation
+- Automatic price extraction
+- Automatic approval or job-status actions
+- WhatsApp synchronization
+
+FINAL EXPERIENCE
+
+The final mobile experience should feel simple:
+
+1. The customer or property manager opens the job.
+2. They select Messages.
+3. They see a clean full-screen conversation.
+4. They write a message or attach a photo.
+5. The provider receives an in-app and push notification.
+6. Tapping the notification opens the exact conversation.
+7. All communication remains attached to the correct job.
+8. Quotations, approvals, completion, receipts, and invoices remain organized in their official sections.
+
+The design must remain neat and professional, not crowded.
+
+Use the existing Hasi Aruba branding and ensure the Messages experience looks like a natural part of the platform.

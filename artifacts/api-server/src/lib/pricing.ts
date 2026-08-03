@@ -160,3 +160,64 @@ export function calculatePricingBreakdown(
 }
 
 export { DEFAULT_TIERS };
+
+// ── Hasi Direct Fee ───────────────────────────────────────────────────────────
+// Applied to labour only (never materials, receipts, expenses, or tax).
+//
+//  < AWG 75   → 10% of labour, minimum AWG 3
+//  AWG 75–149 → AWG 7.50 flat
+//  ≥ AWG 150  → 7.5% of labour, maximum AWG 50
+
+const DIRECT_FEE_CAP = 50;
+
+export function calculateDirectFee(labourAwg: number): { fee: number; tierLabel: string } {
+  if (labourAwg < 75) {
+    const raw = labourAwg * 0.10;
+    const fee = round2(Math.max(raw, 3));
+    return { fee, tierLabel: "Direct 10% (min AWG 3)" };
+  }
+  if (labourAwg < 150) {
+    return { fee: 7.50, tierLabel: "Direct AWG 7.50 flat" };
+  }
+  const raw = labourAwg * 0.075;
+  const capped = raw > DIRECT_FEE_CAP;
+  const fee = round2(Math.min(raw, DIRECT_FEE_CAP));
+  return { fee, tierLabel: capped ? "Direct 7.5% — capped at AWG 50" : "Direct 7.5%" };
+}
+
+/**
+ * Full Direct breakdown including founding-provider discount.
+ * `labourAwg` is the fee base — pass labour only, not materials.
+ */
+export function calculateDirectBreakdown(
+  labourAwg: number,
+  founding: FoundingProviderContext = {
+    isFoundingProvider: false,
+    foundingJobsUsed: 0,
+    foundingJobsAllowed: 2,
+    foundingProviderEnabled: true,
+  }
+): PricingBreakdown {
+  const { fee, tierLabel } = calculateDirectFee(labourAwg);
+  const providerEarnings = round2(labourAwg - fee);
+
+  const jobsRemaining = Math.max(0, founding.foundingJobsAllowed - founding.foundingJobsUsed);
+  const isEligibleForDiscount =
+    founding.isFoundingProvider &&
+    founding.foundingProviderEnabled &&
+    jobsRemaining > 0;
+
+  const foundingDiscount = isEligibleForDiscount ? fee : 0;
+  const amountDueToHasi = round2(fee - foundingDiscount);
+
+  return {
+    clientPrice: round2(labourAwg),
+    hasiFee: fee,
+    providerEarnings,
+    foundingDiscount,
+    amountDueToHasi,
+    isFoundingProvider: founding.isFoundingProvider,
+    foundingJobsRemaining: jobsRemaining,
+    tierLabel,
+  };
+}

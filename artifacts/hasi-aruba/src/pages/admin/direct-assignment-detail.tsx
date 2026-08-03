@@ -140,7 +140,7 @@ export default function AdminDirectAssignmentDetailPage() {
 
   // Completion review panel
   const [reviewAction, setReviewAction] = useState<'approve' | 'changes' | 'reject' | null>(null);
-  const [approveAdjusted, setApproveAdjusted] = useState('');
+  const [approveAdjustedLabour, setApproveAdjustedLabour] = useState('');
   const [approveReason, setApproveReason] = useState('');
   const [changesNotes, setChangesNotes] = useState('');
   const [rejectReason, setRejectReason] = useState('');
@@ -306,8 +306,8 @@ export default function AdminDirectAssignmentDetailPage() {
 
     const body: Record<string, unknown> = {};
     if (reviewAction === 'approve') {
-      if (approveAdjusted.trim()) {
-        body.adjustedAmount = parseFloat(approveAdjusted);
+      if (approveAdjustedLabour.trim()) {
+        body.adjustedLabourAmount = parseFloat(approveAdjustedLabour);
         body.adjustmentReason = approveReason.trim();
       }
     } else if (reviewAction === 'changes') {
@@ -328,7 +328,7 @@ export default function AdminDirectAssignmentDetailPage() {
       }
       toast({ title: reviewAction === 'approve' ? 'Completion approved' : reviewAction === 'changes' ? 'Changes requested' : 'Completion rejected' });
       setReviewAction(null);
-      setApproveAdjusted(''); setApproveReason(''); setChangesNotes(''); setRejectReason('');
+      setApproveAdjustedLabour(''); setApproveReason(''); setChangesNotes(''); setRejectReason('');
       load();
     } catch (e: unknown) {
       toast({ title: 'Error', description: e instanceof Error ? e.message : 'Failed', variant: 'destructive' });
@@ -537,23 +537,24 @@ export default function AdminDirectAssignmentDetailPage() {
                       <p className="text-sm font-medium text-emerald-800">Approve Completion</p>
                       <div className="space-y-1">
                         <Label className="text-xs text-emerald-700">
-                          Adjusted amount (optional — leave blank to approve at submitted amount)
+                          Adjusted labour amount (optional — leave blank to keep submitted labour: {currency} {data.completionFinalAmount?.toFixed(2) ?? '—'})
                         </Label>
                         <Input
                           type="number" min="0" step="0.01"
-                          value={approveAdjusted}
-                          onChange={e => setApproveAdjusted(e.target.value)}
-                          placeholder={`Leave blank to approve ${currency} ${data.completionFinalAmount?.toFixed(2) ?? '—'}`}
+                          value={approveAdjustedLabour}
+                          onChange={e => setApproveAdjustedLabour(e.target.value)}
+                          placeholder={`Leave blank to keep submitted labour ${currency} ${data.completionFinalAmount?.toFixed(2) ?? '—'}`}
                           className="text-sm"
                         />
+                        <p className="text-xs text-emerald-600">Hasi Direct fee is calculated on labour only. Materials from the breakdown are always added on top.</p>
                       </div>
-                      {approveAdjusted.trim() && (
+                      {approveAdjustedLabour.trim() && (
                         <div className="space-y-1">
                           <Label className="text-xs text-emerald-700">Reason for adjustment <span className="text-red-500">*</span></Label>
                           <Textarea
                             value={approveReason}
                             onChange={e => setApproveReason(e.target.value)}
-                            placeholder="Explain why the amount was adjusted…"
+                            placeholder="Explain why the labour amount was adjusted…"
                             rows={2}
                             className="text-sm"
                           />
@@ -563,11 +564,11 @@ export default function AdminDirectAssignmentDetailPage() {
                         <Button
                           className="bg-emerald-600 hover:bg-emerald-700 text-white"
                           onClick={handleReviewAction}
-                          disabled={reviewBusy || (!!approveAdjusted.trim() && !approveReason.trim())}
+                          disabled={reviewBusy || (!!approveAdjustedLabour.trim() && !approveReason.trim())}
                         >
                           {reviewBusy ? 'Approving…' : 'Confirm Approval'}
                         </Button>
-                        <Button variant="ghost" size="sm" onClick={() => { setReviewAction(null); setApproveAdjusted(''); setApproveReason(''); }}>
+                        <Button variant="ghost" size="sm" onClick={() => { setReviewAction(null); setApproveAdjustedLabour(''); setApproveReason(''); }}>
                           Cancel
                         </Button>
                       </div>

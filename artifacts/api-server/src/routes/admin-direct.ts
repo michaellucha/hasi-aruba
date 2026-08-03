@@ -8,7 +8,7 @@ import { eq, desc, and, inArray, not, sql, isNull, count, avg, sum } from "drizz
 import { ObjectStorageService } from "../lib/objectStorage";
 import { generateProofOfWorkPdf } from "../lib/directInvoicePdf";
 import sharp from "sharp";
-import { calculatePricingBreakdown } from "../lib/pricing";
+import { calculateDirectBreakdown } from "../lib/pricing";
 import { generateId } from "../lib/tokens";
 import { logAudit } from "../lib/audit";
 import { requireAuth } from "../lib/auth";
@@ -813,24 +813,34 @@ router.post("/assignments/:id/approve", async (req, res) => {
     res.status(409).json({ error: "Assignment is not awaiting completion review" }); return;
   }
 
-  const { adjustedAmount, adjustmentReason } = req.body as { adjustedAmount?: number; adjustmentReason?: string };
+  // adjustedLabourAmount: optional admin override for the labour portion only.
+  // Materials from completionBreakdownJson are always added on top regardless of whether
+  // labour is overridden — this guarantees the Direct fee base is always labour-only.
+  const { adjustedLabourAmount, adjustmentReason } = req.body as { adjustedLabourAmount?: number; adjustmentReason?: string };
   let finalApprovedAmount: number | null | undefined;
-  if (adjustedAmount !== undefined && adjustedAmount !== null && String(adjustedAmount).trim() !== "") {
-    // Admin explicitly overrode the amount — use it as-is (covers labor + materials at admin's discretion)
-    const parsed = Number(adjustedAmount);
+  // labourForFee: the Direct fee base — always labour only, never includes materials.
+  let labourForFee: number | null | undefined;
+
+  // Materials from the provider's completion breakdown — always included in finalApprovedAmount.
+  const materialBreakdown: Array<{ label: string; amount: number }> = (() => {
+    try { return JSON.parse(row.assignment.completionBreakdownJson ?? "[]"); } catch { return []; }
+  })();
+  const materialsTotal = materialBreakdown.reduce((s, item) => s + (Number(item.amount) || 0), 0);
+
+  if (adjustedLabourAmount !== undefined && adjustedLabourAmount !== null && String(adjustedLabourAmount).trim() !== "") {
+    // Admin overrode the labour amount — materials from the breakdown are still added on top.
+    const parsed = Number(adjustedLabourAmount);
     if (!Number.isFinite(parsed) || parsed <= 0) {
-      res.status(400).json({ error: "Adjusted amount must be a positive finite number" }); return;
+      res.status(400).json({ error: "Adjusted labour amount must be a positive finite number" }); return;
     }
     if (!adjustmentReason?.trim()) {
       res.status(400).json({ error: "A reason is required when adjusting the amount" }); return;
     }
-    finalApprovedAmount = parsed;
+    labourForFee = parsed;
+    finalApprovedAmount = parsed + materialsTotal;
   } else {
-    // No override — compute total as labor + any logged materials
-    const materialBreakdown: Array<{ label: string; amount: number }> = (() => {
-      try { return JSON.parse(row.assignment.completionBreakdownJson ?? "[]"); } catch { return []; }
-    })();
-    const materialsTotal = materialBreakdown.reduce((s, item) => s + (Number(item.amount) || 0), 0);
+    // No override — use submitted labour and add any logged materials
+    labourForFee = row.assignment.completionFinalAmount ?? null;
     if (row.assignment.completionFinalAmount != null || materialsTotal > 0) {
       finalApprovedAmount = (row.assignment.completionFinalAmount ?? 0) + materialsTotal;
     } else {
@@ -842,12 +852,11 @@ router.post("/assignments/:id/approve", async (req, res) => {
   const assignmentId = req.params.id;
   const actor = actorEmail(req);
 
-  // ── Pre-calculate fee (read-only lookups outside the write transaction) ───────
-  let feeBreakdown: ReturnType<typeof calculatePricingBreakdown> | null = null;
-  if (finalApprovedAmount && row.assignment.assignedProviderId) {
-    const [settings, configuredTiers, provRow] = await Promise.all([
+  // ── Pre-calculate Direct fee (labour-only base, hardcoded Direct tiers) ───────
+  let feeBreakdown: ReturnType<typeof calculateDirectBreakdown> | null = null;
+  if (labourForFee && row.assignment.assignedProviderId) {
+    const [settings, provRow] = await Promise.all([
       db.select().from(platformSettingsTable).where(eq(platformSettingsTable.id, "singleton")).limit(1),
-      db.select().from(pricingTiersTable).catch(() => [] as typeof pricingTiersTable.$inferSelect[]),
       db.select({
         isFoundingProvider: providerProfilesTable.isFoundingProvider,
         foundingJobsUsed: providerProfilesTable.foundingJobsUsed,
@@ -856,7 +865,6 @@ router.post("/assignments/:id/approve", async (req, res) => {
         .limit(1),
     ]);
     const s = settings[0];
-    const feeCap: number = s?.feeCap2500 ?? 500;
     const foundingEnabled: boolean = s?.foundingProviderEnabled !== false;
     const foundingFreeJobs: number = s?.foundingProviderFreeJobs ?? 2;
     const foundingCtx = {
@@ -865,8 +873,7 @@ router.post("/assignments/:id/approve", async (req, res) => {
       foundingJobsAllowed: foundingFreeJobs,
       foundingProviderEnabled: foundingEnabled,
     };
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    feeBreakdown = calculatePricingBreakdown(finalApprovedAmount, configuredTiers as any, feeCap, foundingCtx);
+    feeBreakdown = calculateDirectBreakdown(labourForFee, foundingCtx);
   }
 
   // ── Atomic write: approve + audit + fee records + founding-counter ────────────
@@ -897,8 +904,8 @@ router.post("/assignments/:id/approve", async (req, res) => {
       await tx.insert(directAssignmentAuditTable).values({
         id: generateId(), assignmentId, actor, actorRole: "admin",
         action: "approve_completion",
-        description: adjustedAmount
-          ? `Completion approved with adjusted amount ${finalApprovedAmount} (reason: ${adjustmentReason})`
+        description: adjustedLabourAmount
+          ? `Completion approved with adjusted labour ${adjustedLabourAmount} + materials ${materialsTotal} = ${finalApprovedAmount} (reason: ${adjustmentReason})`
           : `Completion approved. Amount: ${finalApprovedAmount}`,
       });
 
@@ -910,7 +917,7 @@ router.post("/assignments/:id/approve", async (req, res) => {
           directAssignmentId: assignmentId,
           entryType: "hasi_fee",
           amountAwg: feeBreakdown.amountDueToHasi,
-          description: `Hasi fee — ${row.assignment.assignmentNumber} (${row.org?.name ?? "direct"}) ${billingPeriod}`,
+          description: `Hasi Direct fee — ${row.assignment.assignmentNumber} (${row.org?.name ?? "direct"}) ${billingPeriod}`,
           isBilled: false,
         });
 
