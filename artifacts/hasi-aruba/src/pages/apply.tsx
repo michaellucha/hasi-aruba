@@ -1,4 +1,5 @@
 import { Link } from 'wouter';
+import { PageHead } from '@/components/PageHead';
 import { Header } from '@/components/header';
 import { Footer } from '@/components/footer';
 import { Card, CardContent } from '@/components/ui/card';
@@ -8,6 +9,11 @@ import { CheckCircle2, TrendingUp, Users, Shield } from 'lucide-react';
 export default function ApplyPage() {
   return (
     <div className="min-h-screen flex flex-col bg-background">
+      <PageHead
+        title="Join as a Provider | Hasi Aruba"
+        description="Apply to join the Hasi Aruba professional network and connect with customers looking for maintenance services in Aruba."
+        canonical="https://hasiaruba.com/apply"
+      />
       <Header />
       <main className="flex-1 py-12 sm:py-20">
         <div className="container mx-auto px-4 sm:px-6 lg:px-8 max-w-5xl">

@@ -1,6 +1,7 @@
 import React from 'react';
 import { useParams, Link } from 'wouter';
 import { useI18n } from '@/contexts/i18n-context';
+import { PageHead } from '@/components/PageHead';
 import { useGetComparisonPage, useSelectProvider, useDeclineInspectionProvider, useRequestMoreProviders } from '@workspace/api-client-react';
 import { Header } from '@/components/header';
 import { Footer } from '@/components/footer';
@@ -145,6 +146,7 @@ export default function ComparisonPage() {
     if (isLoading) {
     return (
       <div className="min-h-screen flex flex-col bg-background">
+        <PageHead noIndex title="Compare Providers | Hasi Aruba" />
         <Header />
         <main className="flex-1 flex items-center justify-center">
           <div className="flex items-center gap-3 text-muted-foreground">
@@ -161,6 +163,7 @@ export default function ComparisonPage() {
   if (isError) {
     return (
       <div className="min-h-screen flex flex-col bg-background">
+        <PageHead noIndex title="Compare Providers | Hasi Aruba" />
         <Header />
         <main className="flex-1 flex items-center justify-center px-4">
           <div className="max-w-sm w-full text-center">
@@ -180,6 +183,7 @@ export default function ComparisonPage() {
   if (!comparison?.isPublished || !comparison.options || comparison.options.length === 0) {
     return (
       <div className="min-h-screen flex flex-col bg-background">
+        <PageHead noIndex title="Compare Providers | Hasi Aruba" />
         <Header />
         <main className="flex-1 flex items-center justify-center px-4">
           <div className="max-w-sm w-full text-center">
@@ -211,6 +215,7 @@ export default function ComparisonPage() {
 
   return (
     <div className="min-h-screen flex flex-col bg-background">
+      <PageHead noIndex title="Compare Providers | Hasi Aruba" />
       <Header />
       <main className="flex-1 py-10 sm:py-16">
         <div className="container mx-auto px-4 sm:px-6 lg:px-8 max-w-5xl">

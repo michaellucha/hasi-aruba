@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { Link } from 'wouter';
 import { useI18n } from '@/contexts/i18n-context';
 import { useListProviders, useListCategories, useListAreas } from '@workspace/api-client-react';
+import { PageHead } from '@/components/PageHead';
 import { Header } from '@/components/header';
 import { Footer } from '@/components/footer';
 import { Button } from '@/components/ui/button';
@@ -27,6 +28,11 @@ export default function ProvidersPage() {
 
   return (
     <div className="min-h-screen flex flex-col" style={{ background: '#FCFBF8' }}>
+      <PageHead
+        title="Maintenance Providers in Aruba | Hasi Aruba"
+        description="Browse verified maintenance professionals in Aruba. Find providers for handyman work, AC service, plumbing, electrical work, and more."
+        canonical="https://hasiaruba.com/providers"
+      />
       <Header />
       <main className="flex-1">
         {/* Page header */}

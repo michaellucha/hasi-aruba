@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react';
 import { Link } from 'wouter';
 import { useI18n } from '@/contexts/i18n-context';
+import { PageHead } from '@/components/PageHead';
 import { useGetRequestStatus } from '@workspace/api-client-react';
 import { Header } from '@/components/header';
 import { Footer } from '@/components/footer';
@@ -86,6 +87,7 @@ export default function MyRequestsPage() {
 
   return (
     <div className="min-h-screen flex flex-col bg-background">
+      <PageHead noIndex title="My Requests | Hasi Aruba" />
       <Header />
       <main className="flex-1 py-10 sm:py-16">
         <div className="container mx-auto px-4 sm:px-6 lg:px-8 max-w-2xl">

@@ -5,6 +5,10 @@ import { defineConfig } from 'vite';
 
 import runtimeErrorOverlay from '@replit/vite-plugin-runtime-error-modal';
 
+// Prerendering is handled by scripts/prerender.mjs, which runs as part of `pnpm build`.
+// It is a pure Node.js script (no browser required) that injects per-route head tags
+// into the built dist/public/index.html shell. See PRERENDER.md for full details.
+
 const rawPort = process.env.PORT;
 
 if (!rawPort) {

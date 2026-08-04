@@ -1,2 +1,130 @@
+# Hasi Aruba — robots.txt
+# Canonical domain: https://hasiaruba.com
+# Last updated: 2026-08-03
+#
+# Per robots protocol, a named bot group overrides the wildcard group for that bot,
+# so each named group must repeat every Disallow rule.
+
+# ── Private paths (used in all groups below) ────────────────────────────────
+#
+#   /admin/               — admin portal
+#   /provider/dashboard   — provider portal pages
+#   /provider/invites     — provider portal pages
+#   /provider/responses   — provider portal pages
+#   /provider/jobs        — provider portal pages
+#   /provider/invoices    — provider portal pages
+#   /provider/balance     — provider portal pages
+#   /provider/statements  — provider portal pages
+#   /provider/reviews     — provider portal pages
+#   /provider/profile     — provider portal pages
+#   /provider/direct      — provider portal pages
+#   /provider/login       — auth page
+#   /provider/register    — auth page
+#   /provider/google-callback  — OAuth callback
+#   /my-requests          — customer history
+#   /find-request         — lookup tool
+#   /status/              — per-token customer page
+#   /comparison/          — per-token customer page
+#   /confirm/             — per-token customer page
+#   /anti-bypass/         — per-token customer page
+#   /design-system        — internal style guide
+
+User-agent: Googlebot
+Allow: /
+Disallow: /admin/
+Disallow: /provider/dashboard
+Disallow: /provider/invites
+Disallow: /provider/responses
+Disallow: /provider/jobs
+Disallow: /provider/invoices
+Disallow: /provider/balance
+Disallow: /provider/statements
+Disallow: /provider/reviews
+Disallow: /provider/profile
+Disallow: /provider/direct
+Disallow: /provider/login
+Disallow: /provider/register
+Disallow: /provider/google-callback
+Disallow: /my-requests
+Disallow: /find-request
+Disallow: /status/
+Disallow: /comparison/
+Disallow: /confirm/
+Disallow: /anti-bypass/
+Disallow: /design-system
+
+User-agent: Bingbot
+Allow: /
+Disallow: /admin/
+Disallow: /provider/dashboard
+Disallow: /provider/invites
+Disallow: /provider/responses
+Disallow: /provider/jobs
+Disallow: /provider/invoices
+Disallow: /provider/balance
+Disallow: /provider/statements
+Disallow: /provider/reviews
+Disallow: /provider/profile
+Disallow: /provider/direct
+Disallow: /provider/login
+Disallow: /provider/register
+Disallow: /provider/google-callback
+Disallow: /my-requests
+Disallow: /find-request
+Disallow: /status/
+Disallow: /comparison/
+Disallow: /confirm/
+Disallow: /anti-bypass/
+Disallow: /design-system
+
+# OAI-SearchBot is used for ChatGPT Search discovery
+User-agent: OAI-SearchBot
+Allow: /
+Disallow: /admin/
+Disallow: /provider/dashboard
+Disallow: /provider/invites
+Disallow: /provider/responses
+Disallow: /provider/jobs
+Disallow: /provider/invoices
+Disallow: /provider/balance
+Disallow: /provider/statements
+Disallow: /provider/reviews
+Disallow: /provider/profile
+Disallow: /provider/direct
+Disallow: /provider/login
+Disallow: /provider/register
+Disallow: /provider/google-callback
+Disallow: /my-requests
+Disallow: /find-request
+Disallow: /status/
+Disallow: /comparison/
+Disallow: /confirm/
+Disallow: /anti-bypass/
+Disallow: /design-system
+
+# All other crawlers
 User-agent: *
 Allow: /
+Disallow: /admin/
+Disallow: /provider/dashboard
+Disallow: /provider/invites
+Disallow: /provider/responses
+Disallow: /provider/jobs
+Disallow: /provider/invoices
+Disallow: /provider/balance
+Disallow: /provider/statements
+Disallow: /provider/reviews
+Disallow: /provider/profile
+Disallow: /provider/direct
+Disallow: /provider/login
+Disallow: /provider/register
+Disallow: /provider/google-callback
+Disallow: /my-requests
+Disallow: /find-request
+Disallow: /status/
+Disallow: /comparison/
+Disallow: /confirm/
+Disallow: /anti-bypass/
+Disallow: /design-system
+
+Sitemap: https://hasiaruba.com/sitemap.xml

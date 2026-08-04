@@ -24,3 +24,15 @@ channel = "stable-25_05"
 
 [objectStorage]
 defaultBucketID = "replit-objstore-21217d2b-5701-4d88-a70c-04e2a89f2e07"
+
+[[ports]]
+localPort = 8080
+externalPort = 8080
+
+[[ports]]
+localPort = 8081
+externalPort = 8081
+
+[[ports]]
+localPort = 19856
+externalPort = 80

@@ -1,5 +1,6 @@
 import { useState, useEffect } from 'react';
 import { useParams } from 'wouter';
+import { PageHead } from '@/components/PageHead';
 import { Header } from '@/components/header';
 import { Footer } from '@/components/footer';
 import { Card, CardContent } from '@/components/ui/card';
@@ -107,6 +108,7 @@ export default function AntiBypassPage() {
   if (loading) {
     return (
       <div className="min-h-screen flex flex-col bg-background">
+        <PageHead noIndex title="Verify Request | Hasi Aruba" />
         <Header />
         <main className="flex-1 flex items-center justify-center">
           <p className="text-muted-foreground text-sm">{T.en.loading}</p>
@@ -119,6 +121,7 @@ export default function AntiBypassPage() {
   if (error || !info) {
     return (
       <div className="min-h-screen flex flex-col bg-background">
+        <PageHead noIndex title="Verify Request | Hasi Aruba" />
         <Header />
         <main className="flex-1 flex items-center justify-center px-4">
           <Card className="max-w-md w-full">
@@ -136,6 +139,7 @@ export default function AntiBypassPage() {
     const a = answered;
     return (
       <div className="min-h-screen flex flex-col bg-background">
+        <PageHead noIndex title="Verify Request | Hasi Aruba" />
         <Header />
         <main className="flex-1 flex items-center justify-center px-4">
           <Card className="max-w-md w-full">
@@ -159,6 +163,7 @@ export default function AntiBypassPage() {
 
   return (
     <div className="min-h-screen flex flex-col bg-background">
+      <PageHead noIndex title="Verify Request | Hasi Aruba" />
       <Header />
       <main className="flex-1 flex items-center justify-center px-4 py-12">
         <Card className="max-w-lg w-full">

@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { useLocation, Link } from 'wouter';
+import { PageHead } from '@/components/PageHead';
 import { Header } from '@/components/header';
 import { Footer } from '@/components/footer';
 import { Button } from '@/components/ui/button';
@@ -306,6 +307,7 @@ export default function ProviderRegisterPage() {
 
   return (
     <div className="min-h-screen flex flex-col bg-background">
+      <PageHead noIndex title="Provider Registration | Hasi Aruba" />
       <Header />
       <main className="flex-1 py-8 px-4">
         <div className="max-w-2xl mx-auto">

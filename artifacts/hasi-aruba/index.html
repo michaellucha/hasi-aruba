@@ -3,9 +3,11 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1, viewport-fit=cover" />
-    <title>Hasi Aruba</title>
-    <meta name="description" content="Find trusted home-service professionals in Aruba. Get quotes, compare providers, and book confidently." />
-    <meta name="robots" content="index, follow" />
+    <!-- Duplicatable SEO tags (title, description, canonical, robots, og:*, twitter:*)
+         are omitted here. They are injected by:
+           • scripts/prerender.mjs  at build time  (for crawlers)
+           • PageHead component     at runtime      (React 19 native metadata hoisting)
+         React 19 deduplicates by attribute so there are no conflicting tags. -->
     <!-- PWA -->
     <meta name="theme-color" content="#062647" />
     <meta name="mobile-web-app-capable" content="yes" />
@@ -15,13 +17,8 @@
     <link rel="manifest" href="/manifest.webmanifest" />
     <link rel="apple-touch-icon" href="/icons/apple-touch-icon.svg" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
-    <!-- Open Graph -->
-    <meta property="og:title" content="Hasi Aruba" />
-    <meta property="og:description" content="Find trusted home-service professionals in Aruba." />
+    <!-- og:type is safe to include statically because it never changes per-route -->
     <meta property="og:type" content="website" />
-    <meta name="twitter:card" content="summary_large_image" />
-    <meta name="twitter:title" content="Hasi Aruba" />
-    <meta name="twitter:description" content="Find trusted home-service professionals in Aruba." />
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">

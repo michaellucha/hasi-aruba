@@ -1,4 +1,5 @@
 import { useI18n } from '@/contexts/i18n-context';
+import { PageHead } from '@/components/PageHead';
 import { Header } from '@/components/header';
 import { Footer } from '@/components/footer';
 import { CheckCircle2, Users, Globe, Heart } from 'lucide-react';
@@ -15,6 +16,11 @@ export default function AboutPage() {
 
   return (
     <div className="min-h-screen flex flex-col" style={{ background: '#FCFBF8' }}>
+      <PageHead
+        title="About Hasi Aruba | Maintenance Professionals in Aruba"
+        description="Learn about Hasi Aruba — the platform connecting customers and property companies with local maintenance professionals in Aruba."
+        canonical="https://hasiaruba.com/about"
+      />
       <Header />
       <main className="flex-1">
         {/* Hero */}

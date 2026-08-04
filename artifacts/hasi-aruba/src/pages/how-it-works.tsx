@@ -1,5 +1,6 @@
 import { Link } from 'wouter';
 import { useI18n } from '@/contexts/i18n-context';
+import { PageHead } from '@/components/PageHead';
 import { Header } from '@/components/header';
 import { Footer } from '@/components/footer';
 import { Button } from '@/components/ui/button';
@@ -47,6 +48,11 @@ export default function HowItWorksPage() {
 
   return (
     <div className="min-h-screen flex flex-col" style={{ background: '#FCFBF8' }}>
+      <PageHead
+        title="How Hasi Aruba Works | Maintenance Requests in Aruba"
+        description="See how to submit a maintenance request, receive responses from local professionals, and choose the right provider for your job."
+        canonical="https://hasiaruba.com/how-it-works"
+      />
       <Header />
       <main className="flex-1">
         {/* Hero */}

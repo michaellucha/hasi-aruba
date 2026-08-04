@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { useParams, Link } from 'wouter';
 import { useI18n } from '@/contexts/i18n-context';
+import { PageHead } from '@/components/PageHead';
 import { useGetRequestStatus } from '@workspace/api-client-react';
 import { Header } from '@/components/header';
 import { Footer } from '@/components/footer';
@@ -166,6 +167,7 @@ function LoadingState() {
   const { t } = useI18n();
   return (
     <div className="min-h-screen flex flex-col bg-background">
+      <PageHead noIndex title="Request Status | Hasi Aruba" />
       <Header />
       <main className="flex-1 flex items-center justify-center">
         <div className="flex items-center gap-3 text-muted-foreground">
@@ -181,6 +183,7 @@ function LoadingState() {
 function ErrorState({ t }: { t: (k: string) => string }) {
   return (
     <div className="min-h-screen flex flex-col bg-background">
+      <PageHead noIndex title="Request Status | Hasi Aruba" />
       <Header />
       <main className="flex-1 flex items-center justify-center px-4">
         <div className="max-w-sm w-full text-center">
@@ -254,6 +257,7 @@ export default function StatusPage() {
   if (activeTab === 'messages' && conversation) {
     return (
       <div className="min-h-screen flex flex-col bg-background">
+        <PageHead noIndex title="Request Status | Hasi Aruba" />
         <Header />
         <div className="flex-1 flex flex-col overflow-hidden">
           <ChatHeader
@@ -276,6 +280,7 @@ export default function StatusPage() {
 
   return (
     <div className="min-h-screen flex flex-col bg-background">
+      <PageHead noIndex title="Request Status | Hasi Aruba" />
       <Header />
       <main className="flex-1 py-10 sm:py-16">
         <div className="container mx-auto px-4 sm:px-6 lg:px-8 max-w-2xl">

@@ -2,6 +2,7 @@ import { useState, useEffect } from 'react';
 import { useLocation, Link } from 'wouter';
 import { useAuth } from '@/contexts/auth-context';
 import { useI18n } from '@/contexts/i18n-context';
+import { PageHead } from '@/components/PageHead';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -148,7 +149,7 @@ export default function ProviderLoginPage() {
 
   return (
     <div className="min-h-screen flex flex-col lg:flex-row">
-
+      <PageHead noIndex title="Provider Login | Hasi Aruba" />
       {/* ── Brand panel (desktop left / mobile top header) ─────────────── */}
       <div className="bg-primary lg:w-[45%] lg:min-h-screen flex flex-col">
 

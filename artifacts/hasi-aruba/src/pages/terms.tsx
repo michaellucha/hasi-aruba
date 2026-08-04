@@ -1,3 +1,4 @@
+import { PageHead } from '@/components/PageHead';
 import { Header } from '@/components/header';
 import { Footer } from '@/components/footer';
 import { Card, CardContent } from '@/components/ui/card';
@@ -5,6 +6,11 @@ import { Card, CardContent } from '@/components/ui/card';
 export default function TermsPage() {
   return (
     <div className="min-h-screen flex flex-col bg-background">
+      <PageHead
+        title="Terms of Service | Hasi Aruba"
+        description="Read the Hasi Aruba terms and conditions for using the platform."
+        canonical="https://hasiaruba.com/terms"
+      />
       <Header />
       <main className="flex-1 py-12 sm:py-20">
         <div className="container mx-auto px-4 sm:px-6 lg:px-8 max-w-4xl">

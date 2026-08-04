@@ -1,6 +1,7 @@
 import { Link } from 'wouter';
 import { useI18n } from '@/contexts/i18n-context';
 import { useListCategories } from '@workspace/api-client-react';
+import { PageHead } from '@/components/PageHead';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
 import { Header } from '@/components/header';
@@ -172,6 +173,11 @@ export default function LandingPage() {
 
   return (
     <div className="min-h-screen flex flex-col" style={{ background: '#FCFBF8' }}>
+      <PageHead
+        title="Hasi Aruba | Maintenance Professionals in Aruba"
+        description="Submit a maintenance request and receive options from local professionals for handyman work, AC service, plumbing, electrical work, property maintenance, and more."
+        canonical="https://hasiaruba.com/"
+      />
       <Header />
 
       <main className="flex-1">

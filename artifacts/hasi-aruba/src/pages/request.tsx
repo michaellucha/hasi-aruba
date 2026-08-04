@@ -4,6 +4,7 @@ import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
 import { useI18n } from '@/contexts/i18n-context';
 import { useListCategories, useListAreas, useSubmitRequest } from '@workspace/api-client-react';
+import { PageHead } from '@/components/PageHead';
 import { Header } from '@/components/header';
 import { Footer } from '@/components/footer';
 import { Button } from '@/components/ui/button';
@@ -262,6 +263,7 @@ export default function RequestPage() {
     );
     return (
       <div className="min-h-screen flex flex-col bg-background">
+        <PageHead noIndex title="Request Submitted | Hasi Aruba" />
         <Header />
         <main className="flex-1 py-12 sm:py-20">
           <div className="container mx-auto px-4 sm:px-6 lg:px-8 max-w-lg">
@@ -323,6 +325,11 @@ export default function RequestPage() {
   // ── Form ───────────────────────────────────────────────────────────────
   return (
     <div className="min-h-screen flex flex-col bg-background">
+      <PageHead
+        noIndex
+        title="Submit a Maintenance Request | Hasi Aruba"
+        description="Describe your maintenance job and receive responses from local professionals in Aruba."
+      />
       <Header />
       <main className="flex-1 py-8 sm:py-14">
         <div className="container mx-auto px-4 sm:px-6 lg:px-8 max-w-xl">

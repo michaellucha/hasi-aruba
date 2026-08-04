@@ -3,6 +3,7 @@
  * Not linked in any nav. Access directly at /design-system.
  */
 import { useI18n } from '@/contexts/i18n-context';
+import { PageHead } from '@/components/PageHead';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { Input } from '@/components/ui/input';
@@ -78,6 +79,7 @@ export default function DesignSystemPage() {
 
   return (
     <div className="min-h-screen bg-background">
+      <PageHead noIndex title="Design System | Hasi Aruba" />
       {/* Hero */}
       <PageHeader
         hero

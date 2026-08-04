@@ -1,3 +1,4 @@
+import { PageHead } from '@/components/PageHead';
 import { Header } from '@/components/header';
 import { Footer } from '@/components/footer';
 import { Card, CardContent } from '@/components/ui/card';
@@ -5,6 +6,11 @@ import { Card, CardContent } from '@/components/ui/card';
 export default function PrivacyPage() {
   return (
     <div className="min-h-screen flex flex-col bg-background">
+      <PageHead
+        title="Privacy Policy | Hasi Aruba"
+        description="Read the Hasi Aruba privacy policy. We are committed to protecting your personal information."
+        canonical="https://hasiaruba.com/privacy"
+      />
       <Header />
       <main className="flex-1 py-12 sm:py-20">
         <div className="container mx-auto px-4 sm:px-6 lg:px-8 max-w-4xl">

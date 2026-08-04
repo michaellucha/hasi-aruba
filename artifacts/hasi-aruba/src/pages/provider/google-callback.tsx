@@ -1,6 +1,7 @@
 import { useEffect, useRef } from 'react';
 import { useLocation } from 'wouter';
 import { useAuth } from '@/contexts/auth-context';
+import { PageHead } from '@/components/PageHead';
 
 export default function GoogleCallbackPage() {
   const { login } = useAuth();
@@ -47,6 +48,7 @@ export default function GoogleCallbackPage() {
 
   return (
     <div className="min-h-screen flex items-center justify-center bg-background">
+      <PageHead noIndex title="Signing In | Hasi Aruba" />
       <div className="text-center">
         <div className="h-10 w-10 rounded-full border-2 border-primary border-t-transparent animate-spin mx-auto mb-4" />
         <p className="text-muted-foreground text-sm">Signing you in…</p>

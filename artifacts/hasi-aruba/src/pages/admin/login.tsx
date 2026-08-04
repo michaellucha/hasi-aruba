@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { useLocation } from 'wouter';
 import { useAuth } from '@/contexts/auth-context';
+import { PageHead } from '@/components/PageHead';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -51,6 +52,7 @@ export default function AdminLoginPage() {
 
   return (
     <div className="min-h-screen flex items-center justify-center bg-sidebar p-4">
+      <PageHead noIndex title="Admin Login | Hasi Aruba" />
       {/* Card */}
       <div className="w-full max-w-sm bg-card rounded-2xl shadow-xl border border-border overflow-hidden">
         {/* Brand header */}

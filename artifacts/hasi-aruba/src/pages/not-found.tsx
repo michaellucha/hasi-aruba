@@ -1,6 +1,7 @@
 import { Link } from 'wouter';
 import { Button } from '@/components/ui/button';
 import { Home } from 'lucide-react';
+import { PageHead } from '@/components/PageHead';
 import { Header } from '@/components/header';
 import { Footer } from '@/components/footer';
 import { useI18n } from '@/contexts/i18n-context';
@@ -10,6 +11,7 @@ export default function NotFound() {
 
   return (
     <div className="min-h-screen flex flex-col" style={{ background: '#FCFBF8' }}>
+      <PageHead noIndex title="Page Not Found | Hasi Aruba" />
       <Header />
       <main className="flex-1 flex items-center justify-center py-20 px-4">
         <div className="text-center max-w-md">

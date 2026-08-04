@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { Link } from 'wouter';
 import { useI18n } from '@/contexts/i18n-context';
 import { useListCategories } from '@workspace/api-client-react';
+import { PageHead } from '@/components/PageHead';
 import { Header } from '@/components/header';
 import { Footer } from '@/components/footer';
 import { Input } from '@/components/ui/input';
@@ -20,6 +21,11 @@ export default function ServicesPage() {
 
   return (
     <div className="min-h-screen flex flex-col" style={{ background: '#FCFBF8' }}>
+      <PageHead
+        title="Maintenance Services in Aruba | Hasi Aruba"
+        description="Browse maintenance service categories available in Aruba. Submit a request and connect with local professionals."
+        canonical="https://hasiaruba.com/services"
+      />
       <Header />
       <main className="flex-1">
         {/* Page header */}

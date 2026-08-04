@@ -1,5 +1,6 @@
 import { useState, useEffect } from 'react';
 import { useParams } from 'wouter';
+import { PageHead } from '@/components/PageHead';
 import { Header } from '@/components/header';
 import { Footer } from '@/components/footer';
 import { Card, CardContent } from '@/components/ui/card';
@@ -161,6 +162,7 @@ export default function ConfirmPage() {
   if (loading) {
     return (
       <div className="min-h-screen flex flex-col bg-background">
+        <PageHead noIndex title="Confirm Job | Hasi Aruba" />
         <Header />
         <main className="flex-1 flex items-center justify-center">
           <p className="text-muted-foreground text-sm">{T.en.loading}</p>
@@ -174,6 +176,7 @@ export default function ConfirmPage() {
   if (fetchError || !info) {
     return (
       <div className="min-h-screen flex flex-col bg-background">
+        <PageHead noIndex title="Confirm Job | Hasi Aruba" />
         <Header />
         <main className="flex-1 flex items-center justify-center px-4">
           <Card className="max-w-md w-full">
@@ -192,6 +195,7 @@ export default function ConfirmPage() {
   if (info.jobStatus === 'completed') {
     return (
       <div className="min-h-screen flex flex-col bg-background">
+        <PageHead noIndex title="Confirm Job | Hasi Aruba" />
         <Header />
         <main className="flex-1 flex items-center justify-center px-4">
           <Card className="max-w-md w-full">
@@ -213,6 +217,7 @@ export default function ConfirmPage() {
     const isNotCompleted = done === 'not_completed';
     return (
       <div className="min-h-screen flex flex-col bg-background">
+        <PageHead noIndex title="Confirm Job | Hasi Aruba" />
         <Header />
         <main className="flex-1 flex items-center justify-center px-4">
           <Card className="max-w-md w-full">
@@ -259,6 +264,7 @@ export default function ConfirmPage() {
     const validAmount = !isNaN(amountVal) && isFinite(amountVal) && amountVal >= 0;
     return (
       <div className="min-h-screen flex flex-col bg-background">
+        <PageHead noIndex title="Confirm Job | Hasi Aruba" />
         <Header />
         <main className="flex-1 flex items-center justify-center px-4 py-12">
           <Card className="max-w-lg w-full">
@@ -317,6 +323,7 @@ export default function ConfirmPage() {
   if (step === 'issue') {
     return (
       <div className="min-h-screen flex flex-col bg-background">
+        <PageHead noIndex title="Confirm Job | Hasi Aruba" />
         <Header />
         <main className="flex-1 flex items-center justify-center px-4 py-12">
           <Card className="max-w-lg w-full">
@@ -367,6 +374,7 @@ export default function ConfirmPage() {
   // ── Step 1: Main question ────────────────────────────────────────────────────
   return (
     <div className="min-h-screen flex flex-col bg-background">
+      <PageHead noIndex title="Confirm Job | Hasi Aruba" />
       <Header />
       <main className="flex-1 flex items-center justify-center px-4 py-12">
         <Card className="max-w-lg w-full">

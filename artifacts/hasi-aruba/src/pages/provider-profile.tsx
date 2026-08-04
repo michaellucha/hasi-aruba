@@ -1,6 +1,7 @@
 import { Link, useParams } from 'wouter';
 import { useI18n } from '@/contexts/i18n-context';
 import { useGetProvider, useListProviderReviews } from '@workspace/api-client-react';
+import { PageHead } from '@/components/PageHead';
 import { Header } from '@/components/header';
 import { Footer } from '@/components/footer';
 import { Button } from '@/components/ui/button';
@@ -19,6 +20,7 @@ export default function ProviderProfilePage() {
   if (isLoading) {
     return (
       <div className="min-h-screen flex flex-col" style={{ background: '#FCFBF8' }}>
+        <PageHead noIndex title="Provider Profile | Hasi Aruba" />
         <Header />
         <main className="flex-1 flex items-center justify-center">
           <p style={{ color: '#60758A' }}>{t('common.loading')}</p>
@@ -31,6 +33,7 @@ export default function ProviderProfilePage() {
   if (!provider) {
     return (
       <div className="min-h-screen flex flex-col" style={{ background: '#FCFBF8' }}>
+        <PageHead noIndex title="Provider Not Found | Hasi Aruba" />
         <Header />
         <main className="flex-1 flex items-center justify-center">
           <p style={{ color: '#60758A' }}>{t('providerProfile.notFound')}</p>
@@ -51,6 +54,11 @@ export default function ProviderProfilePage() {
 
   return (
     <div className="min-h-screen flex flex-col" style={{ background: '#FCFBF8' }}>
+      <PageHead
+        title={`${provider.displayName} | Hasi Aruba`}
+        description={`View the profile, services, and reviews for ${provider.displayName} — a verified maintenance professional on Hasi Aruba.`}
+        canonical={`https://hasiaruba.com/providers/${id}`}
+      />
       <Header />
       <main className="flex-1">
         {/* Hero header */}

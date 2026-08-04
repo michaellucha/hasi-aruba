@@ -23,6 +23,7 @@ import {
   Flag,
 } from 'lucide-react';
 import { NotificationBell } from '@/components/notification-bell';
+import { PageHead } from '@/components/PageHead';
 import { PushOnboardingBanner } from '@/components/push-onboarding-banner';
 import { usePushNotifications } from '@/hooks/use-push-notifications';
 import { Sheet, SheetContent, SheetTrigger } from '@/components/ui/sheet';
@@ -154,6 +155,7 @@ export function AdminLayout({ children }: AdminLayoutProps) {
 
   return (
     <div className="min-h-screen bg-background">
+      <PageHead noIndex title="Admin Portal | Hasi Aruba" />
       {/* Mobile top bar */}
       <div className="lg:hidden sticky top-0 z-40 flex h-14 items-center gap-3 border-b bg-sidebar px-4">
         <Sheet>

@@ -19,6 +19,7 @@ import {
   Handshake,
 } from 'lucide-react';
 import { useGetMyProviderProfile, useGetProviderDashboardOverview, getGetProviderDashboardOverviewQueryOptions } from '@workspace/api-client-react';
+import { PageHead } from '@/components/PageHead';
 import { NotificationBell } from '@/components/notification-bell';
 import { PushOnboardingBanner } from '@/components/push-onboarding-banner';
 import { usePushNotifications } from '@/hooks/use-push-notifications';
@@ -130,6 +131,7 @@ export function ProviderLayout({ children }: ProviderLayoutProps) {
 
   return (
     <div className="min-h-screen bg-background">
+      <PageHead noIndex title="Provider Portal | Hasi Aruba" />
       {/* Mobile Header */}
       <div className="lg:hidden sticky top-0 z-40 flex h-14 items-center justify-between border-b bg-sidebar px-4 shadow-sm [padding-top:env(safe-area-inset-top)] [min-height:calc(3.5rem+env(safe-area-inset-top))]">
         <div className="flex items-center gap-2.5">

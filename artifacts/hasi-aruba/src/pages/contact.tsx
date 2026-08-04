@@ -1,3 +1,4 @@
+import { PageHead } from '@/components/PageHead';
 import { Header } from '@/components/header';
 import { Footer } from '@/components/footer';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -7,6 +8,11 @@ import { MessageCircle, Mail } from 'lucide-react';
 export default function ContactPage() {
   return (
     <div className="min-h-screen flex flex-col bg-background">
+      <PageHead
+        title="Contact Hasi Aruba"
+        description="Get in touch with Hasi Aruba via WhatsApp or email. We connect customers and property companies with local maintenance professionals in Aruba."
+        canonical="https://hasiaruba.com/contact"
+      />
       <Header />
       <main className="flex-1 py-12 sm:py-20">
         <div className="container mx-auto px-4 sm:px-6 lg:px-8 max-w-3xl">
