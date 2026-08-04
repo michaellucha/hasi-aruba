@@ -207,12 +207,21 @@ export function chatMessageFallbackEmail(
   return buildEmail(lang, subject, content);
 }
 
-export function customerRequestConfirmation(lang: "en" | "es", requestNumber: string, statusUrl: string, whatsapp: string): string {
+export function customerRequestConfirmation(lang: "en" | "es", requestNumber: string, statusUrl: string, whatsapp: string, comparisonUrl?: string): string {
   const findRequestUrl = statusUrl.replace(/\/status\/[^?#/]+$/, '/find-request');
+  const onCallExtraEn = comparisonUrl
+    ? `<p>Since this is an <strong>on-call (urgent) request</strong>, providers will respond in real time. Check this link to see responses and select a provider as soon as they come in:</p>
+       <p><a href="${comparisonUrl}" class="btn">See Provider Responses →</a></p>`
+    : "";
+  const onCallExtraEs = comparisonUrl
+    ? `<p>Como esta es una <strong>solicitud on-call (urgente)</strong>, los proveedores responderán en tiempo real. Usa este enlace para ver las respuestas y seleccionar un proveedor:</p>
+       <p><a href="${comparisonUrl}" class="btn">Ver Respuestas de Proveedores →</a></p>`
+    : "";
   const en = `
     <h2>Request Received!</h2>
     <p>Your service request <strong>${requestNumber}</strong> has been received. Our team will review it and contact matching providers.</p>
     <p><a href="${statusUrl}" class="btn">View Your Request Status</a></p>
+    ${onCallExtraEn}
     <p>You can also reach us via WhatsApp: <a href="https://wa.me/${whatsapp.replace(/\D/g, '')}">${whatsapp}</a></p>
     <p>Request number: <strong>${requestNumber}</strong></p>
     <p>Save this email — your request link is unique to you.</p>
@@ -221,6 +230,7 @@ export function customerRequestConfirmation(lang: "en" | "es", requestNumber: st
     <h2>¡Solicitud Recibida!</h2>
     <p>Tu solicitud de servicio <strong>${requestNumber}</strong> ha sido recibida. Nuestro equipo la revisará y contactará a los proveedores.</p>
     <p><a href="${statusUrl}" class="btn">Ver Estado de tu Solicitud</a></p>
+    ${onCallExtraEs}
     <p>También puedes contactarnos por WhatsApp: <a href="https://wa.me/${whatsapp.replace(/\D/g, '')}">${whatsapp}</a></p>
     <p>Número de solicitud: <strong>${requestNumber}</strong></p>
     <p style="font-size:12px;color:#999;margin-top:16px;">¿Perdiste tu enlace? Visita <a href="${findRequestUrl}" style="color:#999;">${findRequestUrl}</a></p>`;
@@ -311,18 +321,25 @@ export function quotesReadyEmail(lang: "en" | "es", customerName: string, reques
   return buildEmail(lang, subject, content);
 }
 
-export function customerSelectionConfirmationEmail(lang: "en" | "es", customerName: string, requestNumber: string, providerName: string): string {
+export function customerSelectionConfirmationEmail(lang: "en" | "es", customerName: string, requestNumber: string, providerName: string, isOnCall = false): string {
+  const supportLine = isOnCall
+    ? (lang === "es"
+        ? `<p>Si necesitas ayuda inmediata, llama o escríbenos por WhatsApp al <strong>5643480</strong>.</p>`
+        : `<p>If you need immediate assistance, call or WhatsApp us at <strong>5643480</strong>.</p>`)
+    : "";
   const en = `
     <h2>Provider Selected — ${requestNumber}</h2>
     <p>Hi ${customerName},</p>
     <p>You've selected <strong>${providerName}</strong> for your service request <strong>${requestNumber}</strong>.</p>
     <p>The provider will contact you on WhatsApp within 24 hours to confirm the appointment.</p>
+    ${supportLine}
     <p>Thank you for using Hasi Aruba!</p>`;
   const es = `
     <h2>Proveedor Seleccionado — ${requestNumber}</h2>
     <p>Hola ${customerName},</p>
     <p>Has seleccionado a <strong>${providerName}</strong> para tu solicitud <strong>${requestNumber}</strong>.</p>
     <p>El proveedor te contactará por WhatsApp en las próximas 24 horas para confirmar la cita.</p>
+    ${supportLine}
     <p>¡Gracias por usar Hasi Aruba!</p>`;
   const content = lang === "es" ? es : en;
   const subject = lang === "es" ? `Proveedor seleccionado — ${requestNumber}` : `Provider confirmed — ${requestNumber}`;

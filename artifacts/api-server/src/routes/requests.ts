@@ -85,6 +85,9 @@ router.post("/", async (req, res) => {
   const requestNumber = formatRequestNumber(await nextRequestNumber());
   const statusToken = generateSecureToken();
   const lang = (body.preferredLanguage === "es" ? "es" : "en") as "en" | "es";
+  // On-call requests get their comparison token immediately so the customer
+  // can poll the waiting page as soon as providers start responding.
+  const onCallComparisonToken = body.timingType === "on_call" ? generateSecureToken() : null;
 
   await db.insert(customerRequestsTable).values({
     id: requestId,
@@ -110,6 +113,7 @@ router.post("/", async (req, res) => {
     statusToken,
     // On-call fields — only persist when timingType === 'on_call'
     timingType: body.timingType === "on_call" ? "on_call" : "standard",
+    comparisonToken: onCallComparisonToken,   // populated immediately for on-call; set later by admin for standard
     contactPerson: body.timingType === "on_call" ? (body.contactPerson ?? null) : null,
     contactNumberOncall: body.timingType === "on_call" ? (body.contactNumberOncall ?? null) : null,
     accessInstructionsOncall: body.timingType === "on_call" ? (body.accessInstructionsOncall ?? null) : null,
@@ -181,7 +185,8 @@ router.post("/", async (req, res) => {
 
   const { hasiWhatsapp, publicUrl } = await getSettings();
   const statusUrl = `${publicUrl}/status/${statusToken}`;
-  const emailHtml = customerRequestConfirmation(lang, requestNumber, statusUrl, hasiWhatsapp);
+  const onCallComparisonUrl = onCallComparisonToken ? `${publicUrl}/comparison/${onCallComparisonToken}` : null;
+  const emailHtml = customerRequestConfirmation(lang, requestNumber, statusUrl, hasiWhatsapp, onCallComparisonUrl ?? undefined);
   await sendEmail({ to: body.email, subject: lang === "es" ? `Solicitud recibida — ${requestNumber}` : `Request received — ${requestNumber}`, html: emailHtml });
   await logAudit({ actor: body.email, action: "submit_request", entityType: "request", entityId: requestId, description: `Customer submitted request ${requestNumber}` });
 
@@ -219,7 +224,7 @@ router.post("/", async (req, res) => {
     }).catch(err => logger.error({ err }, "Direct booking invite dispatch failed"));
   }
 
-  res.status(201).json({ requestNumber, requestId, statusToken, statusUrl });
+  res.status(201).json({ requestNumber, requestId, statusToken, statusUrl, ...(onCallComparisonToken ? { comparisonToken: onCallComparisonToken, comparisonUrl: onCallComparisonUrl } : {}) });
 });
 
 // Simple in-memory rate limiter for POST /find (max 5 per IP per 15 min)
@@ -595,7 +600,7 @@ router.get("/comparison/:token", async (req, res) => {
     if (selProv) selectedProvider = { providerName: selProv.displayName ?? "Provider" };
   }
 
-  res.json({ requestNumber: request.requestNumber, title: request.title, isPublished: true, selectedProviderId, selectedProvider, options, requestStatus: request.status });
+  return res.json({ requestNumber: request.requestNumber, title: request.title, isPublished: true, selectedProviderId, selectedProvider, options, requestStatus: request.status });
 });
 
 // POST /api/requests/comparison/:token/select
@@ -644,7 +649,7 @@ router.post("/comparison/:token/select", async (req, res) => {
     }
     if (request.email) {
       try {
-        const html = customerSelectionConfirmationEmail(lang, request.fullName, request.requestNumber, provider?.displayName ?? "your provider");
+        const html = customerSelectionConfirmationEmail(lang, request.fullName, request.requestNumber, provider?.displayName ?? "your provider", true /* isOnCall */);
         await sendEmail({ to: request.email, subject: lang === "es" ? `Proveedor confirmado — ${request.requestNumber}` : `Provider confirmed — ${request.requestNumber}`, html });
       } catch { /* non-fatal */ }
     }
@@ -822,7 +827,7 @@ router.post("/comparison/:token/select", async (req, res) => {
   }
 
   const returnedJobId = existingInspectionJob ? existingInspectionJob.id : jobId;
-  res.json({ message: "Provider selected", jobId: returnedJobId, confirmationToken, conversationId });
+  return res.json({ message: "Provider selected", jobId: returnedJobId, confirmationToken, conversationId });
 });
 
     // POST /api/requests/comparison/:token/accept-inspection

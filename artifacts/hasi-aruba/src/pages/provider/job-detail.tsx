@@ -24,9 +24,15 @@ interface JobRequest {
   areaId?: string | null;
   categoryName?: string | null;
   areaName?: string | null;
+  timingType?: string | null;
   customerName?: string | null;
   customerWhatsapp?: string | null;
   customerEmail?: string | null;
+  // On-call protected fields (revealed after selection)
+  contactPerson?: string | null;
+  contactNumberOncall?: string | null;
+  accessInstructionsOncall?: string | null;
+  mapLinkOncall?: string | null;
 }
 
 interface Job {
@@ -261,8 +267,8 @@ export default function ProviderJobDetailPage() {
           </Card>
         )}
 
-        {/* Customer contact (revealed after inspection acceptance) */}
-        {typedJob.contactRevealedAt && request && (request.customerWhatsapp || request.customerEmail) && (
+        {/* Customer contact (revealed after inspection acceptance / on-call selection) */}
+        {typedJob.contactRevealedAt && request && (request.customerWhatsapp || request.customerEmail || request.contactPerson || request.contactNumberOncall) && (
           <Card className="border-secondary/30 bg-secondary/5">
             <CardContent className="p-5 space-y-3">
               <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wide flex items-center gap-1.5">
@@ -290,6 +296,47 @@ export default function ProviderJobDetailPage() {
                   <Mail className="h-4 w-4" />
                   {request.customerEmail}
                 </a>
+              )}
+
+              {/* On-call protected fields */}
+              {request.timingType === 'on_call' && (request.contactPerson || request.contactNumberOncall || request.accessInstructionsOncall || request.mapLinkOncall) && (
+                <div className="pt-2 border-t border-secondary/20 space-y-2.5">
+                  <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wide">
+                    On-call details
+                  </p>
+                  {request.contactPerson && (
+                    <p className="text-sm">
+                      <span className="text-muted-foreground">On-site contact: </span>
+                      <span className="font-semibold">{request.contactPerson}</span>
+                    </p>
+                  )}
+                  {request.contactNumberOncall && (
+                    <a
+                      href={`tel:${request.contactNumberOncall.replace(/\s/g, '')}`}
+                      className="flex items-center gap-2 text-sm text-secondary hover:underline"
+                    >
+                      <Phone className="h-4 w-4" />
+                      {request.contactNumberOncall}
+                    </a>
+                  )}
+                  {request.accessInstructionsOncall && (
+                    <div>
+                      <p className="text-xs text-muted-foreground mb-0.5">Access instructions</p>
+                      <p className="text-sm bg-muted rounded-lg px-3 py-2">{request.accessInstructionsOncall}</p>
+                    </div>
+                  )}
+                  {request.mapLinkOncall && (
+                    <a
+                      href={request.mapLinkOncall}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="flex items-center gap-2 text-sm text-secondary hover:underline"
+                    >
+                      <MapPin className="h-4 w-4" />
+                      Open map / location link
+                    </a>
+                  )}
+                </div>
               )}
             </CardContent>
           </Card>

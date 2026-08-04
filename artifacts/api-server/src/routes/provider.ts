@@ -1057,9 +1057,15 @@ router.get("/jobs/:id", async (req, res) => {
       areaId: request.areaId,
       categoryName: catRows[0]?.name ?? null,
       areaName: areaRows[0]?.name ?? null,
+      timingType: request.timingType,
       customerName: revealContact ? request.fullName : null,
       customerWhatsapp: revealContact ? request.whatsapp : null,
       customerEmail: revealContact ? request.email : null,
+      // On-call protected fields — only revealed after selection (contactRevealedAt set at job creation for on-call)
+      contactPerson: revealContact ? request.contactPerson : null,
+      contactNumberOncall: revealContact ? request.contactNumberOncall : null,
+      accessInstructionsOncall: revealContact ? request.accessInstructionsOncall : null,
+      mapLinkOncall: revealContact ? request.mapLinkOncall : null,
     } : null,
     statusHistory: history,
   });
@@ -1565,6 +1571,44 @@ router.post("/invites/:token/on-call-respond", async (req, res) => {
     res.status(400).json({ error: "Invalid responseType", allowed: VALID_ON_CALL_TYPES }); return;
   }
 
+  // ── Server-side validation: response-type-specific required fields ──────────
+  const isFinitePositive = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v) && v > 0;
+  const isFiniteNonNeg  = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v) && v >= 0;
+
+  if (responseType === "estimated_arrival") {
+    if (!isFinitePositive(body.arrivalEstimateMinutes) || !Number.isInteger(body.arrivalEstimateMinutes)) {
+      res.status(400).json({ error: "estimated_arrival requires arrivalEstimateMinutes to be a positive integer" }); return;
+    }
+  }
+  if (responseType === "call_out_fee") {
+    if (!isFinitePositive(body.calloutFeeAwg)) {
+      res.status(400).json({ error: "call_out_fee requires calloutFeeAwg to be a positive number" }); return;
+    }
+  }
+  if (responseType === "hourly_rate") {
+    if (!isFinitePositive(body.hourlyRateAwg)) {
+      res.status(400).json({ error: "hourly_rate requires hourlyRateAwg to be a positive number" }); return;
+    }
+  }
+  if (responseType === "fixed_quote") {
+    if (!isFinitePositive(body.fixedQuoteAwg)) {
+      res.status(400).json({ error: "fixed_quote requires fixedQuoteAwg to be a positive number" }); return;
+    }
+  }
+  // Any supplied numeric field must be finite and non-negative (prevents NaN/Infinity in DB)
+  if (body.arrivalEstimateMinutes !== undefined && !isFiniteNonNeg(body.arrivalEstimateMinutes)) {
+    res.status(400).json({ error: "arrivalEstimateMinutes must be a finite non-negative number" }); return;
+  }
+  if (body.calloutFeeAwg !== undefined && !isFiniteNonNeg(body.calloutFeeAwg)) {
+    res.status(400).json({ error: "calloutFeeAwg must be a finite non-negative number" }); return;
+  }
+  if (body.hourlyRateAwg !== undefined && !isFiniteNonNeg(body.hourlyRateAwg)) {
+    res.status(400).json({ error: "hourlyRateAwg must be a finite non-negative number" }); return;
+  }
+  if (body.fixedQuoteAwg !== undefined && !isFiniteNonNeg(body.fixedQuoteAwg)) {
+    res.status(400).json({ error: "fixedQuoteAwg must be a finite non-negative number" }); return;
+  }
+
   // Upsert: one response per provider per request
   const existing = await db.select({ id: onCallResponsesTable.id })
     .from(onCallResponsesTable)
@@ -1598,6 +1642,30 @@ router.post("/invites/:token/on-call-respond", async (req, res) => {
       .where(eq(requestProviderInvitesTable.id, invite.id));
   }
 
+  // ── State transition: first actionable response moves request to under_review ─
+  // This makes the request comparison page live for the customer and is
+  // race-safe: the conditional WHERE only matches providers_contacted; if two
+  // providers respond simultaneously only one transition fires.
+  const RESPONSE_TRIGGERS_TRANSITION = ["available_now", "estimated_arrival", "call_out_fee", "hourly_rate", "fixed_quote"];
+  let statusTransitioned = false;
+  if (RESPONSE_TRIGGERS_TRANSITION.includes(responseType)) {
+    const transitioned = await db.update(customerRequestsTable)
+      .set({ status: "under_review" })
+      .where(and(
+        eq(customerRequestsTable.id, request.id),
+        eq(customerRequestsTable.status, "providers_contacted"),
+      ))
+      .returning({ id: customerRequestsTable.id });
+    if (transitioned.length > 0) {
+      await db.insert(requestStatusHistoryTable).values({
+        id: generateId(), requestId: request.id,
+        status: "under_review", changedBy: "system",
+        notes: "On-call response received — moved to under_review",
+      });
+      statusTransitioned = true;
+    }
+  }
+
   await logAudit({
     actor: pid, actorRole: "provider", action: "on_call_respond",
     entityType: "request", entityId: request.id,
@@ -1612,7 +1680,20 @@ router.post("/invites/:token/on-call-respond", async (req, res) => {
     linkPath: `/admin/requests/${request.id}`,
   }).catch(() => {});
 
-  res.status(201).json({ responseId, message: "On-call response submitted" });
+  // Notify customer via push so they know to open the comparison link
+  if (RESPONSE_TRIGGERS_TRANSITION.includes(responseType)) {
+    notifyCustomersByRequest(request.id, {
+      eventKey: `on_call_response:${responseId}:customer`,
+      title: statusTransitioned
+        ? "A provider is available! 🔔"
+        : "New provider response",
+      body: statusTransitioned
+        ? `A provider has responded to your urgent request ${request.requestNumber}. Tap to see their offer.`
+        : `Another provider responded to ${request.requestNumber}. Tap to compare.`,
+    }).catch(() => {});
+  }
+
+  return res.status(201).json({ responseId, message: "On-call response submitted" });
 });
 
 export default router;
