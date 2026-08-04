@@ -120,7 +120,9 @@ interface OutboxExtras {
 
 /**
  * Persist email to the outbox.
- * Throws on DB failure so callers know durable acceptance was not achieved.
+ * Logs and silently continues on DB failure — a schema drift between dev and prod
+ * (e.g. missing columns after a code update before re-publish) must not block the
+ * caller. Email delivery via Resend is unaffected; the outbox record is best-effort.
  */
 async function storeInOutbox(
   id: string,
@@ -128,17 +130,26 @@ async function storeInOutbox(
   status: string,
   extras: OutboxExtras = {},
 ): Promise<void> {
-  await db.insert(emailOutboxTable).values({
-    id,
-    to: options.to,
-    subject: options.subject,
-    htmlBody: options.html,
-    status,
-    resendMessageId: extras.resendMessageId ?? null,
-    sentAt: extras.sentAt ?? null,
-    errorMessage: extras.errorMessage ?? null,
-    attemptCount: extras.attemptCount ?? 0,
-  });
+  try {
+    await db.insert(emailOutboxTable).values({
+      id,
+      to: options.to,
+      subject: options.subject,
+      htmlBody: options.html,
+      status,
+      resendMessageId: extras.resendMessageId ?? null,
+      sentAt: extras.sentAt ?? null,
+      errorMessage: extras.errorMessage ?? null,
+      attemptCount: extras.attemptCount ?? 0,
+    });
+  } catch (err) {
+    // Do not propagate: outbox write failures (e.g. schema drift) must never
+    // cause the parent request to fail. Resend delivery is independent.
+    logger.error(
+      { outboxId: id, subject: options.subject, err },
+      "email_outbox insert failed — email was still delivered via Resend if applicable",
+    );
+  }
 }
 
 // Email template helpers
