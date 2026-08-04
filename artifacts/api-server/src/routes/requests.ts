@@ -1,5 +1,5 @@
 import { Router } from "express";
-import { db, customerRequestsTable, requestStatusHistoryTable, requestSequenceTable, requestProviderInvitesTable, providerResponsesTable, providerProfilesTable, jobsTable, jobOriginRecordsTable, completionConfirmationsTable, reviewsTable, platformSettingsTable, requestMediaTable, mediaUploadTokensTable, providerFeeEntriesTable, requestOpportunityEventsTable, providerServicesTable, providerAreasTable, providerAccountsTable, serviceCategoriesTable, arubaAreasTable, providerAgreementsTable, antiBypassResponsesTable, circumventionFlagsTable, customerPushSubscriptionsTable, jobConversationParticipantsTable, jobConversationsTable } from "@workspace/db";
+import { db, customerRequestsTable, requestStatusHistoryTable, requestSequenceTable, requestProviderInvitesTable, providerResponsesTable, providerProfilesTable, jobsTable, jobOriginRecordsTable, completionConfirmationsTable, reviewsTable, platformSettingsTable, requestMediaTable, mediaUploadTokensTable, providerFeeEntriesTable, requestOpportunityEventsTable, providerServicesTable, providerAreasTable, providerAccountsTable, serviceCategoriesTable, arubaAreasTable, providerAgreementsTable, antiBypassResponsesTable, circumventionFlagsTable, customerPushSubscriptionsTable, jobConversationParticipantsTable, jobConversationsTable, onCallResponsesTable } from "@workspace/db";
 import { eq, and, sql, avg, count, or, isNull } from "drizzle-orm";
 import { ObjectStorageService, ObjectNotFoundError } from "../lib/objectStorage";
 import { AGREEMENT_VERSION } from "../lib/agreement";
@@ -66,6 +66,14 @@ router.post("/", async (req, res) => {
     budgetAwg?: number; preferredLanguage?: string; address?: string;
     uploadTokenIds?: string[]; // server-issued tokens from POST /api/storage/uploads/request-url
     preferredProviderId?: string; // set when customer arrives via a provider's direct booking link
+    // On-call fields
+    timingType?: string;
+    contactPerson?: string;
+    contactNumberOncall?: string;
+    accessInstructionsOncall?: string;
+    mapLinkOncall?: string;
+    preferredHourlyRateAwg?: number;
+    maxAuthorizedAmountAwg?: number;
   };
 
   if (!body.fullName || !body.email || !body.whatsapp || !body.categoryId || !body.areaId || !body.title || !body.description) {
@@ -100,6 +108,14 @@ router.post("/", async (req, res) => {
     preferredProviderId: body.preferredProviderId ?? null,
     status: "received",
     statusToken,
+    // On-call fields — only persist when timingType === 'on_call'
+    timingType: body.timingType === "on_call" ? "on_call" : "standard",
+    contactPerson: body.timingType === "on_call" ? (body.contactPerson ?? null) : null,
+    contactNumberOncall: body.timingType === "on_call" ? (body.contactNumberOncall ?? null) : null,
+    accessInstructionsOncall: body.timingType === "on_call" ? (body.accessInstructionsOncall ?? null) : null,
+    mapLinkOncall: body.timingType === "on_call" ? (body.mapLinkOncall ?? null) : null,
+    preferredHourlyRateAwg: body.timingType === "on_call" && typeof body.preferredHourlyRateAwg === "number" ? body.preferredHourlyRateAwg : null,
+    maxAuthorizedAmountAwg: body.timingType === "on_call" && typeof body.maxAuthorizedAmountAwg === "number" ? body.maxAuthorizedAmountAwg : null,
   });
 
   await db.insert(requestStatusHistoryTable).values({
@@ -430,11 +446,78 @@ router.get("/comparison/:token", async (req, res) => {
   const [request] = await db.select().from(customerRequestsTable).where(eq(customerRequestsTable.comparisonToken, req.params.token)).limit(1);
   if (!request) { res.status(404).json({ error: "Comparison page not found" }); return; }
   // All statuses after options_available can view the comparison; earlier statuses return isPublished:false
+  // On-call requests are visible as soon as providers are contacted (responses arrive in real time)
   const COMPARISON_VISIBLE_STATUSES = ["options_available", "looking_for_more_providers", "provider_selected", "inspection_scheduled", "work_in_progress", "completion_pending", "completed", "issue_reported"];
-  if (!COMPARISON_VISIBLE_STATUSES.includes(request.status)) {
-    res.json({ requestNumber: request.requestNumber, title: request.title, isPublished: false, selectedProviderId: null, selectedProvider: null, options: [], requestStatus: request.status }); return;
+  const ON_CALL_VISIBLE_STATUSES = [...COMPARISON_VISIBLE_STATUSES, "providers_contacted", "under_review"];
+  const visibleStatuses = request.timingType === "on_call" ? ON_CALL_VISIBLE_STATUSES : COMPARISON_VISIBLE_STATUSES;
+  if (!visibleStatuses.includes(request.status)) {
+    res.json({ requestNumber: request.requestNumber, title: request.title, isPublished: false, isOnCall: request.timingType === "on_call", selectedProviderId: null, selectedProvider: null, options: [], requestStatus: request.status }); return;
   }
 
+  // ── On-call requests: build options from on_call_responses ────────────────
+  if (request.timingType === "on_call") {
+    const onCallResps = await db.select().from(onCallResponsesTable)
+      .where(and(eq(onCallResponsesTable.requestId, request.id), sql`${onCallResponsesTable.responseType} != 'declined'`))
+      .orderBy(onCallResponsesTable.createdAt);
+
+    const selectedOnCallId = onCallResps.find(r => r.isSelected)?.id ?? null;
+    const selectedProviderId = onCallResps.find(r => r.isSelected)?.providerId ?? null;
+
+    const options = await Promise.all(onCallResps.map(async (resp, index) => {
+      const [provider] = await db.select().from(providerProfilesTable).where(eq(providerProfilesTable.id, resp.providerId)).limit(1);
+      const revealIdentity = !!selectedProviderId && resp.providerId === selectedProviderId;
+      const anonymousLabel = `Provider ${String.fromCharCode(65 + index)}`;
+      const displayName = revealIdentity ? (provider?.displayName ?? "Provider") : anonymousLabel;
+      const displayLogoUrl: string | null = revealIdentity ? (provider?.logoUrl ?? null) : null;
+      const [ratingRow] = await db.select({ avg: avg(reviewsTable.overallRating), cnt: count(reviewsTable.id) })
+        .from(reviewsTable).innerJoin(jobsTable, eq(jobsTable.id, reviewsTable.jobId)).where(eq(jobsTable.providerId, resp.providerId));
+      const [jobRow] = await db.select({ cnt: count(jobsTable.id) }).from(jobsTable)
+        .where(and(eq(jobsTable.providerId, resp.providerId), eq(jobsTable.status, "completed")));
+      return {
+        onCallResponseId: resp.id,
+        responseId: resp.id, // alias so frontend select call works with same field
+        providerId: resp.providerId,
+        providerName: displayName,
+        providerLogoUrl: displayLogoUrl,
+        badges: {
+          emailVerified: provider?.badgeEmailVerified,
+          phoneVerified: provider?.badgePhoneVerified,
+          identityVerified: provider?.badgeIdentityVerified,
+          businessRegVerified: provider?.badgeBusinessRegVerified,
+          certificationVerified: provider?.badgeCertificationVerified,
+          hasiPreferred: provider?.badgeHasiPreferred,
+        },
+        isNewProvider: (provider?.foundingJobsUsed ?? 0) === 0,
+        averageRating: ratingRow?.avg ? parseFloat(Number(ratingRow.avg).toFixed(1)) : null,
+        reviewCount: Number(ratingRow?.cnt ?? 0),
+        completedJobs: Number(jobRow?.cnt ?? 0),
+        responseType: "on_call",
+        onCallResponseType: resp.responseType,
+        arrivalEstimateMinutes: resp.arrivalEstimateMinutes,
+        calloutFeeAwg: resp.calloutFeeAwg,
+        hourlyRateAwg: resp.hourlyRateAwg,
+        fixedQuoteAwg: resp.fixedQuoteAwg,
+        inspectionRequired: resp.inspectionRequired,
+        note: resp.note,
+        isSelected: resp.isSelected,
+      };
+    }));
+
+    let selectedProvider: { providerName: string } | null = null;
+    if (selectedProviderId) {
+      const [selProv] = await db.select({ displayName: providerProfilesTable.displayName }).from(providerProfilesTable).where(eq(providerProfilesTable.id, selectedProviderId)).limit(1);
+      if (selProv) selectedProvider = { providerName: selProv.displayName ?? "Provider" };
+    }
+
+    return res.json({
+      requestNumber: request.requestNumber, title: request.title,
+      isPublished: true, isOnCall: true,
+      selectedProviderId, selectedProvider,
+      options, requestStatus: request.status,
+    });
+  }
+
+  // ── Standard requests: build options from provider_responses ──────────────
   // Approved responses are shown; selected response keeps its "selected" status.
   // Sorted by createdAt so Provider A/B/C labels are stable across requests.
   const responses = await db.select().from(providerResponsesTable)
@@ -520,11 +603,61 @@ router.post("/comparison/:token/select", async (req, res) => {
   const { responseId } = req.body as { responseId: string };
   const [request] = await db.select().from(customerRequestsTable).where(eq(customerRequestsTable.comparisonToken, req.params.token)).limit(1);
   if (!request) { res.status(404).json({ error: "Not found" }); return; }
-  // Block if already past selection — conditional UPDATE in transaction also guards this atomically
-  // Note: inspection_scheduled is NOT blocked — customers can accept a final quote after an inspection
   const SELECTION_BLOCKED = new Set(["provider_selected", "work_in_progress", "completion_pending", "completed", "issue_reported", "cancelled"]);
   if (SELECTION_BLOCKED.has(request.status)) { res.status(409).json({ error: "A provider has already been selected for this request" }); return; }
 
+  // ── On-call path ──────────────────────────────────────────────────────────
+  if (request.timingType === "on_call") {
+    const [onCallResp] = await db.select().from(onCallResponsesTable)
+      .where(and(eq(onCallResponsesTable.id, responseId), eq(onCallResponsesTable.requestId, request.id)))
+      .limit(1);
+    if (!onCallResp || onCallResp.responseType === "declined") {
+      res.status(400).json({ error: "On-call response not eligible for selection" }); return;
+    }
+    const [provider] = await db.select().from(providerProfilesTable).where(eq(providerProfilesTable.id, onCallResp.providerId)).limit(1);
+    const confirmationToken = generateSecureToken();
+    const jobId = generateId();
+    const jobNumber = `JOB-${generateId()}`;
+    await db.transaction(async (tx) => {
+      const updated = await tx.update(customerRequestsTable)
+        .set({ status: "provider_selected", confirmationToken })
+        .where(and(eq(customerRequestsTable.id, request.id), sql`${customerRequestsTable.status} NOT IN ('provider_selected','work_in_progress','completion_pending','completed','issue_reported','cancelled')`))
+        .returning({ id: customerRequestsTable.id });
+      if (updated.length === 0) throw new Error("already_selected");
+      await tx.update(onCallResponsesTable)
+        .set({ isSelected: true, selectedAt: new Date() })
+        .where(eq(onCallResponsesTable.id, onCallResp.id));
+      await tx.insert(requestStatusHistoryTable).values({ id: generateId(), requestId: request.id, status: "provider_selected", changedBy: "customer" });
+      await tx.insert(jobsTable).values({
+        id: jobId, jobNumber, requestId: request.id,
+        providerId: onCallResp.providerId, responseId: null,
+        status: "selected", finalPrice: onCallResp.fixedQuoteAwg ? onCallResp.fixedQuoteAwg / 100 : null,
+        contactRevealedAt: new Date(),
+      });
+    });
+    const lang = (request.preferredLanguage as "en" | "es") ?? "en";
+    if (provider?.email) {
+      try {
+        const html = providerSelectedEmail(lang, request.requestNumber, request.fullName, request.whatsapp, request.email);
+        await sendEmail({ to: provider.email, subject: lang === "es" ? `Seleccionado — ${request.requestNumber}` : `Selected — ${request.requestNumber}`, html });
+      } catch { /* non-fatal */ }
+    }
+    if (request.email) {
+      try {
+        const html = customerSelectionConfirmationEmail(lang, request.fullName, request.requestNumber, provider?.displayName ?? "your provider");
+        await sendEmail({ to: request.email, subject: lang === "es" ? `Proveedor confirmado — ${request.requestNumber}` : `Provider confirmed — ${request.requestNumber}`, html });
+      } catch { /* non-fatal */ }
+    }
+    notify({ recipientType: "provider", recipientId: onCallResp.providerId, eventKey: `on_call:${onCallResp.id}:selected`, title: "You've been selected! 🎉", body: `A customer has chosen you for on-call request ${request.requestNumber}.`, linkPath: "/provider/jobs" }).catch(() => {});
+    await logAudit({ actor: request.email, action: "select_provider_on_call", entityType: "request", entityId: request.id, description: `Selected on-call provider ${provider?.displayName}` });
+    let conversationId: string | null = null;
+    try {
+      conversationId = await openJobConversation({ jobType: "marketplace", requestId: request.id, providerId: onCallResp.providerId, conversationType: "marketplace", customerRequestId: request.id, providerUserId: onCallResp.providerId });
+    } catch (err) { logger.error({ err }, "openJobConversation failed after on-call selection"); }
+    return res.json({ message: "Provider selected", jobId, confirmationToken, conversationId });
+  }
+
+  // ── Standard path ─────────────────────────────────────────────────────────
   // Only allow selecting an admin-approved quote response
   const [response] = await db.select().from(providerResponsesTable)
     .where(and(
@@ -1057,6 +1190,24 @@ router.post("/confirm/:token", async (req, res) => {
   // Deactivate push subscriptions for terminal states (fire-and-forget)
   if (validOutcome === "confirmed") {
     deactivateCustomerPushSubscriptions(request.id).catch(() => {});
+  }
+
+  // Post-transaction: email customer on issue_reported (non-fatal)
+  if (validOutcome === "issue" && request.email) {
+    try {
+      const { publicUrl } = await getSettings();
+      const lang = (request.preferredLanguage as "en" | "es") ?? "en";
+      const trackingUrl = `${publicUrl}/status/${request.statusToken}`;
+      const { customerRequestStatusEmail } = await import("../lib/email");
+      const html = customerRequestStatusEmail(lang, request.fullName, request.requestNumber, "issue_reported", trackingUrl);
+      if (html) {
+        await sendEmail({
+          to: request.email,
+          subject: lang === "es" ? `Problema reportado — ${request.requestNumber}` : `Issue reported — ${request.requestNumber}`,
+          html,
+        });
+      }
+    } catch { /* non-fatal */ }
   }
 
   // Post-transaction: send review invitation email (non-fatal — email failure does not roll back)

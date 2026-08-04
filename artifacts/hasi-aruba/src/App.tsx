@@ -7,6 +7,7 @@ import { Route, Switch, Router as WouterRouter } from 'wouter';
 
 // Public pages
 import LandingPage from '@/pages/landing';
+import ReviewPage from '@/pages/review';
 import RequestPage from '@/pages/request';
 // SEO landing pages
 import MaintenanceArubaPage from '@/pages/seo/maintenance-aruba';
@@ -33,6 +34,8 @@ import PrivacyPage from '@/pages/privacy';
 // Provider portal
 import ProviderLoginPage from '@/pages/provider/login';
 import ProviderRegisterPage from '@/pages/provider/register';
+import ForgotPasswordPage from '@/pages/provider/forgot-password';
+import ResetPasswordPage from '@/pages/provider/reset-password';
 import ProviderDashboardPage from '@/pages/provider/dashboard';
 import ProviderInvitesPage from '@/pages/provider/invites';
 import ProviderInviteDetailPage from '@/pages/provider/invite-detail';
@@ -97,6 +100,7 @@ function Router() {
       <Route path="/request" component={RequestPage} />
       <Route path="/status/:token" component={StatusPage} />
       <Route path="/comparison/:token" component={ComparisonPage} />
+      <Route path="/review/:token" component={ReviewPage} />
       <Route path="/how-it-works" component={HowItWorksPage} />
       <Route path="/services" component={ServicesPage} />
       <Route path="/providers" component={ProvidersPage} />
@@ -127,6 +131,8 @@ function Router() {
       {/* Provider portal */}
       <Route path="/provider/login" component={ProviderLoginPage} />
       <Route path="/provider/register" component={ProviderRegisterPage} />
+      <Route path="/provider/forgot-password" component={ForgotPasswordPage} />
+      <Route path="/provider/reset-password" component={ResetPasswordPage} />
       <Route path="/provider/dashboard">
         <ProtectedRoute requiredRole="provider" redirectTo="/provider/login">
           <ProviderDashboardPage />

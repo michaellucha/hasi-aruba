@@ -432,6 +432,116 @@ router.post("/change-password", requireAuth("provider"), async (req, res) => {
   res.json({ success: true });
 });
 
+// ── Password reset (forgot password) ─────────────────────────────────────────
+
+// POST /api/auth/forgot-password
+// Accepts an email address and sends a password reset link.
+// Always returns 200 so email enumeration is not possible.
+router.post("/forgot-password", async (req, res) => {
+  const { email } = req.body as { email?: string };
+  if (!email || typeof email !== "string") {
+    res.status(400).json({ error: "Email is required" });
+    return;
+  }
+
+  const normalised = email.toLowerCase().trim();
+  const [account] = await db
+    .select()
+    .from(providerAccountsTable)
+    .where(eq(providerAccountsTable.email, normalised))
+    .limit(1);
+
+  // Respond 200 regardless — never reveal whether the email exists
+  if (!account || !account.hasPassword) {
+    res.json({ sent: true });
+    return;
+  }
+
+  // Generate a cryptographically secure token (32 bytes → 64 hex chars)
+  const token = randomBytes(32).toString("hex");
+  const expiresAt = new Date(Date.now() + 60 * 60 * 1000); // 1 hour
+
+  await db
+    .update(providerAccountsTable)
+    .set({ passwordResetToken: token, passwordResetExpiresAt: expiresAt })
+    .where(eq(providerAccountsTable.id, account.id));
+
+  // Send email (fire-and-forget — do not expose send errors to caller)
+  const { sendEmail, passwordResetEmail } = await import("../lib/email");
+  const [profile] = await db
+    .select({ preferredLanguage: providerAccountsTable.preferredLanguage })
+    .from(providerAccountsTable)
+    .where(eq(providerAccountsTable.id, account.id))
+    .limit(1);
+  const lang = (profile?.preferredLanguage === "es" ? "es" : "en") as "en" | "es";
+  const publicUrl = process.env.PUBLIC_APP_URL ?? "https://hasiaruba.com";
+  const resetUrl = `${publicUrl}/provider/reset-password?token=${token}`;
+  const html = passwordResetEmail(lang, resetUrl);
+
+  sendEmail({
+    to: account.email,
+    subject: lang === "es" ? "Restablecer contraseña — Hasi Aruba" : "Reset your password — Hasi Aruba",
+    html,
+  }).catch(() => {}); // non-fatal
+
+  await logAudit({
+    actor: account.email,
+    actorRole: "provider",
+    action: "password_reset_requested",
+    entityType: "provider_account",
+    entityId: account.id,
+    description: "Password reset token issued",
+  });
+
+  res.json({ sent: true });
+});
+
+// POST /api/auth/reset-password
+// Accepts the reset token and a new password.
+router.post("/reset-password", async (req, res) => {
+  const { token, password } = req.body as { token?: string; password?: string };
+  if (!token || typeof token !== "string") {
+    res.status(400).json({ error: "Reset token is required" });
+    return;
+  }
+  if (!password || password.length < 8) {
+    res.status(400).json({ error: "Password must be at least 8 characters" });
+    return;
+  }
+
+  const [account] = await db
+    .select()
+    .from(providerAccountsTable)
+    .where(eq(providerAccountsTable.passwordResetToken, token))
+    .limit(1);
+
+  if (!account || !account.passwordResetExpiresAt || account.passwordResetExpiresAt < new Date()) {
+    res.status(400).json({ error: "This reset link is invalid or has expired. Please request a new one." });
+    return;
+  }
+
+  await db
+    .update(providerAccountsTable)
+    .set({
+      passwordHash: hashPassword(password),
+      hasPassword: true,
+      passwordResetToken: null,
+      passwordResetExpiresAt: null,
+    })
+    .where(eq(providerAccountsTable.id, account.id));
+
+  await logAudit({
+    actor: account.email,
+    actorRole: "provider",
+    action: "password_reset_completed",
+    entityType: "provider_account",
+    entityId: account.id,
+    description: "Password reset successfully via email token",
+  });
+
+  res.json({ success: true });
+});
+
 // ── Google OAuth ──────────────────────────────────────────────────────────────
 
 // GET /api/auth/google — initiate login OAuth flow

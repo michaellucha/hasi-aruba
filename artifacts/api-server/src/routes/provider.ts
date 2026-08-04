@@ -1,5 +1,5 @@
 import { Router } from "express";
-import { db, providerProfilesTable, providerServicesTable, providerAreasTable, requestProviderInvitesTable, providerResponsesTable, customerRequestsTable, jobsTable, jobStatusHistoryTable, reviewsTable, invoicesTable, invoiceSequenceTable, monthlyStatementsTable, statementItemsTable, providerFeeEntriesTable, requestStatusHistoryTable, platformSettingsTable, pricingTiersTable, serviceCategoriesTable, arubaAreasTable, requestMediaTable, providerWorkPhotosTable, mediaUploadTokensTable, providerAgreementsTable, antiBypassResponsesTable, providerInvoiceTemplatesTable, jobConversationParticipantsTable } from "@workspace/db";
+import { db, providerProfilesTable, providerServicesTable, providerAreasTable, requestProviderInvitesTable, providerResponsesTable, customerRequestsTable, jobsTable, jobStatusHistoryTable, reviewsTable, invoicesTable, invoiceSequenceTable, monthlyStatementsTable, statementItemsTable, providerFeeEntriesTable, requestStatusHistoryTable, platformSettingsTable, pricingTiersTable, serviceCategoriesTable, arubaAreasTable, requestMediaTable, providerWorkPhotosTable, mediaUploadTokensTable, providerAgreementsTable, antiBypassResponsesTable, providerInvoiceTemplatesTable, jobConversationParticipantsTable, onCallResponsesTable } from "@workspace/db";
 import { AGREEMENT_VERSION } from "../lib/agreement";
 import { eq, and, desc, sql, avg, count, sum, isNull, gt, or } from "drizzle-orm";
 import { requireAuth, type AuthenticatedRequest } from "../lib/auth";
@@ -417,6 +417,10 @@ router.get("/invites/:token", async (req, res) => {
       isFlexibleDate: request.isFlexibleDate, isUrgent: request.isUrgent, hasAccess: request.hasAccess,
       inspectionAccepted: request.inspectionAccepted, budgetAwg: request.budgetAwg,
       status: request.status,
+      // On-call fields — public hints (protected contact/access details not included until after selection)
+      timingType: request.timingType,
+      preferredHourlyRateAwg: request.preferredHourlyRateAwg,
+      maxAuthorizedAmountAwg: request.maxAuthorizedAmountAwg,
     } : null,
   });
 });
@@ -1525,6 +1529,90 @@ router.put("/me/invoice-template", async (req, res) => {
     persoonsnummer: maskSensitive(updated?.persoonsnummer),
     bankAccountNumber: maskSensitive(updated?.bankAccountNumber),
   });
+});
+
+// POST /api/provider/invites/:token/on-call-respond
+// Provider submits an on-call response for an on-call request.
+router.post("/invites/:token/on-call-respond", async (req, res) => {
+  const pid = providerId(req);
+
+  const [invite] = await db.select().from(requestProviderInvitesTable)
+    .where(eq(requestProviderInvitesTable.inviteToken, req.params.token)).limit(1);
+  if (!invite || invite.providerId !== pid) { res.status(404).json({ error: "Invite not found" }); return; }
+
+  const [request] = await db.select().from(customerRequestsTable).where(eq(customerRequestsTable.id, invite.requestId)).limit(1);
+  if (!request || request.timingType !== "on_call") {
+    res.status(400).json({ error: "This invite is not for an on-call request" }); return;
+  }
+
+  if (invite.expiresAt && new Date(invite.expiresAt) < new Date()) {
+    res.status(410).json({ error: "This invite has expired" }); return;
+  }
+
+  const body = req.body as {
+    responseType?: string;
+    arrivalEstimateMinutes?: number;
+    calloutFeeAwg?: number;
+    hourlyRateAwg?: number;
+    fixedQuoteAwg?: number;
+    inspectionRequired?: boolean;
+    note?: string;
+  };
+
+  const VALID_ON_CALL_TYPES = ["available_now", "estimated_arrival", "call_out_fee", "hourly_rate", "fixed_quote", "inspection_required", "clarification", "declined"] as const;
+  const responseType = body.responseType as typeof VALID_ON_CALL_TYPES[number];
+  if (!responseType || !VALID_ON_CALL_TYPES.includes(responseType)) {
+    res.status(400).json({ error: "Invalid responseType", allowed: VALID_ON_CALL_TYPES }); return;
+  }
+
+  // Upsert: one response per provider per request
+  const existing = await db.select({ id: onCallResponsesTable.id })
+    .from(onCallResponsesTable)
+    .where(and(eq(onCallResponsesTable.requestId, request.id), eq(onCallResponsesTable.providerId, pid)))
+    .limit(1);
+
+  const responseId = existing[0]?.id ?? generateId();
+
+  const vals = {
+    requestId: request.id,
+    providerId: pid,
+    responseType,
+    arrivalEstimateMinutes: typeof body.arrivalEstimateMinutes === "number" ? Math.round(body.arrivalEstimateMinutes) : null,
+    calloutFeeAwg: typeof body.calloutFeeAwg === "number" ? Math.round(body.calloutFeeAwg) : null,
+    hourlyRateAwg: typeof body.hourlyRateAwg === "number" ? Math.round(body.hourlyRateAwg) : null,
+    fixedQuoteAwg: typeof body.fixedQuoteAwg === "number" ? Math.round(body.fixedQuoteAwg) : null,
+    inspectionRequired: body.inspectionRequired ?? false,
+    note: body.note?.trim() ?? null,
+  };
+
+  if (existing[0]) {
+    await db.update(onCallResponsesTable).set(vals).where(eq(onCallResponsesTable.id, existing[0].id));
+  } else {
+    await db.insert(onCallResponsesTable).values({ id: responseId, ...vals });
+  }
+
+  // Claim the invite (non-declined responses mark invite as responded)
+  if (responseType !== "declined") {
+    await db.update(requestProviderInvitesTable)
+      .set({ status: "responded" })
+      .where(eq(requestProviderInvitesTable.id, invite.id));
+  }
+
+  await logAudit({
+    actor: pid, actorRole: "provider", action: "on_call_respond",
+    entityType: "request", entityId: request.id,
+    description: `Provider submitted on-call response: ${responseType}`,
+  });
+
+  // Notify admin
+  notifyAdmin({
+    eventKey: `on_call_response:${responseId}`,
+    title: "On-call response received",
+    body: `A provider responded to on-call request ${request.requestNumber} — ${responseType}`,
+    linkPath: `/admin/requests/${request.id}`,
+  }).catch(() => {});
+
+  res.status(201).json({ responseId, message: "On-call response submitted" });
 });
 
 export default router;

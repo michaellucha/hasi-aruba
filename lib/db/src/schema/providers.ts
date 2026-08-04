@@ -22,6 +22,8 @@ export const providerAccountsTable = pgTable("provider_accounts", {
   hasPassword: boolean("has_password").notNull().default(true),
   googleId: text("google_id").unique(), // nullable — Google OAuth sub
   preferredLanguage: text("preferred_language").notNull().default("en"),
+  passwordResetToken: text("password_reset_token"),       // secure random hex token
+  passwordResetExpiresAt: timestamp("password_reset_expires_at", { withTimezone: true }),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 });
 

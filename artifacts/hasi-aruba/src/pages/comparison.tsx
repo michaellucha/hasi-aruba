@@ -58,6 +58,14 @@ interface ComparisonOption {
   depositRequired?: number | null;
   quoteExpiresAt?: string | null;
   providerNotes?: string | null;
+  // On-call specific fields
+  onCallResponseType?: string | null;
+  arrivalEstimateMinutes?: number | null;
+  calloutFeeAwg?: number | null;
+  hourlyRateAwg?: number | null;
+  fixedQuoteAwg?: number | null;
+  note?: string | null;
+  isSelected?: boolean;
 }
 
 function LineItemsTable({
@@ -105,7 +113,7 @@ function LineItemsTable({
 
 export default function ComparisonPage() {
   const { token } = useParams<{ token: string }>();
-  const { t } = useI18n();
+  const { t, lang } = useI18n();
   const { data: comparison, isLoading, isError } = useGetComparisonPage(token!);
   const selectProvider = useSelectProvider();
   const declineInspectionMutation = useDeclineInspectionProvider();
@@ -116,10 +124,11 @@ export default function ComparisonPage() {
   const [moreProvidersRequested, setMoreProvidersRequested] = React.useState(false);
   const [showDeclineConfirm, setShowDeclineConfirm] = React.useState(false);
 
-  // Derived state about inspection
+  // Derived state about inspection / on-call
   const requestStatus = (comparison as any)?.requestStatus as string | undefined;
   const isInspectionState = requestStatus === 'inspection_scheduled';
   const isLookingForMore = requestStatus === 'looking_for_more_providers';
+  const isOnCall = !!(comparison as any)?.isOnCall;
 
   const handleAcceptInspection = async (responseId: string) => {
     setAcceptingInspectionId(responseId);
@@ -180,7 +189,29 @@ export default function ComparisonPage() {
     );
   }
 
-  if (!comparison?.isPublished || !comparison.options || comparison.options.length === 0) {
+  // On-call: show a "waiting" screen when no responses yet (providers haven't replied)
+  const hasOptions = comparison?.options && (comparison.options as unknown[]).length > 0;
+  if (!comparison?.isPublished && !isOnCall) {
+    return (
+      <div className="min-h-screen flex flex-col bg-background">
+        <PageHead noIndex title="Compare Providers | Hasi Aruba" />
+        <Header />
+        <main className="flex-1 flex items-center justify-center px-4">
+          <div className="max-w-sm w-full text-center">
+            <Clock className="h-12 w-12 text-muted-foreground/40 mx-auto mb-4" />
+            <p className="font-semibold text-lg mb-2">{t('comparison.notReady')}</p>
+            {comparison?.requestNumber && (
+              <p className="text-sm text-muted-foreground">
+                {t('comparison.requestNumber')} {comparison.requestNumber}
+              </p>
+            )}
+          </div>
+        </main>
+        <Footer />
+      </div>
+    );
+  }
+  if (!hasOptions && !isOnCall) {
     return (
       <div className="min-h-screen flex flex-col bg-background">
         <PageHead noIndex title="Compare Providers | Hasi Aruba" />
@@ -314,6 +345,29 @@ export default function ComparisonPage() {
             </Card>
           )}
 
+          {/* On-call: waiting for provider responses */}
+          {isOnCall && !hasOptions && (
+            <Card className="border-2 border-primary/30 mb-8 bg-primary/5">
+              <CardContent className="p-5">
+                <div className="flex items-start gap-3">
+                  <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-primary/10 text-primary">
+                    <Clock className="h-5 w-5" />
+                  </div>
+                  <div>
+                    <p className="font-semibold text-lg leading-tight">
+                      ⚡ {lang === 'es' ? 'Esperando respuestas' : 'Waiting for provider responses'}
+                    </p>
+                    <p className="text-sm text-muted-foreground mt-0.5">
+                      {lang === 'es'
+                        ? 'Los proveedores disponibles están siendo notificados. Esta página se actualizará automáticamente cuando alguien responda.'
+                        : 'Available providers are being notified. This page will update automatically when someone responds.'}
+                    </p>
+                  </div>
+                </div>
+              </CardContent>
+            </Card>
+          )}
+
           {/* Looking for more providers banner — hidden while inspection is active */}
           {isLookingForMore && !isInspectionState && (
             <Card className="border-2 border-cyan-300 mb-8 bg-cyan-50">
@@ -441,6 +495,58 @@ export default function ComparisonPage() {
                     {/* Quote title */}
                     {option.quoteTitle && (
                       <p className="font-semibold text-sm">{option.quoteTitle}</p>
+                    )}
+
+                    {/* ── On-call response details ── */}
+                    {option.responseType === 'on_call' && (
+                      <div className="space-y-2">
+                        <div className="flex items-center gap-1.5">
+                          <Clock className="h-4 w-4 text-primary shrink-0" />
+                          <span className="text-sm font-semibold text-primary">
+                            {option.onCallResponseType === 'available_now'
+                              ? (lang === 'es' ? 'Disponible ahora' : 'Available now')
+                              : option.onCallResponseType === 'estimated_arrival'
+                              ? (lang === 'es' ? 'Llegada estimada' : 'Estimated arrival')
+                              : option.onCallResponseType === 'call_out_fee'
+                              ? (lang === 'es' ? 'Tarifa de visita' : 'Call-out fee')
+                              : option.onCallResponseType === 'hourly_rate'
+                              ? (lang === 'es' ? 'Tarifa por hora' : 'Hourly rate')
+                              : option.onCallResponseType === 'fixed_quote'
+                              ? (lang === 'es' ? 'Precio fijo' : 'Fixed quote')
+                              : option.onCallResponseType}
+                          </span>
+                        </div>
+                        {option.arrivalEstimateMinutes != null && (
+                          <p className="text-sm text-muted-foreground">
+                            {lang === 'es' ? 'Llegada en aprox.' : 'Arrives in approx.'} <strong>{option.arrivalEstimateMinutes} min</strong>
+                          </p>
+                        )}
+                        {option.calloutFeeAwg != null && (
+                          <p className="text-sm text-muted-foreground">
+                            {lang === 'es' ? 'Tarifa de visita:' : 'Call-out fee:'} <strong>AWG {(option.calloutFeeAwg / 100).toFixed(2)}</strong>
+                          </p>
+                        )}
+                        {option.hourlyRateAwg != null && (
+                          <p className="text-sm text-muted-foreground">
+                            {lang === 'es' ? 'Tarifa/hora:' : 'Hourly rate:'} <strong>AWG {(option.hourlyRateAwg / 100).toFixed(2)}/hr</strong>
+                          </p>
+                        )}
+                        {option.fixedQuoteAwg != null && (
+                          <div>
+                            <p className="text-xs text-muted-foreground mb-0.5">{lang === 'es' ? 'Precio fijo' : 'Fixed quote'}</p>
+                            <p className="font-display text-4xl font-bold">AWG {(option.fixedQuoteAwg / 100).toFixed(2)}</p>
+                          </div>
+                        )}
+                        {option.note && (
+                          <div className="p-3 bg-muted rounded-xl">
+                            <div className="flex items-center gap-1.5 text-xs font-semibold mb-1">
+                              <MessageSquare className="h-3.5 w-3.5" />
+                              {lang === 'es' ? 'Nota del proveedor' : 'Provider note'}
+                            </div>
+                            <p className="text-sm text-muted-foreground italic">"{option.note}"</p>
+                          </div>
+                        )}
+                      </div>
                     )}
 
                     {/* ── Inspection banner ── */}

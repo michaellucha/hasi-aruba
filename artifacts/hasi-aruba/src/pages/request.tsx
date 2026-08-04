@@ -33,6 +33,13 @@ const requestSchema = z.object({
   budgetAwg: z.string().optional(),
   uploadTokenIds: z.array(z.string()).optional(),
   agreeToTerms: z.boolean().refine((val) => val === true, 'You must agree to the terms'),
+  // On-call optional fields
+  contactPerson: z.string().optional(),
+  contactNumberOncall: z.string().optional(),
+  accessInstructionsOncall: z.string().optional(),
+  mapLinkOncall: z.string().optional(),
+  preferredHourlyRateAwg: z.string().optional(),
+  maxAuthorizedAmountAwg: z.string().optional(),
 });
 
 type RequestFormData = z.infer<typeof requestSchema>;
@@ -181,6 +188,7 @@ export default function RequestPage() {
   const preferredProviderName = searchParams.get('providerName') ?? undefined;
 
   const [step, setStep] = useState(1);
+  const [timingType, setTimingType] = useState<'standard' | 'on_call'>('standard');
   const [photos, setPhotos] = useState<UploadedPhoto[]>([]);
   const [submittedRequest, setSubmittedRequest] = useState<{
     requestNumber: string;
@@ -236,6 +244,16 @@ export default function RequestPage() {
           uploadTokenIds,
           // Pass through preferred provider if customer arrived via a provider's share link
           ...(preferredProviderId ? { preferredProviderId } : {}),
+          // On-call fields
+          timingType,
+          ...(timingType === 'on_call' ? {
+            contactPerson: data.contactPerson || undefined,
+            contactNumberOncall: data.contactNumberOncall || undefined,
+            accessInstructionsOncall: data.accessInstructionsOncall || undefined,
+            mapLinkOncall: data.mapLinkOncall || undefined,
+            preferredHourlyRateAwg: data.preferredHourlyRateAwg ? Number(data.preferredHourlyRateAwg) : undefined,
+            maxAuthorizedAmountAwg: data.maxAuthorizedAmountAwg ? Number(data.maxAuthorizedAmountAwg) : undefined,
+          } : {}),
         } as Parameters<typeof submitRequest.mutate>[0]['data'],
       },
       {
@@ -477,6 +495,125 @@ export default function RequestPage() {
                         </FormItem>
                       )}
                     />
+
+                    {/* ── Timing type ── */}
+                    <div className="space-y-2">
+                      <p className="text-sm font-medium">
+                        {lang === 'es' ? 'Tipo de servicio' : 'Service type'}
+                      </p>
+                      <div className="grid grid-cols-2 gap-2">
+                        {(['standard', 'on_call'] as const).map((type) => (
+                          <button
+                            key={type}
+                            type="button"
+                            onClick={() => setTimingType(type)}
+                            className={`flex flex-col items-start gap-1 rounded-xl border p-3 text-left transition-all ${
+                              timingType === type
+                                ? 'border-primary bg-primary/5 ring-1 ring-primary'
+                                : 'border-border hover:border-primary/40'
+                            }`}
+                          >
+                            <span className="text-sm font-semibold">
+                              {type === 'standard'
+                                ? (lang === 'es' ? '📋 Estándar' : '📋 Standard')
+                                : (lang === 'es' ? '⚡ On-Call (urgente)' : '⚡ On-Call (urgent)')}
+                            </span>
+                            <span className="text-xs text-muted-foreground leading-snug">
+                              {type === 'standard'
+                                ? (lang === 'es' ? 'Recibe cotizaciones y elige un proveedor' : 'Receive quotes and choose a provider')
+                                : (lang === 'es' ? 'Un proveedor llega ahora o lo antes posible' : 'A provider comes now or ASAP')}
+                            </span>
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    {/* ── On-call fields ── */}
+                    {timingType === 'on_call' && (
+                      <div className="space-y-4 rounded-xl border border-primary/20 bg-primary/5 p-4">
+                        <p className="text-sm font-semibold text-primary">
+                          {lang === 'es' ? 'Detalles de on-call' : 'On-call details'}
+                        </p>
+                        <div className="space-y-3">
+                          <div className="space-y-1.5">
+                            <label className="text-sm font-medium">
+                              {lang === 'es' ? 'Persona de contacto en sitio' : 'On-site contact person'} <span className="text-muted-foreground text-xs">({lang === 'es' ? 'opcional' : 'optional'})</span>
+                            </label>
+                            <input
+                              type="text"
+                              value={form.watch('contactPerson') ?? ''}
+                              onChange={(e) => form.setValue('contactPerson', e.target.value)}
+                              placeholder={lang === 'es' ? 'Ej. Juan Pérez' : 'e.g. John Smith'}
+                              className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+                            />
+                          </div>
+                          <div className="space-y-1.5">
+                            <label className="text-sm font-medium">
+                              {lang === 'es' ? 'Teléfono de contacto' : 'Contact phone'}  <span className="text-muted-foreground text-xs">({lang === 'es' ? 'opcional' : 'optional'})</span>
+                            </label>
+                            <input
+                              type="tel"
+                              value={form.watch('contactNumberOncall') ?? ''}
+                              onChange={(e) => form.setValue('contactNumberOncall', e.target.value)}
+                              placeholder="+297 5XX XXXX"
+                              className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+                            />
+                          </div>
+                          <div className="space-y-1.5">
+                            <label className="text-sm font-medium">
+                              {lang === 'es' ? 'Instrucciones de acceso' : 'Access instructions'} <span className="text-muted-foreground text-xs">({lang === 'es' ? 'opcional' : 'optional'})</span>
+                            </label>
+                            <textarea
+                              value={form.watch('accessInstructionsOncall') ?? ''}
+                              onChange={(e) => form.setValue('accessInstructionsOncall', e.target.value)}
+                              rows={2}
+                              placeholder={lang === 'es' ? 'Código de portón, llave debajo de...' : 'Gate code, key under...'}
+                              className="flex w-full rounded-md border border-input bg-background px-3 py-2 text-sm placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring resize-none"
+                            />
+                          </div>
+                          <div className="space-y-1.5">
+                            <label className="text-sm font-medium">
+                              {lang === 'es' ? 'Enlace de mapa' : 'Map link'} <span className="text-muted-foreground text-xs">({lang === 'es' ? 'opcional' : 'optional'})</span>
+                            </label>
+                            <input
+                              type="url"
+                              value={form.watch('mapLinkOncall') ?? ''}
+                              onChange={(e) => form.setValue('mapLinkOncall', e.target.value)}
+                              placeholder="https://maps.google.com/..."
+                              className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+                            />
+                          </div>
+                          <div className="grid grid-cols-2 gap-3">
+                            <div className="space-y-1.5">
+                              <label className="text-sm font-medium">
+                                {lang === 'es' ? 'Tarifa/hora preferida (AWG)' : 'Preferred hourly rate (AWG)'} <span className="text-muted-foreground text-xs">{lang === 'es' ? '(opcional)' : '(optional)'}</span>
+                              </label>
+                              <input
+                                type="number"
+                                min="0"
+                                value={form.watch('preferredHourlyRateAwg') ?? ''}
+                                onChange={(e) => form.setValue('preferredHourlyRateAwg', e.target.value)}
+                                placeholder="75"
+                                className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+                              />
+                            </div>
+                            <div className="space-y-1.5">
+                              <label className="text-sm font-medium">
+                                {lang === 'es' ? 'Monto máx. autorizado (AWG)' : 'Max authorized amount (AWG)'} <span className="text-muted-foreground text-xs">{lang === 'es' ? '(opcional)' : '(optional)'}</span>
+                              </label>
+                              <input
+                                type="number"
+                                min="0"
+                                value={form.watch('maxAuthorizedAmountAwg') ?? ''}
+                                onChange={(e) => form.setValue('maxAuthorizedAmountAwg', e.target.value)}
+                                placeholder="500"
+                                className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+                              />
+                            </div>
+                          </div>
+                        </div>
+                      </div>
+                    )}
 
                     {/* Photos (optional) */}
                     <div className="space-y-2">

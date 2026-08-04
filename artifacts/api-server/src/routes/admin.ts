@@ -3,7 +3,7 @@ import { db, customerRequestsTable, providerAccountsTable, providerProfilesTable
 import { eq, and, desc, count, sum, sql, gte, lt, lte, like, or, inArray, isNull } from "drizzle-orm";
 import { requireAuth, type AuthenticatedRequest } from "../lib/auth";
 import { generateId, generateSecureToken } from "../lib/tokens";
-import { sendEmail, providerInviteEmail, quotesReadyEmail, reviewInvitationEmail, buildEmail } from "../lib/email";
+import { sendEmail, providerInviteEmail, quotesReadyEmail, reviewInvitationEmail, buildEmail, customerRequestStatusEmail } from "../lib/email";
 import { logAudit } from "../lib/audit";
 import { calculatePricingBreakdown } from "../lib/pricing";
 import { AGREEMENT_VERSION } from "../lib/agreement";
@@ -132,12 +132,34 @@ router.patch("/requests/:id/status", async (req, res) => {
   const { status, notes } = req.body as { status: string; notes?: string };
   const [request] = await db.select().from(customerRequestsTable).where(eq(customerRequestsTable.id, req.params.id)).limit(1);
   if (!request) { res.status(404).json({ error: "Not found" }); return; }
+  const oldStatus = request.status;
   await db.update(customerRequestsTable).set({ status }).where(eq(customerRequestsTable.id, request.id));
   await db.insert(requestStatusHistoryTable).values({ id: generateId(), requestId: request.id, status, notes, changedBy: actorEmail(req) });
   await logAudit({ actor: actorEmail(req), actorRole: "admin", action: "update_request_status", entityType: "request", entityId: request.id, description: `Status → ${status}` });
   // Deactivate push subscriptions when admin moves request to a terminal state
   if (status === "cancelled" || status === "completed") {
     deactivateCustomerPushSubscriptions(request.id).catch(() => {});
+  }
+  // Email customer on meaningful status transitions that don't have their own dedicated email flows
+  // (options_available → quotesReadyEmail handled in /comparison; provider_selected/inspection_scheduled handled in requests.ts)
+  const CUSTOMER_EMAIL_STATUSES = new Set(["under_review", "providers_contacted", "work_in_progress", "looking_for_more_providers", "cancelled", "issue_reported"]);
+  if (request.email && status !== oldStatus && CUSTOMER_EMAIL_STATUSES.has(status)) {
+    try {
+      const [settings] = await db.select().from(platformSettingsTable).where(eq(platformSettingsTable.id, "singleton")).limit(1).catch(() => [null]);
+      const publicUrl = (settings as any)?.hasiPublicUrl ?? "https://hasiaruba.com";
+      const lang = (request.preferredLanguage === "es" ? "es" : "en") as "en" | "es";
+      const trackingUrl = `${publicUrl}/status/${request.statusToken}`;
+      const html = customerRequestStatusEmail(lang, request.fullName, request.requestNumber, status, trackingUrl);
+      if (html) {
+        await sendEmail({
+          to: request.email,
+          subject: lang === "es"
+            ? `Actualización de tu solicitud — ${request.requestNumber}`
+            : `Update on your request — ${request.requestNumber}`,
+          html,
+        });
+      }
+    } catch { /* non-fatal — status update already committed */ }
   }
   res.json({ status });
 });
@@ -296,6 +318,23 @@ router.post("/requests/:id/invite", async (req, res) => {
 
   await db.update(customerRequestsTable).set({ status: "providers_contacted" }).where(eq(customerRequestsTable.id, request.id));
   await logAudit({ actor: actorEmail(req), actorRole: "admin", action: "invite_providers", entityType: "request", entityId: request.id, description: `Invited ${providerIds.length} providers` });
+
+  // Email customer that providers have been contacted (fire-and-forget)
+  if (request.email && request.status !== "providers_contacted") {
+    try {
+      const lang = (request.preferredLanguage === "es" ? "es" : "en") as "en" | "es";
+      const trackingUrl = `${publicUrl}/status/${request.statusToken}`;
+      const html = customerRequestStatusEmail(lang, request.fullName, request.requestNumber, "providers_contacted", trackingUrl);
+      if (html) {
+        await sendEmail({
+          to: request.email,
+          subject: lang === "es" ? `Proveedores contactados — ${request.requestNumber}` : `Providers contacted — ${request.requestNumber}`,
+          html,
+        });
+      }
+    } catch { /* non-fatal */ }
+  }
+
   res.json({ results });
 });
 

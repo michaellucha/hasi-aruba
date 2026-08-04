@@ -66,10 +66,14 @@ interface InviteDetail {
     inspectionAccepted?: boolean;
     budgetAwg?: number | null;
     status?: string | null;
+    // On-call fields
+    timingType?: string | null;
+    preferredHourlyRateAwg?: number | null;
+    maxAuthorizedAmountAwg?: number | null;
   } | null;
 }
 
-type ResponseType = 'quote' | 'inspection' | 'clarification' | 'decline' | 'interested';
+type ResponseType = 'quote' | 'inspection' | 'clarification' | 'decline' | 'interested' | 'on_call';
 
 // ─── Authenticated media component (handles photos + videos) ──────────────────
 
@@ -791,6 +795,150 @@ function InterestedForm({ onSubmit, loading }: { onSubmit: (data: Record<string,
   );
 }
 
+// ─── On-call response form ────────────────────────────────────────────────────
+
+const ON_CALL_RESPONSE_TYPES = [
+  { key: 'available_now',     label: '✅ Available now' },
+  { key: 'estimated_arrival', label: '🕐 Estimated arrival' },
+  { key: 'call_out_fee',      label: '💰 Call-out fee' },
+  { key: 'hourly_rate',       label: '⏱ Hourly rate' },
+  { key: 'fixed_quote',       label: '📋 Fixed quote' },
+  { key: 'inspection_required', label: '🔍 Inspection required' },
+  { key: 'clarification',     label: '💬 Need clarification' },
+  { key: 'declined',          label: '❌ Decline' },
+] as const;
+
+function OnCallResponseForm({ onSubmit, loading }: { onSubmit: (data: Record<string, unknown>) => void; loading: boolean }) {
+  const [responseType, setResponseType] = useState<string>('available_now');
+  const [arrivalEstimateMinutes, setArrivalEstimateMinutes] = useState('');
+  const [calloutFeeAwg, setCalloutFeeAwg] = useState('');
+  const [hourlyRateAwg, setHourlyRateAwg] = useState('');
+  const [fixedQuoteAwg, setFixedQuoteAwg] = useState('');
+  const [inspectionRequired, setInspectionRequired] = useState(false);
+  const [note, setNote] = useState('');
+
+  const handleSubmit = () => {
+    onSubmit({
+      responseType,
+      arrivalEstimateMinutes: arrivalEstimateMinutes ? Number(arrivalEstimateMinutes) : undefined,
+      calloutFeeAwg: calloutFeeAwg ? Math.round(Number(calloutFeeAwg) * 100) : undefined,
+      hourlyRateAwg: hourlyRateAwg ? Math.round(Number(hourlyRateAwg) * 100) : undefined,
+      fixedQuoteAwg: fixedQuoteAwg ? Math.round(Number(fixedQuoteAwg) * 100) : undefined,
+      inspectionRequired,
+      note: note.trim() || undefined,
+    });
+  };
+
+  const isDecline = responseType === 'declined';
+
+  return (
+    <Card className={isDecline ? 'border-destructive/30' : 'border-primary/30'}>
+      <CardHeader className="pb-3">
+        <CardTitle className="text-base">⚡ On-Call Response</CardTitle>
+        <p className="text-xs text-muted-foreground">Let the customer know how you can help right now</p>
+      </CardHeader>
+      <CardContent className="space-y-5">
+        {/* Response type selector */}
+        <div className="flex flex-wrap gap-2">
+          {ON_CALL_RESPONSE_TYPES.map(opt => (
+            <button
+              key={opt.key}
+              type="button"
+              onClick={() => setResponseType(opt.key)}
+              className={`px-3 py-1.5 rounded-full text-sm font-medium border transition-all ${
+                responseType === opt.key
+                  ? opt.key === 'declined'
+                    ? 'bg-destructive text-white border-destructive'
+                    : 'bg-primary text-white border-primary'
+                  : opt.key === 'declined'
+                    ? 'text-destructive border-destructive/40 hover:bg-destructive/10'
+                    : 'hover:border-primary/40 hover:text-primary'
+              }`}
+            >
+              {opt.label}
+            </button>
+          ))}
+        </div>
+
+        {/* Conditional fields */}
+        {responseType === 'estimated_arrival' && (
+          <div className="space-y-1.5">
+            <Label>Estimated arrival (minutes)</Label>
+            <Input
+              type="number"
+              min="1"
+              placeholder="e.g. 30"
+              value={arrivalEstimateMinutes}
+              onChange={(e) => setArrivalEstimateMinutes(e.target.value)}
+            />
+          </div>
+        )}
+        {(responseType === 'call_out_fee' || responseType === 'hourly_rate' || responseType === 'fixed_quote') && (
+          <div className="space-y-3">
+            {responseType === 'call_out_fee' && (
+              <div className="space-y-1.5">
+                <Label>Call-out fee (AWG)</Label>
+                <Input
+                  type="number"
+                  min="0"
+                  placeholder="e.g. 75"
+                  value={calloutFeeAwg}
+                  onChange={(e) => setCalloutFeeAwg(e.target.value)}
+                />
+              </div>
+            )}
+            {responseType === 'hourly_rate' && (
+              <div className="space-y-1.5">
+                <Label>Hourly rate (AWG)</Label>
+                <Input
+                  type="number"
+                  min="0"
+                  placeholder="e.g. 85"
+                  value={hourlyRateAwg}
+                  onChange={(e) => setHourlyRateAwg(e.target.value)}
+                />
+              </div>
+            )}
+            {responseType === 'fixed_quote' && (
+              <div className="space-y-1.5">
+                <Label>Fixed quote total (AWG)</Label>
+                <Input
+                  type="number"
+                  min="0"
+                  placeholder="e.g. 250"
+                  value={fixedQuoteAwg}
+                  onChange={(e) => setFixedQuoteAwg(e.target.value)}
+                />
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* Note */}
+        <div className="space-y-1.5">
+          <Label>Note (optional)</Label>
+          <Textarea
+            placeholder="Any additional message for the customer…"
+            value={note}
+            onChange={(e) => setNote(e.target.value)}
+            rows={2}
+          />
+        </div>
+
+        <Button
+          className="w-full"
+          variant={isDecline ? 'destructive' : 'default'}
+          onClick={handleSubmit}
+          disabled={loading}
+        >
+          {loading ? <Loader2 className="h-4 w-4 animate-spin mr-2" /> : null}
+          {isDecline ? 'Decline invite' : 'Submit response'}
+        </Button>
+      </CardContent>
+    </Card>
+  );
+}
+
 // ─── Main page ────────────────────────────────────────────────────────────────
 
 export default function ProviderInviteDetailPage() {
@@ -841,6 +989,29 @@ export default function ProviderInviteDetailPage() {
       if (!r.ok) {
         const body = await r.json().catch(() => ({}));
         throw new Error(body.error ?? 'Failed to submit response');
+      }
+      setSubmitted(true);
+      toast({ title: t('invite.success') });
+      fetchInvite();
+    } catch (e) {
+      toast({ title: e instanceof Error ? e.message : 'Failed to submit', variant: 'destructive' });
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleOnCallSubmit = async (data: Record<string, unknown>) => {
+    if (!authToken || !token) return;
+    setSubmitting(true);
+    try {
+      const r = await fetch(`/api/provider/invites/${token}/on-call-respond`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${authToken}` },
+        body: JSON.stringify(data),
+      });
+      if (!r.ok) {
+        const body = await r.json().catch(() => ({}));
+        throw new Error(body.error ?? 'Failed to submit on-call response');
       }
       setSubmitted(true);
       toast({ title: t('invite.success') });
@@ -1014,6 +1185,45 @@ export default function ProviderInviteDetailPage() {
           </CardContent>
         </Card>
 
+        {/* On-call context card */}
+        {req?.timingType === 'on_call' && (
+          <Card className="border-primary/30 bg-primary/5">
+            <CardHeader className="pb-3">
+              <CardTitle className="text-base flex items-center gap-2">
+                ⚡ {t('lang') === 'es' ? 'Solicitud On-Call' : 'On-Call Request'}
+              </CardTitle>
+            </CardHeader>
+            <CardContent className="space-y-2 text-sm text-muted-foreground">
+              <p>
+                {t('lang') === 'es'
+                  ? 'El cliente necesita un proveedor de forma urgente. Tu disponibilidad inmediata es clave.'
+                  : 'The customer needs a provider urgently. Your immediate availability is key.'}
+              </p>
+              {req.preferredHourlyRateAwg && (
+                <p>
+                  <span className="font-medium text-foreground">
+                    {t('lang') === 'es' ? 'Tarifa/hora preferida:' : 'Preferred hourly rate:'}
+                  </span>{' '}
+                  AWG {req.preferredHourlyRateAwg}
+                </p>
+              )}
+              {req.maxAuthorizedAmountAwg && (
+                <p>
+                  <span className="font-medium text-foreground">
+                    {t('lang') === 'es' ? 'Monto máximo autorizado:' : 'Max authorized amount:'}
+                  </span>{' '}
+                  AWG {req.maxAuthorizedAmountAwg}
+                </p>
+              )}
+              <p className="text-xs italic pt-1">
+                {t('lang') === 'es'
+                  ? 'Los detalles de contacto y acceso se revelarán si eres seleccionado.'
+                  : 'Contact and access details will be revealed if you are selected.'}
+              </p>
+            </CardContent>
+          </Card>
+        )}
+
         {/* Photos */}
         {invite.photos.length > 0 ? (
           <Card>
@@ -1114,6 +1324,9 @@ export default function ProviderInviteDetailPage() {
               </CardContent>
             </Card>
           )
+        ) : req?.timingType === 'on_call' ? (
+          /* 7a. On-call pending invite — on-call response form */
+          <OnCallResponseForm onSubmit={handleOnCallSubmit} loading={submitting} />
         ) : (
           /* 7. Normal pending invite — full response tabs */
           <Card>

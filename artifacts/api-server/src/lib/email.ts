@@ -560,6 +560,120 @@ export function providerDeclinedByCustomerEmail(
   return buildEmail(lang, subject, lang === "es" ? es : en);
 }
 
+// ─── Customer request status update email ────────────────────────────────────
+
+/**
+ * Generic bilingual status-update email for customers.
+ * Only call this for statuses not covered by a dedicated template
+ * (options_available → quotesReadyEmail, provider_selected → customerSelectionConfirmationEmail, etc.)
+ */
+export function customerRequestStatusEmail(
+  lang: "en" | "es",
+  customerName: string,
+  requestNumber: string,
+  status: string,
+  trackingUrl: string,
+  actionUrl?: string,
+  actionLabel?: string,
+): string {
+  type LangMap = { title: string; body: string };
+  const copy: Record<string, { en: LangMap; es: LangMap }> = {
+    under_review: {
+      en: {
+        title: `Your Request Is Under Review — ${requestNumber}`,
+        body: `<p>Hi ${customerName},</p><p>Our team is reviewing your service request <strong>${requestNumber}</strong>. We'll reach out to qualified providers shortly.</p>`,
+      },
+      es: {
+        title: `Tu Solicitud Está en Revisión — ${requestNumber}`,
+        body: `<p>Hola ${customerName},</p><p>Nuestro equipo está revisando tu solicitud <strong>${requestNumber}</strong>. Pronto contactaremos a los proveedores calificados.</p>`,
+      },
+    },
+    providers_contacted: {
+      en: {
+        title: `Providers Contacted — ${requestNumber}`,
+        body: `<p>Hi ${customerName},</p><p>We've reached out to qualified providers for your request <strong>${requestNumber}</strong>. Expect quotes or responses within 24–48 hours.</p>`,
+      },
+      es: {
+        title: `Proveedores Contactados — ${requestNumber}`,
+        body: `<p>Hola ${customerName},</p><p>Hemos contactado a los proveedores calificados para tu solicitud <strong>${requestNumber}</strong>. Recibirás cotizaciones en 24–48 horas.</p>`,
+      },
+    },
+    work_in_progress: {
+      en: {
+        title: `Work Has Started — ${requestNumber}`,
+        body: `<p>Hi ${customerName},</p><p>Work has started on your service request <strong>${requestNumber}</strong>. The provider is now on the job.</p>`,
+      },
+      es: {
+        title: `Trabajo Iniciado — ${requestNumber}`,
+        body: `<p>Hola ${customerName},</p><p>El trabajo en tu solicitud <strong>${requestNumber}</strong> ha comenzado. El proveedor ya está en marcha.</p>`,
+      },
+    },
+    issue_reported: {
+      en: {
+        title: `Issue Reported — ${requestNumber}`,
+        body: `<p>Hi ${customerName},</p><p>An issue has been reported on job <strong>${requestNumber}</strong>. Our team will review this and follow up with you shortly.</p>`,
+      },
+      es: {
+        title: `Problema Reportado — ${requestNumber}`,
+        body: `<p>Hola ${customerName},</p><p>Se ha reportado un problema en el trabajo <strong>${requestNumber}</strong>. Nuestro equipo lo revisará y te dará seguimiento pronto.</p>`,
+      },
+    },
+    cancelled: {
+      en: {
+        title: `Request Cancelled — ${requestNumber}`,
+        body: `<p>Hi ${customerName},</p><p>Your service request <strong>${requestNumber}</strong> has been cancelled. If you have questions, please contact us.</p>`,
+      },
+      es: {
+        title: `Solicitud Cancelada — ${requestNumber}`,
+        body: `<p>Hola ${customerName},</p><p>Tu solicitud de servicio <strong>${requestNumber}</strong> ha sido cancelada. Si tienes preguntas, por favor contáctanos.</p>`,
+      },
+    },
+    looking_for_more_providers: {
+      en: {
+        title: `We're Looking for More Providers — ${requestNumber}`,
+        body: `<p>Hi ${customerName},</p><p>We're looking for additional providers for your request <strong>${requestNumber}</strong>. We'll notify you as soon as new options are available.</p>`,
+      },
+      es: {
+        title: `Buscando Más Proveedores — ${requestNumber}`,
+        body: `<p>Hola ${customerName},</p><p>Estamos buscando proveedores adicionales para tu solicitud <strong>${requestNumber}</strong>. Te avisaremos en cuanto haya nuevas opciones.</p>`,
+      },
+    },
+  };
+
+  const entry = copy[status];
+  if (!entry) return ""; // Unknown status — do not send
+
+  const { title, body } = lang === "es" ? entry.es : entry.en;
+  const actionBlock = actionUrl && actionLabel
+    ? `<p><a href="${actionUrl}" class="btn">${actionLabel}</a></p>`
+    : "";
+  const trackingBlock = `<p style="font-size:13px;color:#999;">Track your request: <a href="${trackingUrl}" style="color:#00B4C6;">${trackingUrl}</a></p>`;
+
+  const content = `${body}${actionBlock}${trackingBlock}`;
+  return buildEmail(lang, title, content);
+}
+
+// ─── Password reset email ──────────────────────────────────────────────────────
+
+export function passwordResetEmail(lang: "en" | "es", resetUrl: string): string {
+  const en = `
+    <h2>Reset Your Password</h2>
+    <p>We received a request to reset the password for your Hasi Aruba provider account.</p>
+    <p>Click the button below to choose a new password. This link expires in <strong>1 hour</strong>.</p>
+    <p><a href="${resetUrl}" class="btn">Reset My Password</a></p>
+    <p style="font-size:12px;color:#999;">If you did not request a password reset, you can safely ignore this email. Your password will not change.</p>
+    <p style="font-size:12px;color:#999;">For security, never share this link with anyone.</p>`;
+  const es = `
+    <h2>Restablecer tu Contraseña</h2>
+    <p>Recibimos una solicitud para restablecer la contraseña de tu cuenta de proveedor en Hasi Aruba.</p>
+    <p>Haz clic en el botón para elegir una nueva contraseña. Este enlace expira en <strong>1 hora</strong>.</p>
+    <p><a href="${resetUrl}" class="btn">Restablecer mi Contraseña</a></p>
+    <p style="font-size:12px;color:#999;">Si no solicitaste restablecer tu contraseña, puedes ignorar este correo. Tu contraseña no cambiará.</p>
+    <p style="font-size:12px;color:#999;">Por seguridad, nunca compartas este enlace con nadie.</p>`;
+  const subject = lang === "es" ? "Restablecer contraseña — Hasi Aruba" : "Reset your password — Hasi Aruba";
+  return buildEmail(lang, subject, lang === "es" ? es : en);
+}
+
 export function inspectionScheduledEmail(
   lang: "en" | "es",
   recipientName: string,
