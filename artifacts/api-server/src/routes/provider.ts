@@ -10,6 +10,7 @@ import { triggerGeneralRelease } from "../lib/autoRelease";
 import { sendEmail, completionConfirmationEmail, antiBypassQuestionEmail, inspectionCompletedEmail } from "../lib/email";
 import { logAudit } from "../lib/audit";
 import { notify, notifyAdmin, notifyCustomersByRequest } from "../lib/notify";
+import { submitToIndexNow, providerProfileUrl } from "../lib/indexnow";
 
 const router = Router();
 
@@ -136,6 +137,11 @@ router.patch("/me/profile", async (req, res) => {
   }
   const [updated] = await db.select().from(providerProfilesTable).where(eq(providerProfilesTable.id, pid)).limit(1);
   res.json(updated);
+
+  // Notify IndexNow when a publicly-visible provider updates their profile
+  if (updated && (updated.status === "active" || updated.status === "active_paused")) {
+    void submitToIndexNow([providerProfileUrl({ id: updated.id, profileSlug: updated.profileSlug })]);
+  }
 });
 
 // POST /api/provider/me/upload-url — provider-authenticated presigned upload URL for work photos

@@ -8,6 +8,7 @@ import { logAudit } from "../lib/audit";
 import { calculatePricingBreakdown } from "../lib/pricing";
 import { AGREEMENT_VERSION } from "../lib/agreement";
 import { deactivateCustomerPushSubscriptions } from "../lib/notify";
+import { submitToIndexNow, providerProfileUrl } from "../lib/indexnow";
 
 const router = Router();
 router.use(requireAuth("admin", "staff"));
@@ -456,9 +457,24 @@ router.get("/providers/:id/invoice-template", async (req, res) => {
 // PATCH /api/admin/providers/:id/status
 router.patch("/providers/:id/status", async (req, res) => {
   const { status, notes } = req.body as { status: string; notes?: string };
+
+  // Capture old status before update so we know whether the profile was previously public
+  const [existing] = await db
+    .select({ status: providerProfilesTable.status, profileSlug: providerProfilesTable.profileSlug })
+    .from(providerProfilesTable)
+    .where(eq(providerProfilesTable.id, req.params.id))
+    .limit(1);
+
   const [p] = await db.update(providerProfilesTable).set({ status }).where(eq(providerProfilesTable.id, req.params.id)).returning();
   if (!p) { res.status(404).json({ error: "Not found" }); return; }
   await logAudit({ actor: actorEmail(req), actorRole: "admin", action: "update_provider_status", entityType: "provider", entityId: req.params.id, description: `Status → ${status}. ${notes ?? ""}` });
+
+  // Notify IndexNow when the profile transitions into or out of public visibility
+  const wasPublic = existing?.status === "active" || existing?.status === "active_paused";
+  const isPublic = status === "active" || status === "active_paused";
+  if (wasPublic || isPublic) {
+    void submitToIndexNow([providerProfileUrl({ id: req.params.id, profileSlug: existing?.profileSlug })]);
+  }
 
   // Notify the provider by email
   try {
