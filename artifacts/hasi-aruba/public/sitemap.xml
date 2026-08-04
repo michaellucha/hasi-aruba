@@ -1,12 +1,12 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
-  <!-- Homepage -->
+
+  <!-- Core pages -->
   <url>
     <loc>https://hasiaruba.com/</loc>
     <changefreq>weekly</changefreq>
     <priority>1.0</priority>
   </url>
-  <!-- Core product pages -->
   <url>
     <loc>https://hasiaruba.com/how-it-works</loc>
     <changefreq>monthly</changefreq>
@@ -14,8 +14,8 @@
   </url>
   <url>
     <loc>https://hasiaruba.com/services</loc>
-    <changefreq>weekly</changefreq>
-    <priority>0.8</priority>
+    <changefreq>monthly</changefreq>
+    <priority>0.7</priority>
   </url>
   <url>
     <loc>https://hasiaruba.com/providers</loc>
@@ -23,20 +23,19 @@
     <priority>0.7</priority>
   </url>
   <url>
-    <loc>https://hasiaruba.com/apply</loc>
+    <loc>https://hasiaruba.com/about</loc>
     <changefreq>monthly</changefreq>
     <priority>0.6</priority>
   </url>
-  <!-- Supporting pages -->
-  <url>
-    <loc>https://hasiaruba.com/about</loc>
-    <changefreq>yearly</changefreq>
-    <priority>0.5</priority>
-  </url>
   <url>
     <loc>https://hasiaruba.com/contact</loc>
-    <changefreq>yearly</changefreq>
-    <priority>0.5</priority>
+    <changefreq>monthly</changefreq>
+    <priority>0.6</priority>
+  </url>
+  <url>
+    <loc>https://hasiaruba.com/apply</loc>
+    <changefreq>monthly</changefreq>
+    <priority>0.7</priority>
   </url>
   <url>
     <loc>https://hasiaruba.com/terms</loc>
@@ -48,5 +47,52 @@
     <changefreq>yearly</changefreq>
     <priority>0.3</priority>
   </url>
-  <!-- Phase 1B SEO landing pages will be added here once deployed. -->
+
+  <!-- SEO landing pages (Phase 1B) -->
+  <url>
+    <loc>https://hasiaruba.com/maintenance-aruba</loc>
+    <changefreq>monthly</changefreq>
+    <priority>0.9</priority>
+  </url>
+  <url>
+    <loc>https://hasiaruba.com/handyman-aruba</loc>
+    <changefreq>monthly</changefreq>
+    <priority>0.8</priority>
+  </url>
+  <url>
+    <loc>https://hasiaruba.com/ac-repair-aruba</loc>
+    <changefreq>monthly</changefreq>
+    <priority>0.8</priority>
+  </url>
+  <url>
+    <loc>https://hasiaruba.com/plumbing-aruba</loc>
+    <changefreq>monthly</changefreq>
+    <priority>0.8</priority>
+  </url>
+  <url>
+    <loc>https://hasiaruba.com/electrical-services-aruba</loc>
+    <changefreq>monthly</changefreq>
+    <priority>0.8</priority>
+  </url>
+  <url>
+    <loc>https://hasiaruba.com/property-maintenance-aruba</loc>
+    <changefreq>monthly</changefreq>
+    <priority>0.8</priority>
+  </url>
+  <url>
+    <loc>https://hasiaruba.com/vacation-rental-maintenance-aruba</loc>
+    <changefreq>monthly</changefreq>
+    <priority>0.8</priority>
+  </url>
+  <url>
+    <loc>https://hasiaruba.com/hasi-direct</loc>
+    <changefreq>monthly</changefreq>
+    <priority>0.8</priority>
+  </url>
+  <url>
+    <loc>https://hasiaruba.com/for-providers</loc>
+    <changefreq>monthly</changefreq>
+    <priority>0.7</priority>
+  </url>
+
 </urlset>

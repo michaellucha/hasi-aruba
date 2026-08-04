@@ -8,6 +8,16 @@ import { Route, Switch, Router as WouterRouter } from 'wouter';
 // Public pages
 import LandingPage from '@/pages/landing';
 import RequestPage from '@/pages/request';
+// SEO landing pages
+import MaintenanceArubaPage from '@/pages/seo/maintenance-aruba';
+import HandymanArubaPage from '@/pages/seo/handyman-aruba';
+import AcRepairArubaPage from '@/pages/seo/ac-repair-aruba';
+import PlumbingArubaPage from '@/pages/seo/plumbing-aruba';
+import ElectricalServicesArubaPage from '@/pages/seo/electrical-services-aruba';
+import PropertyMaintenanceArubaPage from '@/pages/seo/property-maintenance-aruba';
+import VacationRentalMaintenanceArubaPage from '@/pages/seo/vacation-rental-maintenance-aruba';
+import HasiDirectPublicPage from '@/pages/seo/hasi-direct-public';
+import ForProvidersPage from '@/pages/seo/for-providers';
 import StatusPage from '@/pages/status';
 import ComparisonPage from '@/pages/comparison';
 import HowItWorksPage from '@/pages/how-it-works';
@@ -96,6 +106,16 @@ function Router() {
       <Route path="/contact" component={ContactPage} />
       <Route path="/terms" component={TermsPage} />
       <Route path="/privacy" component={PrivacyPage} />
+      {/* SEO landing pages */}
+      <Route path="/maintenance-aruba" component={MaintenanceArubaPage} />
+      <Route path="/handyman-aruba" component={HandymanArubaPage} />
+      <Route path="/ac-repair-aruba" component={AcRepairArubaPage} />
+      <Route path="/plumbing-aruba" component={PlumbingArubaPage} />
+      <Route path="/electrical-services-aruba" component={ElectricalServicesArubaPage} />
+      <Route path="/property-maintenance-aruba" component={PropertyMaintenanceArubaPage} />
+      <Route path="/vacation-rental-maintenance-aruba" component={VacationRentalMaintenanceArubaPage} />
+      <Route path="/hasi-direct" component={HasiDirectPublicPage} />
+      <Route path="/for-providers" component={ForProvidersPage} />
       <Route path="/my-requests" component={MyRequestsPage} />
       <Route path="/find-request" component={FindRequestPage} />
       <Route path="/confirm/:token" component={ConfirmPage} />

@@ -19,7 +19,33 @@ import {
   Eye,
   ClipboardList,
   Wrench,
+  ExternalLink,
 } from 'lucide-react';
+
+const ORG_SCHEMA = {
+  '@context': 'https://schema.org',
+  '@type': 'Organization',
+  name: 'Hasi Aruba',
+  url: 'https://hasiaruba.com',
+  description: 'Hasi Aruba helps customers and property companies connect with local maintenance professionals in Aruba.',
+  areaServed: { '@type': 'Place', name: 'Aruba' },
+  contactPoint: {
+    '@type': 'ContactPoint',
+    contactType: 'customer support',
+    url: 'https://hasiaruba.com/contact',
+  },
+};
+
+const SEO_SERVICE_LINKS = [
+  { href: '/maintenance-aruba', label: 'Maintenance Services', icon: '🛠️' },
+  { href: '/handyman-aruba', label: 'Handyman', icon: '🔨' },
+  { href: '/ac-repair-aruba', label: 'AC Repair', icon: '❄️' },
+  { href: '/plumbing-aruba', label: 'Plumbing', icon: '🔧' },
+  { href: '/electrical-services-aruba', label: 'Electrical', icon: '⚡' },
+  { href: '/property-maintenance-aruba', label: 'Property Maintenance', icon: '🏠' },
+  { href: '/vacation-rental-maintenance-aruba', label: 'Vacation Rental Maintenance', icon: '🏖️' },
+  { href: '/hasi-direct', label: 'Hasi Direct', icon: '🏢' },
+];
 
 // Category icon map (keyword-matched against the localised category name)
 function categoryIcon(name: string) {
@@ -178,6 +204,10 @@ export default function LandingPage() {
         description="Submit a maintenance request and receive options from local professionals for handyman work, AC service, plumbing, electrical work, property maintenance, and more."
         canonical="https://hasiaruba.com/"
       />
+      <script
+        type="application/ld+json"
+        dangerouslySetInnerHTML={{ __html: JSON.stringify(ORG_SCHEMA) }}
+      />
       <Header />
 
       <main className="flex-1">
@@ -335,6 +365,38 @@ export default function LandingPage() {
             <path d="M0,25 C480,0 960,50 1440,0 L1440,50 L0,50 Z" fill="#FCFBF8" />
           </svg>
         </div>
+
+        {/* ── SEO Service Links ── */}
+        <section className="py-14 sm:py-20" style={{ background: '#FCFBF8' }}>
+          <div className="container mx-auto px-4 sm:px-6 lg:px-8 max-w-5xl">
+            <div className="text-center mb-8">
+              <p className="text-sm font-semibold uppercase tracking-wide mb-2" style={{ color: '#10A6A6' }}>
+                Connect with local professionals in Aruba
+              </p>
+              <h2 className="font-display text-2xl sm:text-3xl font-bold mb-3" style={{ color: '#062B4F' }}>
+                Maintenance services on Hasi Aruba
+              </h2>
+              <p className="text-base max-w-2xl mx-auto" style={{ color: '#60758A' }}>
+                Hasi Aruba helps customers and property companies connect with local maintenance professionals in Aruba.
+                Submit a request for any of the services below and receive responses from available providers.
+              </p>
+            </div>
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+              {SEO_SERVICE_LINKS.map((link) => (
+                <Link key={link.href} href={link.href}>
+                  <div
+                    className="group rounded-2xl p-4 cursor-pointer transition-all hover:shadow-md hover:-translate-y-0.5 flex flex-col items-center text-center gap-2"
+                    style={{ background: 'white', border: '1.5px solid rgba(6,43,79,0.07)' }}
+                  >
+                    <span className="text-2xl">{link.icon}</span>
+                    <span className="text-sm font-semibold leading-snug" style={{ color: '#062B4F' }}>{link.label}</span>
+                    <ExternalLink className="h-3 w-3 opacity-40" style={{ color: '#10A6A6' }} />
+                  </div>
+                </Link>
+              ))}
+            </div>
+          </div>
+        </section>
 
         {/* ── Trust ── */}
         <section className="py-20 sm:py-28" style={{ background: '#FCFBF8' }}>

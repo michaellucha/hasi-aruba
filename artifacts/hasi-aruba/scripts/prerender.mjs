@@ -42,14 +42,34 @@ const ROUTES = [
       'Submit a maintenance request and receive options from local professionals for handyman work, AC service, plumbing, electrical work, property maintenance, and more.',
     canonical: `${SITE}/`,
     robots: 'index, follow',
+    schema: {
+      '@context': 'https://schema.org',
+      '@type': 'Organization',
+      name: 'Hasi Aruba',
+      url: SITE,
+      description: 'Hasi Aruba helps customers and property companies connect with local maintenance professionals in Aruba.',
+      areaServed: { '@type': 'Place', name: 'Aruba' },
+      contactPoint: { '@type': 'ContactPoint', contactType: 'customer support', url: `${SITE}/contact` },
+    },
   },
   {
     path: '/how-it-works',
-    title: `How Hasi Aruba Works | Maintenance Requests in Aruba`,
+    title: `How Hasi Aruba Works | Submit a Maintenance Request in Aruba`,
     description:
       'See how to submit a maintenance request, receive responses from local professionals, and choose the right provider for your job.',
     canonical: `${SITE}/how-it-works`,
     robots: 'index, follow',
+    schema: {
+      '@context': 'https://schema.org',
+      '@type': 'HowTo',
+      name: 'How to submit a maintenance request on Hasi Aruba',
+      description: 'Submit a maintenance request, receive responses from local professionals in Aruba, and choose the right provider.',
+      step: [
+        { '@type': 'HowToStep', position: 1, name: 'Submit a request', text: 'Describe your maintenance job, preferred timeframe, and budget range. Your contact details stay private.' },
+        { '@type': 'HowToStep', position: 2, name: 'Providers respond', text: 'Local maintenance professionals on Hasi Aruba review your request and respond with a quote or inspection offer.' },
+        { '@type': 'HowToStep', position: 3, name: 'You choose', text: 'Compare provider responses and select the one that fits your needs. Only then is your contact information shared.' },
+      ],
+    },
   },
   {
     path: '/services',
@@ -106,6 +126,89 @@ const ROUTES = [
     canonical: `${SITE}/privacy`,
     robots: 'index, follow',
   },
+
+  // ── Phase 1B SEO landing pages ──────────────────────────────────────────────
+  {
+    path: '/maintenance-aruba',
+    title: `Maintenance Services in Aruba | ${SITE_NAME}`,
+    description:
+      'Submit a maintenance request in Aruba and receive options from local professionals. Handyman, AC, plumbing, electrical, and more.',
+    canonical: `${SITE}/maintenance-aruba`,
+    robots: 'index, follow',
+    schema: { '@context': 'https://schema.org', '@type': 'Service', name: 'Maintenance Services in Aruba', description: 'Hasi Aruba connects customers and property companies with local maintenance professionals in Aruba.', provider: { '@type': 'Organization', name: SITE_NAME, url: SITE }, areaServed: { '@type': 'Place', name: 'Aruba' }, serviceType: 'Maintenance Services' },
+  },
+  {
+    path: '/handyman-aruba',
+    title: `Find a Handyman in Aruba | ${SITE_NAME}`,
+    description:
+      'Looking for a handyman in Aruba? Submit a request and receive responses from local professionals for odd jobs, furniture assembly, repairs, and more.',
+    canonical: `${SITE}/handyman-aruba`,
+    robots: 'index, follow',
+    schema: { '@context': 'https://schema.org', '@type': 'Service', name: 'Handyman Services in Aruba', description: 'Find a handyman in Aruba. Hasi Aruba connects you with local professionals for repairs, furniture assembly, odd jobs, and more.', provider: { '@type': 'Organization', name: SITE_NAME, url: SITE }, areaServed: { '@type': 'Place', name: 'Aruba' }, serviceType: 'Handyman Services' },
+  },
+  {
+    path: '/ac-repair-aruba',
+    title: `AC Service and Repair in Aruba | ${SITE_NAME}`,
+    description:
+      'Need AC repair or service in Aruba? Submit a request and receive options from local air conditioning professionals.',
+    canonical: `${SITE}/ac-repair-aruba`,
+    robots: 'index, follow',
+    schema: { '@context': 'https://schema.org', '@type': 'Service', name: 'AC Repair and Service in Aruba', description: 'Need AC repair or service in Aruba? Hasi Aruba connects you with local air conditioning professionals.', provider: { '@type': 'Organization', name: SITE_NAME, url: SITE }, areaServed: { '@type': 'Place', name: 'Aruba' }, serviceType: 'Air Conditioning Repair and Service' },
+  },
+  {
+    path: '/plumbing-aruba',
+    title: `Plumbing Services in Aruba | ${SITE_NAME}`,
+    description:
+      'Need a plumber in Aruba? Submit a request and receive responses from local plumbing professionals for leaks, blocked drains, water heaters, and more.',
+    canonical: `${SITE}/plumbing-aruba`,
+    robots: 'index, follow',
+    schema: { '@context': 'https://schema.org', '@type': 'Service', name: 'Plumbing Services in Aruba', description: 'Hasi Aruba connects customers with local plumbers in Aruba for leaks, blocked drains, water heaters, and more.', provider: { '@type': 'Organization', name: SITE_NAME, url: SITE }, areaServed: { '@type': 'Place', name: 'Aruba' }, serviceType: 'Plumbing Services' },
+  },
+  {
+    path: '/electrical-services-aruba',
+    title: `Electrical Services in Aruba | ${SITE_NAME}`,
+    description:
+      'Need an electrician in Aruba? Submit a request and receive responses from local electrical professionals for wiring, outlets, breaker issues, and more.',
+    canonical: `${SITE}/electrical-services-aruba`,
+    robots: 'index, follow',
+    schema: { '@context': 'https://schema.org', '@type': 'Service', name: 'Electrical Services in Aruba', description: 'Hasi Aruba connects customers with local electricians in Aruba for wiring, outlets, breaker issues, lighting, and safety checks.', provider: { '@type': 'Organization', name: SITE_NAME, url: SITE }, areaServed: { '@type': 'Place', name: 'Aruba' }, serviceType: 'Electrical Services' },
+  },
+  {
+    path: '/property-maintenance-aruba',
+    title: `Property Maintenance in Aruba | ${SITE_NAME}`,
+    description:
+      'Hasi Aruba connects property owners and managers with maintenance professionals. Handyman, AC, plumbing, electrical, cleaning, and more.',
+    canonical: `${SITE}/property-maintenance-aruba`,
+    robots: 'index, follow',
+    schema: { '@context': 'https://schema.org', '@type': 'Service', name: 'Property Maintenance in Aruba', description: 'Hasi Aruba connects property owners and managers with maintenance professionals in Aruba.', provider: { '@type': 'Organization', name: SITE_NAME, url: SITE }, areaServed: { '@type': 'Place', name: 'Aruba' }, serviceType: 'Property Maintenance Services' },
+  },
+  {
+    path: '/vacation-rental-maintenance-aruba',
+    title: `Vacation Rental Maintenance in Aruba | Hasi Direct`,
+    description:
+      'Hasi Aruba helps vacation rental managers coordinate maintenance between guest stays in Aruba — AC, plumbing, appliance repair, and more.',
+    canonical: `${SITE}/vacation-rental-maintenance-aruba`,
+    robots: 'index, follow',
+    schema: { '@context': 'https://schema.org', '@type': 'Service', name: 'Vacation Rental Maintenance in Aruba', description: 'Hasi Aruba and Hasi Direct help vacation rental managers coordinate maintenance between guest stays in Aruba.', provider: { '@type': 'Organization', name: SITE_NAME, url: SITE }, areaServed: { '@type': 'Place', name: 'Aruba' }, serviceType: 'Vacation Rental Maintenance' },
+  },
+  {
+    path: '/hasi-direct',
+    title: `Hasi Direct | Organized Property Maintenance in Aruba`,
+    description:
+      'Hasi Direct is an organized maintenance solution for property management companies in Aruba. Track assignments, manage invoices, and coordinate providers.',
+    canonical: `${SITE}/hasi-direct`,
+    robots: 'index, follow',
+    schema: { '@context': 'https://schema.org', '@type': 'Service', name: 'Hasi Direct — Organized Property Maintenance in Aruba', description: 'Hasi Direct is an organized maintenance solution for property management companies in Aruba. Track assignments, invoices, and providers in one platform.', provider: { '@type': 'Organization', name: SITE_NAME, url: SITE }, areaServed: { '@type': 'Place', name: 'Aruba' } },
+  },
+  {
+    path: '/for-providers',
+    title: `Join Hasi Aruba as a Provider | Maintenance Professionals in Aruba`,
+    description:
+      'Work with Hasi Aruba as a maintenance professional in Aruba. Receive relevant job requests, submit quotes, and build your client base.',
+    canonical: `${SITE}/for-providers`,
+    robots: 'index, follow',
+    schema: { '@context': 'https://schema.org', '@type': 'Organization', name: SITE_NAME, url: SITE, description: 'Hasi Aruba connects maintenance professionals with customers and property companies in Aruba.', areaServed: { '@type': 'Place', name: 'Aruba' } },
+  },
 ];
 
 // ── Helpers ────────────────────────────────────────────────────────────────────
@@ -118,9 +221,10 @@ function escapeHtml(str) {
  * Build the per-route <head> tag block and insert it before </head>.
  * The index.html shell intentionally omits these tags so React 19's native
  * metadata hoisting manages them at runtime without creating duplicates.
- * The prerender script adds them as static HTML for crawlers.
+ * The prerender script adds them as static HTML for crawlers, including
+ * JSON-LD structured data so bots receive it without executing JavaScript.
  */
-function injectHead(shell, { title, description, canonical, robots }) {
+function injectHead(shell, { title, description, canonical, robots, schema }) {
   const tags = [
     `    <title>${escapeHtml(title)}</title>`,
     `    <meta name="robots" content="${escapeHtml(robots)}" />`,
@@ -142,6 +246,10 @@ function injectHead(shell, { title, description, canonical, robots }) {
     `    <meta name="twitter:title" content="${escapeHtml(title)}" />`,
     description
       ? `    <meta name="twitter:description" content="${escapeHtml(description)}" />`
+      : '',
+    // JSON-LD structured data — injected inline so crawlers receive it without JS
+    schema
+      ? `    <script type="application/ld+json">${JSON.stringify(schema)}</script>`
       : '',
   ]
     .filter(Boolean)
