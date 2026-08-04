@@ -3,7 +3,7 @@ import { db, customerRequestsTable, providerAccountsTable, providerProfilesTable
 import { eq, and, desc, count, sum, sql, gte, lt, lte, like, or, inArray, isNull } from "drizzle-orm";
 import { requireAuth, type AuthenticatedRequest } from "../lib/auth";
 import { generateId, generateSecureToken } from "../lib/tokens";
-import { sendEmail, providerInviteEmail, quotesReadyEmail, reviewInvitationEmail } from "../lib/email";
+import { sendEmail, providerInviteEmail, quotesReadyEmail, reviewInvitationEmail, buildEmail } from "../lib/email";
 import { logAudit } from "../lib/audit";
 import { calculatePricingBreakdown } from "../lib/pricing";
 import { AGREEMENT_VERSION } from "../lib/agreement";
@@ -1189,6 +1189,58 @@ router.post("/reports/:reportId/review", async (req, res) => {
   });
 
   res.json(updated);
+});
+
+// POST /api/admin/test-email
+// Sends a test email and returns a structured delivery report.
+// Never includes the API key, HTML body, or customer data in the response.
+router.post("/test-email", async (req, res) => {
+  const fromEmail = process.env.RESEND_FROM_EMAIL ?? "noreply@hasiaruba.com";
+  const { to } = req.body as { to?: string };
+
+  if (!to || typeof to !== "string" || !to.includes("@")) {
+    res.status(400).json({ error: "A valid recipient email address is required in the request body: { \"to\": \"...\" }" });
+    return;
+  }
+
+  const subject = "Hasi Aruba email test";
+  const html = buildEmail("en", subject,
+    "<h2>Resend Connected ✓</h2><p>Resend has been successfully connected to Hasi Aruba. This test message confirms that outbound email delivery is working correctly.</p>",
+  );
+
+  let result;
+  try {
+    result = await sendEmail({ to, subject, html });
+  } catch (err) {
+    // Both Resend and outbox DB failed
+    res.status(502).json({
+      resendAccepted: false,
+      resendEmailId: null,
+      senderAddress: fromEmail,
+      outboxUpdated: false,
+      error: err instanceof Error ? err.message.slice(0, 200) : "Delivery and outbox both failed",
+    });
+    return;
+  }
+
+  await logAudit({
+    actor: actorEmail(req),
+    actorRole: "admin",
+    action: "test_email_sent",
+    entityType: "email_outbox",
+    entityId: result.outboxId,
+    description: `Test email → ${to}: status=${result.status}`,
+  });
+
+  res.json({
+    resendAccepted: result.status === "sent",
+    resendEmailId: result.resendMessageId,
+    senderAddress: result.senderAddress,
+    outboxUpdated: true,
+    outboxId: result.outboxId,
+    status: result.status,
+    error: result.errorMessage ?? null,
+  });
 });
 
 export default router;

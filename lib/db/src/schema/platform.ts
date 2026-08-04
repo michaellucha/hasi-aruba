@@ -44,8 +44,13 @@ import { pgTable, text, boolean, timestamp, real, integer } from "drizzle-orm/pg
     to: text("to").notNull(),
     subject: text("subject").notNull(),
     htmlBody: text("html_body").notNull(),
-    status: text("status").notNull().default("queued"),
+    status: text("status").notNull().default("queued"), // 'queued' | 'sent' | 'failed'
+    resendMessageId: text("resend_message_id"),         // Resend-assigned ID on success
+    sentAt: timestamp("sent_at", { withTimezone: true }),
+    errorMessage: text("error_message"),                // safe, non-sensitive error on failure
+    attemptCount: integer("attempt_count").notNull().default(0),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).$onUpdate(() => new Date()),
     });
 
     export const auditLogsTable = pgTable("audit_logs", {

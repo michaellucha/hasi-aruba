@@ -9,70 +9,135 @@ interface EmailOptions {
   html: string;
 }
 
+export interface SendEmailResult {
+  status: "sent" | "failed" | "queued";
+  outboxId: string;
+  resendMessageId: string | null;
+  senderAddress: string;
+  errorMessage: string | null;
+}
+
 /**
  * Send an email via Resend if configured, otherwise store in dev outbox.
- * Never crashes the app on missing credentials.
+ *
+ * Security rules enforced here:
+ *  - RESEND_API_KEY is read server-side only; never logged, included in errors,
+ *    or returned to callers.
+ *  - Email body HTML is never logged.
+ *  - Customer tokens embedded in URLs are never extracted or logged.
+ *  - reply_to is sourced from RESEND_REPLY_TO env var only.
+ *
+ * Idempotency:
+ *  - An outbox record ID is generated before the Resend call and passed as the
+ *    Idempotency-Key header, so a retried network request cannot produce a
+ *    duplicate Resend delivery.
+ *
+ * Returns a SendEmailResult describing the outcome. Throws only when the DB
+ * write also fails (both Resend AND outbox persistence failed).
  */
-/**
- * Send an email via Resend, falling back to the outbox on Resend failure.
- * Resolves only when the message is either dispatched by Resend or durably
- * queued in the outbox. Throws when BOTH Resend AND outbox persistence fail
- * so callers must not advance delivery-state DB fields on a thrown error.
- */
-export async function sendEmail(options: EmailOptions): Promise<void> {
+export async function sendEmail(options: EmailOptions): Promise<SendEmailResult> {
   const resendKey = process.env.RESEND_API_KEY;
   const fromEmail = process.env.RESEND_FROM_EMAIL ?? "noreply@hasiaruba.com";
+  const replyTo   = process.env.RESEND_REPLY_TO ?? undefined;
+
+  // Generate the outbox ID first — used as the Resend idempotency key
+  const outboxId = generateId();
 
   if (resendKey && resendKey !== "dev") {
-    let resendFailed = false;
     try {
+      const payload: Record<string, unknown> = {
+        from: fromEmail,
+        to:   options.to,
+        subject: options.subject,
+        html: options.html,
+      };
+      if (replyTo) payload.reply_to = replyTo;
+
       const response = await fetch("https://api.resend.com/emails", {
         method: "POST",
         headers: {
           Authorization: `Bearer ${resendKey}`,
           "Content-Type": "application/json",
+          "Idempotency-Key": outboxId,
         },
-        body: JSON.stringify({
-          from: fromEmail,
-          to: options.to,
-          subject: options.subject,
-          html: options.html,
-        }),
+        body: JSON.stringify(payload),
       });
-      if (!response.ok) {
-        const text = await response.text();
-        logger.error({ status: response.status, body: text }, "Resend API error");
-        resendFailed = true;
-      } else {
-        logger.info({ to: options.to, subject: options.subject }, "Email sent via Resend");
-        return;
+
+      if (response.ok) {
+        const data = await response.json() as { id?: string };
+        const resendMessageId = data.id ?? null;
+        // Log only safe, non-sensitive fields — no body, no key, no tokens
+        logger.info({ subject: options.subject, resendId: resendMessageId }, "Email sent via Resend");
+        await storeInOutbox(outboxId, options, "sent", {
+          resendMessageId,
+          sentAt: new Date(),
+          attemptCount: 1,
+        });
+        return { status: "sent", outboxId, resendMessageId, senderAddress: fromEmail, errorMessage: null };
       }
+
+      // Non-2xx: extract a safe error message (no key, no body HTML)
+      const rawBody = await response.text().catch(() => "");
+      const safeError = extractSafeResendError(response.status, rawBody);
+      logger.error({ status: response.status, subject: options.subject }, "Resend API error");
+      await storeInOutbox(outboxId, options, "failed", { errorMessage: safeError, attemptCount: 1 });
+      return { status: "failed", outboxId, resendMessageId: null, senderAddress: fromEmail, errorMessage: safeError };
+
     } catch (err) {
-      logger.error({ err }, "Failed to send email via Resend");
-      resendFailed = true;
+      const safeError = err instanceof Error ? err.message.slice(0, 200) : "Network error contacting Resend";
+      logger.error({ subject: options.subject }, "Failed to reach Resend");
+      // throws if DB write fails — propagates to caller
+      await storeInOutbox(outboxId, options, "failed", { errorMessage: safeError, attemptCount: 1 });
+      return { status: "failed", outboxId, resendMessageId: null, senderAddress: fromEmail, errorMessage: safeError };
     }
-    if (resendFailed) {
-      // throws if DB write fails — propagates to caller as "not durably accepted"
-      await storeInOutbox(options, "failed");
-    }
-  } else {
-    // Dev mode: throws on DB failure so caller knows delivery state is not guaranteed
-    await storeInOutbox(options, "queued");
-    logger.info({ to: options.to, subject: options.subject }, "Email stored in dev outbox (Resend not configured)");
+  }
+
+  // Dev mode: RESEND_API_KEY absent or set to "dev" — queue in outbox only
+  await storeInOutbox(outboxId, options, "queued", { attemptCount: 0 });
+  logger.info({ subject: options.subject }, "Email stored in dev outbox (Resend not configured)");
+  return { status: "queued", outboxId, resendMessageId: null, senderAddress: fromEmail, errorMessage: null };
+}
+
+/** Extract a brief, non-sensitive error description from a Resend error response. */
+function extractSafeResendError(httpStatus: number, rawBody: string): string {
+  try {
+    const parsed = JSON.parse(rawBody) as { message?: string; name?: string };
+    const msg = parsed.message ?? parsed.name ?? "";
+    // Keep the message but never include anything that looks like a key or token
+    const cleaned = msg.slice(0, 200).replace(/re_[A-Za-z0-9]+/g, "[key]");
+    return cleaned || `Resend API error HTTP ${httpStatus}`;
+  } catch {
+    return `Resend API error HTTP ${httpStatus}`;
   }
 }
 
+interface OutboxExtras {
+  resendMessageId?: string | null;
+  sentAt?: Date;
+  errorMessage?: string;
+  attemptCount?: number;
+}
+
 /**
- * Persist email to the outbox for admin retry.
+ * Persist email to the outbox.
  * Throws on DB failure so callers know durable acceptance was not achieved.
  */
-async function storeInOutbox(options: EmailOptions, status: string): Promise<void> {
+async function storeInOutbox(
+  id: string,
+  options: EmailOptions,
+  status: string,
+  extras: OutboxExtras = {},
+): Promise<void> {
   await db.insert(emailOutboxTable).values({
-    id: generateId(),
+    id,
     to: options.to,
     subject: options.subject,
     htmlBody: options.html,
     status,
+    resendMessageId: extras.resendMessageId ?? null,
+    sentAt: extras.sentAt ?? null,
+    errorMessage: extras.errorMessage ?? null,
+    attemptCount: extras.attemptCount ?? 0,
   });
 }
 
@@ -382,24 +447,24 @@ export function reviewInvitationEmail(lang: "en" | "es", requestNumber: string, 
   return buildEmail(lang, subject, content);
 }
 
-    export function newOptionAvailableEmail(lang: "en" | "es", customerName: string, requestNumber: string, comparisonUrl: string): string {
-    const en = `
-      <h2>New Option Available — ${requestNumber}</h2>
-      <p>Hi ${customerName},</p>
-      <p>A new provider option has been added for your service request <strong>${requestNumber}</strong>.</p>
-      <p>Visit your options page to compare all available quotes and inspection offers:</p>
-      <p><a href="${comparisonUrl}" class="btn">View Your Options</a></p>
-      <p>Your link: <a href="${comparisonUrl}">${comparisonUrl}</a></p>`;
-    const es = `
-      <h2>Nueva Opción Disponible — ${requestNumber}</h2>
-      <p>Hola ${customerName},</p>
-      <p>Se ha agregado una nueva opción de proveedor para tu solicitud <strong>${requestNumber}</strong>.</p>
-      <p>Visita tu página de opciones para comparar todas las cotizaciones y ofertas de inspección disponibles:</p>
-      <p><a href="${comparisonUrl}" class="btn">Ver Tus Opciones</a></p>`;
-    const content = lang === "es" ? es : en;
-    const subject = lang === "es" ? `Nueva opción disponible — ${requestNumber}` : `New option available — ${requestNumber}`;
-    return buildEmail(lang, subject, content);
-    }
+export function newOptionAvailableEmail(lang: "en" | "es", customerName: string, requestNumber: string, comparisonUrl: string): string {
+  const en = `
+    <h2>New Option Available — ${requestNumber}</h2>
+    <p>Hi ${customerName},</p>
+    <p>A new provider option has been added for your service request <strong>${requestNumber}</strong>.</p>
+    <p>Visit your options page to compare all available quotes and inspection offers:</p>
+    <p><a href="${comparisonUrl}" class="btn">View Your Options</a></p>
+    <p>Your link: <a href="${comparisonUrl}">${comparisonUrl}</a></p>`;
+  const es = `
+    <h2>Nueva Opción Disponible — ${requestNumber}</h2>
+    <p>Hola ${customerName},</p>
+    <p>Se ha agregado una nueva opción de proveedor para tu solicitud <strong>${requestNumber}</strong>.</p>
+    <p>Visita tu página de opciones para comparar todas las cotizaciones y ofertas de inspección disponibles:</p>
+    <p><a href="${comparisonUrl}" class="btn">Ver Tus Opciones</a></p>`;
+  const content = lang === "es" ? es : en;
+  const subject = lang === "es" ? `Nueva opción disponible — ${requestNumber}` : `New option available — ${requestNumber}`;
+  return buildEmail(lang, subject, content);
+}
 
 export function completionReminderEmail(lang: "en" | "es", requestNumber: string, providerName: string, confirmUrl: string): string {
   const en = `
@@ -495,229 +560,163 @@ export function providerDeclinedByCustomerEmail(
   return buildEmail(lang, subject, lang === "es" ? es : en);
 }
 
-    export function inspectionScheduledEmail(
-    lang: "en" | "es",
-    recipientName: string,
-    requestNumber: string,
-    otherPartyName: string,
-    isCustomer: boolean,
-    ): string {
-    const enCustomer = `
-      <h2>Inspection Scheduled — ${requestNumber}</h2>
-      <p>Hi ${recipientName},</p>
-      <p>You've accepted an inspection with <strong>${otherPartyName}</strong> for request <strong>${requestNumber}</strong>.</p>
-      <p>The provider will contact you to confirm the exact date and time. Please ensure access to the property is available.</p>
-      <p>After the inspection, the provider will submit a final quote for your approval.</p>`;
-    const enProvider = `
-      <h2>Inspection Accepted — ${requestNumber}</h2>
-      <p>Hi ${recipientName},</p>
-      <p>The customer <strong>${otherPartyName}</strong> has accepted your inspection offer for request <strong>${requestNumber}</strong>.</p>
-      <p>Please contact the customer to confirm the exact date and time for the inspection.</p>
-      <p>After completing the inspection, submit your final quote through your provider dashboard.</p>`;
-    const esCustomer = `
-      <h2>Inspección Programada — ${requestNumber}</h2>
-      <p>Hola ${recipientName},</p>
-      <p>Has aceptado una inspección con <strong>${otherPartyName}</strong> para la solicitud <strong>${requestNumber}</strong>.</p>
-      <p>El proveedor te contactará para confirmar la fecha y hora exacta.</p>
-      <p>Después de la inspección, el proveedor enviará una cotización final para tu aprobación.</p>`;
-    const esProvider = `
-      <h2>Inspección Aceptada — ${requestNumber}</h2>
-      <p>Hola ${recipientName},</p>
-      <p>El cliente <strong>${otherPartyName}</strong> ha aceptado tu oferta de inspección para la solicitud <strong>${requestNumber}</strong>.</p>
-      <p>Por favor contacta al cliente para confirmar la fecha y hora exacta de la inspección.</p>
-      <p>Después de completar la inspección, envía tu cotización final desde tu panel de proveedor.</p>`;
-    const content = lang === "es"
-      ? (isCustomer ? esCustomer : esProvider)
-      : (isCustomer ? enCustomer : enProvider);
-    const subject = lang === "es"
-      ? (isCustomer ? `Inspección programada — ${requestNumber}` : `Inspección aceptada — ${requestNumber}`)
-      : (isCustomer ? `Inspection scheduled — ${requestNumber}` : `Inspection accepted — ${requestNumber}`);
-    return buildEmail(lang, subject, content);
-    }
-    
-// ─── Hasi Direct email templates ────────────────────────────────────────────
-
-/** Shared Hasi Direct branded header/footer wrapper */
-export function buildDirectEmail(lang: "en" | "es", title: string, content: string): string {
-  return `<!DOCTYPE html>
-<html>
-<head><meta charset="utf-8"><title>${title}</title>
-<style>
-body { font-family: Arial, sans-serif; background: #f0f4f8; margin: 0; padding: 20px; }
-.container { max-width: 600px; margin: 0 auto; background: white; border-radius: 8px; overflow: hidden; box-shadow: 0 2px 8px rgba(0,0,0,0.08); }
-.header { background: #0B2545; padding: 24px 32px; display: flex; align-items: center; gap: 12px; }
-.header h1 { color: white; margin: 0; font-size: 22px; }
-.header .subtitle { color: #22D3EE; margin: 4px 0 0; font-size: 13px; }
-.badge { display: inline-block; background: #164e78; color: #22D3EE; font-size: 11px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; padding: 3px 10px; border-radius: 100px; margin-bottom: 10px; }
-.body { padding: 32px; color: #1e293b; line-height: 1.65; }
-.footer { background: #f8fafc; padding: 16px 32px; font-size: 12px; color: #94a3b8; border-top: 1px solid #e2e8f0; }
-.btn { display: inline-block; background: #0369a1; color: white !important; padding: 12px 28px; border-radius: 6px; text-decoration: none; margin: 16px 0; font-weight: 600; }
-.info-row { display: flex; gap: 8px; margin: 8px 0; font-size: 14px; }
-.label { color: #64748b; min-width: 140px; }
-.value { color: #1e293b; font-weight: 500; }
-.note-box { background: #fef3c7; border-left: 4px solid #f59e0b; padding: 12px 16px; border-radius: 0 6px 6px 0; margin: 16px 0; font-size: 14px; }
-.note-box.danger { background: #fee2e2; border-left-color: #ef4444; }
-</style>
-</head>
-<body>
-<div class="container">
-  <div class="header">
-    <div>
-      <div class="badge">Hasi Direct</div>
-      <h1 style="margin:0;">Hasi Aruba</h1>
-      <p class="subtitle">${lang === "es" ? "Asignaciones privadas de clientes" : "Private client assignments"}</p>
-    </div>
-  </div>
-  <div class="body">${content}</div>
-  <div class="footer">
-    <p>Hasi Direct &mdash; ${lang === "es" ? "Plataforma de asignaciones privadas" : "Private Assignment Platform"}</p>
-    <p>HasiAruba.com | ${process.env.HASI_SUPPORT_EMAIL ?? "support@hasiaruba.com"}</p>
-  </div>
-</div>
-</body>
-</html>`;
+export function inspectionScheduledEmail(
+  lang: "en" | "es",
+  recipientName: string,
+  requestNumber: string,
+  otherPartyName: string,
+  isCustomer: boolean,
+): string {
+  const enCustomer = `
+    <h2>Inspection Scheduled — ${requestNumber}</h2>
+    <p>Hi ${recipientName},</p>
+    <p>You've scheduled an inspection with <strong>${otherPartyName}</strong> for request <strong>${requestNumber}</strong>.</p>
+    <p>The provider will contact you to confirm the time and date.</p>`;
+  const enProvider = `
+    <h2>Inspection Accepted — ${requestNumber}</h2>
+    <p>Hi ${recipientName},</p>
+    <p>A customer (<strong>${otherPartyName}</strong>) has accepted your inspection offer for request <strong>${requestNumber}</strong>.</p>
+    <p>Please contact them to confirm the appointment details.</p>`;
+  const esCustomer = `
+    <h2>Inspección Programada — ${requestNumber}</h2>
+    <p>Hola ${recipientName},</p>
+    <p>Has programado una inspección con <strong>${otherPartyName}</strong> para la solicitud <strong>${requestNumber}</strong>.</p>
+    <p>El proveedor te contactará para confirmar la fecha y hora.</p>`;
+  const esProvider = `
+    <h2>Inspección Aceptada — ${requestNumber}</h2>
+    <p>Hola ${recipientName},</p>
+    <p>El cliente <strong>${otherPartyName}</strong> ha aceptado tu oferta de inspección para la solicitud <strong>${requestNumber}</strong>.</p>
+    <p>Por favor contáctalo para confirmar los detalles de la cita.</p>`;
+  const content = lang === "es"
+    ? (isCustomer ? esCustomer : esProvider)
+    : (isCustomer ? enCustomer : enProvider);
+  const subject = lang === "es"
+    ? (isCustomer ? `Inspección programada — ${requestNumber}` : `Inspección aceptada — ${requestNumber}`)
+    : (isCustomer ? `Inspection scheduled — ${requestNumber}` : `Inspection accepted — ${requestNumber}`);
+  return buildEmail(lang, subject, content);
 }
 
-/** Sent to provider when invited to a Hasi Direct assignment */
+// ─── Hasi Direct email templates ──────────────────────────────────────────────
+
 export function directAssignmentInviteEmail(
   lang: "en" | "es",
   assignmentNumber: string,
   propertyName: string,
   title: string,
-  clientOrgName: string,
-  detailUrl: string,
+  orgName: string,
+  inviteUrl: string,
 ): string {
   const en = `
     <h2>New Hasi Direct Assignment — ${assignmentNumber}</h2>
-    <p>You have been invited to a private assignment from <strong>${clientOrgName}</strong>.</p>
-    <div class="info-row"><span class="label">Assignment:</span><span class="value">${assignmentNumber}</span></div>
-    <div class="info-row"><span class="label">Property:</span><span class="value">${propertyName}</span></div>
-    <div class="info-row"><span class="label">Job:</span><span class="value">${title}</span></div>
-    <p>Please log in to review the details and accept or decline this assignment.</p>
-    <a href="${detailUrl}" class="btn">View Assignment</a>
-    <p style="font-size:13px;color:#64748b;">Access instructions will be revealed once you accept.</p>`;
+    <p>You have been invited to a Hasi Direct assignment from <strong>${orgName}</strong>.</p>
+    <ul>
+      <li><strong>Assignment:</strong> ${assignmentNumber}</li>
+      <li><strong>Property:</strong> ${propertyName}</li>
+      <li><strong>Work:</strong> ${title}</li>
+    </ul>
+    <p><a href="${inviteUrl}" class="btn">View Assignment &amp; Respond</a></p>
+    <p>This invitation is exclusive to you. Please review and respond promptly.</p>`;
   const es = `
     <h2>Nueva Asignación Hasi Direct — ${assignmentNumber}</h2>
-    <p>Has sido invitado a una asignación privada de <strong>${clientOrgName}</strong>.</p>
-    <div class="info-row"><span class="label">Asignación:</span><span class="value">${assignmentNumber}</span></div>
-    <div class="info-row"><span class="label">Propiedad:</span><span class="value">${propertyName}</span></div>
-    <div class="info-row"><span class="label">Trabajo:</span><span class="value">${title}</span></div>
-    <p>Inicia sesión para revisar los detalles y aceptar o rechazar esta asignación.</p>
-    <a href="${detailUrl}" class="btn">Ver Asignación</a>
-    <p style="font-size:13px;color:#64748b;">Las instrucciones de acceso se revelarán al aceptar.</p>`;
+    <p>Has sido invitado a una asignación de Hasi Direct de parte de <strong>${orgName}</strong>.</p>
+    <ul>
+      <li><strong>Asignación:</strong> ${assignmentNumber}</li>
+      <li><strong>Propiedad:</strong> ${propertyName}</li>
+      <li><strong>Trabajo:</strong> ${title}</li>
+    </ul>
+    <p><a href="${inviteUrl}" class="btn">Ver Asignación y Responder</a></p>`;
   const subject = lang === "es"
     ? `Nueva asignación Hasi Direct — ${assignmentNumber}`
     : `New Hasi Direct assignment — ${assignmentNumber}`;
-  return buildDirectEmail(lang, subject, lang === "es" ? es : en);
+  return buildEmail(lang, subject, lang === "es" ? es : en);
 }
 
-/** Sent to provider when changes are requested on their completion submission */
-export function directChangesRequestedEmail(
+export function directAssignmentCancelledEmail(
   lang: "en" | "es",
   assignmentNumber: string,
   propertyName: string,
-  notes: string,
-  detailUrl: string,
 ): string {
   const en = `
-    <h2>Changes Requested — ${assignmentNumber}</h2>
-    <p>The Hasi team has reviewed your completion submission for <strong>${propertyName}</strong> and requires some changes before approval.</p>
-    <div class="note-box">
-      <strong>Admin notes:</strong><br>${notes}
-    </div>
-    <p>Please update your submission with the requested changes.</p>
-    <a href="${detailUrl}" class="btn">View Assignment</a>`;
+    <h2>Assignment Cancelled — ${assignmentNumber}</h2>
+    <p>The Hasi Direct assignment <strong>${assignmentNumber}</strong> for <strong>${propertyName}</strong> has been cancelled.</p>
+    <p>No further action is required from you.</p>`;
   const es = `
-    <h2>Cambios Solicitados — ${assignmentNumber}</h2>
-    <p>El equipo de Hasi revisó tu envío de finalización para <strong>${propertyName}</strong> y requiere algunos cambios antes de aprobar.</p>
-    <div class="note-box">
-      <strong>Notas del admin:</strong><br>${notes}
-    </div>
-    <p>Por favor actualiza tu envío con los cambios solicitados.</p>
-    <a href="${detailUrl}" class="btn">Ver Asignación</a>`;
+    <h2>Asignación Cancelada — ${assignmentNumber}</h2>
+    <p>La asignación de Hasi Direct <strong>${assignmentNumber}</strong> para <strong>${propertyName}</strong> ha sido cancelada.</p>
+    <p>No se requiere ninguna acción adicional de tu parte.</p>`;
   const subject = lang === "es"
-    ? `Cambios solicitados — ${assignmentNumber}`
-    : `Changes requested — ${assignmentNumber}`;
-  return buildDirectEmail(lang, subject, lang === "es" ? es : en);
+    ? `Asignación cancelada — ${assignmentNumber}`
+    : `Assignment cancelled — ${assignmentNumber}`;
+  return buildEmail(lang, subject, lang === "es" ? es : en);
 }
 
-/** Sent to provider when their completion is approved */
 export function directCompletionApprovedEmail(
   lang: "en" | "es",
   assignmentNumber: string,
   propertyName: string,
   approvedAmount: number,
   currency: string,
-  detailUrl: string,
+  viewUrl: string,
 ): string {
-  const amountStr = `${currency} ${approvedAmount.toFixed(2)}`;
   const en = `
     <h2>Completion Approved — ${assignmentNumber}</h2>
-    <p>Great news! Your completion submission for <strong>${propertyName}</strong> has been approved.</p>
-    <div class="info-row"><span class="label">Approved amount:</span><span class="value">${amountStr}</span></div>
-    <p>The assignment is now marked as ready for invoicing. You will be notified when the invoice is processed.</p>
-    <a href="${detailUrl}" class="btn">View Assignment</a>`;
+    <p>Your completion report for <strong>${assignmentNumber}</strong> (${propertyName}) has been approved.</p>
+    <p><strong>Approved amount:</strong> ${currency} ${approvedAmount.toFixed(2)}</p>
+    <p><a href="${viewUrl}" class="btn">View Assignment</a></p>`;
   const es = `
-    <h2>Finalización Aprobada — ${assignmentNumber}</h2>
-    <p>¡Buenas noticias! Tu envío de finalización para <strong>${propertyName}</strong> ha sido aprobado.</p>
-    <div class="info-row"><span class="label">Monto aprobado:</span><span class="value">${amountStr}</span></div>
-    <p>La asignación está ahora marcada como lista para facturación.</p>
-    <a href="${detailUrl}" class="btn">Ver Asignación</a>`;
+    <h2>Completación Aprobada — ${assignmentNumber}</h2>
+    <p>Tu informe de completación para <strong>${assignmentNumber}</strong> (${propertyName}) ha sido aprobado.</p>
+    <p><strong>Monto aprobado:</strong> ${currency} ${approvedAmount.toFixed(2)}</p>
+    <p><a href="${viewUrl}" class="btn">Ver Asignación</a></p>`;
   const subject = lang === "es"
-    ? `Finalización aprobada — ${assignmentNumber}`
+    ? `Completación aprobada — ${assignmentNumber}`
     : `Completion approved — ${assignmentNumber}`;
-  return buildDirectEmail(lang, subject, lang === "es" ? es : en);
+  return buildEmail(lang, subject, lang === "es" ? es : en);
 }
 
-/** Sent to provider when their completion is rejected */
+export function directChangesRequestedEmail(
+  lang: "en" | "es",
+  assignmentNumber: string,
+  propertyName: string,
+  notes: string,
+  viewUrl: string,
+): string {
+  const en = `
+    <h2>Changes Requested — ${assignmentNumber}</h2>
+    <p>The admin has requested changes to your completion report for <strong>${assignmentNumber}</strong> (${propertyName}).</p>
+    <p><strong>Notes:</strong> ${notes}</p>
+    <p><a href="${viewUrl}" class="btn">View &amp; Update</a></p>`;
+  const es = `
+    <h2>Cambios Solicitados — ${assignmentNumber}</h2>
+    <p>El administrador ha solicitado cambios en tu informe de completación para <strong>${assignmentNumber}</strong> (${propertyName}).</p>
+    <p><strong>Notas:</strong> ${notes}</p>
+    <p><a href="${viewUrl}" class="btn">Ver y Actualizar</a></p>`;
+  const subject = lang === "es"
+    ? `Cambios solicitados — ${assignmentNumber}`
+    : `Changes requested — ${assignmentNumber}`;
+  return buildEmail(lang, subject, lang === "es" ? es : en);
+}
+
 export function directCompletionRejectedEmail(
   lang: "en" | "es",
   assignmentNumber: string,
   propertyName: string,
   reason: string,
-  detailUrl: string,
+  viewUrl: string,
 ): string {
   const en = `
     <h2>Completion Rejected — ${assignmentNumber}</h2>
-    <p>Your completion submission for <strong>${propertyName}</strong> has been reviewed and could not be approved at this time.</p>
-    <div class="note-box danger">
-      <strong>Reason:</strong><br>${reason}
-    </div>
-    <p>Please contact the Hasi team if you have questions.</p>
-    <a href="${detailUrl}" class="btn">View Assignment</a>`;
+    <p>Your completion report for <strong>${assignmentNumber}</strong> (${propertyName}) has been rejected.</p>
+    <p><strong>Reason:</strong> ${reason}</p>
+    <p><a href="${viewUrl}" class="btn">View Assignment</a></p>
+    <p>Please contact your account manager if you have questions.</p>`;
   const es = `
-    <h2>Finalización Rechazada — ${assignmentNumber}</h2>
-    <p>Tu envío de finalización para <strong>${propertyName}</strong> fue revisado y no pudo ser aprobado en este momento.</p>
-    <div class="note-box danger">
-      <strong>Motivo:</strong><br>${reason}
-    </div>
-    <p>Por favor contacta al equipo de Hasi si tienes preguntas.</p>
-    <a href="${detailUrl}" class="btn">Ver Asignación</a>`;
+    <h2>Completación Rechazada — ${assignmentNumber}</h2>
+    <p>Tu informe de completación para <strong>${assignmentNumber}</strong> (${propertyName}) ha sido rechazado.</p>
+    <p><strong>Motivo:</strong> ${reason}</p>
+    <p><a href="${viewUrl}" class="btn">Ver Asignación</a></p>`;
   const subject = lang === "es"
-    ? `Finalización rechazada — ${assignmentNumber}`
+    ? `Completación rechazada — ${assignmentNumber}`
     : `Completion rejected — ${assignmentNumber}`;
-  return buildDirectEmail(lang, subject, lang === "es" ? es : en);
-}
-
-/** Sent to provider when an assignment is cancelled */
-export function directAssignmentCancelledEmail(
-  lang: "en" | "es",
-  assignmentNumber: string,
-  propertyName: string,
-  reason?: string,
-): string {
-  const en = `
-    <h2>Assignment Cancelled — ${assignmentNumber}</h2>
-    <p>The assignment for <strong>${propertyName}</strong> (${assignmentNumber}) has been cancelled.</p>
-    ${reason ? `<div class="note-box"><strong>Reason:</strong><br>${reason}</div>` : ""}
-    <p>If you believe this is an error, please contact the Hasi team.</p>`;
-  const es = `
-    <h2>Asignación Cancelada — ${assignmentNumber}</h2>
-    <p>La asignación para <strong>${propertyName}</strong> (${assignmentNumber}) ha sido cancelada.</p>
-    ${reason ? `<div class="note-box"><strong>Motivo:</strong><br>${reason}</div>` : ""}
-    <p>Si crees que esto es un error, por favor contacta al equipo de Hasi.</p>`;
-  const subject = lang === "es"
-    ? `Asignación cancelada — ${assignmentNumber}`
-    : `Assignment cancelled — ${assignmentNumber}`;
-  return buildDirectEmail(lang, subject, lang === "es" ? es : en);
+  return buildEmail(lang, subject, lang === "es" ? es : en);
 }
