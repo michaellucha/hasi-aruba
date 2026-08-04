@@ -31,7 +31,9 @@
 
 User-agent: Googlebot
 Allow: /
-Disallow: /admin/
+Disallow: /admin
+Disallow: /api
+Disallow: /request
 Disallow: /provider/dashboard
 Disallow: /provider/invites
 Disallow: /provider/responses
@@ -47,15 +49,17 @@ Disallow: /provider/register
 Disallow: /provider/google-callback
 Disallow: /my-requests
 Disallow: /find-request
-Disallow: /status/
-Disallow: /comparison/
-Disallow: /confirm/
-Disallow: /anti-bypass/
+Disallow: /status
+Disallow: /comparison
+Disallow: /confirm
+Disallow: /anti-bypass
 Disallow: /design-system
 
 User-agent: Bingbot
 Allow: /
-Disallow: /admin/
+Disallow: /admin
+Disallow: /api
+Disallow: /request
 Disallow: /provider/dashboard
 Disallow: /provider/invites
 Disallow: /provider/responses
@@ -71,16 +75,18 @@ Disallow: /provider/register
 Disallow: /provider/google-callback
 Disallow: /my-requests
 Disallow: /find-request
-Disallow: /status/
-Disallow: /comparison/
-Disallow: /confirm/
-Disallow: /anti-bypass/
+Disallow: /status
+Disallow: /comparison
+Disallow: /confirm
+Disallow: /anti-bypass
 Disallow: /design-system
 
 # OAI-SearchBot is used for ChatGPT Search discovery
 User-agent: OAI-SearchBot
 Allow: /
-Disallow: /admin/
+Disallow: /admin
+Disallow: /api
+Disallow: /request
 Disallow: /provider/dashboard
 Disallow: /provider/invites
 Disallow: /provider/responses
@@ -96,16 +102,18 @@ Disallow: /provider/register
 Disallow: /provider/google-callback
 Disallow: /my-requests
 Disallow: /find-request
-Disallow: /status/
-Disallow: /comparison/
-Disallow: /confirm/
-Disallow: /anti-bypass/
+Disallow: /status
+Disallow: /comparison
+Disallow: /confirm
+Disallow: /anti-bypass
 Disallow: /design-system
 
 # All other crawlers
 User-agent: *
 Allow: /
-Disallow: /admin/
+Disallow: /admin
+Disallow: /api
+Disallow: /request
 Disallow: /provider/dashboard
 Disallow: /provider/invites
 Disallow: /provider/responses
@@ -121,10 +129,10 @@ Disallow: /provider/register
 Disallow: /provider/google-callback
 Disallow: /my-requests
 Disallow: /find-request
-Disallow: /status/
-Disallow: /comparison/
-Disallow: /confirm/
-Disallow: /anti-bypass/
+Disallow: /status
+Disallow: /comparison
+Disallow: /confirm
+Disallow: /anti-bypass
 Disallow: /design-system
 
 Sitemap: https://hasiaruba.com/sitemap.xml
