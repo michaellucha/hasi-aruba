@@ -494,6 +494,101 @@ export function newOptionAvailableEmail(lang: "en" | "es", customerName: string,
   return buildEmail(lang, subject, content);
 }
 
+/**
+ * Sent to a customer when the FIRST actionable on-call provider responds.
+ * Urgent tone — the whole point of on-call is speed.
+ */
+export function onCallProviderFirstResponseEmail(
+  lang: "en" | "es",
+  customerName: string,
+  requestNumber: string,
+  comparisonUrl: string,
+): string {
+  const en = `
+    <h2>⚡ A Provider Is Available Now — ${requestNumber}</h2>
+    <p>Hi ${customerName},</p>
+    <p>Good news — a provider has responded to your urgent on-call request <strong>${requestNumber}</strong> and is ready to help.</p>
+    <p>Open your comparison page to see their availability and choose:</p>
+    <p><a href="${comparisonUrl}" class="btn">See Provider &amp; Choose</a></p>
+    <p>Your link: <a href="${comparisonUrl}">${comparisonUrl}</a></p>
+    <p>If you need immediate help from our team, call or WhatsApp us at <strong>5643480</strong>.</p>`;
+  const es = `
+    <h2>⚡ Un Proveedor Está Disponible Ahora — ${requestNumber}</h2>
+    <p>Hola ${customerName},</p>
+    <p>Buenas noticias — un proveedor respondió a tu solicitud urgente <strong>${requestNumber}</strong> y está listo para ayudarte.</p>
+    <p>Abre tu página de comparación para ver su disponibilidad y elegir:</p>
+    <p><a href="${comparisonUrl}" class="btn">Ver Proveedor y Elegir</a></p>
+    <p>Tu enlace: <a href="${comparisonUrl}">${comparisonUrl}</a></p>
+    <p>Si necesitas ayuda inmediata de nuestro equipo, llama o escríbenos por WhatsApp al <strong>5643480</strong>.</p>`;
+  const content = lang === "es" ? es : en;
+  const subject = lang === "es"
+    ? `⚡ Proveedor disponible — ${requestNumber}`
+    : `⚡ Provider available — ${requestNumber}`;
+  return buildEmail(lang, subject, content);
+}
+
+/**
+ * Sent to a customer when a SUBSEQUENT on-call provider responds (after the first).
+ */
+export function onCallProviderAdditionalResponseEmail(
+  lang: "en" | "es",
+  customerName: string,
+  requestNumber: string,
+  comparisonUrl: string,
+): string {
+  const en = `
+    <h2>Another Provider Responded — ${requestNumber}</h2>
+    <p>Hi ${customerName},</p>
+    <p>Another provider has responded to your on-call request <strong>${requestNumber}</strong>. You now have more options to compare.</p>
+    <p><a href="${comparisonUrl}" class="btn">Compare &amp; Choose</a></p>
+    <p>Your link: <a href="${comparisonUrl}">${comparisonUrl}</a></p>
+    <p>For immediate support, call or WhatsApp us at <strong>5643480</strong>.</p>`;
+  const es = `
+    <h2>Otro Proveedor Respondió — ${requestNumber}</h2>
+    <p>Hola ${customerName},</p>
+    <p>Otro proveedor respondió a tu solicitud on-call <strong>${requestNumber}</strong>. Ahora tienes más opciones para comparar.</p>
+    <p><a href="${comparisonUrl}" class="btn">Comparar y Elegir</a></p>
+    <p>Tu enlace: <a href="${comparisonUrl}">${comparisonUrl}</a></p>
+    <p>Para soporte inmediato, llama o escríbenos por WhatsApp al <strong>5643480</strong>.</p>`;
+  const content = lang === "es" ? es : en;
+  const subject = lang === "es"
+    ? `Nueva respuesta on-call — ${requestNumber}`
+    : `New on-call response — ${requestNumber}`;
+  return buildEmail(lang, subject, content);
+}
+
+/**
+ * Sent to admin whenever a provider responds to an on-call request.
+ */
+export function adminOnCallResponseEmail(
+  requestNumber: string,
+  providerName: string,
+  responseType: string,
+  adminRequestUrl: string,
+): string {
+  const responseLabel: Record<string, string> = {
+    available_now:       "Available now",
+    estimated_arrival:   "Estimated arrival",
+    call_out_fee:        "Call-out fee",
+    hourly_rate:         "Hourly rate",
+    fixed_quote:         "Fixed quote",
+    inspection_required: "Inspection required",
+    clarification:       "Needs clarification",
+    declined:            "Declined",
+  };
+  const label = responseLabel[responseType] ?? responseType;
+  const content = `
+    <h2>On-Call Response Received — ${requestNumber}</h2>
+    <p>A provider has responded to an on-call request.</p>
+    <ul>
+      <li><strong>Request:</strong> ${requestNumber}</li>
+      <li><strong>Provider:</strong> ${providerName}</li>
+      <li><strong>Response type:</strong> ${label}</li>
+    </ul>
+    <p><a href="${adminRequestUrl}" class="btn">View in Admin Panel</a></p>`;
+  return buildEmail("en", `On-call response — ${requestNumber}`, content);
+}
+
 export function completionReminderEmail(lang: "en" | "es", requestNumber: string, providerName: string, confirmUrl: string): string {
   const en = `
     <h2>Reminder: Was the Work Completed? — ${requestNumber}</h2>

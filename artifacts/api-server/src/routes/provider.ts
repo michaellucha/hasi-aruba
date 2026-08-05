@@ -7,7 +7,7 @@ import { generateId, generateSecureToken } from "../lib/tokens";
 import { calculatePricingBreakdown } from "../lib/pricing";
 import { autoPublishResponse } from "../lib/autoPublish";
 import { triggerGeneralRelease } from "../lib/autoRelease";
-import { sendEmail, completionConfirmationEmail, antiBypassQuestionEmail, inspectionCompletedEmail } from "../lib/email";
+import { sendEmail, completionConfirmationEmail, antiBypassQuestionEmail, inspectionCompletedEmail, onCallProviderFirstResponseEmail, onCallProviderAdditionalResponseEmail, adminOnCallResponseEmail } from "../lib/email";
 import { logAudit } from "../lib/audit";
 import { notify, notifyAdmin, notifyCustomersByRequest } from "../lib/notify";
 import { submitToIndexNow, providerProfileUrl } from "../lib/indexnow";
@@ -1672,7 +1672,7 @@ router.post("/invites/:token/on-call-respond", async (req, res) => {
     description: `Provider submitted on-call response: ${responseType}`,
   });
 
-  // Notify admin
+  // Notify admin (push)
   notifyAdmin({
     eventKey: `on_call_response:${responseId}`,
     title: "On-call response received",
@@ -1692,6 +1692,42 @@ router.post("/invites/:token/on-call-respond", async (req, res) => {
         : `Another provider responded to ${request.requestNumber}. Tap to compare.`,
     }).catch(() => {});
   }
+
+  // ── Emails: customer + admin ───────────────────────────────────────────────
+  // Fire-and-forget — never block the provider's response
+  (async () => {
+    try {
+      const [settings] = await db.select().from(platformSettingsTable)
+        .where(eq(platformSettingsTable.id, "singleton")).limit(1).catch(() => [null]);
+      const publicUrl = (settings as any)?.hasiPublicUrl ?? "https://hasiaruba.com";
+      const adminEmail = process.env.ADMIN_EMAIL ?? "admin@hasiaruba.com";
+
+      const [providerRow] = await db.select({ displayName: providerProfilesTable.displayName })
+        .from(providerProfilesTable).where(eq(providerProfilesTable.id, pid)).limit(1);
+      const providerName = providerRow?.displayName ?? "Provider";
+
+      const comparisonUrl = `${publicUrl}/comparison/${request.comparisonToken}`;
+      const adminRequestUrl = `${publicUrl}/admin/requests/${request.id}`;
+      const lang = (request.preferredLanguage as "en" | "es") ?? "en";
+
+      // Customer email — only for actionable (non-declined) response types
+      if (RESPONSE_TRIGGERS_TRANSITION.includes(responseType) && request.email && request.comparisonToken) {
+        const html = statusTransitioned
+          ? onCallProviderFirstResponseEmail(lang, request.fullName, request.requestNumber, comparisonUrl)
+          : onCallProviderAdditionalResponseEmail(lang, request.fullName, request.requestNumber, comparisonUrl);
+        const subject = statusTransitioned
+          ? (lang === "es" ? `⚡ Proveedor disponible — ${request.requestNumber}` : `⚡ Provider available — ${request.requestNumber}`)
+          : (lang === "es" ? `Nueva respuesta on-call — ${request.requestNumber}` : `New on-call response — ${request.requestNumber}`);
+        await sendEmail({ to: request.email, subject, html });
+      }
+
+      // Admin email — every response including declined
+      const adminHtml = adminOnCallResponseEmail(request.requestNumber, providerName, responseType, adminRequestUrl);
+      await sendEmail({ to: adminEmail, subject: `On-call response — ${request.requestNumber}`, html: adminHtml });
+    } catch {
+      // Non-fatal — emails are best-effort
+    }
+  })();
 
   return res.status(201).json({ responseId, message: "On-call response submitted" });
 });
