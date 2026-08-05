@@ -75,7 +75,9 @@ function categoryIcon(name: string) {
 // Illustrated mockup of the Hasi flow
 function HeroMockup({ t }: { t: (key: string) => string }) {
   return (
-    <div className="relative w-full max-w-md mx-auto">
+    <div className="relative w-full max-w-lg mx-auto">
+      {/* Example label */}
+      <p className="text-xs text-center mb-2 font-medium" style={{ color: '#60758A', opacity: 0.6 }}>Example</p>
       {/* Card stack visual */}
       <div className="relative space-y-3">
         {/* Step 1 — request card */}
@@ -98,22 +100,22 @@ function HeroMockup({ t }: { t: (key: string) => string }) {
           </div>
         </div>
 
-        {/* Step 2 — quotes received */}
+        {/* Step 2 — responses received */}
         <div
           className="rounded-2xl p-4 shadow-lg border"
           style={{ background: 'white', borderColor: '#e2e8f0' }}
         >
           <p className="text-xs font-semibold mb-3" style={{ color: '#062B4F' }}>{t('landing.hero.mockup.quotesReceived')}</p>
           {[
-            { name: 'CoolTech Aruba', price: 'AWG 285', rating: '4.9' },
-            { name: 'Island AC Pro', price: 'AWG 310', rating: '4.7' },
-            { name: 'QuickFix Services', price: 'AWG 260', rating: '4.5' },
+            { label: 'Provider A', price: 'AWG 285', rating: '4.9' },
+            { label: 'Provider B', price: 'AWG 310', rating: '4.7' },
+            { label: 'Provider C', price: 'AWG 260', rating: '4.5' },
           ].map((q, i) => (
             <div key={i} className="flex items-center gap-2 py-1.5" style={{ borderTop: i > 0 ? '1px solid #f1f5f9' : undefined }}>
               <div className="w-6 h-6 rounded-full flex items-center justify-center text-xs font-bold text-white flex-shrink-0" style={{ background: i === 0 ? '#10A6A6' : '#084C74' }}>
-                {q.name[0]}
+                {q.label.split(' ')[1]}
               </div>
-              <span className="text-xs font-medium flex-1" style={{ color: '#062B4F' }}>{q.name}</span>
+              <span className="text-xs font-medium flex-1" style={{ color: '#062B4F' }}>{q.label}</span>
               <div className="flex items-center gap-1">
                 <Star className="h-3 w-3 fill-[#FFB51B] text-[#FFB51B]" />
                 <span className="text-xs" style={{ color: '#60758A' }}>{q.rating}</span>
@@ -213,7 +215,18 @@ export default function LandingPage() {
       <main className="flex-1">
         {/* ── Hero ── */}
         <section style={{ background: 'linear-gradient(135deg, #F6F1E8 0%, #EAF9F7 60%, #FCFBF8 100%)' }} className="relative overflow-hidden">
-          <div className="container mx-auto px-4 sm:px-6 lg:px-8 py-16 sm:py-24 lg:py-32">
+          {/* Subtle dot-grid background texture */}
+          <div aria-hidden className="absolute inset-0 pointer-events-none" style={{ opacity: 0.04 }}>
+            <svg width="100%" height="100%" xmlns="http://www.w3.org/2000/svg">
+              <defs>
+                <pattern id="hero-grid" width="32" height="32" patternUnits="userSpaceOnUse">
+                  <circle cx="1" cy="1" r="1" fill="#062B4F" />
+                </pattern>
+              </defs>
+              <rect width="100%" height="100%" fill="url(#hero-grid)" />
+            </svg>
+          </div>
+          <div className="container mx-auto px-4 sm:px-6 lg:px-8 py-12 sm:py-16 lg:py-20">
             <div className="grid lg:grid-cols-2 gap-12 lg:gap-16 items-center">
               {/* Left copy */}
               <div>
@@ -233,9 +246,23 @@ export default function LandingPage() {
                   {t('landing.hero.title')}
                 </p>
 
-                <p className="text-base sm:text-lg mb-8 leading-relaxed" style={{ color: '#60758A' }}>
+                <p className="text-base sm:text-lg mb-6 leading-relaxed" style={{ color: '#60758A' }}>
                   {t('landing.hero.subtitle')}
                 </p>
+
+                {/* Service indicator pills */}
+                <div className="flex flex-wrap gap-2 mb-6">
+                  {[
+                    { icon: '🔨', label: 'Handyman' },
+                    { icon: '❄️', label: 'Air Conditioning' },
+                    { icon: '🔧', label: 'Plumbing' },
+                    { icon: '⚡', label: 'Electrical' },
+                  ].map((s) => (
+                    <span key={s.label} className="inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-medium" style={{ background: 'rgba(6,43,79,0.06)', color: '#062B4F' }}>
+                      {s.icon} {s.label}
+                    </span>
+                  ))}
+                </div>
 
                 <div className="flex flex-col sm:flex-row gap-3 mb-6">
                   <Link href="/request">
@@ -252,8 +279,8 @@ export default function LandingPage() {
                     <Button
                       size="lg"
                       variant="outline"
-                      className="w-full sm:w-auto text-base h-12 px-8 font-semibold"
-                      style={{ borderColor: '#062B4F', color: '#062B4F' }}
+                      className="w-full sm:w-auto text-sm h-11 px-6"
+                      style={{ borderColor: 'rgba(6,43,79,0.3)', color: '#60758A' }}
                     >
                       {t('cta.applyProvider')}
                     </Button>
@@ -263,6 +290,16 @@ export default function LandingPage() {
                 <p className="text-xs" style={{ color: '#60758A' }}>
                   {t('landing.hero.trustLine')}
                 </p>
+                {/* Canva hero illustration — uncomment and replace src when ready
+                <img
+                  src="/hero-illustration.webp"
+                  alt=""
+                  loading="lazy"
+                  width={480}
+                  height={320}
+                  className="mt-6 w-full max-w-sm rounded-2xl"
+                />
+                */}
               </div>
 
               {/* Right — illustrated mockup */}

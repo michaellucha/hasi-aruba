@@ -25,7 +25,7 @@ const translations: Record<Language, Record<string, string>> = {
 
     // Landing page
     'landing.hero.title': 'Request. Compare. Choose.',
-    'landing.hero.subtitle': 'One request. Multiple professional quotes. You decide.',
+    'landing.hero.subtitle': 'Describe what you need, compare responses from local professionals, and choose who works for you.',
     'landing.hero.cta': 'Get Started',
     'landing.step1.title': 'Describe Your Need',
     'landing.step1.text': 'Tell us what service you need, where, and when.',
@@ -623,8 +623,8 @@ const translations: Record<Language, Record<string, string>> = {
     // Hero mockup (illustrative demo content)
     'landing.hero.mockup.requestTitle': 'AC Repair – Noord',
     'landing.hero.mockup.submitted': 'Submitted just now',
-    'landing.hero.mockup.quotesReceived': '3 quotes received',
-    'landing.hero.mockup.selected': 'CoolTech Aruba selected!',
+    'landing.hero.mockup.quotesReceived': '3 responses received',
+    'landing.hero.mockup.selected': 'Provider A selected!',
     'landing.hero.mockup.selectedSub': "They'll contact you within 24 hours",
     'landing.hero.mockup.free': 'Free to request',
 
@@ -640,7 +640,7 @@ const translations: Record<Language, Record<string, string>> = {
 
     // Landing hero
     'landing.hero.label': 'Local service marketplace — Aruba',
-    'landing.hero.headline': 'Need something done?',
+    'landing.hero.headline': 'Need maintenance or repairs?',
     'landing.hero.trustLine': 'Free to request · No account required · Local providers',
 
     // Landing sections
@@ -1083,7 +1083,7 @@ const translations: Record<Language, Record<string, string>> = {
 
     // Landing page
     'landing.hero.title': 'Solicita. Compara. Elige.',
-    'landing.hero.subtitle': 'Una solicitud. Múltiples cotizaciones profesionales. Tú decides.',
+    'landing.hero.subtitle': 'Describe lo que necesitas, compara respuestas de profesionales locales y elige quién trabaja para ti.',
     'landing.hero.cta': 'Comenzar',
     'landing.step1.title': 'Describe tu Necesidad',
     'landing.step1.text': 'Cuéntanos qué servicio necesitas, dónde y cuándo.',
@@ -1681,8 +1681,8 @@ const translations: Record<Language, Record<string, string>> = {
     // Hero mockup (ES — illustrative demo content)
     'landing.hero.mockup.requestTitle': 'Reparación de AC – Noord',
     'landing.hero.mockup.submitted': 'Enviado ahora mismo',
-    'landing.hero.mockup.quotesReceived': '3 cotizaciones recibidas',
-    'landing.hero.mockup.selected': '¡CoolTech Aruba seleccionado!',
+    'landing.hero.mockup.quotesReceived': '3 respuestas recibidas',
+    'landing.hero.mockup.selected': '¡Proveedor A seleccionado!',
     'landing.hero.mockup.selectedSub': 'Te contactarán en las próximas 24 horas',
     'landing.hero.mockup.free': 'Gratis solicitar',
 
@@ -1698,7 +1698,7 @@ const translations: Record<Language, Record<string, string>> = {
 
     // Landing hero (ES)
     'landing.hero.label': 'Marketplace de servicios locales — Aruba',
-    'landing.hero.headline': '¿Necesitas algo hecho?',
+    'landing.hero.headline': '¿Necesitas mantenimiento o reparaciones?',
     'landing.hero.trustLine': 'Gratis solicitar · Sin cuenta · Proveedores locales',
 
     // Landing sections (ES)
