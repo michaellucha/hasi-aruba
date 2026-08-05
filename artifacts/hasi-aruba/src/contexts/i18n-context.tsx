@@ -639,7 +639,7 @@ const translations: Record<Language, Record<string, string>> = {
     'footer.rights': 'All rights reserved.',
 
     // Landing hero
-    'landing.hero.label': 'Local service marketplace — Aruba',
+    'landing.hero.label': 'Local maintenance professionals — Aruba',
     'landing.hero.headline': 'Need maintenance or repairs?',
     'landing.hero.trustLine': 'Local professionals · Free to request · No account required',
 
@@ -1697,7 +1697,7 @@ const translations: Record<Language, Record<string, string>> = {
     'footer.rights': 'Todos los derechos reservados.',
 
     // Landing hero (ES)
-    'landing.hero.label': 'Marketplace de servicios locales — Aruba',
+    'landing.hero.label': 'Profesionales de mantenimiento locales — Aruba',
     'landing.hero.headline': '¿Necesitas mantenimiento o reparaciones?',
     'landing.hero.trustLine': 'Profesionales locales · Gratis solicitar · Sin cuenta',
 
