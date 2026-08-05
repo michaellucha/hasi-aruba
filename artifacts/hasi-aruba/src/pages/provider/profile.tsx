@@ -234,6 +234,10 @@ export default function ProviderProfilePage() {
       if (!confirmRes.ok) throw new Error('Failed to confirm upload');
       const { logoUrl } = await confirmRes.json() as { logoUrl: string };
       setInvoiceForm(f => ({ ...f, logoUrl }));
+      // Also update invoiceTmpl so the view mode shows the new logo immediately
+      // (without this, saving the form afterwards could overwrite invoiceTmpl with
+      // a stale DB response if the save races ahead of the /invoice-logo confirmation)
+      setInvoiceTmpl(prev => prev ? { ...prev, logoUrl } : null);
       toast({ title: t('profile.photos.saved') });
     } catch {
       toast({ title: t('common.error'), variant: 'destructive' });
@@ -959,7 +963,7 @@ export default function ProviderProfilePage() {
                   </div>
 
                   <div className="flex gap-2 pt-1">
-                    <Button size="sm" onClick={handleSaveInvoice} disabled={savingInvoice}>
+                    <Button size="sm" onClick={handleSaveInvoice} disabled={savingInvoice || logoUploading}>
                       {savingInvoice ? t('common.loading') : t('profile.save')}
                     </Button>
                     <Button size="sm" variant="ghost" onClick={() => setEditingInvoice(false)}>{t('common.cancel')}</Button>
