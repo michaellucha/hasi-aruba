@@ -260,6 +260,7 @@ router.post("/find", async (req, res) => {
   // Always respond generically — never reveal whether a request/email exists
   try {
     if (email && requestNumber) {
+      // Exact lookup: email + request number provided
       const [request] = await db
         .select()
         .from(customerRequestsTable)
@@ -287,6 +288,39 @@ router.post("/find", async (req, res) => {
           entityType: "request",
           entityId: request.id,
           description: `Customer requested tracking link recovery for ${request.requestNumber}`,
+        });
+      }
+    } else if (email) {
+      // Email-only lookup: send tracking links for all non-cancelled requests (cap at 5)
+      const requests = await db
+        .select()
+        .from(customerRequestsTable)
+        .where(
+          and(
+            eq(customerRequestsTable.email, email.trim().toLowerCase()),
+            sql`${customerRequestsTable.status} != 'cancelled'`
+          )
+        )
+        .limit(5);
+
+      if (requests.length > 0) {
+        const { hasiWhatsapp, publicUrl } = await getSettings();
+        for (const request of requests) {
+          const statusUrl = `${publicUrl}/status/${request.statusToken}`;
+          const lang = (request.preferredLanguage as "en" | "es") ?? "en";
+          const html = customerRequestConfirmation(lang, request.requestNumber, statusUrl, hasiWhatsapp);
+          const subject =
+            lang === "es"
+              ? `Tu enlace de seguimiento — ${request.requestNumber}`
+              : `Your tracking link — ${request.requestNumber}`;
+          await sendEmail({ to: request.email, subject, html });
+        }
+        await logAudit({
+          actor: email.trim().toLowerCase(),
+          action: "request_link_recovery",
+          entityType: "request",
+          entityId: requests[0].id,
+          description: `Customer requested tracking link recovery by email — ${requests.length} request(s) found`,
         });
       }
     }

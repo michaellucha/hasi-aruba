@@ -18,13 +18,15 @@ export default function FindRequestPage() {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!email.trim() || !requestNumber.trim()) return;
+    if (!email.trim()) return;
     setSubmitting(true);
+    const body: Record<string, string> = { email: email.trim() };
+    if (requestNumber.trim()) body.requestNumber = requestNumber.trim();
     try {
       await fetch('/api/requests/find', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email: email.trim(), requestNumber: requestNumber.trim() }),
+        body: JSON.stringify(body),
       });
     } catch {
       // Always show the generic success message — never reveal server errors
@@ -84,13 +86,12 @@ export default function FindRequestPage() {
                       placeholder={t('findRequest.requestNumber.placeholder')}
                       autoCapitalize="characters"
                       className="h-12 text-base font-mono"
-                      required
                     />
                   </div>
                   <Button
                     type="submit"
                     className="w-full h-12"
-                    disabled={submitting || !email.trim() || !requestNumber.trim()}
+                    disabled={submitting || !email.trim()}
                   >
                     {submitting ? (
                       <>
