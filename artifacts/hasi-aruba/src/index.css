@@ -364,3 +364,27 @@
     font-family: var(--app-font-display);
   }
 }
+
+/* ── Hero mockup step animation ── */
+@keyframes hasiStepGlow {
+  0%, 28%, 100% {
+    box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.08), 0 2px 4px -2px rgba(0, 0, 0, 0.06);
+  }
+  8%, 20% {
+    box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.08), 0 0 0 2.5px rgba(16, 166, 166, 0.45);
+  }
+}
+
+.hasi-step {
+  animation: hasiStepGlow 9s ease-in-out infinite;
+}
+.hasi-step-1 { animation-delay: 0s; }
+.hasi-step-2 { animation-delay: 3s; }
+.hasi-step-3 { animation-delay: 6s; }
+
+@media (prefers-reduced-motion: reduce) {
+  .hasi-step { animation: none !important; }
+}
+@media (max-width: 767px) {
+  .hasi-step { animation: none !important; }
+}

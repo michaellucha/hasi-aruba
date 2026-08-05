@@ -121,7 +121,7 @@ function HeroMockup({ t }: { t: (key: string) => string }) {
       <div className="relative space-y-3" style={{ zIndex: 1 }}>
         {/* Step 1 — request card */}
         <div
-          className="rounded-2xl p-4 shadow-lg border"
+          className="rounded-2xl p-4 shadow-lg border hasi-step hasi-step-1"
           style={{ background: 'white', borderColor: '#e2e8f0' }}
         >
           <div className="flex items-center gap-3 mb-3">
@@ -141,7 +141,7 @@ function HeroMockup({ t }: { t: (key: string) => string }) {
 
         {/* Step 2 — responses received */}
         <div
-          className="rounded-2xl p-4 shadow-lg border"
+          className="rounded-2xl p-4 shadow-lg border hasi-step hasi-step-2"
           style={{ background: 'white', borderColor: '#e2e8f0' }}
         >
           <p className="text-xs font-semibold mb-3" style={{ color: '#062B4F' }}>{t('landing.hero.mockup.quotesReceived')}</p>
@@ -166,7 +166,7 @@ function HeroMockup({ t }: { t: (key: string) => string }) {
 
         {/* Step 3 — chosen */}
         <div
-          className="rounded-2xl p-4 shadow-lg border-2"
+          className="rounded-2xl p-4 shadow-lg border-2 hasi-step hasi-step-3"
           style={{ background: '#EAF9F7', borderColor: '#10A6A6' }}
         >
           <div className="flex items-center gap-3">
@@ -329,6 +329,27 @@ export default function LandingPage() {
                 <p className="text-xs" style={{ color: '#60758A' }}>
                   {t('landing.hero.trustLine')}
                 </p>
+
+                {/* Made for Aruba badge */}
+                <div className="flex items-center gap-1.5 mt-3">
+                  <svg
+                    viewBox="0 0 42 18"
+                    className="w-7 h-3 flex-shrink-0"
+                    xmlns="http://www.w3.org/2000/svg"
+                    aria-hidden
+                  >
+                    <path
+                      d="M 4,9 C 5,6 8,4 11,3 C 14,2 18,1.5 21,1.5 C 25,1.5 29,2.5 32,4.5 C 35,6.5 37,9 37.5,11 C 38,13 36,14.5 33,14.5 C 29,14.5 24,13 19.5,11.5 C 14,10 8,10 5.5,10.5 C 3.5,11 3.2,11 4,9 Z"
+                      fill="none"
+                      stroke="#10A6A6"
+                      strokeWidth="1.5"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                    />
+                  </svg>
+                  <span className="text-xs font-medium" style={{ color: '#10A6A6', opacity: 0.75 }}>Made for Aruba</span>
+                </div>
+
                 {/* Canva hero illustration — uncomment and replace src when ready
                 <img
                   src="/hero-illustration.webp"
