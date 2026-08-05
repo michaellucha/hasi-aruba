@@ -29,3 +29,6 @@ defaultBucketID = "replit-objstore-21217d2b-5701-4d88-a70c-04e2a89f2e07"
 
 [userenv.shared]
 INDEXNOW_KEY = "aca4b7c982dd441ca78732015b8c6033"
+
+[userenv.production]
+GOOGLE_REDIRECT_URI = "https://hasiaruba.com/api/auth/google/callback"
