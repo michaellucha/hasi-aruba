@@ -72,6 +72,7 @@ import AdminDirectClientOrgsPage from '@/pages/admin/direct-client-orgs';
 import AdminDirectAssignmentDetailPage from '@/pages/admin/direct-assignment-detail';
 import AdminDirectInvoicesPage from '@/pages/admin/direct-invoices';
 import AdminDirectInvoiceDetailPage from '@/pages/admin/direct-invoice-detail';
+import AdminDirectWhatsAppQueuePage from '@/pages/admin/direct-whatsapp-queue';
 import AdminReportedMessagesPage from '@/pages/admin/reported-messages';
 import AdminJobChatPage from '@/pages/admin/job-chat';
 
@@ -294,6 +295,11 @@ function Router() {
       <Route path="/admin/direct/assignments/:id">
         <ProtectedRoute requiredRole="admin" redirectTo="/admin/login">
           <AdminDirectAssignmentDetailPage />
+        </ProtectedRoute>
+      </Route>
+      <Route path="/admin/direct-whatsapp-queue">
+        <ProtectedRoute requiredRole="admin" redirectTo="/admin/login">
+          <AdminDirectWhatsAppQueuePage />
         </ProtectedRoute>
       </Route>
       <Route path="/admin/direct">

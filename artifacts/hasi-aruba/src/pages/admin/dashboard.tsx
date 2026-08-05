@@ -191,6 +191,13 @@ export default function AdminDashboardPage() {
               variant={(o?.whatsappPending ?? 0) > 0 ? 'warning' : 'muted'}
             />
             <MetricTile
+              label="Direct WA Pending"
+              value={o?.directWhatsappPending ?? 0}
+              icon={MessagesSquare}
+              href="/admin/direct-whatsapp-queue"
+              variant={(o?.directWhatsappPending ?? 0) > 0 ? 'warning' : 'muted'}
+            />
+            <MetricTile
               label="Verified Reviews"
               value={o?.verifiedReviews ?? 0}
               icon={Star}

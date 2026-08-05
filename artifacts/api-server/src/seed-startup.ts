@@ -1155,4 +1155,8 @@ export async function runSeed(): Promise<void> {
     }
   }
   logger.info("Schema migration applied: on-call timing_type + on_call_responses table");
+
+  // Migration: whatsapp_sent_at on direct_assignment_invites — tracks whether the admin has
+  // manually sent the WhatsApp invite message for each Hasi Direct invite row.
+  await db.execute(sql`ALTER TABLE direct_assignment_invites ADD COLUMN IF NOT EXISTS whatsapp_sent_at timestamptz`);
 }

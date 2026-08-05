@@ -109,6 +109,7 @@ export const directAssignmentInvitesTable = pgTable("direct_assignment_invites",
   invitedAt: timestamp("invited_at", { withTimezone: true }).notNull().defaultNow(),
   respondedAt: timestamp("responded_at", { withTimezone: true }),
   notes: text("notes"),
+  whatsappSentAt: timestamp("whatsapp_sent_at", { withTimezone: true }),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 });
 

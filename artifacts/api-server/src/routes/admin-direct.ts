@@ -1521,4 +1521,75 @@ router.get("/providers/:providerId/performance", async (req, res) => {
   });
 });
 
+// ─── Direct WhatsApp Queue ────────────────────────────────────────────────────
+
+// GET /api/admin/direct/whatsapp-queue
+// Returns all directAssignmentInvites with status='invited' and whatsappSentAt IS NULL
+router.get("/whatsapp-queue", async (_req, res) => {
+  const rows = await db
+    .select({
+      invite: directAssignmentInvitesTable,
+      assignment: {
+        id: directAssignmentsTable.id,
+        assignmentNumber: directAssignmentsTable.assignmentNumber,
+        title: directAssignmentsTable.title,
+        assignmentType: directAssignmentsTable.assignmentType,
+      },
+      provider: {
+        id: providerProfilesTable.id,
+        displayName: providerProfilesTable.displayName,
+        whatsapp: providerProfilesTable.whatsapp,
+      },
+    })
+    .from(directAssignmentInvitesTable)
+    .leftJoin(directAssignmentsTable, eq(directAssignmentInvitesTable.assignmentId, directAssignmentsTable.id))
+    .leftJoin(providerProfilesTable, eq(directAssignmentInvitesTable.providerId, providerProfilesTable.id))
+    .where(and(
+      eq(directAssignmentInvitesTable.status, "invited"),
+      isNull(directAssignmentInvitesTable.whatsappSentAt),
+    ))
+    .orderBy(desc(directAssignmentInvitesTable.invitedAt));
+
+  const appUrl = process.env.PUBLIC_APP_URL ?? "https://hasiaruba.com";
+
+  const result = rows.map(r => {
+    const providerName = r.provider?.displayName ?? "Provider";
+    const assignmentNumber = r.assignment?.assignmentNumber ?? "";
+    const title = r.assignment?.title ?? "";
+    const assignmentId = r.assignment?.id ?? "";
+    const assignmentType = r.assignment?.assignmentType ?? "direct";
+    const link = `${appUrl}/provider/direct/${assignmentId}`;
+
+    const whatsappMessage = assignmentType === "private_opportunity"
+      ? `Hi ${providerName}, there is a new Hasi Direct job available — ${title} (${assignmentNumber}). View and apply here: ${link}`
+      : `Hi ${providerName}, you have a new Hasi Direct assignment ${assignmentNumber} — ${title}. View and accept here: ${link}`;
+
+    return {
+      id: r.invite.id,
+      providerId: r.invite.providerId,
+      providerName,
+      providerWhatsapp: r.provider?.whatsapp ?? null,
+      assignmentId,
+      assignmentNumber,
+      title,
+      assignmentType,
+      whatsappMessage,
+      invitedAt: r.invite.invitedAt,
+    };
+  });
+
+  res.json(result);
+});
+
+// PATCH /api/admin/direct/whatsapp-queue/:id/mark-sent
+router.patch("/whatsapp-queue/:id/mark-sent", async (req, res) => {
+  const [updated] = await db
+    .update(directAssignmentInvitesTable)
+    .set({ whatsappSentAt: new Date() })
+    .where(eq(directAssignmentInvitesTable.id, req.params.id))
+    .returning();
+  if (!updated) { res.status(404).json({ error: "Not found" }); return; }
+  res.json({ ok: true, whatsappSentAt: updated.whatsappSentAt });
+});
+
 export default router;

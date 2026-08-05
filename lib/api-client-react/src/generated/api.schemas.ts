@@ -697,6 +697,7 @@ export interface AdminOverview {
   confirmationsPending: number;
   disputes: number;
   whatsappPending: number;
+  directWhatsappPending: number;
   pendingProviderBalanceAwg: number;
   overdueStatements: number;
   completedJobs: number;

@@ -12,7 +12,7 @@ import {
 import {
   Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter,
 } from '@/components/ui/dialog';
-import { Handshake, Plus, Search, Building2, ChevronRight, AlertCircle, Sparkles } from 'lucide-react';
+import { Handshake, Plus, Search, Building2, ChevronRight, AlertCircle, Sparkles, MessageSquare } from 'lucide-react';
 
 import { useToast } from '@/hooks/use-toast';
 import { useAuth } from '@/contexts/auth-context';
@@ -90,6 +90,7 @@ export default function AdminDirectPage() {
   const [assignments, setAssignments] = useState<AssignmentSummary[]>([]);
   const [clientOrgs, setClientOrgs] = useState<ClientOrg[]>([]);
   const [approvedProviders, setApprovedProviders] = useState<Provider[]>([]);
+  const [directWaPending, setDirectWaPending] = useState(0);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
   const [filterStatus, setFilterStatus] = useState('all');
@@ -130,10 +131,12 @@ export default function AdminDirectPage() {
       fetch('/api/admin/direct/client-orgs', { headers: authHeaders }).then(r => r.json()),
       fetch('/api/admin/direct/providers?approved=true', { headers: authHeaders }).then(r => r.json()),
       getHasiAssistSettings().catch(() => null),
-    ]).then(([a, o, p, settings]) => {
+      fetch('/api/admin/direct/whatsapp-queue', { headers: authHeaders }).then(r => r.ok ? r.json() : []).catch(() => []),
+    ]).then(([a, o, p, settings, waQueue]) => {
       setAssignments(Array.isArray(a) ? a : []);
       setClientOrgs(Array.isArray(o) ? o : []);
       setApprovedProviders(Array.isArray(p) ? p : []);
+      setDirectWaPending(Array.isArray(waQueue) ? waQueue.length : 0);
       if (settings) {
         setAssistEnabled(!!(settings.assistEnabled && settings.assistJobEnabled));
       }
@@ -379,6 +382,15 @@ export default function AdminDirectPage() {
             </div>
           </div>
           <div className="flex items-center gap-2">
+            <Button variant="outline" size="sm" onClick={() => navigate('/admin/direct-whatsapp-queue')} className="relative">
+              <MessageSquare className="h-4 w-4 mr-1.5" />
+              Direct WhatsApp Queue
+              {directWaPending > 0 && (
+                <span className="ml-1.5 inline-flex items-center justify-center rounded-full bg-amber-500 text-white text-xs font-bold min-w-[18px] h-[18px] px-1 leading-none">
+                  {directWaPending}
+                </span>
+              )}
+            </Button>
             <Button variant="outline" size="sm" onClick={() => navigate('/admin/direct/client-orgs')}>
               <Building2 className="h-4 w-4 mr-1.5" />
               Client Orgs
