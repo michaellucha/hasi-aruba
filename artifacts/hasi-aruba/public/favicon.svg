@@ -1,4 +1,16 @@
 <svg width="180" height="180" viewBox="0 0 180 180" fill="none" xmlns="http://www.w3.org/2000/svg">
-  <rect width="180" height="180" rx="36" fill="#062647"/>
-  <text x="90" y="125" font-family="Inter,Arial,sans-serif" font-weight="700" font-size="96" fill="#FFFFFF" text-anchor="middle">H</text>
+  <!-- Navy background with rounded corners -->
+  <rect width="180" height="180" rx="36" fill="#062B4F"/>
+  <!-- House body -->
+  <rect x="52" y="98" width="76" height="52" rx="3" fill="white"/>
+  <!-- Door -->
+  <rect x="78" y="118" width="24" height="32" rx="3" fill="#062B4F"/>
+  <!-- Left window -->
+  <rect x="59" y="108" width="16" height="14" rx="2" fill="#062B4F" opacity="0.5"/>
+  <!-- Right window -->
+  <rect x="105" y="108" width="16" height="14" rx="2" fill="#062B4F" opacity="0.5"/>
+  <!-- Roof (white filled triangle) -->
+  <polygon points="90,38 28,98 152,98" fill="white"/>
+  <!-- Teal glow accent along roof edges -->
+  <polyline points="28,98 90,38 152,98" fill="none" stroke="#10A6A6" stroke-width="5" stroke-linejoin="round" stroke-linecap="round" opacity="0.85"/>
 </svg>
