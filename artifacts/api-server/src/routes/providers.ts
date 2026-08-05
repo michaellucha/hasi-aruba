@@ -2,7 +2,7 @@ import { Router } from "express";
 import { Readable } from "stream";
 import { db, providerProfilesTable, providerServicesTable, providerAreasTable, reviewsTable, serviceCategoriesTable, arubaAreasTable, providerWorkPhotosTable, providerAgreementsTable } from "@workspace/db";
 import { AGREEMENT_VERSION } from "../lib/agreement";
-import { eq, and, avg, count, sql } from "drizzle-orm";
+import { eq, and, avg, count, sql, inArray } from "drizzle-orm";
 import { requireAuth, type AuthenticatedRequest } from "../lib/auth";
 import { generateId } from "../lib/tokens";
 import { logAudit } from "../lib/audit";
@@ -93,19 +93,30 @@ router.get("/", async (req, res) => {
   }
 
   if (areaId) {
-    const rows = await db.select({ pid: providerAreasTable.providerId })
-      .from(providerAreasTable).where(eq(providerAreasTable.areaId, areaId));
-    const areaProviderIds = rows.map(r => r.pid);
-    providerIds = providerIds! ? providerIds.filter(id => areaProviderIds.includes(id)) : areaProviderIds;
+    const [areaRows, allArubaRows] = await Promise.all([
+      db.select({ pid: providerAreasTable.providerId })
+        .from(providerAreasTable).where(eq(providerAreasTable.areaId, areaId)),
+      db.select({ id: providerProfilesTable.id })
+        .from(providerProfilesTable).where(eq(providerProfilesTable.servesAllAruba, true)),
+    ]);
+    const areaProviderIds = areaRows.map(r => r.pid);
+    const allArubaIds = allArubaRows.map(r => r.id);
+    const combined = [...new Set([...areaProviderIds, ...allArubaIds])];
+    providerIds = providerIds! ? providerIds.filter(id => combined.includes(id)) : combined;
     if (providerIds.length === 0) { res.json({ providers: [], total: 0, page: pageNum, limit: limitNum }); return; }
   }
 
+  const idFilter = providerIds! ? inArray(providerProfilesTable.id, providerIds) : undefined;
+  const whereClause = idFilter
+    ? and(eq(providerProfilesTable.status, "active"), idFilter)
+    : eq(providerProfilesTable.status, "active");
+
   const activeProfiles = await db.select().from(providerProfilesTable)
-    .where(eq(providerProfilesTable.status, "active"))
+    .where(whereClause)
     .limit(limitNum).offset(offset);
 
   const [totalCount] = await db.select({ count: count() }).from(providerProfilesTable)
-    .where(eq(providerProfilesTable.status, "active"));
+    .where(whereClause);
 
   const providers = await Promise.all(activeProfiles.map(p => getProviderPublic(p.id)));
   res.json({ providers: providers.filter(Boolean), total: totalCount.count, page: pageNum, limit: limitNum });
