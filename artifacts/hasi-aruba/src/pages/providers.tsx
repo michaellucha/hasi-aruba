@@ -36,7 +36,7 @@ export default function ProvidersPage() {
       <Header />
       <main className="flex-1">
         {/* Page header */}
-        <div style={{ background: 'linear-gradient(135deg, #F6F1E8 0%, #EAF9F7 100%)' }} className="py-14 sm:py-20">
+        <div style={{ background: 'linear-gradient(135deg, #F6F1E8 0%, #EAF9F7 100%)' }} className="py-8 sm:py-20">
           <div className="container mx-auto px-4 sm:px-6 lg:px-8 max-w-6xl">
             <h1 className="font-display text-4xl sm:text-5xl font-bold mb-3" style={{ color: '#062B4F' }}>
               {t('nav.providers')}
@@ -46,9 +46,9 @@ export default function ProvidersPage() {
             </p>
 
             {/* Filters */}
-            <div className="flex flex-col sm:flex-row gap-3">
+            <div className="grid grid-cols-2 gap-3">
               <Select value={categoryFilter} onValueChange={setCategoryFilter}>
-                <SelectTrigger className="w-full sm:w-64 bg-white" style={{ borderColor: 'rgba(6,43,79,0.15)' }}>
+                <SelectTrigger className="w-full bg-white" style={{ borderColor: 'rgba(6,43,79,0.15)' }}>
                   <SelectValue placeholder={t('providers.filter.allCategories')} />
                 </SelectTrigger>
                 <SelectContent>
@@ -62,7 +62,7 @@ export default function ProvidersPage() {
               </Select>
 
               <Select value={areaFilter} onValueChange={setAreaFilter}>
-                <SelectTrigger className="w-full sm:w-64 bg-white" style={{ borderColor: 'rgba(6,43,79,0.15)' }}>
+                <SelectTrigger className="w-full bg-white" style={{ borderColor: 'rgba(6,43,79,0.15)' }}>
                   <SelectValue placeholder={t('providers.filter.allAreas')} />
                 </SelectTrigger>
                 <SelectContent>
@@ -78,7 +78,7 @@ export default function ProvidersPage() {
           </div>
         </div>
 
-        <div className="container mx-auto px-4 sm:px-6 lg:px-8 max-w-6xl py-10 sm:py-14">
+        <div className="container mx-auto px-4 sm:px-6 lg:px-8 max-w-6xl py-6 sm:py-14">
           {isLoading ? (
             <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-6">
               {Array.from({ length: 6 }).map((_, i) => (
