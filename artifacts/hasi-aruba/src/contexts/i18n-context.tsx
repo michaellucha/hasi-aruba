@@ -625,7 +625,7 @@ const translations: Record<Language, Record<string, string>> = {
     'landing.hero.mockup.submitted': 'Submitted just now',
     'landing.hero.mockup.quotesReceived': '3 responses received',
     'landing.hero.mockup.selected': 'Provider A selected!',
-    'landing.hero.mockup.selectedSub': "They'll contact you within 24 hours",
+    'landing.hero.mockup.selectedSub': 'Usually responds within 3 hours.',
     'landing.hero.mockup.free': 'Free to request',
 
     // Footer
@@ -641,7 +641,7 @@ const translations: Record<Language, Record<string, string>> = {
     // Landing hero
     'landing.hero.label': 'Local service marketplace — Aruba',
     'landing.hero.headline': 'Need maintenance or repairs?',
-    'landing.hero.trustLine': 'Free to request · No account required · Local providers',
+    'landing.hero.trustLine': 'Local professionals · Free to request · No account required',
 
     // Landing sections
     'landing.howitworks.subtitle': 'Submit one request and let qualified providers come to you.',
@@ -1683,7 +1683,7 @@ const translations: Record<Language, Record<string, string>> = {
     'landing.hero.mockup.submitted': 'Enviado ahora mismo',
     'landing.hero.mockup.quotesReceived': '3 respuestas recibidas',
     'landing.hero.mockup.selected': '¡Proveedor A seleccionado!',
-    'landing.hero.mockup.selectedSub': 'Te contactarán en las próximas 24 horas',
+    'landing.hero.mockup.selectedSub': 'Suele responder en menos de 3 horas.',
     'landing.hero.mockup.free': 'Gratis solicitar',
 
     // Footer (ES)
@@ -1699,7 +1699,7 @@ const translations: Record<Language, Record<string, string>> = {
     // Landing hero (ES)
     'landing.hero.label': 'Marketplace de servicios locales — Aruba',
     'landing.hero.headline': '¿Necesitas mantenimiento o reparaciones?',
-    'landing.hero.trustLine': 'Gratis solicitar · Sin cuenta · Proveedores locales',
+    'landing.hero.trustLine': 'Profesionales locales · Gratis solicitar · Sin cuenta',
 
     // Landing sections (ES)
     'landing.howitworks.subtitle': 'Envía una solicitud y deja que los proveedores calificados vengan a ti.',

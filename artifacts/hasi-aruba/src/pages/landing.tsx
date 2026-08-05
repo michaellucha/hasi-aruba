@@ -76,10 +76,49 @@ function categoryIcon(name: string) {
 function HeroMockup({ t }: { t: (key: string) => string }) {
   return (
     <div className="relative w-full max-w-lg mx-auto">
-      {/* Example label */}
-      <p className="text-xs text-center mb-2 font-medium" style={{ color: '#60758A', opacity: 0.6 }}>Example</p>
+      {/* Example request label */}
+      <p className="text-xs text-center mb-2 font-medium" style={{ color: '#60758A', opacity: 0.6 }}>Example request</p>
+
+      {/* Faint Aruba island outline — behind the cards */}
+      <div
+        aria-hidden
+        className="absolute inset-0 pointer-events-none flex items-center justify-center"
+        style={{ zIndex: 0 }}
+      >
+        <svg
+          viewBox="0 0 420 300"
+          className="w-[115%] h-[115%]"
+          xmlns="http://www.w3.org/2000/svg"
+          style={{ opacity: 0.08 }}
+          preserveAspectRatio="xMidYMid meet"
+        >
+          {/*
+            Simplified Aruba silhouette — the island is roughly 3:1 elongated,
+            oriented NW-SE. Northern coast is irregular; southern coast smoother.
+            No tourist imagery — pure geographic outline only.
+          */}
+          <path
+            d="M 42,148
+               C 52,118 72,94 100,76
+               C 126,60 158,50 190,46
+               C 224,42 258,48 286,64
+               C 314,80 334,104 348,126
+               C 360,146 364,164 358,174
+               C 350,186 330,190 304,188
+               C 270,186 230,172 192,158
+               C 152,144 110,132 78,132
+               C 56,132 36,164 42,148 Z"
+            fill="none"
+            stroke="#10A6A6"
+            strokeWidth="2"
+            strokeLinejoin="round"
+            strokeLinecap="round"
+          />
+        </svg>
+      </div>
+
       {/* Card stack visual */}
-      <div className="relative space-y-3">
+      <div className="relative space-y-3" style={{ zIndex: 1 }}>
         {/* Step 1 — request card */}
         <div
           className="rounded-2xl p-4 shadow-lg border"
@@ -143,7 +182,7 @@ function HeroMockup({ t }: { t: (key: string) => string }) {
       {/* Floating badge */}
       <div
         className="absolute -top-3 -right-3 rounded-xl px-3 py-2 shadow-lg text-xs font-bold"
-        style={{ background: '#FFB51B', color: '#062B4F' }}
+        style={{ background: '#FFB51B', color: '#062B4F', zIndex: 2 }}
       >
         {t('landing.hero.mockup.free')}
       </div>
