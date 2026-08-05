@@ -100,7 +100,7 @@ export default function ProvidersPage() {
                   .slice(0, 2);
 
                 return (
-                  <Link key={provider.id} href={`/providers/${provider.id}`}>
+                  <Link key={provider.id} href={`/providers/${provider.id}`} className="min-w-0 block">
                     <div
                       className="group rounded-2xl p-6 cursor-pointer transition-all hover:shadow-lg hover:-translate-y-0.5 flex flex-col h-full"
                       style={{ background: 'white', border: '1.5px solid rgba(6,43,79,0.08)' }}

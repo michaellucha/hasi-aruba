@@ -75,7 +75,7 @@ function categoryIcon(name: string) {
 // Illustrated mockup of the Hasi flow
 function HeroMockup({ t }: { t: (key: string) => string }) {
   return (
-    <div className="relative w-full max-w-lg mx-auto">
+    <div className="relative w-full max-w-lg mx-auto overflow-hidden">
       {/* Example request label */}
       <p className="text-xs text-center mb-2 font-medium" style={{ color: '#60758A', opacity: 0.6 }}>Example request</p>
 
