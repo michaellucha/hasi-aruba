@@ -163,12 +163,11 @@ function PhotoUpload({
         )}
       </div>
 
-      {/* accept="image/*" capture="environment" lets mobile users open camera or gallery */}
+      {/* accept="image/*" without capture lets mobile users choose camera or gallery */}
       <input
         ref={inputRef}
         type="file"
         accept="image/*"
-        capture="environment"
         multiple
         className="hidden"
         onChange={(e) => e.target.files && handleFiles(e.target.files)}

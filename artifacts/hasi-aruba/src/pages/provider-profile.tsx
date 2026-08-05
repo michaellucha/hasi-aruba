@@ -210,7 +210,7 @@ export default function ProviderProfilePage() {
                     style={{ border: '1px solid rgba(6,43,79,0.08)' }}
                   >
                     <img
-                      src={`/api/storage/provider-work-photos/${photo.url.replace(/^\/objects\//, '')}`}
+                      src={photo.url}
                       alt={photo.caption ?? t('providerProfile.gallery')}
                       className="w-full h-full object-cover"
                       loading="lazy"
