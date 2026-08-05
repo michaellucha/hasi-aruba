@@ -119,7 +119,7 @@ router.get("/", async (req, res) => {
     .where(whereClause);
 
   const providers = await Promise.all(activeProfiles.map(p => getProviderPublic(p.id)));
-  res.json({ providers: providers.filter(Boolean), total: totalCount.count, page: pageNum, limit: limitNum });
+  res.json({ data: providers.filter(Boolean), total: totalCount.count, page: pageNum, limit: limitNum });
 });
 
 // GET /api/providers/:id — public profile; :id may be an internal ID or a profileSlug
