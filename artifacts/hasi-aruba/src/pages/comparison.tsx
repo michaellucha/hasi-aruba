@@ -262,9 +262,16 @@ export default function ComparisonPage() {
                 <span className="text-muted-foreground"> — {comparison.title}</span>
               )}
             </p>
-            <h1 className="font-display text-3xl sm:text-4xl font-bold mb-1">
-              {t('comparison.title')}
-            </h1>
+            <div className="flex flex-wrap items-center gap-3 mb-1">
+              <h1 className="font-display text-3xl sm:text-4xl font-bold">
+                {t('comparison.title')}
+              </h1>
+              {isOnCall && (
+                <span className="inline-flex items-center gap-1.5 rounded-full bg-orange-100 px-3 py-1 text-sm font-semibold text-orange-700 border border-orange-200">
+                  ⚡ {lang === 'es' ? 'Solicitud On-Call' : 'On-Call Request'}
+                </span>
+              )}
+            </div>
             {!comparison.selectedProviderId && (
               <p className="text-muted-foreground">{t('comparison.subtitle')}</p>
             )}
