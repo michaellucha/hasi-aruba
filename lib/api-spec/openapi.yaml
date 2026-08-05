@@ -1121,6 +1121,38 @@ paths:
               schema:
                 $ref: "#/components/schemas/AdminProviderDetail"
 
+  /admin/providers/{id}/directory-visibility:
+    patch:
+      operationId: adminUpdateProviderDirectoryVisibility
+      tags: [admin, providers]
+      summary: Admin toggle whether a provider appears in the public directory
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [hidden]
+              properties:
+                hidden:
+                  type: boolean
+      responses:
+        "200":
+          description: Updated visibility
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  isHiddenFromDirectory:
+                    type: boolean
+
   /admin/jobs:
     get:
       operationId: adminListJobs
@@ -1597,6 +1629,8 @@ components:
           type: boolean
         foundingJobsRemaining:
           type: number
+        isHiddenFromDirectory:
+          type: boolean
         workPhotos:
           type: array
           items:
@@ -2714,6 +2748,8 @@ components:
         pendingBalanceAwg:
           type: number
         isPaused:
+          type: boolean
+        isHiddenFromDirectory:
           type: boolean
         createdAt:
           type: string

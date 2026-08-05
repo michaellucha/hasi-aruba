@@ -13,6 +13,7 @@ async function getProviderPublic(providerId: string) {
   const [profile] = await db.select().from(providerProfilesTable).where(eq(providerProfilesTable.id, providerId)).limit(1);
   if (!profile) return null;
   if (profile.status !== "active" && profile.status !== "active_paused") return null;
+  if (profile.isHiddenFromDirectory) return null;
 
   const [services, areas, statsRows, photos] = await Promise.all([
     db.select({
@@ -108,8 +109,8 @@ router.get("/", async (req, res) => {
 
   const idFilter = providerIds! ? inArray(providerProfilesTable.id, providerIds) : undefined;
   const whereClause = idFilter
-    ? and(eq(providerProfilesTable.status, "active"), idFilter)
-    : eq(providerProfilesTable.status, "active");
+    ? and(eq(providerProfilesTable.status, "active"), eq(providerProfilesTable.isHiddenFromDirectory, false), idFilter)
+    : and(eq(providerProfilesTable.status, "active"), eq(providerProfilesTable.isHiddenFromDirectory, false));
 
   const activeProfiles = await db.select().from(providerProfilesTable)
     .where(whereClause)
@@ -142,11 +143,11 @@ router.get("/:id/photos/:photoId", async (req, res) => {
   const { id: providerId, photoId } = req.params;
 
   // Verify the provider is publicly visible before serving any photos
-  const [profile] = await db.select({ status: providerProfilesTable.status })
+  const [profile] = await db.select({ status: providerProfilesTable.status, isHiddenFromDirectory: providerProfilesTable.isHiddenFromDirectory })
     .from(providerProfilesTable)
     .where(eq(providerProfilesTable.id, providerId))
     .limit(1);
-  if (!profile || (profile.status !== "active" && profile.status !== "active_paused")) {
+  if (!profile || (profile.status !== "active" && profile.status !== "active_paused") || profile.isHiddenFromDirectory) {
     res.status(404).json({ error: "Provider not found" });
     return;
   }

@@ -4199,6 +4199,35 @@ export const useAdminUpdateProviderBadges = <TError = ErrorType<unknown>,
       return useMutation(getAdminUpdateProviderBadgesMutationOptions(options));
     }
 
+export const adminUpdateProviderDirectoryVisibility = async (id: string, body: { hidden: boolean }, options?: Parameters<typeof customFetch>[1]): Promise<{ isHiddenFromDirectory: boolean }> => {
+  return customFetch<{ isHiddenFromDirectory: boolean }>(`/api/admin/providers/${id}/directory-visibility`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+    ...options,
+  });
+};
+
+export type AdminUpdateProviderDirectoryVisibilityMutationResult = NonNullable<Awaited<ReturnType<typeof adminUpdateProviderDirectoryVisibility>>>;
+export type AdminUpdateProviderDirectoryVisibilityMutationError = ErrorType<unknown>;
+
+export const getAdminUpdateProviderDirectoryVisibilityMutationOptions = <TError = ErrorType<unknown>, TContext = unknown>(
+  options?: { mutation?: UseMutationOptions<Awaited<ReturnType<typeof adminUpdateProviderDirectoryVisibility>>, TError, { id: string; data: { hidden: boolean } }, TContext>, request?: SecondParameter<typeof customFetch> }
+): UseMutationOptions<Awaited<ReturnType<typeof adminUpdateProviderDirectoryVisibility>>, TError, { id: string; data: { hidden: boolean } }, TContext> => {
+  const mutationKey = ['adminUpdateProviderDirectoryVisibility'];
+  const { mutation: mutationOptions, request: requestOptions } = options ?? {};
+  const mutationFn: MutationFunction<Awaited<ReturnType<typeof adminUpdateProviderDirectoryVisibility>>, { id: string; data: { hidden: boolean } }> = ({ id, data }) => {
+    return adminUpdateProviderDirectoryVisibility(id, data, requestOptions);
+  };
+  return { mutationKey, mutationFn, ...mutationOptions };
+};
+
+export const useAdminUpdateProviderDirectoryVisibility = <TError = ErrorType<unknown>, TContext = unknown>(
+  options?: { mutation?: UseMutationOptions<Awaited<ReturnType<typeof adminUpdateProviderDirectoryVisibility>>, TError, { id: string; data: { hidden: boolean } }, TContext>, request?: SecondParameter<typeof customFetch> }
+): UseMutationResult<Awaited<ReturnType<typeof adminUpdateProviderDirectoryVisibility>>, TError, { id: string; data: { hidden: boolean } }, TContext> => {
+  return useMutation(getAdminUpdateProviderDirectoryVisibilityMutationOptions(options));
+};
+
 export const getAdminListJobsUrl = (params?: AdminListJobsParams,) => {
   const normalizedParams = new URLSearchParams();
 

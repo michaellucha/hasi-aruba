@@ -103,6 +103,7 @@ export interface ProviderProfile {
   quotesFromPhotos?: boolean;
   isFoundingProvider?: boolean;
   foundingJobsRemaining?: number;
+  isHiddenFromDirectory?: boolean;
   workPhotos?: ProviderProfileWorkPhotosItem[];
   createdAt: string;
 }
@@ -787,6 +788,7 @@ export interface AdminProviderDetail {
   completedJobsCount?: number;
   pendingBalanceAwg?: number;
   isPaused?: boolean;
+  isHiddenFromDirectory?: boolean;
   createdAt: string;
 }
 

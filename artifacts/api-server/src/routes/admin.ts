@@ -556,6 +556,19 @@ router.patch("/providers/:id/badges", async (req, res) => {
   res.json({ badges: { emailVerified: p.badgeEmailVerified, phoneVerified: p.badgePhoneVerified, identityVerified: p.badgeIdentityVerified, businessRegVerified: p.badgeBusinessRegVerified, certificationVerified: p.badgeCertificationVerified, hasiPreferred: p.badgeHasiPreferred }, servesAllAruba: p.servesAllAruba });
 });
 
+// PATCH /api/admin/providers/:id/directory-visibility
+router.patch("/providers/:id/directory-visibility", async (req, res) => {
+  const { hidden } = req.body as { hidden: boolean };
+  if (typeof hidden !== "boolean") { res.status(400).json({ error: "hidden must be a boolean" }); return; }
+  const [p] = await db.update(providerProfilesTable)
+    .set({ isHiddenFromDirectory: hidden })
+    .where(eq(providerProfilesTable.id, req.params.id))
+    .returning();
+  if (!p) { res.status(404).json({ error: "Not found" }); return; }
+  await logAudit({ actor: actorEmail(req), actorRole: "admin", action: "update_provider_directory_visibility", entityType: "provider", entityId: req.params.id, description: hidden ? "Hidden from directory" : "Restored to directory" });
+  res.json({ isHiddenFromDirectory: p.isHiddenFromDirectory });
+});
+
 // GET /api/admin/jobs
 router.get("/jobs", async (req, res) => {
   const { status, page = "1", limit = "20" } = req.query as { status?: string; page?: string; limit?: string };

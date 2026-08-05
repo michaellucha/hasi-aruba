@@ -36,6 +36,7 @@ interface Provider {
   badgeHasiPreferred?: boolean;
   servesAllAruba?: boolean;
   hasDirectApproved?: boolean;
+  isHiddenFromDirectory?: boolean;
 }
 
 const STATUS_LABELS: Record<string, { label: string; color: string; icon: typeof Clock }> = {
@@ -174,6 +175,26 @@ export default function AdminProvidersPage() {
           setSelected(prev => prev ? { ...prev, servesAllAruba: value } : null);
           setActionSuccess(value ? 'Provider now serves all Aruba.' : 'Serves-all-Aruba removed.');
         }
+        fetchProviders();
+      }
+    } finally {
+      setActionLoading(false);
+    }
+  };
+
+  const toggleDirectoryVisibility = async (hidden: boolean) => {
+    if (!selected) return;
+    setActionLoading(true);
+    setActionSuccess('');
+    try {
+      const res = await fetch(`/api/admin/providers/${selected.id}/directory-visibility`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify({ hidden }),
+      });
+      if (res.ok) {
+        setSelected(prev => prev ? { ...prev, isHiddenFromDirectory: hidden } : null);
+        setActionSuccess(hidden ? 'Provider hidden from public directory.' : 'Provider restored to public directory.');
         fetchProviders();
       }
     } finally {
@@ -478,6 +499,31 @@ export default function AdminProvidersPage() {
                         <dd className="font-medium">{selected.inspectionPolicy === 'required' ? '✓ Yes' : '✗ No'}</dd>
                       </div>
                     </dl>
+                  </section>
+
+                  {/* Directory visibility */}
+                  <section className="border-t pt-5">
+                    <h3 className="text-sm font-semibold mb-3 flex items-center gap-1.5">
+                      🌐 Public Directory
+                    </h3>
+                    <div className="flex items-center justify-between gap-4 text-sm">
+                      <div>
+                        <p className="font-medium">Hide from public directory</p>
+                        <p className="text-xs text-muted-foreground mt-0.5">
+                          Provider stays active but won't appear on the public Providers page.
+                        </p>
+                        {selected.isHiddenFromDirectory && (
+                          <p className="text-xs font-semibold text-amber-700 mt-1">⚠ Currently hidden from directory</p>
+                        )}
+                      </div>
+                      <button
+                        onClick={() => toggleDirectoryVisibility(!selected.isHiddenFromDirectory)}
+                        disabled={actionLoading}
+                        className={`relative inline-flex h-6 w-11 items-center rounded-full transition-colors flex-shrink-0 ${selected.isHiddenFromDirectory ? 'bg-amber-500' : 'bg-gray-200'}`}
+                      >
+                        <span className={`inline-block h-4 w-4 transform rounded-full bg-white transition-transform ${selected.isHiddenFromDirectory ? 'translate-x-6' : 'translate-x-1'}`} />
+                      </button>
+                    </div>
                   </section>
 
                   {/* Hasi Direct Access */}
