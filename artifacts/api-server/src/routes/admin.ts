@@ -1,5 +1,5 @@
 import { Router } from "express";
-import { db, customerRequestsTable, providerAccountsTable, providerProfilesTable, providerServicesTable, providerAreasTable, requestProviderInvitesTable, providerResponsesTable, jobsTable, reviewsTable, monthlyStatementsTable, statementItemsTable, providerFeeEntriesTable, auditLogsTable, requestStatusHistoryTable, jobStatusHistoryTable, serviceCategoriesTable, arubaAreasTable, platformSettingsTable, requestMediaTable, requestOpportunityEventsTable, jobOriginRecordsTable, providerAgreementsTable, providerInvoiceTemplatesTable, jobConversationsTable, jobConversationParticipantsTable, jobMessagesTable, jobMessageAttachmentsTable, jobMessageReportsTable, jobChatAdminAccessTable, directAssignmentInvitesTable } from "@workspace/db";
+import { db, customerRequestsTable, providerAccountsTable, providerProfilesTable, providerServicesTable, providerAreasTable, requestProviderInvitesTable, providerResponsesTable, jobsTable, reviewsTable, monthlyStatementsTable, statementItemsTable, providerFeeEntriesTable, auditLogsTable, requestStatusHistoryTable, jobStatusHistoryTable, serviceCategoriesTable, arubaAreasTable, platformSettingsTable, requestMediaTable, requestOpportunityEventsTable, jobOriginRecordsTable, providerAgreementsTable, providerInvoiceTemplatesTable, jobConversationsTable, jobConversationParticipantsTable, jobMessagesTable, jobMessageAttachmentsTable, jobMessageReportsTable, jobChatAdminAccessTable, directAssignmentInvitesTable, customerAccountsTable, customerPropertiesTable } from "@workspace/db";
 import { eq, and, desc, count, sum, sql, gte, lt, lte, like, or, inArray, isNull } from "drizzle-orm";
 import { requireAuth, type AuthenticatedRequest } from "../lib/auth";
 import { generateId, generateSecureToken } from "../lib/tokens";
@@ -1294,6 +1294,115 @@ router.post("/test-email", async (req, res) => {
     outboxId: result.outboxId,
     status: result.status,
     error: result.errorMessage ?? null,
+  });
+});
+
+// ── Customer Accounts ────────────────────────────────────────────────────────
+
+// GET /api/admin/customers — paginated list of customer accounts with request + property counts
+router.get("/customers", async (req, res) => {
+  const page = Math.max(1, parseInt(String(req.query.page ?? "1"), 10));
+  const limit = 50;
+  const offset = (page - 1) * limit;
+  const search = String(req.query.search ?? "").trim().toLowerCase();
+
+  const rows = await db
+    .select({
+      id: customerAccountsTable.id,
+      email: customerAccountsTable.email,
+      name: customerAccountsTable.name,
+      phone: customerAccountsTable.phone,
+      googleLinked: customerAccountsTable.googleId,
+      createdAt: customerAccountsTable.createdAt,
+    })
+    .from(customerAccountsTable)
+    .orderBy(desc(customerAccountsTable.createdAt))
+    .limit(limit + 1)
+    .offset(offset);
+
+  const filtered = search
+    ? rows.filter(r => r.email.includes(search) || r.name.toLowerCase().includes(search))
+    : rows;
+
+  const hasMore = filtered.length > limit;
+  const items = filtered.slice(0, limit);
+
+  // Attach counts
+  const ids = items.map(r => r.id);
+  let reqCounts: Array<{ customerId: string | null; count: number }> = [];
+  let propCounts: Array<{ customerId: string; count: number }> = [];
+  if (ids.length > 0) {
+    reqCounts = await db
+      .select({ customerId: customerRequestsTable.customerId, count: count() })
+      .from(customerRequestsTable)
+      .where(inArray(customerRequestsTable.customerId, ids))
+      .groupBy(customerRequestsTable.customerId);
+    propCounts = await db
+      .select({ customerId: customerPropertiesTable.customerId, count: count() })
+      .from(customerPropertiesTable)
+      .where(inArray(customerPropertiesTable.customerId, ids))
+      .groupBy(customerPropertiesTable.customerId);
+  }
+
+  const reqMap = Object.fromEntries(reqCounts.map(r => [r.customerId, r.count]));
+  const propMap = Object.fromEntries(propCounts.map(r => [r.customerId, r.count]));
+
+  res.json({
+    items: items.map(r => ({
+      ...r,
+      googleLinked: !!r.googleLinked,
+      requestCount: reqMap[r.id] ?? 0,
+      propertyCount: propMap[r.id] ?? 0,
+    })),
+    hasMore,
+    page,
+  });
+});
+
+// GET /api/admin/customers/:id — customer detail with requests + properties
+router.get("/customers/:id", async (req, res) => {
+  const [account] = await db
+    .select({
+      id: customerAccountsTable.id,
+      email: customerAccountsTable.email,
+      name: customerAccountsTable.name,
+      phone: customerAccountsTable.phone,
+      preferredLanguage: customerAccountsTable.preferredLanguage,
+      hasPassword: customerAccountsTable.hasPassword,
+      googleLinked: customerAccountsTable.googleId,
+      createdAt: customerAccountsTable.createdAt,
+    })
+    .from(customerAccountsTable)
+    .where(eq(customerAccountsTable.id, req.params.id))
+    .limit(1);
+  if (!account) { res.status(404).json({ error: "Customer not found" }); return; }
+
+  const properties = await db
+    .select()
+    .from(customerPropertiesTable)
+    .where(eq(customerPropertiesTable.customerId, account.id))
+    .orderBy(customerPropertiesTable.createdAt);
+
+  const requests = await db
+    .select({
+      id: customerRequestsTable.id,
+      requestNumber: customerRequestsTable.requestNumber,
+      title: customerRequestsTable.title,
+      status: customerRequestsTable.status,
+      categoryId: customerRequestsTable.categoryId,
+      propertyId: customerRequestsTable.propertyId,
+      statusToken: customerRequestsTable.statusToken,
+      createdAt: customerRequestsTable.createdAt,
+    })
+    .from(customerRequestsTable)
+    .where(eq(customerRequestsTable.customerId, account.id))
+    .orderBy(desc(customerRequestsTable.createdAt))
+    .limit(100);
+
+  res.json({
+    account: { ...account, googleLinked: !!account.googleLinked },
+    properties,
+    requests,
   });
 });
 

@@ -78,6 +78,10 @@ import { pgTable, text, boolean, timestamp, real, integer } from "drizzle-orm/pg
     lastOptionNotifiedAt: timestamp("last_option_notified_at", { withTimezone: true }),
     /** Optional: ID of the provider the customer came from when using a direct profile booking link */
     preferredProviderId: text("preferred_provider_id"),
+    /** Optional: customer account ID — set when a logged-in customer submits or claims this request */
+    customerId: text("customer_id"),
+    /** Optional: property ID — set when the customer selected a saved property during submission */
+    propertyId: text("property_id"),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow().$onUpdate(() => new Date()),
     });

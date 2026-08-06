@@ -382,6 +382,43 @@ async function runSchemaMigrations(): Promise<void> {
 
   logger.info("Schema migration applied: Hasi Direct tables + provider approval flag");
 
+  // Migration: Customer accounts + properties
+  await db.execute(sql`
+    CREATE TABLE IF NOT EXISTS customer_accounts (
+      id text PRIMARY KEY,
+      email text NOT NULL UNIQUE,
+      password_hash text,
+      has_password boolean NOT NULL DEFAULT true,
+      google_id text,
+      name text NOT NULL,
+      phone text,
+      preferred_language text NOT NULL DEFAULT 'en',
+      created_at timestamptz NOT NULL DEFAULT now(),
+      updated_at timestamptz NOT NULL DEFAULT now()
+    )
+  `);
+  await db.execute(sql`
+    CREATE UNIQUE INDEX IF NOT EXISTS customer_accounts_google_id_unique
+    ON customer_accounts(google_id) WHERE google_id IS NOT NULL
+  `);
+  await db.execute(sql`
+    CREATE TABLE IF NOT EXISTS customer_properties (
+      id text PRIMARY KEY,
+      customer_id text NOT NULL REFERENCES customer_accounts(id) ON DELETE CASCADE,
+      label text NOT NULL,
+      address_line text,
+      area_id text,
+      type text NOT NULL DEFAULT 'home',
+      notes text,
+      created_at timestamptz NOT NULL DEFAULT now(),
+      updated_at timestamptz NOT NULL DEFAULT now()
+    )
+  `);
+  await db.execute(sql`CREATE INDEX IF NOT EXISTS customer_properties_customer_id_idx ON customer_properties(customer_id)`);
+  await db.execute(sql`ALTER TABLE customer_requests ADD COLUMN IF NOT EXISTS customer_id text REFERENCES customer_accounts(id) ON DELETE SET NULL`);
+  await db.execute(sql`ALTER TABLE customer_requests ADD COLUMN IF NOT EXISTS property_id text REFERENCES customer_properties(id) ON DELETE SET NULL`);
+  await db.execute(sql`CREATE INDEX IF NOT EXISTS customer_requests_customer_id_idx ON customer_requests(customer_id) WHERE customer_id IS NOT NULL`);
+
   // Migration: provider profileSlug + preferredProviderId on customer_requests
   await db.execute(sql`ALTER TABLE provider_profiles ADD COLUMN IF NOT EXISTS profile_slug text`);
   await db.execute(sql`CREATE UNIQUE INDEX IF NOT EXISTS provider_profiles_profile_slug_idx ON provider_profiles(profile_slug) WHERE profile_slug IS NOT NULL`);

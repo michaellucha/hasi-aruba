@@ -1,5 +1,5 @@
 import { Router, type Request, type Response } from "express";
-import { db, adminAccountsTable, providerAccountsTable, providerProfilesTable } from "@workspace/db";
+import { db, adminAccountsTable, providerAccountsTable, providerProfilesTable, customerAccountsTable } from "@workspace/db";
 import { eq } from "drizzle-orm";
 import { createHash, createHmac, randomBytes, timingSafeEqual } from "crypto";
 import { signToken, verifyToken, requireAuth, type AuthenticatedRequest } from "../lib/auth";
@@ -49,6 +49,7 @@ interface OAuthCookieData {
   accountId?: string; // set for link flows
   codeVerifier: string;
   exp: number;
+  flow?: "provider" | "customer"; // omitted = provider (backward compat)
 }
 
 function signCookieValue(data: OAuthCookieData): string {
@@ -699,6 +700,49 @@ router.get("/google/callback", async (req, res) => {
 
   // ── Login intent ───────────────────────────────────────────────────────────
 
+  // ── Customer Google flow ──────────────────────────────────────────────────
+  if (cookieData.flow === "customer") {
+    const { generateId } = await import("../lib/tokens");
+    // 1a. Existing customer with this Google sub
+    const [custByGoogleId] = await db
+      .select()
+      .from(customerAccountsTable)
+      .where(eq(customerAccountsTable.googleId, googleUser.sub))
+      .limit(1);
+    if (custByGoogleId) {
+      const token = signToken({ sub: custByGoogleId.id, role: "customer", email: custByGoogleId.email });
+      const xcode = createExchangeCode({ token, isNew: false, name: custByGoogleId.name, email: custByGoogleId.email });
+      res.redirect(`${base}/account/google-callback?xcode=${xcode}`);
+      return;
+    }
+    // 1b. Email already registered → link Google and log in
+    const [custByEmail] = await db
+      .select()
+      .from(customerAccountsTable)
+      .where(eq(customerAccountsTable.email, googleUser.email.toLowerCase()))
+      .limit(1);
+    if (custByEmail) {
+      await db.update(customerAccountsTable).set({ googleId: googleUser.sub }).where(eq(customerAccountsTable.id, custByEmail.id));
+      const token = signToken({ sub: custByEmail.id, role: "customer", email: custByEmail.email });
+      const xcode = createExchangeCode({ token, isNew: false, name: custByEmail.name, email: custByEmail.email });
+      res.redirect(`${base}/account/google-callback?xcode=${xcode}`);
+      return;
+    }
+    // 1c. Brand-new customer via Google
+    const accountId = generateId();
+    await db.insert(customerAccountsTable).values({
+      id: accountId,
+      email: googleUser.email.toLowerCase(),
+      hasPassword: false,
+      googleId: googleUser.sub,
+      name: googleUser.name,
+    });
+    const token = signToken({ sub: accountId, role: "customer", email: googleUser.email.toLowerCase() });
+    const xcode = createExchangeCode({ token, isNew: true, name: googleUser.name, email: googleUser.email });
+    res.redirect(`${base}/account/google-callback?xcode=${xcode}`);
+    return;
+  }
+
   // 1. Existing provider with this Google ID
   const [byGoogleId] = await db
     .select()
@@ -871,6 +915,105 @@ router.delete("/google/unlink", requireAuth("provider"), async (req, res) => {
   });
 
   res.json({ success: true });
+});
+
+// ── Customer register / login ─────────────────────────────────────────────────
+
+// POST /api/auth/customer/register
+router.post("/customer/register", async (req, res) => {
+  const { name, email, password } = req.body as { name?: string; email?: string; password?: string };
+  if (!name?.trim() || !email || !password) {
+    res.status(400).json({ error: "Name, email, and password are required" }); return;
+  }
+  if (password.length < 8) {
+    res.status(400).json({ error: "Password must be at least 8 characters" }); return;
+  }
+
+  const normalised = email.toLowerCase().trim();
+  const existing = await db
+    .select({ id: customerAccountsTable.id })
+    .from(customerAccountsTable)
+    .where(eq(customerAccountsTable.email, normalised))
+    .limit(1);
+  if (existing.length > 0) {
+    res.status(409).json({ error: "An account with this email already exists" }); return;
+  }
+
+  const { generateId } = await import("../lib/tokens");
+  const accountId = generateId();
+  await db.insert(customerAccountsTable).values({
+    id: accountId,
+    email: normalised,
+    passwordHash: hashPassword(password),
+    hasPassword: true,
+    name: name.trim().slice(0, 100),
+  });
+
+  const token = signToken({ sub: accountId, role: "customer", email: normalised });
+  res.status(201).json({ token, name: name.trim(), email: normalised });
+});
+
+// POST /api/auth/customer/login
+router.post("/customer/login", async (req, res) => {
+  const { email, password } = req.body as { email?: string; password?: string };
+  if (!email || !password) {
+    res.status(400).json({ error: "Email and password are required" }); return;
+  }
+
+  const [account] = await db
+    .select()
+    .from(customerAccountsTable)
+    .where(eq(customerAccountsTable.email, email.toLowerCase().trim()))
+    .limit(1);
+
+  if (!account) {
+    res.status(401).json({ error: "Invalid email or password" }); return;
+  }
+  if (!account.hasPassword || !account.passwordHash) {
+    res.status(401).json({ error: "This account uses Google sign-in. Please use 'Continue with Google'." }); return;
+  }
+  if (!verifyPassword(password, account.passwordHash)) {
+    res.status(401).json({ error: "Invalid email or password" }); return;
+  }
+
+  const token = signToken({ sub: account.id, role: "customer", email: account.email });
+  res.json({ token, name: account.name, email: account.email });
+});
+
+// GET /api/auth/customer/google — initiate Google OAuth for customer accounts
+// Uses the same callback URI as the provider flow; flow="customer" in the
+// signed cookie tells the callback to look up/create a customer account.
+router.get("/customer/google", (req, res) => {
+  const { clientId } = getGoogleConfig();
+  if (!clientId || !COOKIE_SECRET) {
+    res.status(503).json({ error: "Google OAuth not configured" }); return;
+  }
+
+  const nonce = randomBytes(32).toString("hex");
+  const codeVerifier = randomBytes(32).toString("base64url");
+  const codeChallenge = createHash("sha256").update(codeVerifier).digest("base64url");
+
+  setOAuthCookie(res, {
+    nonce,
+    intent: "login",
+    codeVerifier,
+    exp: Date.now() + 10 * 60_000,
+    flow: "customer",
+  });
+
+  const { redirectUri } = getGoogleConfig();
+  const authUrl = new URL("https://accounts.google.com/o/oauth2/v2/auth");
+  authUrl.searchParams.set("client_id", clientId);
+  authUrl.searchParams.set("redirect_uri", redirectUri);
+  authUrl.searchParams.set("response_type", "code");
+  authUrl.searchParams.set("scope", "openid email profile");
+  authUrl.searchParams.set("state", nonce);
+  authUrl.searchParams.set("code_challenge", codeChallenge);
+  authUrl.searchParams.set("code_challenge_method", "S256");
+  authUrl.searchParams.set("access_type", "online");
+  authUrl.searchParams.set("prompt", "select_account");
+
+  res.redirect(authUrl.toString());
 });
 
 export default router;

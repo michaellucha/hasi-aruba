@@ -84,6 +84,15 @@ import GoogleCallbackPage from '@/pages/provider/google-callback';
 import DesignSystemPage from '@/pages/design-system';
 import NotFound from '@/pages/not-found';
 
+// Customer portal
+import AccountLoginPage from '@/pages/account/login';
+import AccountRegisterPage from '@/pages/account/register';
+import AccountGoogleCallbackPage from '@/pages/account/google-callback';
+import AccountDashboardPage from '@/pages/account/dashboard';
+import AccountProfilePage from '@/pages/account/profile';
+import AccountPropertiesPage from '@/pages/account/properties';
+import PropertyDetailPage from '@/pages/account/property-detail';
+
 const queryClient = new QueryClient({
   defaultOptions: {
     queries: {
@@ -315,6 +324,31 @@ function Router() {
       <Route path="/admin/conversations/:jobId">
         <ProtectedRoute requiredRole="admin" redirectTo="/admin/login">
           <AdminJobChatPage />
+        </ProtectedRoute>
+      </Route>
+
+      {/* Customer portal */}
+      <Route path="/account/login" component={AccountLoginPage} />
+      <Route path="/account/register" component={AccountRegisterPage} />
+      <Route path="/account/google-callback" component={AccountGoogleCallbackPage} />
+      <Route path="/account/properties/:id">
+        <ProtectedRoute requiredRole="customer" redirectTo="/account/login">
+          <PropertyDetailPage />
+        </ProtectedRoute>
+      </Route>
+      <Route path="/account/properties">
+        <ProtectedRoute requiredRole="customer" redirectTo="/account/login">
+          <AccountPropertiesPage />
+        </ProtectedRoute>
+      </Route>
+      <Route path="/account/profile">
+        <ProtectedRoute requiredRole="customer" redirectTo="/account/login">
+          <AccountProfilePage />
+        </ProtectedRoute>
+      </Route>
+      <Route path="/account">
+        <ProtectedRoute requiredRole="customer" redirectTo="/account/login">
+          <AccountDashboardPage />
         </ProtectedRoute>
       </Route>
 

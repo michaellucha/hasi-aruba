@@ -91,6 +91,11 @@ export function Header() {
                       <Link href="/admin">{t('admin.dashboard')}</Link>
                     </DropdownMenuItem>
                   )}
+                  {role === 'customer' && (
+                    <DropdownMenuItem asChild>
+                      <Link href="/account">My Account</Link>
+                    </DropdownMenuItem>
+                  )}
                   <DropdownMenuItem onClick={logout}>{t('nav.logout')}</DropdownMenuItem>
                 </DropdownMenuContent>
               </DropdownMenu>
@@ -189,6 +194,16 @@ export function Header() {
                             className="flex items-center justify-between px-4 py-3 rounded-lg text-sm font-medium text-[#60758A] hover:bg-[#EAF9F7] hover:text-[#062B4F] transition-colors"
                           >
                             {t('provider.dashboard')}
+                            <ChevronRight className="h-4 w-4 opacity-40" />
+                          </Link>
+                        )}
+                        {role === 'customer' && (
+                          <Link
+                            href="/account"
+                            onClick={() => setMobileOpen(false)}
+                            className="flex items-center justify-between px-4 py-3 rounded-lg text-sm font-medium text-[#60758A] hover:bg-[#EAF9F7] hover:text-[#062B4F] transition-colors"
+                          >
+                            My Account
                             <ChevronRight className="h-4 w-4 opacity-40" />
                           </Link>
                         )}

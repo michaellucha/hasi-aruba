@@ -14,7 +14,7 @@ function base64urlDecode(str: string): string {
 
 export interface JwtPayload {
   sub: string; // userId or accountId
-  role: "admin" | "staff" | "provider";
+  role: "admin" | "staff" | "provider" | "customer";
   email: string;
   providerId?: string;
   iat: number;
@@ -51,7 +51,7 @@ export function extractBearerToken(req: Request): string | null {
 }
 
 // Middleware factories
-export function requireAuth(...roles: Array<"admin" | "staff" | "provider">) {
+export function requireAuth(...roles: Array<"admin" | "staff" | "provider" | "customer">) {
   return (req: Request, res: Response, next: NextFunction): void => {
     const token = extractBearerToken(req);
     if (!token) {

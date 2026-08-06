@@ -9,12 +9,13 @@ import { useToast } from '@/hooks/use-toast';
 // an unexpected logout.  The key is derived from the current URL path on each
 // access, so it stays correct even after SPA navigation.
 
-type PortalKey = 'hasi-token-admin' | 'hasi-token-provider';
+type PortalKey = 'hasi-token-admin' | 'hasi-token-provider' | 'hasi-token-customer';
 
 function portalKey(): PortalKey {
-  return window.location.pathname.includes('/admin')
-    ? 'hasi-token-admin'
-    : 'hasi-token-provider';
+  const path = window.location.pathname;
+  if (path.includes('/admin')) return 'hasi-token-admin';
+  if (path.startsWith('/account')) return 'hasi-token-customer';
+  return 'hasi-token-provider';
 }
 
 // Wire the API client so every generated-hook request uses the correct token
@@ -108,9 +109,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const logout = useCallback(() => {
-    // Clear both portal keys so no stale token survives a portal switch.
+    // Clear all portal keys so no stale token survives a portal switch.
     localStorage.removeItem('hasi-token-admin');
     localStorage.removeItem('hasi-token-provider');
+    localStorage.removeItem('hasi-token-customer');
     // Legacy key cleanup.
     localStorage.removeItem('hasi-token');
     localStorage.removeItem('hasi-role');
@@ -149,8 +151,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
               variant: 'destructive',
             });
 
-            const isAdmin = window.location.pathname.includes('/admin/');
-            const loginPath = isAdmin ? '/admin/login' : '/provider/login';
+            const path = window.location.pathname;
+            const loginPath = path.includes('/admin/') ? '/admin/login'
+              : path.startsWith('/account') ? '/account/login'
+              : '/provider/login';
             // Short delay so the toast is visible before the page changes.
             setTimeout(() => { window.location.href = loginPath; }, 800);
           }
