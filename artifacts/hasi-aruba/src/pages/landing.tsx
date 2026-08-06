@@ -285,12 +285,16 @@ export default function LandingPage() {
                   {t('landing.hero.title')}
                 </p>
 
-                <p className="text-base sm:text-lg mb-6 leading-relaxed" style={{ color: '#60758A' }}>
+                {/* Description — short on mobile, full on sm+ */}
+                <p className="block sm:hidden text-base mb-6 leading-relaxed" style={{ color: '#60758A' }}>
+                  Describe the job, compare local professionals, and choose who works for you.
+                </p>
+                <p className="hidden sm:block text-base sm:text-lg mb-6 leading-relaxed" style={{ color: '#60758A' }}>
                   {t('landing.hero.subtitle')}
                 </p>
 
-                {/* Service indicator pills */}
-                <div className="flex flex-wrap gap-2 mb-6">
+                {/* Service indicator pills — desktop only */}
+                <div className="hidden sm:flex flex-wrap gap-2 mb-6">
                   {[
                     { icon: '🔨', label: 'Handyman' },
                     { icon: '❄️', label: 'Air Conditioning' },
@@ -314,7 +318,8 @@ export default function LandingPage() {
                       <ArrowRight className="h-5 w-5" />
                     </Button>
                   </Link>
-                  <Link href="/apply">
+                  {/* Apply as Provider — desktop only; available in mobile menu */}
+                  <Link href="/apply" className="hidden sm:inline-flex">
                     <Button
                       size="lg"
                       variant="outline"
@@ -326,28 +331,29 @@ export default function LandingPage() {
                   </Link>
                 </div>
 
-                <p className="text-xs" style={{ color: '#60758A' }}>
-                  {t('landing.hero.trustLine')}
-                </p>
-
-                {/* Made for Aruba badge */}
-                <div className="flex items-center gap-1.5 mt-3">
-                  <svg
-                    viewBox="0 0 42 18"
-                    className="w-7 h-3 flex-shrink-0"
-                    xmlns="http://www.w3.org/2000/svg"
-                    aria-hidden
-                  >
-                    <path
-                      d="M 4,9 C 5,6 8,4 11,3 C 14,2 18,1.5 21,1.5 C 25,1.5 29,2.5 32,4.5 C 35,6.5 37,9 37.5,11 C 38,13 36,14.5 33,14.5 C 29,14.5 24,13 19.5,11.5 C 14,10 8,10 5.5,10.5 C 3.5,11 3.2,11 4,9 Z"
-                      fill="none"
-                      stroke="#10A6A6"
-                      strokeWidth="1.5"
-                      strokeLinecap="round"
-                      strokeLinejoin="round"
-                    />
-                  </svg>
-                  <span className="text-xs font-medium" style={{ color: '#10A6A6', opacity: 0.75 }}>Made for Aruba</span>
+                {/* Trust line + Made for Aruba — desktop only; shown below mockup on mobile */}
+                <div className="hidden sm:block">
+                  <p className="text-xs" style={{ color: '#60758A' }}>
+                    {t('landing.hero.trustLine')}
+                  </p>
+                  <div className="flex items-center gap-1.5 mt-3">
+                    <svg
+                      viewBox="0 0 42 18"
+                      className="w-7 h-3 flex-shrink-0"
+                      xmlns="http://www.w3.org/2000/svg"
+                      aria-hidden
+                    >
+                      <path
+                        d="M 4,9 C 5,6 8,4 11,3 C 14,2 18,1.5 21,1.5 C 25,1.5 29,2.5 32,4.5 C 35,6.5 37,9 37.5,11 C 38,13 36,14.5 33,14.5 C 29,14.5 24,13 19.5,11.5 C 14,10 8,10 5.5,10.5 C 3.5,11 3.2,11 4,9 Z"
+                        fill="none"
+                        stroke="#10A6A6"
+                        strokeWidth="1.5"
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                      />
+                    </svg>
+                    <span className="text-xs font-medium" style={{ color: '#10A6A6', opacity: 0.75 }}>Made for Aruba</span>
+                  </div>
                 </div>
 
                 {/* Canva hero illustration — uncomment and replace src when ready
@@ -363,8 +369,33 @@ export default function LandingPage() {
               </div>
 
               {/* Right — illustrated mockup */}
-              <div className="flex justify-center lg:justify-end">
+              <div className="flex flex-col items-center lg:items-end gap-4">
                 <HeroMockup t={t} />
+
+                {/* Trust line + Made for Aruba — mobile only; shown above on sm+ */}
+                <div className="sm:hidden text-center">
+                  <p className="text-xs" style={{ color: '#60758A' }}>
+                    {t('landing.hero.trustLine')}
+                  </p>
+                  <div className="flex items-center justify-center gap-1.5 mt-2">
+                    <svg
+                      viewBox="0 0 42 18"
+                      className="w-7 h-3 flex-shrink-0"
+                      xmlns="http://www.w3.org/2000/svg"
+                      aria-hidden
+                    >
+                      <path
+                        d="M 4,9 C 5,6 8,4 11,3 C 14,2 18,1.5 21,1.5 C 25,1.5 29,2.5 32,4.5 C 35,6.5 37,9 37.5,11 C 38,13 36,14.5 33,14.5 C 29,14.5 24,13 19.5,11.5 C 14,10 8,10 5.5,10.5 C 3.5,11 3.2,11 4,9 Z"
+                        fill="none"
+                        stroke="#10A6A6"
+                        strokeWidth="1.5"
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                      />
+                    </svg>
+                    <span className="text-xs font-medium" style={{ color: '#10A6A6', opacity: 0.75 }}>Made for Aruba</span>
+                  </div>
+                </div>
               </div>
             </div>
           </div>
