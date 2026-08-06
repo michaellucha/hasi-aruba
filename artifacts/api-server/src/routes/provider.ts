@@ -1427,19 +1427,10 @@ router.post("/invoices/:id/generate", async (req, res) => {
   const [invoice] = await db.select().from(invoicesTable).where(and(eq(invoicesTable.id, req.params.id), eq(invoicesTable.providerId, pid))).limit(1);
   if (!invoice) { res.status(404).json({ error: "Invoice not found" }); return; }
 
-  // In MVP: mark as generated, charge AWG 1 fee if not already charged
-  const [settings] = await db.select().from(platformSettingsTable).where(eq(platformSettingsTable.id, "singleton")).limit(1).catch(() => [null]);
-  const fee = (settings as any)?.invoiceGenerationFeeAwg ?? 1.0;
+  // Mark as generated — no fee charged
   const updates: Record<string, unknown> = { status: "generated", generatedAt: new Date() };
-  if (!invoice.generationFeeCharged) {
-    updates["generationFeeCharged"] = true;
-    await db.insert(providerFeeEntriesTable).values({
-      id: generateId(), providerId: pid, jobId: invoice.jobId, entryType: "invoice_fee",
-      amountAwg: fee, description: `Invoice generation fee — ${invoice.invoiceNumber}`,
-    });
-  }
   const [updated] = await db.update(invoicesTable).set(updates).where(eq(invoicesTable.id, invoice.id)).returning();
-  res.json({ ...updated, items: JSON.parse((updated.itemsJson as string) ?? "[]"), message: `Invoice generated. AWG ${fee.toFixed(2)} fee charged.` });
+  res.json({ ...updated, items: JSON.parse((updated.itemsJson as string) ?? "[]"), message: "Invoice generated." });
 });
 
 // GET /api/provider/balance

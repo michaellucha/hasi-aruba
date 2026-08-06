@@ -962,7 +962,6 @@ const translations: Record<Language, Record<string, string>> = {
     // Invoices page
     'invoices.subtitle':                      'Create and manage professional invoices',
     'invoices.create':                        'New Invoice',
-    'invoices.feeNotice':                     'AWG 1.00 is charged when you generate a final invoice. Draft invoices are free.',
     'invoices.empty':                         'No invoices yet',
     'invoices.emptyDesc':                     'Create professional invoices for your completed jobs',
     'invoices.generate':                      'Generate',
@@ -2056,7 +2055,6 @@ const translations: Record<Language, Record<string, string>> = {
     // Invoices page (ES)
     'invoices.subtitle':                      'Crea y gestiona facturas profesionales',
     'invoices.create':                        'Nueva Factura',
-    'invoices.feeNotice':                     'Se cobra AWG 1.00 al generar una factura final. Los borradores son gratuitos.',
     'invoices.empty':                         'Sin facturas aún',
     'invoices.emptyDesc':                     'Crea facturas profesionales para tus trabajos completados',
     'invoices.generate':                      'Generar',

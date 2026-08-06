@@ -15,7 +15,6 @@ router.get("/", async (_req, res) => {
       hasiSupportEmail: "support@hasiaruba.com",
       hasiPublicUrl: "https://hasiaruba.com",
       billingCutoffDay: 26,
-      invoiceGenerationFeeAwg: 1.0,
       foundingProviderEnabled: true,
       foundingProviderFreeJobs: 2,
       preferredProviderEarlyAccessMinutes: 30,

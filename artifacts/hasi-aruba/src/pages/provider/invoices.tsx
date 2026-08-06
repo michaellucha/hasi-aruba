@@ -9,7 +9,7 @@ import { EmptyState } from '@/components/empty-state';
 import { useAuth } from '@/contexts/auth-context';
 import { useI18n } from '@/contexts/i18n-context';
 import { useToast } from '@/hooks/use-toast';
-import { FileSpreadsheet, Plus, Trash2, Loader2, AlertCircle, CheckCircle2, ChevronRight, DollarSign } from 'lucide-react';
+import { FileSpreadsheet, Plus, Trash2, Loader2, CheckCircle2, ChevronRight, DollarSign } from 'lucide-react';
 import { HasiAssistPanel } from '@/components/hasi-assist/HasiAssistPanel';
 
 // ─── Types ────────────────────────────────────────────────────────────────────
@@ -160,11 +160,6 @@ function CreateInvoiceForm({ onCreated }: { onCreated: () => void }) {
     <Card>
       <CardHeader className="pb-4">
         <CardTitle className="text-base">{t('invoices.create')}</CardTitle>
-        {/* Fee notice */}
-        <div className="flex items-start gap-2 p-3 rounded-lg bg-amber-50 border border-amber-200 text-xs text-amber-800 mt-1">
-          <AlertCircle className="h-3.5 w-3.5 shrink-0 mt-0.5" />
-          <span>{t('invoices.feeNotice')}</span>
-        </div>
       </CardHeader>
       <CardContent className="space-y-5">
         {/* Customer info */}

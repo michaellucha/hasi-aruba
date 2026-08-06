@@ -12,7 +12,6 @@ interface PlatformSettings {
   hasiSupportEmail: string;
   hasiPublicUrl: string;
   billingCutoffDay: number;
-  invoiceGenerationFeeAwg: number;
   foundingProviderEnabled: boolean;
   foundingProviderFreeJobs: number;
   preferredProviderEarlyAccessMinutes: number;
@@ -130,10 +129,6 @@ export default function AdminSettingsPage() {
                 <div className="space-y-1.5">
                   <Label htmlFor="cutoff-day">Billing cutoff day (1–28)</Label>
                   <Input id="cutoff-day" type="number" min={1} max={28} value={settings.billingCutoffDay} onChange={e => update('billingCutoffDay', parseInt(e.target.value) || 26)} className="max-w-[120px]" />
-                </div>
-                <div className="space-y-1.5">
-                  <Label htmlFor="invoice-fee">Invoice generation fee (AWG)</Label>
-                  <Input id="invoice-fee" type="number" step="0.01" min={0} value={settings.invoiceGenerationFeeAwg} onChange={e => update('invoiceGenerationFeeAwg', parseFloat(e.target.value) || 1)} className="max-w-[160px]" />
                 </div>
               </CardContent>
             </Card>
