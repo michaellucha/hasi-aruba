@@ -392,7 +392,7 @@ router.get("/assignments/:id/pdf/proof", async (req, res) => {
       invoiceNumber: a.assignmentNumber ?? req.params.id,
       invoiceDate: today,
       currency: row.org?.defaultCurrency ?? "AWG",
-      jobs: [{ assignmentNumber: a.assignmentNumber ?? "", propertyName: a.propertyName ?? "", completionDate: a.completionDate, description: a.completionDescription ?? "", breakdownItems, completionPhotoBuffers: photoBuffers, receiptPhotoBuffer }],
+      jobs: [{ assignmentNumber: a.assignmentNumber ?? "", propertyName: a.propertyName ?? "", serviceDate: a.completionDate ?? today, description: a.completionDescription ?? "", breakdownItems, completionPhotoBuffers: photoBuffers, receiptPhotoBuffer }],
     });
     const filename = `proof-${a.assignmentNumber ?? req.params.id}-${today}.pdf`;
     res.setHeader("Content-Type", "application/pdf");

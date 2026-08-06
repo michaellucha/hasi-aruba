@@ -2,7 +2,7 @@
  * Hasi Direct — PDF generators.
  *
  * generateInvoicePdf  → provider-branded invoice with no Hasi branding.
- * generateProofOfWorkPdf → per-job completion evidence with embedded photos.
+ * generateWorkReportPdf → per-job completion evidence with embedded photos.
  *
  * Both return a Buffer you can upload to object storage.
  */
@@ -14,24 +14,34 @@ import sharp from "sharp";
 export interface InvoiceLineItem {
   assignmentNumber: string;
   propertyName: string;
-  completionDate: string;
+  serviceDate: string;
+  serviceCategory?: string;
   description: string;
+  /** Labour component of the job total */
+  labourAmount: number;
+  /** Materials + reimbursable expenses component */
+  materialsAmount: number;
+  /** Full job total (labourAmount + materialsAmount) */
   amount: number;
-  /** Materials/breakdown items — shown below the description row */
+  /** Itemised breakdown for the materials section */
   materials?: { label: string; amount: number }[];
 }
 
 export interface InvoicePdfData {
+  // Invoice type — drives the document title
+  invoiceType?: string; // 'general_maintenance' | 'air_conditioning'
   // Provider
-  legalName: string;
-  contactPerson?: string; // "First Last" shown beneath the company name
-  kvkOrPersoonsnummer?: string; // display as-is (pre-formatted by caller)
+  companyName: string;                  // primary identity line (large)
+  contactPerson?: string;               // "First Last" shown as "Contact person: ..."
+  kvkOrPersoonsnummer?: string;
   businessAddress?: string;
   invoiceEmail?: string;
   invoicePhone?: string;
-  accountHolderName?: string;
+  taxInfo?: string;                     // e.g. "VAT: NL123456789B01"
   bankName?: string;
-  bankAccountNumber?: string; // full (not masked) for use in finalized invoice
+  accountHolderName?: string;
+  bankAccountNumber?: string;
+  currency: string;
   paymentInstructions?: string;
   invoiceNotes?: string;
   // Branding
@@ -41,7 +51,7 @@ export interface InvoicePdfData {
   invoiceNumber: string;
   invoiceDate: string;
   billingPeriod?: string;
-  currency: string;
+  paymentTerms?: string;               // e.g. "Net 30"
   language: string;
   // Client org
   clientOrgName: string;
@@ -49,25 +59,49 @@ export interface InvoicePdfData {
   clientFinanceEmail: string;
   // Financials
   lineItems: InvoiceLineItem[];
-  subtotal: number;
+  labourSubtotal: number;
+  materialsSubtotal: number;
+  subtotal: number;                    // = labourSubtotal + materialsSubtotal
   taxAmount: number;
   taxDescription?: string;
   totalAmount: number;
+  amountPaid?: number;
+  remainingBalance?: number;
 }
 
 export interface ProofJobData {
   assignmentNumber: string;
   propertyName: string;
-  completionDate: string;
+  serviceDate: string;
+  serviceCategory?: string;
   description: string;
+  providerCompanyName?: string;
+  providerLegalName?: string;
   breakdownItems: { label: string; amount: number }[];
+  beforePhotoBuffers?: { buffer: Buffer; mimeType: string }[];
+  progressPhotoBuffers?: { buffer: Buffer; mimeType: string }[];
   completionPhotoBuffers: { buffer: Buffer; mimeType: string }[];
   receiptPhotoBuffer?: { buffer: Buffer; mimeType: string };
 }
 
+export interface WorkReportPdfData {
+  /** 'general_maintenance' | 'air_conditioning' — drives the document title */
+  invoiceType?: string;
+  providerCompanyName: string;
+  providerLegalName?: string;
+  clientOrgName: string;
+  invoiceNumber: string;
+  invoiceDate: string;
+  currency: string;
+  jobs: ProofJobData[];
+}
+
+// ─── Backwards-compat alias ───────────────────────────────────────────────────
+// The admin-direct route still imports generateProofOfWorkPdf by the old name.
+
 export interface ProofOfWorkPdfData {
   providerName: string;
-  contactPerson?: string; // "First Last" shown beneath provider name
+  contactPerson?: string;
   clientOrgName: string;
   invoiceNumber: string;
   invoiceDate: string;
@@ -91,7 +125,17 @@ function pdfToBuffer(doc: InstanceType<typeof PDFDocument>): Promise<Buffer> {
   });
 }
 
-// Colour palette — neutral, professional, no Hasi colours
+function invoiceTypeLabel(invoiceType?: string): string {
+  if (invoiceType === "air_conditioning") return "Air Conditioning Invoice";
+  return "General Maintenance Invoice";
+}
+
+function workReportTypeLabel(invoiceType?: string): string {
+  if (invoiceType === "air_conditioning") return "Air Conditioning Work Report";
+  return "General Maintenance Work Report";
+}
+
+// Colour palette — neutral, professional, no platform colours
 const BASE_COLORS = {
   black: "#1A1A1A",
   darkGray: "#4A4A4A",
@@ -105,7 +149,7 @@ function buildColors(invoiceColor?: string) {
   return { ...BASE_COLORS, accent: invoiceColor || "#1a56db" };
 }
 
-// Default palette used by proof-of-work PDF (no per-provider accent color)
+// Default palette used by work-report PDF (no per-provider accent color)
 const COLORS = buildColors();
 
 const FONT_REGULAR = "Helvetica";
@@ -120,8 +164,14 @@ export async function generateInvoicePdf(data: InvoicePdfData): Promise<Buffer> 
   const pageWidth = doc.page.width;
   const contentWidth = pageWidth - PAGE_MARGIN * 2;
 
+  // ── Document title (invoice type) ────────────────────────────────────────────
+  const typeLabel = invoiceTypeLabel(data.invoiceType);
+  doc.font(FONT_BOLD).fontSize(20).fillColor(COLORS.black)
+    .text(typeLabel, PAGE_MARGIN, PAGE_MARGIN, { width: contentWidth });
+  let currentTopY = doc.y + 14;
+
   // ── Header ──────────────────────────────────────────────────────────────────
-  const headerY = PAGE_MARGIN;
+  const headerY = currentTopY;
 
   // Logo (top-left, before text if present)
   let logoHeight = 0;
@@ -129,32 +179,33 @@ export async function generateInvoicePdf(data: InvoicePdfData): Promise<Buffer> 
     try {
       const maxLogoW = contentWidth * 0.35;
       const maxLogoH = 48;
-      // Read the intrinsic dimensions so we can calculate the actual rendered height.
-      // PDFKit's `fit` option scales proportionally, so a wide logo renders shorter than maxLogoH.
       const imgMeta = await sharp(data.logoBuffer).metadata();
       const nativeW = imgMeta.width ?? maxLogoW;
       const nativeH = imgMeta.height ?? maxLogoH;
       const scale = Math.min(maxLogoW / nativeW, maxLogoH / nativeH);
       const renderedH = nativeH * scale;
       doc.image(data.logoBuffer, PAGE_MARGIN, headerY, { fit: [maxLogoW, maxLogoH] });
-      logoHeight = Math.ceil(renderedH) + 14; // 14pt gap (ceil guards float rounding so name never overlaps logo)
+      logoHeight = Math.ceil(renderedH) + 14;
     } catch {
       // If logo embedding fails, continue without it
     }
   }
 
   // Provider identity (left)
-  doc.font(FONT_BOLD).fontSize(18).fillColor(COLORS.black)
-    .text(data.legalName, PAGE_MARGIN, headerY + logoHeight, { width: contentWidth * 0.55 });
+  doc.font(FONT_BOLD).fontSize(16).fillColor(COLORS.black)
+    .text(data.companyName, PAGE_MARGIN, headerY + logoHeight, { width: contentWidth * 0.55 });
 
   if (data.contactPerson) {
     doc.font(FONT_REGULAR).fontSize(9).fillColor(COLORS.darkGray)
       .text(`Contact person: ${data.contactPerson}`, PAGE_MARGIN, doc.y + 2, { width: contentWidth * 0.55 });
   }
-
   if (data.kvkOrPersoonsnummer) {
     doc.font(FONT_REGULAR).fontSize(9).fillColor(COLORS.darkGray)
       .text(data.kvkOrPersoonsnummer, PAGE_MARGIN, doc.y + 2, { width: contentWidth * 0.55 });
+  }
+  if (data.taxInfo) {
+    doc.font(FONT_REGULAR).fontSize(9).fillColor(COLORS.darkGray)
+      .text(data.taxInfo, PAGE_MARGIN, doc.y + 2, { width: contentWidth * 0.55 });
   }
   if (data.businessAddress) {
     doc.font(FONT_REGULAR).fontSize(9).fillColor(COLORS.darkGray)
@@ -169,6 +220,23 @@ export async function generateInvoicePdf(data: InvoicePdfData): Promise<Buffer> 
       .text(data.invoicePhone, PAGE_MARGIN, doc.y + 1, { width: contentWidth * 0.55 });
   }
 
+  // Banking info (left, below contact details)
+  const bankInfoY = doc.y + 8;
+  if (data.bankName) {
+    doc.font(FONT_REGULAR).fontSize(9).fillColor(COLORS.darkGray)
+      .text(`Bank: ${data.bankName}`, PAGE_MARGIN, bankInfoY, { width: contentWidth * 0.55 });
+  }
+  if (data.accountHolderName) {
+    doc.font(FONT_REGULAR).fontSize(9).fillColor(COLORS.darkGray)
+      .text(`Account holder: ${data.accountHolderName}`, PAGE_MARGIN, doc.y + 1, { width: contentWidth * 0.55 });
+  }
+  if (data.bankAccountNumber) {
+    doc.font(FONT_REGULAR).fontSize(9).fillColor(COLORS.darkGray)
+      .text(`Account number: ${data.bankAccountNumber}`, PAGE_MARGIN, doc.y + 1, { width: contentWidth * 0.55 });
+  }
+  doc.font(FONT_REGULAR).fontSize(9).fillColor(COLORS.darkGray)
+    .text(`Currency: ${data.currency}`, PAGE_MARGIN, doc.y + 1, { width: contentWidth * 0.55 });
+
   // Invoice meta box (right)
   const boxRight = pageWidth - PAGE_MARGIN;
   const boxLeft = boxRight - 210;
@@ -177,6 +245,7 @@ export async function generateInvoicePdf(data: InvoicePdfData): Promise<Buffer> 
     ["INVOICE", data.invoiceNumber],
     ["Date", data.invoiceDate],
     ...(data.billingPeriod ? [["Period", data.billingPeriod] as [string, string]] : []),
+    ...(data.paymentTerms ? [["Terms", data.paymentTerms] as [string, string]] : []),
     ["Currency", data.currency],
   ];
   let boxY = boxTop;
@@ -214,55 +283,57 @@ export async function generateInvoicePdf(data: InvoicePdfData): Promise<Buffer> 
   // ── Line Items Table ─────────────────────────────────────────────────────────
   currentY = doc.y + 24;
 
-  // Column layout
-  // colX.amount = pageWidth - PAGE_MARGIN - colW.amount = 595.28 - 50 - 80 = 465.28
-  // colX.description + colW.desc must stay below colX.amount — currently 325 + 130 = 455, giving a 10pt gap.
-  const colW = { ref: 70, property: 120, date: 70, desc: 130, amount: 80 };
-  const colX = {
-    ref: PAGE_MARGIN,
-    property: PAGE_MARGIN + colW.ref + 5,
-    date: PAGE_MARGIN + colW.ref + 5 + colW.property + 5,
-    description: PAGE_MARGIN + colW.ref + 5 + colW.property + 5 + colW.date + 5,
-    amount: pageWidth - PAGE_MARGIN - colW.amount,
+  // Columns: REF # | PROPERTY | DATE | DESCRIPTION | LABOUR | MATERIALS | TOTAL
+  // Total content width ≈ 495pt
+  const colW = {
+    ref:         55,
+    property:    95,
+    date:        55,
+    description: 120,
+    labour:      55,
+    materials:   55,
+    total:       60,
   };
-  const ROW_PAD = 8; // vertical padding inside each row
-  const MAT_LINE_H = 12; // height per material line
+  const colX = {
+    ref:         PAGE_MARGIN,
+    property:    PAGE_MARGIN + colW.ref + 4,
+    date:        PAGE_MARGIN + colW.ref + 4 + colW.property + 4,
+    description: PAGE_MARGIN + colW.ref + 4 + colW.property + 4 + colW.date + 4,
+    labour:      PAGE_MARGIN + colW.ref + 4 + colW.property + 4 + colW.date + 4 + colW.description + 4,
+    materials:   PAGE_MARGIN + colW.ref + 4 + colW.property + 4 + colW.date + 4 + colW.description + 4 + colW.labour + 4,
+    total:       pageWidth - PAGE_MARGIN - colW.total,
+  };
+
+  const ROW_PAD = 8;
+  const CAT_LINE_H = 11;
+  const MAT_LINE_H = 12;
 
   const drawTableHeader = (y: number) => {
     doc.rect(PAGE_MARGIN, y - 4, contentWidth, 22).fill(COLORS.black);
-    doc.font(FONT_BOLD).fontSize(8).fillColor(COLORS.white);
-    doc.text("REF #",       colX.ref + 4,         y + 2, { width: colW.ref });
+    doc.font(FONT_BOLD).fontSize(7).fillColor(COLORS.white);
+    doc.text("REF #",       colX.ref + 2,         y + 2, { width: colW.ref });
     doc.text("PROPERTY",    colX.property,          y + 2, { width: colW.property });
     doc.text("DATE",        colX.date,              y + 2, { width: colW.date });
-    doc.text("DESCRIPTION", colX.description,       y + 2, { width: colW.desc });
-    doc.text("AMOUNT",      colX.amount,            y + 2, { width: colW.amount, align: "right" });
+    doc.text("DESCRIPTION", colX.description,       y + 2, { width: colW.description });
+    doc.text("LABOUR",      colX.labour,            y + 2, { width: colW.labour, align: "right" });
+    doc.text("MATERIALS",   colX.materials,          y + 2, { width: colW.materials, align: "right" });
+    doc.text("TOTAL",       colX.total,              y + 2, { width: colW.total, align: "right" });
     return y + 22;
   };
 
-  // Draw initial header
-  doc.rect(PAGE_MARGIN, currentY - 4, contentWidth, 22).fill(COLORS.black);
-  doc.font(FONT_BOLD).fontSize(8).fillColor(COLORS.white);
-  doc.text("REF #",       colX.ref + 4,         currentY + 2, { width: colW.ref });
-  doc.text("PROPERTY",    colX.property,          currentY + 2, { width: colW.property });
-  doc.text("DATE",        colX.date,              currentY + 2, { width: colW.date });
-  doc.text("DESCRIPTION", colX.description,       currentY + 2, { width: colW.desc });
-  doc.text("AMOUNT",      colX.amount,            currentY + 2, { width: colW.amount, align: "right" });
-  currentY += 22;
+  currentY = drawTableHeader(currentY);
 
-  // Bottom threshold — leave room for at least the totals block (~120px) before forcing a new page
   const pageBottom = doc.page.height - PAGE_MARGIN;
   let rowColorIdx = 0;
 
-  // Rows — dynamic height based on description wrapping + materials
   data.lineItems.forEach((item) => {
-    // Measure description height
     doc.font(FONT_REGULAR).fontSize(8);
-    const descH = doc.heightOfString(item.description || " ", { width: colW.desc });
+    const catH = item.serviceCategory ? CAT_LINE_H : 0;
+    const descH = doc.heightOfString(item.description || " ", { width: colW.description });
     const matCount = item.materials?.length ?? 0;
-    const matSectionH = matCount > 0 ? (6 + matCount * MAT_LINE_H) : 0; // small gap + lines
-    const rowH = Math.max(28, ROW_PAD + descH + matSectionH + ROW_PAD);
+    const matSectionH = matCount > 0 ? (6 + matCount * MAT_LINE_H) : 0;
+    const rowH = Math.max(28, ROW_PAD + catH + descH + matSectionH + ROW_PAD);
 
-    // Page break check
     if (currentY + rowH > pageBottom) {
       doc.addPage();
       currentY = PAGE_MARGIN;
@@ -275,112 +346,115 @@ export async function generateInvoicePdf(data: InvoicePdfData): Promise<Buffer> 
 
     const cellY = currentY + ROW_PAD;
 
-    // Ref (bold accent link-style)
-    doc.font(FONT_BOLD).fontSize(8).fillColor(COLORS.accent)
-      .text(item.assignmentNumber, colX.ref + 4, cellY, { width: colW.ref });
+    // Ref
+    doc.font(FONT_BOLD).fontSize(7).fillColor(COLORS.accent)
+      .text(item.assignmentNumber, colX.ref + 2, cellY, { width: colW.ref });
 
     // Property
-    doc.font(FONT_REGULAR).fontSize(8).fillColor(COLORS.black)
+    doc.font(FONT_REGULAR).fontSize(7).fillColor(COLORS.black)
       .text(item.propertyName, colX.property, cellY, { width: colW.property });
 
     // Date
-    doc.font(FONT_REGULAR).fontSize(8).fillColor(COLORS.darkGray)
-      .text(item.completionDate, colX.date, cellY, { width: colW.date });
+    doc.font(FONT_REGULAR).fontSize(7).fillColor(COLORS.darkGray)
+      .text(item.serviceDate, colX.date, cellY, { width: colW.date });
 
-    // Description (full, wrapped)
-    doc.font(FONT_REGULAR).fontSize(8).fillColor(COLORS.darkGray)
-      .text(item.description, colX.description, cellY, { width: colW.desc });
+    // Service category label + description
+    let descCellY = cellY;
+    if (item.serviceCategory) {
+      doc.font(FONT_BOLD).fontSize(6.5).fillColor(COLORS.medGray)
+        .text(item.serviceCategory.toUpperCase(), colX.description, descCellY, { width: colW.description });
+      descCellY += CAT_LINE_H;
+    }
+    doc.font(FONT_REGULAR).fontSize(7.5).fillColor(COLORS.darkGray)
+      .text(item.description, colX.description, descCellY, { width: colW.description });
 
     // Materials list below description
     if (item.materials && item.materials.length > 0) {
-      let matY = cellY + descH + 4;
+      let matY = descCellY + descH + 4;
       for (const mat of item.materials) {
-        const hasPrice = mat.amount > 0;
         const matLabel = `• ${mat.label}`;
-        doc.font(FONT_REGULAR).fontSize(7).fillColor(COLORS.medGray);
-        if (hasPrice) {
-          // Label left, price right within description+amount columns
-          doc.text(matLabel, colX.description, matY, { width: colW.desc, continued: false });
-          doc.font(FONT_REGULAR).fontSize(7).fillColor(COLORS.medGray)
+        doc.font(FONT_REGULAR).fontSize(6.5).fillColor(COLORS.medGray)
+          .text(matLabel, colX.description, matY, { width: colW.description });
+        if (mat.amount > 0) {
+          doc.font(FONT_REGULAR).fontSize(6.5).fillColor(COLORS.medGray)
             .text(formatAmount(mat.amount, data.currency),
               colX.description, matY,
-              // Span from description column start to right edge of amount column
-              { width: colX.amount - colX.description + colW.amount - 4, align: "right" });
-        } else {
-          doc.text(matLabel, colX.description, matY, { width: colW.desc + 80 });
+              { width: colX.total - colX.description + colW.total - 4, align: "right" });
         }
         matY += MAT_LINE_H;
       }
     }
 
-    // Amount (right-aligned, vertically centred)
-    doc.font(FONT_BOLD).fontSize(8).fillColor(COLORS.black)
-      .text(formatAmount(item.amount, data.currency), colX.amount, cellY, { width: colW.amount, align: "right" });
+    // Labour (right-aligned)
+    doc.font(FONT_REGULAR).fontSize(7.5).fillColor(COLORS.darkGray)
+      .text(formatAmount(item.labourAmount, data.currency), colX.labour, cellY, { width: colW.labour, align: "right" });
+
+    // Materials (right-aligned)
+    doc.font(FONT_REGULAR).fontSize(7.5).fillColor(COLORS.darkGray)
+      .text(formatAmount(item.materialsAmount, data.currency), colX.materials, cellY, { width: colW.materials, align: "right" });
+
+    // Total (bold, right-aligned)
+    doc.font(FONT_BOLD).fontSize(7.5).fillColor(COLORS.black)
+      .text(formatAmount(item.amount, data.currency), colX.total, cellY, { width: colW.total, align: "right" });
 
     currentY += rowH;
     rowColorIdx++;
   });
 
   // ── Totals ───────────────────────────────────────────────────────────────────
-  // Estimated height: divider(6) + rows(~14*3) + divider(6) + total(18) + payment(~100) + notes(~20) = ~200px
-  const TOTALS_MIN_HEIGHT = 200;
+  const TOTALS_MIN_HEIGHT = 220;
   if (currentY + TOTALS_MIN_HEIGHT > pageBottom) {
     doc.addPage();
     currentY = PAGE_MARGIN;
   }
   currentY += 10;
-  const totalsLeft = pageWidth - PAGE_MARGIN - 220;
+  const totalsLeft = pageWidth - PAGE_MARGIN - 240;
 
-  const addTotal = (label: string, value: string, bold = false, big = false) => {
+  const addTotal = (label: string, value: string, bold = false, big = false, color?: string) => {
     doc.font(bold ? FONT_BOLD : FONT_REGULAR)
       .fontSize(big ? 11 : 9)
-      .fillColor(bold ? COLORS.black : COLORS.darkGray);
-    doc.text(label, totalsLeft, currentY, { width: 130 });
-    doc.text(value, totalsLeft + 135, currentY, { width: 85, align: "right" });
+      .fillColor(color ?? (bold ? COLORS.black : COLORS.darkGray));
+    doc.text(label, totalsLeft, currentY, { width: 150 });
+    doc.font(bold ? FONT_BOLD : FONT_REGULAR).fillColor(color ?? (bold ? COLORS.black : COLORS.darkGray))
+      .text(value, totalsLeft + 155, currentY, { width: 85, align: "right" });
     currentY += big ? 18 : 14;
   };
 
   doc.moveTo(totalsLeft, currentY).lineTo(pageWidth - PAGE_MARGIN, currentY)
     .strokeColor(COLORS.lightGray).lineWidth(0.5).stroke();
   currentY += 6;
-  addTotal("Subtotal", formatAmount(data.subtotal, data.currency));
+
+  addTotal("Labour subtotal", formatAmount(data.labourSubtotal, data.currency));
+  addTotal("Materials & expenses subtotal", formatAmount(data.materialsSubtotal, data.currency));
+
   if (data.taxAmount > 0) {
     addTotal(data.taxDescription || "Tax", formatAmount(data.taxAmount, data.currency));
   }
+
   doc.moveTo(totalsLeft, currentY).lineTo(pageWidth - PAGE_MARGIN, currentY)
     .strokeColor(COLORS.black).lineWidth(1).stroke();
   currentY += 6;
-  addTotal("TOTAL DUE", formatAmount(data.totalAmount, data.currency), true, true);
+  addTotal("INVOICE TOTAL", formatAmount(data.totalAmount, data.currency), true, true);
 
-  // ── Payment Details ───────────────────────────────────────────────────────────
-  if (data.accountHolderName || data.bankAccountNumber) {
-    currentY += 20;
+  if ((data.amountPaid ?? 0) > 0) {
+    currentY += 4;
+    addTotal("Amount paid", formatAmount(data.amountPaid!, data.currency));
+    const remaining = data.remainingBalance ?? (data.totalAmount - data.amountPaid!);
+    addTotal("Remaining balance", formatAmount(remaining, data.currency), true, false, COLORS.accent);
+  }
+
+  // ── Payment Instructions ──────────────────────────────────────────────────────
+  if (data.paymentInstructions) {
+    currentY += 12;
     doc.moveTo(PAGE_MARGIN, currentY).lineTo(pageWidth - PAGE_MARGIN, currentY)
       .strokeColor(COLORS.lightGray).lineWidth(0.5).stroke();
-    currentY += 14;
+    currentY += 10;
     doc.font(FONT_BOLD).fontSize(9).fillColor(COLORS.black)
-      .text("PAYMENT DETAILS", PAGE_MARGIN, currentY);
+      .text("PAYMENT INSTRUCTIONS", PAGE_MARGIN, currentY);
     currentY += 14;
-
-    const bankInfo: [string, string | undefined][] = [
-      ["Account holder", data.accountHolderName],
-      ["Bank", data.bankName],
-      ["Account number", data.bankAccountNumber],
-    ];
-    bankInfo.forEach(([label, value]) => {
-      if (!value) return;
-      doc.font(FONT_REGULAR).fontSize(9).fillColor(COLORS.darkGray)
-        .text(`${label}: `, PAGE_MARGIN, currentY, { continued: true, width: contentWidth });
-      doc.font(FONT_BOLD).fillColor(COLORS.black).text(value);
-      currentY = doc.y + 2;
-    });
-
-    if (data.paymentInstructions) {
-      currentY += 4;
-      doc.font(FONT_REGULAR).fontSize(8).fillColor(COLORS.darkGray)
-        .text(data.paymentInstructions, PAGE_MARGIN, currentY, { width: contentWidth });
-      currentY = doc.y;
-    }
+    doc.font(FONT_REGULAR).fontSize(8).fillColor(COLORS.darkGray)
+      .text(data.paymentInstructions, PAGE_MARGIN, currentY, { width: contentWidth });
+    currentY = doc.y;
   }
 
   if (data.invoiceNotes) {
@@ -392,117 +466,195 @@ export async function generateInvoicePdf(data: InvoicePdfData): Promise<Buffer> 
   return pdfToBuffer(doc);
 }
 
-// ─── Proof-of-Work PDF ────────────────────────────────────────────────────────
+// ─── Work Report PDF ──────────────────────────────────────────────────────────
 
-export async function generateProofOfWorkPdf(data: ProofOfWorkPdfData): Promise<Buffer> {
+async function renderPhotoGrid(
+  doc: InstanceType<typeof PDFDocument>,
+  photos: { buffer: Buffer; mimeType: string }[],
+  startY: number,
+  contentWidth: number,
+  pageMargin: number,
+): Promise<number> {
+  if (photos.length === 0) return startY;
+  const photoWidth = (contentWidth - 10) / 2;
+  const photoHeight = 160;
+  let col = 0;
+  let y = startY;
+
+  for (const photo of photos) {
+    const x = pageMargin + col * (photoWidth + 10);
+    if (y + photoHeight > doc.page.height - pageMargin * 2) {
+      doc.addPage();
+      y = pageMargin;
+      col = 0;
+    }
+    try {
+      doc.image(photo.buffer, x, y, { width: photoWidth, height: photoHeight, fit: [photoWidth, photoHeight] });
+    } catch {
+      // Skip unsupported image formats
+    }
+    col++;
+    if (col >= 2) {
+      col = 0;
+      y += photoHeight + 10;
+    }
+  }
+  if (col > 0) y += photoHeight + 10;
+  return y;
+}
+
+export async function generateWorkReportPdf(data: WorkReportPdfData): Promise<Buffer> {
   const doc = new PDFDocument({ size: "A4", margin: PAGE_MARGIN, bufferPages: true });
   const pageWidth = doc.page.width;
   const contentWidth = pageWidth - PAGE_MARGIN * 2;
 
+  const title = workReportTypeLabel(data.invoiceType);
+
   // ── Cover header ─────────────────────────────────────────────────────────────
   doc.font(FONT_BOLD).fontSize(20).fillColor(COLORS.black)
-    .text("PROOF OF WORK", PAGE_MARGIN, PAGE_MARGIN, { width: contentWidth });
-  const proofProviderLine = data.contactPerson
-    ? `${data.providerName}  ·  Contact: ${data.contactPerson}  ·  ${data.clientOrgName}`
-    : `${data.providerName}  ·  ${data.clientOrgName}`;
+    .text(title, PAGE_MARGIN, PAGE_MARGIN, { width: contentWidth });
+
+  const providerLine = data.providerLegalName
+    ? `${data.providerCompanyName}  ·  Contact: ${data.providerLegalName}  ·  ${data.clientOrgName}`
+    : `${data.providerCompanyName}  ·  ${data.clientOrgName}`;
   doc.font(FONT_REGULAR).fontSize(10).fillColor(COLORS.darkGray)
-    .text(proofProviderLine, PAGE_MARGIN, doc.y + 4);
+    .text(providerLine, PAGE_MARGIN, doc.y + 4);
   doc.font(FONT_REGULAR).fontSize(9).fillColor(COLORS.medGray)
     .text(`Invoice ${data.invoiceNumber}  ·  ${data.invoiceDate}`, PAGE_MARGIN, doc.y + 2);
 
   doc.moveTo(PAGE_MARGIN, doc.y + 10).lineTo(pageWidth - PAGE_MARGIN, doc.y + 10)
     .strokeColor(COLORS.black).lineWidth(1).stroke();
 
-  // ── One section per job ───────────────────────────────────────────────────────
+  // ── Group jobs by property ────────────────────────────────────────────────────
+  const propertyMap = new Map<string, ProofJobData[]>();
   for (const job of data.jobs) {
+    const key = job.propertyName || "Unknown Property";
+    if (!propertyMap.has(key)) propertyMap.set(key, []);
+    propertyMap.get(key)!.push(job);
+  }
+
+  for (const [propertyName, jobs] of propertyMap) {
     doc.addPage();
 
-    doc.font(FONT_BOLD).fontSize(14).fillColor(COLORS.black)
-      .text(job.propertyName, PAGE_MARGIN, PAGE_MARGIN, { width: contentWidth });
-    doc.font(FONT_REGULAR).fontSize(9).fillColor(COLORS.medGray)
-      .text(`Assignment ${job.assignmentNumber}  ·  Completed ${job.completionDate}`,
-        PAGE_MARGIN, doc.y + 4);
+    // Property header
+    doc.font(FONT_BOLD).fontSize(16).fillColor(COLORS.black)
+      .text(propertyName, PAGE_MARGIN, PAGE_MARGIN, { width: contentWidth });
+    doc.moveTo(PAGE_MARGIN, doc.y + 6).lineTo(pageWidth - PAGE_MARGIN, doc.y + 6)
+      .strokeColor(COLORS.black).lineWidth(1).stroke();
 
-    doc.moveTo(PAGE_MARGIN, doc.y + 8).lineTo(pageWidth - PAGE_MARGIN, doc.y + 8)
-      .strokeColor(COLORS.lightGray).lineWidth(0.5).stroke();
+    for (const job of jobs) {
+      doc.addPage();
 
-    // Description
-    let y = doc.y + 16;
-    doc.font(FONT_BOLD).fontSize(9).fillColor(COLORS.darkGray).text("WORK COMPLETED", PAGE_MARGIN, y);
-    y += 14;
-    doc.font(FONT_REGULAR).fontSize(10).fillColor(COLORS.black)
-      .text(job.description, PAGE_MARGIN, y, { width: contentWidth });
-    y = doc.y + 10;
+      // Job header
+      doc.font(FONT_BOLD).fontSize(13).fillColor(COLORS.black)
+        .text(job.propertyName, PAGE_MARGIN, PAGE_MARGIN, { width: contentWidth });
 
-    // Breakdown
-    if (job.breakdownItems.length > 0) {
-      doc.font(FONT_BOLD).fontSize(9).fillColor(COLORS.darkGray).text("BREAKDOWN", PAGE_MARGIN, y);
-      y += 12;
-      job.breakdownItems.forEach(bi => {
-        doc.font(FONT_REGULAR).fontSize(9).fillColor(COLORS.black)
-          .text(`• ${bi.label}`, PAGE_MARGIN, y, { continued: true, width: contentWidth - 80 });
-        doc.text(`${data.currency} ${bi.amount.toFixed(2)}`, {
-          width: 80, align: "right"
-        });
-        y = doc.y + 2;
-      });
-      y += 6;
-    }
+      const jobMeta: string[] = [`Assignment ${job.assignmentNumber}`, `Date: ${job.serviceDate}`];
+      if (job.serviceCategory) jobMeta.push(`Category: ${job.serviceCategory}`);
+      doc.font(FONT_REGULAR).fontSize(9).fillColor(COLORS.medGray)
+        .text(jobMeta.join("  ·  "), PAGE_MARGIN, doc.y + 4);
 
-    // Photos
-    if (job.completionPhotoBuffers.length > 0) {
-      doc.font(FONT_BOLD).fontSize(9).fillColor(COLORS.darkGray)
-        .text("COMPLETION PHOTOS", PAGE_MARGIN, y);
+      // Provider identity
+      if (job.providerCompanyName || job.providerLegalName) {
+        const pLine = [job.providerCompanyName, job.providerLegalName ? `Contact: ${job.providerLegalName}` : undefined]
+          .filter(Boolean).join("  ·  ");
+        doc.font(FONT_REGULAR).fontSize(9).fillColor(COLORS.darkGray)
+          .text(pLine, PAGE_MARGIN, doc.y + 2);
+      }
+
+      doc.moveTo(PAGE_MARGIN, doc.y + 8).lineTo(pageWidth - PAGE_MARGIN, doc.y + 8)
+        .strokeColor(COLORS.lightGray).lineWidth(0.5).stroke();
+
+      let y = doc.y + 16;
+
+      // Full approved work description
+      doc.font(FONT_BOLD).fontSize(9).fillColor(COLORS.darkGray).text("APPROVED WORK DESCRIPTION", PAGE_MARGIN, y);
       y += 14;
+      doc.font(FONT_REGULAR).fontSize(10).fillColor(COLORS.black)
+        .text(job.description, PAGE_MARGIN, y, { width: contentWidth });
+      y = doc.y + 12;
 
-      const photoWidth = (contentWidth - 10) / 2;
-      const photoHeight = 170;
-      let col = 0;
+      // Breakdown
+      if (job.breakdownItems.length > 0) {
+        if (y + 30 > doc.page.height - PAGE_MARGIN * 2) { doc.addPage(); y = PAGE_MARGIN; }
+        doc.font(FONT_BOLD).fontSize(9).fillColor(COLORS.darkGray).text("MATERIALS & EXPENSES", PAGE_MARGIN, y);
+        y += 12;
+        job.breakdownItems.forEach(bi => {
+          if (y + 16 > doc.page.height - PAGE_MARGIN * 2) { doc.addPage(); y = PAGE_MARGIN; }
+          doc.font(FONT_REGULAR).fontSize(9).fillColor(COLORS.black)
+            .text(`• ${bi.label}`, PAGE_MARGIN, y, { continued: true, width: contentWidth - 80 });
+          doc.text(`${data.currency} ${bi.amount.toFixed(2)}`, { width: 80, align: "right" });
+          y = doc.y + 2;
+        });
+        y += 6;
+      }
 
-      for (const photo of job.completionPhotoBuffers) {
-        const x = PAGE_MARGIN + col * (photoWidth + 10);
-        // Check if we need a new page
-        if (y + photoHeight > doc.page.height - PAGE_MARGIN * 2) {
+      // Before photos
+      if (job.beforePhotoBuffers && job.beforePhotoBuffers.length > 0) {
+        if (y + 30 > doc.page.height - PAGE_MARGIN * 2) { doc.addPage(); y = PAGE_MARGIN; }
+        doc.font(FONT_BOLD).fontSize(9).fillColor(COLORS.darkGray)
+          .text("BEFORE PHOTOS", PAGE_MARGIN, y);
+        y += 14;
+        y = await renderPhotoGrid(doc, job.beforePhotoBuffers, y, contentWidth, PAGE_MARGIN);
+      }
+
+      // Progress photos
+      if (job.progressPhotoBuffers && job.progressPhotoBuffers.length > 0) {
+        if (y + 30 > doc.page.height - PAGE_MARGIN * 2) { doc.addPage(); y = PAGE_MARGIN; }
+        doc.font(FONT_BOLD).fontSize(9).fillColor(COLORS.darkGray)
+          .text("PROGRESS PHOTOS", PAGE_MARGIN, y);
+        y += 14;
+        y = await renderPhotoGrid(doc, job.progressPhotoBuffers, y, contentWidth, PAGE_MARGIN);
+      }
+
+      // Completion photos
+      if (job.completionPhotoBuffers.length > 0) {
+        if (y + 30 > doc.page.height - PAGE_MARGIN * 2) { doc.addPage(); y = PAGE_MARGIN; }
+        doc.font(FONT_BOLD).fontSize(9).fillColor(COLORS.darkGray)
+          .text("COMPLETION PHOTOS", PAGE_MARGIN, y);
+        y += 14;
+        y = await renderPhotoGrid(doc, job.completionPhotoBuffers, y, contentWidth, PAGE_MARGIN);
+      }
+
+      // Receipt
+      if (job.receiptPhotoBuffer) {
+        const receiptHeight = 220;
+        if (y + 30 + receiptHeight > doc.page.height - PAGE_MARGIN * 2) {
           doc.addPage();
           y = PAGE_MARGIN;
-          col = 0;
         }
+        doc.font(FONT_BOLD).fontSize(9).fillColor(COLORS.darkGray).text("RECEIPT", PAGE_MARGIN, y);
+        y += 14;
         try {
-          doc.image(photo.buffer, x, y, { width: photoWidth, height: photoHeight, fit: [photoWidth, photoHeight] });
+          doc.image(job.receiptPhotoBuffer.buffer, PAGE_MARGIN, y, {
+            width: contentWidth / 2,
+            height: receiptHeight,
+            fit: [contentWidth / 2, receiptHeight],
+          });
         } catch {
-          // If image fails to embed (unsupported format), skip it
+          // Skip if image cannot be embedded
         }
-        col++;
-        if (col >= 2) {
-          col = 0;
-          y += photoHeight + 10;
-        }
+        y += receiptHeight + 10;
       }
-      if (col > 0) y += photoHeight + 10;
-    }
-
-    // Receipt
-    if (job.receiptPhotoBuffer) {
-      // Ensure there's enough space; start a new page if needed
-      const receiptHeight = 220;
-      if (y + 30 + receiptHeight > doc.page.height - PAGE_MARGIN * 2) {
-        doc.addPage();
-        y = PAGE_MARGIN;
-      }
-      doc.font(FONT_BOLD).fontSize(9).fillColor(COLORS.darkGray).text("RECEIPT", PAGE_MARGIN, y);
-      y += 14;
-      try {
-        doc.image(job.receiptPhotoBuffer.buffer, PAGE_MARGIN, y, {
-          width: contentWidth / 2,
-          height: receiptHeight,
-          fit: [contentWidth / 2, receiptHeight],
-        });
-      } catch {
-        // Skip if image cannot be embedded
-      }
-      y += receiptHeight + 10;
     }
   }
 
   return pdfToBuffer(doc);
+}
+
+// ─── Backwards-compat alias ───────────────────────────────────────────────────
+// admin-direct.ts still imports generateProofOfWorkPdf by the old name.
+// Bridge it to generateWorkReportPdf using the old ProofOfWorkPdfData shape.
+
+export async function generateProofOfWorkPdf(data: ProofOfWorkPdfData): Promise<Buffer> {
+  return generateWorkReportPdf({
+    invoiceType: undefined,
+    providerCompanyName: data.providerName,
+    providerLegalName: data.contactPerson,
+    clientOrgName: data.clientOrgName,
+    invoiceNumber: data.invoiceNumber,
+    invoiceDate: data.invoiceDate,
+    currency: data.currency,
+    jobs: data.jobs,
+  });
 }

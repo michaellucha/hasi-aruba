@@ -4,7 +4,7 @@
  * Additional guard: requires hasDirectApproved = true on the provider profile.
  */
 import { Router } from "express";
-import { db, directAssignmentsTable, directAssignmentInvitesTable, directAssignmentAuditTable, directAssignmentMediaTable, directClientOrganizationsTable, providerProfilesTable, directEligibleJobsTable, directInvoicesTable, directInvoiceJobsTable, invoiceSequenceTable, providerInvoiceTemplatesTable, mediaUploadTokensTable, directLabourPriceRequestsTable } from "@workspace/db";
+import { db, directAssignmentsTable, directAssignmentInvitesTable, directAssignmentAuditTable, directAssignmentMediaTable, directClientOrganizationsTable, providerProfilesTable, directEligibleJobsTable, directInvoicesTable, directInvoiceJobsTable, invoiceSequenceTable, providerInvoiceTemplatesTable, mediaUploadTokensTable, directLabourPriceRequestsTable, serviceCategoriesTable } from "@workspace/db";
 import { eq, desc, and, isNull, inArray, sql, or, ne } from "drizzle-orm";
 import { requireAuth, type AuthenticatedRequest } from "../lib/auth";
 import { generateId } from "../lib/tokens";
@@ -13,7 +13,7 @@ import { openJobConversation, postSystemMessage } from "../lib/chatService";
 import { logger } from "../lib/logger";
 import { sendEmail, sendEmailWithAttachments, directChangesRequestedEmail, directCompletionApprovedEmail, directCompletionRejectedEmail } from "../lib/email";
 import { ObjectStorageService } from "../lib/objectStorage";
-import { generateInvoicePdf, generateProofOfWorkPdf } from "../lib/directInvoicePdf";
+import { generateInvoicePdf, generateWorkReportPdf } from "../lib/directInvoicePdf";
 import sharp from "sharp";
 
 const router = Router();
@@ -1022,7 +1022,7 @@ async function getProviderInvoice(id: string, pid: string) {
   return inv ?? null;
 }
 
-// Helper: load jobs for an invoice
+// Helper: load jobs for an invoice (includes category name + all photo arrays)
 async function getInvoiceJobs(invoiceId: string) {
   return db.select({
     job: directInvoiceJobsTable,
@@ -1033,9 +1033,16 @@ async function getInvoiceJobs(invoiceId: string) {
     completionImagesJson: directAssignmentsTable.completionImagesJson,
     completionBreakdownJson: directAssignmentsTable.completionBreakdownJson,
     completionReceiptUrl: directAssignmentsTable.completionReceiptUrl,
+    // Before photos (assignment brief media)
+    mediaJson: directAssignmentsTable.mediaJson,
+    // Progress notes (each note has an imagesJson array)
+    progressNotesJson: directAssignmentsTable.progressNotesJson,
+    // Service category name for labels
+    categoryName: serviceCategoriesTable.name,
   })
     .from(directInvoiceJobsTable)
     .leftJoin(directAssignmentsTable, eq(directInvoiceJobsTable.assignmentId, directAssignmentsTable.id))
+    .leftJoin(serviceCategoriesTable, eq(directAssignmentsTable.categoryId, serviceCategoriesTable.id))
     .where(eq(directInvoiceJobsTable.invoiceId, invoiceId))
     .orderBy(directInvoiceJobsTable.createdAt);
 }
@@ -1434,9 +1441,15 @@ router.post("/invoices/:id/finalize", async (req, res) => {
         completionImagesJson: directAssignmentsTable.completionImagesJson,
         completionBreakdownJson: directAssignmentsTable.completionBreakdownJson,
         completionReceiptUrl: directAssignmentsTable.completionReceiptUrl,
+        // Before photos (assignment brief media) + progress notes for work report
+        mediaJson: directAssignmentsTable.mediaJson,
+        progressNotesJson: directAssignmentsTable.progressNotesJson,
+        // Service category name
+        categoryName: serviceCategoriesTable.name,
       })
         .from(directInvoiceJobsTable)
         .leftJoin(directAssignmentsTable, eq(directInvoiceJobsTable.assignmentId, directAssignmentsTable.id))
+        .leftJoin(serviceCategoriesTable, eq(directAssignmentsTable.categoryId, serviceCategoriesTable.id))
         .where(eq(directInvoiceJobsTable.invoiceId, inv.id))
         .orderBy(directInvoiceJobsTable.createdAt);
     });
@@ -1491,15 +1504,22 @@ router.post("/invoices/:id/finalize", async (req, res) => {
     const breakdownMaterials: { label: string; amount: number }[] = (() => {
       try { return JSON.parse(r.completionBreakdownJson ?? "[]"); } catch { return []; }
     })();
+    const materialsAmount = breakdownMaterials.reduce((s, m) => s + (m.amount ?? 0), 0);
+    const labourAmount = Math.max(0, r.job.approvedAmount - materialsAmount);
     return {
       assignmentNumber: r.assignmentNumber ?? "",
       propertyName: r.propertyName ?? "",
-      completionDate: r.completionDate ?? invoiceDate,
+      serviceDate: r.completionDate ?? invoiceDate,
+      serviceCategory: r.categoryName ?? undefined,
       description: r.completionDescription ?? "",
+      labourAmount,
+      materialsAmount,
       amount: r.job.approvedAmount,
       materials: breakdownMaterials.length > 0 ? breakdownMaterials : undefined,
     };
   });
+  const labourSubtotal = lineItems.reduce((s, l) => s + l.labourAmount, 0);
+  const materialsSubtotal = lineItems.reduce((s, l) => s + l.materialsAmount, 0);
 
   const kvkDisplay = template.kvkNumber
     ? `KVK: ${template.kvkNumber}`
@@ -1511,51 +1531,53 @@ router.post("/invoices/:id/finalize", async (req, res) => {
   let proofPdfBuffer: Buffer;
   try {
     const proofJobs = await Promise.all(jobSnapshot.map(async r => {
-      // completionImagesJson is stored as a plain string[] of URLs.
-      // Older code typed it as { url, mediaType }[] — normalise both formats.
-      const parsedImages: unknown[] = (() => {
-        try { return JSON.parse(r.completionImagesJson ?? "[]"); } catch { return []; }
-      })();
-      const photoUrls: string[] = parsedImages.flatMap(entry => {
-        if (typeof entry === "string") return [entry];
-        if (entry && typeof (entry as Record<string, unknown>).url === "string") return [(entry as Record<string, unknown>).url as string];
-        return [];
-      });
+      // Helper: convert a list of object-storage URLs to JPEG buffers
+      async function fetchPhotoBuffers(urls: string[], maxPhotos = 6): Promise<{ buffer: Buffer; mimeType: string }[]> {
+        const buffers: { buffer: Buffer; mimeType: string }[] = [];
+        for (const rawUrl of urls.slice(0, maxPhotos)) {
+          const normalizedUrl = objectStorageService.normalizeObjectEntityPath(rawUrl);
+          if (!normalizedUrl.startsWith("/objects/")) continue;
+          try {
+            const file = await objectStorageService.getObjectEntityFile(normalizedUrl);
+            const [downloaded] = await file.download();
+            const jpegBuffer = await sharp(downloaded as unknown as Buffer).jpeg({ quality: 85 }).toBuffer();
+            buffers.push({ buffer: jpegBuffer, mimeType: "image/jpeg" });
+          } catch { /* skip */ }
+        }
+        return buffers;
+      }
+
+      // Helper: extract URLs from a JSON string that is either string[] or {url,mediaType}[]
+      function extractUrls(jsonStr: string | null | undefined): string[] {
+        const parsed: unknown[] = (() => { try { return JSON.parse(jsonStr ?? "[]"); } catch { return []; } })();
+        return parsed.flatMap(entry => {
+          if (typeof entry === "string") return [entry];
+          if (entry && typeof (entry as Record<string, unknown>).url === "string")
+            return [(entry as Record<string, unknown>).url as string];
+          return [];
+        });
+      }
 
       const breakdownRaw: { label: string; amount: number }[] = (() => {
         try { return JSON.parse(r.completionBreakdownJson ?? "[]"); } catch { return []; }
       })();
-      const photoBuffers: { buffer: Buffer; mimeType: string }[] = [];
-      for (const rawUrl of photoUrls.slice(0, 6)) {
-        // Normalise full GCS URLs (https://storage.googleapis.com/...) to /objects/... paths
-        const normalizedUrl = objectStorageService.normalizeObjectEntityPath(rawUrl);
 
-        if (!normalizedUrl.startsWith("/objects/")) {
-          console.warn(`Direct invoice proof: skipping photo with unexpected path format: ${rawUrl}`);
-          continue;
-        }
+      // Before photos: from the assignment brief mediaJson (photos only)
+      const beforeUrls = extractUrls(r.mediaJson).filter(u => !u.includes("document"));
+      // Progress photos: image arrays from each progress note
+      const progressNotes: Array<{ imagesJson?: string[] }> = (() => {
+        try { return JSON.parse(r.progressNotesJson ?? "[]"); } catch { return []; }
+      })();
+      const progressUrls: string[] = progressNotes.flatMap(n => n.imagesJson ?? []);
+      // Completion photos
+      const completionUrls = extractUrls(r.completionImagesJson);
 
-        let rawBuffer: Buffer;
-        try {
-          const file = await objectStorageService.getObjectEntityFile(normalizedUrl);
-          const [downloaded] = await file.download();
-          rawBuffer = downloaded as unknown as Buffer;
-        } catch (err) {
-          console.warn(`Direct invoice proof: failed to fetch photo ${normalizedUrl} —`, err);
-          continue;
-        }
+      const [beforePhotoBuffers, progressPhotoBuffers, completionPhotoBuffers] = await Promise.all([
+        fetchPhotoBuffers(beforeUrls, 4),
+        fetchPhotoBuffers(progressUrls, 6),
+        fetchPhotoBuffers(completionUrls, 6),
+      ]);
 
-        // Convert to JPEG so PDFKit can always embed it (WebP, HEIC, PNG all work via sharp)
-        let jpegBuffer: Buffer;
-        try {
-          jpegBuffer = await sharp(rawBuffer).jpeg({ quality: 85 }).toBuffer();
-        } catch (err) {
-          console.warn(`Direct invoice proof: failed to convert photo ${normalizedUrl} to JPEG —`, err);
-          continue;
-        }
-
-        photoBuffers.push({ buffer: jpegBuffer, mimeType: "image/jpeg" });
-      }
       // Fetch receipt image if present
       let receiptPhotoBuffer: { buffer: Buffer; mimeType: string } | undefined;
       const receiptUrl = r.completionReceiptUrl;
@@ -1576,10 +1598,15 @@ router.post("/invoices/:id/finalize", async (req, res) => {
       return {
         assignmentNumber: r.assignmentNumber ?? "",
         propertyName: r.propertyName ?? "",
-        completionDate: r.completionDate ?? invoiceDate,
+        serviceDate: r.completionDate ?? invoiceDate,
+        serviceCategory: r.categoryName ?? undefined,
         description: r.completionDescription ?? "",
+        providerCompanyName: undefined as string | undefined,
+        providerLegalName: undefined as string | undefined,
         breakdownItems: breakdownRaw,
-        completionPhotoBuffers: photoBuffers,
+        beforePhotoBuffers,
+        progressPhotoBuffers,
+        completionPhotoBuffers,
         receiptPhotoBuffer,
       };
     }));
@@ -1605,9 +1632,18 @@ router.post("/invoices/:id/finalize", async (req, res) => {
     const providerContactPerson = profile?.legalFirstName
       ? [profile.legalFirstName, profile.legalLastName].filter(Boolean).join(" ")
       : undefined;
+
+    // Stamp provider identity into each proof job (snapshot at generation time)
+    for (const pj of proofJobs) {
+      pj.providerCompanyName = providerCompanyName;
+      pj.providerLegalName = providerContactPerson;
+    }
+
+    const totalAmount = inv.subtotal; // tax is always 0 for direct invoices currently
     [invoicePdfBuffer, proofPdfBuffer] = await Promise.all([
       generateInvoicePdf({
-        legalName: providerCompanyName,
+        invoiceType: inv.invoiceType,
+        companyName: providerCompanyName,
         contactPerson: providerContactPerson,
         kvkOrPersoonsnummer: kvkDisplay,
         businessAddress: template.businessAddress ?? undefined,
@@ -1629,15 +1665,17 @@ router.post("/invoices/:id/finalize", async (req, res) => {
         clientOrgAddress: org.billingAddress ?? undefined,
         clientFinanceEmail: org.financeEmail,
         lineItems,
+        labourSubtotal,
+        materialsSubtotal,
         subtotal: inv.subtotal,
         taxAmount: 0,
         taxDescription: undefined,
-        // Normalize totalAmount to subtotal so legacy tax-inclusive drafts are corrected.
-        totalAmount: inv.subtotal,
+        totalAmount,
       }),
-      generateProofOfWorkPdf({
-        providerName: providerCompanyName,
-        contactPerson: providerContactPerson,
+      generateWorkReportPdf({
+        invoiceType: inv.invoiceType,
+        providerCompanyName,
+        providerLegalName: providerContactPerson,
         clientOrgName: org.name,
         invoiceNumber,
         invoiceDate,
@@ -1851,47 +1889,69 @@ router.post("/invoices/:id/regenerate-pdf", async (req, res) => {
     const breakdownMaterials: { label: string; amount: number }[] = (() => {
       try { return JSON.parse(r.completionBreakdownJson ?? "[]"); } catch { return []; }
     })();
+    const materialsAmount = breakdownMaterials.reduce((s, m) => s + (m.amount ?? 0), 0);
+    const labourAmount = Math.max(0, r.job.approvedAmount - materialsAmount);
     return {
       assignmentNumber: r.assignmentNumber ?? "",
       propertyName: r.propertyName ?? "",
-      completionDate: r.completionDate ?? invoiceDate,
+      serviceDate: r.completionDate ?? invoiceDate,
+      serviceCategory: r.categoryName ?? undefined,
       description: r.completionDescription ?? "",
+      labourAmount,
+      materialsAmount,
       amount: r.job.approvedAmount,
       materials: breakdownMaterials.length > 0 ? breakdownMaterials : undefined,
     };
   });
+  const regenLabourSubtotal = lineItems.reduce((s, l) => s + l.labourAmount, 0);
+  const regenMaterialsSubtotal = lineItems.reduce((s, l) => s + l.materialsAmount, 0);
 
   // Generate PDFs
   let invoicePdfBuffer: Buffer;
   let proofPdfBuffer: Buffer;
   try {
-    const proofJobs = await Promise.all(jobSnapshot.map(async r => {
-      const parsedImages: unknown[] = (() => {
-        try { return JSON.parse(r.completionImagesJson ?? "[]"); } catch { return []; }
-      })();
-      const photoUrls: string[] = parsedImages.flatMap(entry => {
-        if (typeof entry === "string") return [entry];
-        if (entry && typeof (entry as Record<string, unknown>).url === "string") return [(entry as Record<string, unknown>).url as string];
-        return [];
-      });
-      const breakdownRaw: { label: string; amount: number }[] = (() => {
-        try { return JSON.parse(r.completionBreakdownJson ?? "[]"); } catch { return []; }
-      })();
-      const photoBuffers: { buffer: Buffer; mimeType: string }[] = [];
-      for (const rawUrl of photoUrls.slice(0, 6)) {
+    // Helper: convert a list of object-storage URLs to JPEG buffers
+    async function regenFetchPhotoBuffers(urls: string[], maxPhotos = 6): Promise<{ buffer: Buffer; mimeType: string }[]> {
+      const buffers: { buffer: Buffer; mimeType: string }[] = [];
+      for (const rawUrl of urls.slice(0, maxPhotos)) {
         const normalizedUrl = objectStorageService.normalizeObjectEntityPath(rawUrl);
         if (!normalizedUrl.startsWith("/objects/")) continue;
-        let rawBuffer: Buffer;
         try {
           const file = await objectStorageService.getObjectEntityFile(normalizedUrl);
           const [downloaded] = await file.download();
-          rawBuffer = downloaded as unknown as Buffer;
-        } catch { continue; }
-        try {
-          const jpegBuffer = await sharp(rawBuffer).jpeg({ quality: 85 }).toBuffer();
-          photoBuffers.push({ buffer: jpegBuffer, mimeType: "image/jpeg" });
-        } catch { continue; }
+          const jpegBuffer = await sharp(downloaded as unknown as Buffer).jpeg({ quality: 85 }).toBuffer();
+          buffers.push({ buffer: jpegBuffer, mimeType: "image/jpeg" });
+        } catch { /* skip */ }
       }
+      return buffers;
+    }
+    function regenExtractUrls(jsonStr: string | null | undefined): string[] {
+      const parsed: unknown[] = (() => { try { return JSON.parse(jsonStr ?? "[]"); } catch { return []; } })();
+      return parsed.flatMap(entry => {
+        if (typeof entry === "string") return [entry];
+        if (entry && typeof (entry as Record<string, unknown>).url === "string")
+          return [(entry as Record<string, unknown>).url as string];
+        return [];
+      });
+    }
+
+    const proofJobs = await Promise.all(jobSnapshot.map(async r => {
+      const breakdownRaw: { label: string; amount: number }[] = (() => {
+        try { return JSON.parse(r.completionBreakdownJson ?? "[]"); } catch { return []; }
+      })();
+      const beforeUrls = regenExtractUrls(r.mediaJson).filter(u => !u.includes("document"));
+      const progressNotes: Array<{ imagesJson?: string[] }> = (() => {
+        try { return JSON.parse(r.progressNotesJson ?? "[]"); } catch { return []; }
+      })();
+      const progressUrls: string[] = progressNotes.flatMap(n => n.imagesJson ?? []);
+      const completionUrls = regenExtractUrls(r.completionImagesJson);
+
+      const [beforePhotoBuffers, progressPhotoBuffers, completionPhotoBuffers] = await Promise.all([
+        regenFetchPhotoBuffers(beforeUrls, 4),
+        regenFetchPhotoBuffers(progressUrls, 6),
+        regenFetchPhotoBuffers(completionUrls, 6),
+      ]);
+
       let receiptPhotoBuffer: { buffer: Buffer; mimeType: string } | undefined;
       const receiptUrl = r.completionReceiptUrl;
       if (receiptUrl) {
@@ -1908,10 +1968,13 @@ router.post("/invoices/:id/regenerate-pdf", async (req, res) => {
       return {
         assignmentNumber: r.assignmentNumber ?? "",
         propertyName: r.propertyName ?? "",
-        completionDate: r.completionDate ?? invoiceDate,
+        serviceDate: r.completionDate ?? invoiceDate,
+        serviceCategory: r.categoryName ?? undefined,
         description: r.completionDescription ?? "",
         breakdownItems: breakdownRaw,
-        completionPhotoBuffers: photoBuffers,
+        beforePhotoBuffers,
+        progressPhotoBuffers,
+        completionPhotoBuffers,
         receiptPhotoBuffer,
       };
     }));
@@ -1937,9 +2000,19 @@ router.post("/invoices/:id/regenerate-pdf", async (req, res) => {
     const regenContactPerson = regenLegalFirst
       ? [regenLegalFirst, regenLegalLast].filter(Boolean).join(" ")
       : undefined;
+
+    // Stamp provider identity into each proof job
+    const proofJobsWithProvider = proofJobs.map(pj => ({
+      ...pj,
+      providerCompanyName: regenCompanyName,
+      providerLegalName: regenContactPerson,
+    }));
+
+    const regenTotalAmount = inv.subtotal;
     [invoicePdfBuffer, proofPdfBuffer] = await Promise.all([
       generateInvoicePdf({
-        legalName: regenCompanyName,
+        invoiceType: inv.invoiceType,
+        companyName: regenCompanyName,
         contactPerson: regenContactPerson,
         kvkOrPersoonsnummer: kvkDisplay,
         businessAddress: template.businessAddress ?? undefined,
@@ -1961,19 +2034,22 @@ router.post("/invoices/:id/regenerate-pdf", async (req, res) => {
         clientOrgAddress: org.billingAddress ?? undefined,
         clientFinanceEmail: org.financeEmail,
         lineItems,
+        labourSubtotal: regenLabourSubtotal,
+        materialsSubtotal: regenMaterialsSubtotal,
         subtotal: inv.subtotal,
         taxAmount: 0,
         taxDescription: undefined,
-        totalAmount: inv.subtotal,
+        totalAmount: regenTotalAmount,
       }),
-      generateProofOfWorkPdf({
-        providerName: regenCompanyName,
-        contactPerson: regenContactPerson,
+      generateWorkReportPdf({
+        invoiceType: inv.invoiceType,
+        providerCompanyName: regenCompanyName,
+        providerLegalName: regenContactPerson,
         clientOrgName: org.name,
         invoiceNumber,
         invoiceDate,
         currency: inv.currency,
-        jobs: proofJobs,
+        jobs: proofJobsWithProvider,
       }),
     ]);
   } catch (err) {
