@@ -563,6 +563,14 @@ router.patch("/assignments/:id", async (req, res) => {
 
   } else {
     // ── Metadata-only or draft→invited transition ────────────────────────────
+
+    // Block metadata edits on terminal / near-terminal statuses where job details
+    // should be frozen (admin_approved, ready_for_invoice, invoiced, cancelled).
+    const NON_EDITABLE_METADATA_STATES = new Set(["admin_approved", "ready_for_invoice", "invoiced", "cancelled"]);
+    if (req.body.status === undefined && NON_EDITABLE_METADATA_STATES.has(current.status)) {
+      res.status(409).json({ error: `Job details cannot be edited in status '${current.status}'` }); return;
+    }
+
     const set: Record<string, unknown> = { ...updates };
     if (req.body.status !== undefined) set.status = req.body.status;
 
@@ -598,10 +606,44 @@ router.patch("/assignments/:id", async (req, res) => {
       }
     }
 
+    // Build a human-readable description of what changed
+    const changedKeys = Object.keys(set).filter(k => k !== "status");
+    const FIELD_LABELS: Record<string, string> = {
+      description: "description", priority: "priority", requestedCompletionDate: "requested completion date",
+      appointmentDatetime: "appointment date/time", mapLink: "map link", locationNote: "location note",
+      adminNotes: "internal notes", mediaJson: "photos/documents",
+      propertyName: "property name", title: "title", categoryId: "category", areaId: "area",
+      assignedProviderId: "assigned provider",
+    };
+    const humanFields = changedKeys.map(k => FIELD_LABELS[k] ?? k).join(", ");
+    const auditAction = req.body.status === undefined ? "edit_active_job" : "update_assignment";
+    const auditDesc = req.body.status !== undefined
+      ? `Updated fields: ${Object.keys(set).join(", ")}`
+      : `Updated job details (${humanFields})`;
+
     await db.insert(directAssignmentAuditTable).values({
-      id: generateId(), assignmentId, actor: actorEmail(req), actorRole: "admin", action: "update_assignment",
-      description: `Updated fields: ${Object.keys(set).join(", ")}`,
+      id: generateId(), assignmentId, actor: actorEmail(req), actorRole: "admin", action: auditAction,
+      description: auditDesc,
     });
+
+    // Notify the assigned provider when active-state job details are edited
+    const ACTIVE_NOTIFY_STATES = new Set(["accepted", "in_progress", "changes_requested", "provider_marked_complete"]);
+    if (
+      req.body.status === undefined &&
+      changedKeys.length > 0 &&
+      ACTIVE_NOTIFY_STATES.has(current.status) &&
+      current.assignedProviderId
+    ) {
+      notify({
+        recipientType: "provider",
+        recipientId: current.assignedProviderId,
+        // Include a unique id so each edit produces a new notification (no dedup)
+        eventKey: `direct:${assignmentId}:details_updated:${generateId()}`,
+        title: "Job details updated",
+        body: `The details for ${current.assignmentNumber} have been updated by the organiser. Please review the latest information.`,
+        linkPath: `/provider/direct/${assignmentId}`,
+      }).catch(() => {});
+    }
   }
 
   res.json(assignment);

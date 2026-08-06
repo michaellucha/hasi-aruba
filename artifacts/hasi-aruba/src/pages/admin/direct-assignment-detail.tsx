@@ -11,7 +11,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import {
   ArrowLeft, Building2, CalendarDays, User, AlertCircle, Clock,
   CheckCircle2, AlertTriangle, XCircle, ImageIcon, FileText, Star,
-  X, UserPlus, Download,
+  X, UserPlus, Download, Pencil, Lock,
 } from 'lucide-react';
 import { useToast } from '@/hooks/use-toast';
 import { useAuth } from '@/contexts/auth-context';
@@ -163,6 +163,64 @@ export default function AdminDirectAssignmentDetailPage() {
   const [ratingPunct, setRatingPunct] = useState<number | null>(null);
   const [ratingProf, setRatingProf] = useState<number | null>(null);
   const [ratingSaving, setRatingSaving] = useState(false);
+
+  // Edit details panel (active jobs)
+  const ACTIVE_EDITABLE_STATES = ['accepted', 'in_progress', 'changes_requested', 'provider_marked_complete'];
+  interface EditForm {
+    description: string; priority: string;
+    requestedCompletionDate: string; appointmentDatetime: string;
+    mapLink: string; locationNote: string; adminNotes: string;
+  }
+  const [editPanel, setEditPanel] = useState(false);
+  const [editForm, setEditForm] = useState<EditForm>({
+    description: '', priority: '', requestedCompletionDate: '', appointmentDatetime: '',
+    mapLink: '', locationNote: '', adminNotes: '',
+  });
+  const [editSaving, setEditSaving] = useState(false);
+
+  const openEditPanel = (d: Detail) => {
+    setEditForm({
+      description: d.description,
+      priority: d.priority ?? '',
+      requestedCompletionDate: d.requestedCompletionDate ?? '',
+      appointmentDatetime: d.appointmentDatetime ?? '',
+      mapLink: d.mapLink ?? '',
+      locationNote: d.locationNote ?? '',
+      adminNotes: d.adminNotes ?? '',
+    });
+    setEditPanel(true);
+  };
+
+  const handleEditSave = async () => {
+    setEditSaving(true);
+    try {
+      const body: Record<string, unknown> = {
+        description: editForm.description,
+        priority: editForm.priority || null,
+        requestedCompletionDate: editForm.requestedCompletionDate || null,
+        appointmentDatetime: editForm.appointmentDatetime || null,
+        mapLink: editForm.mapLink.trim() || null,
+        locationNote: editForm.locationNote.trim() || null,
+        adminNotes: editForm.adminNotes.trim() || null,
+      };
+      const res = await fetch(`/api/admin/direct/assignments/${params.id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json', ...ah() },
+        body: JSON.stringify(body),
+      });
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        throw new Error(err.error ?? 'Failed to save');
+      }
+      toast({ title: 'Job details updated', description: 'The provider has been notified.' });
+      setEditPanel(false);
+      load();
+    } catch (e: unknown) {
+      toast({ title: 'Error', description: e instanceof Error ? e.message : 'Failed to save changes.', variant: 'destructive' });
+    } finally {
+      setEditSaving(false);
+    }
+  };
 
   // Invite management
   interface ApprovedProvider { id: string; displayName: string; }
@@ -385,6 +443,13 @@ export default function AdminDirectAssignmentDetailPage() {
                     </div>
                     <h1 className="text-lg font-semibold">{data.title}</h1>
                   </div>
+                  {ACTIVE_EDITABLE_STATES.includes(data.status) && !editPanel && (
+                    <Button size="sm" variant="outline" className="gap-1.5 shrink-0"
+                      onClick={() => openEditPanel(data)}>
+                      <Pencil className="h-3.5 w-3.5" />
+                      Edit Details
+                    </Button>
+                  )}
                 </div>
               </CardHeader>
               <CardContent className="space-y-2 text-sm">
@@ -421,6 +486,142 @@ export default function AdminDirectAssignmentDetailPage() {
                 )}
               </CardContent>
             </Card>
+
+            {/* ── Edit Details Panel ── */}
+            {editPanel && (
+              <Card className="border-blue-300 bg-blue-50/30">
+                <CardHeader className="pb-2">
+                  <div className="flex items-center justify-between">
+                    <CardTitle className="text-sm flex items-center gap-2 text-blue-800">
+                      <Pencil className="h-4 w-4" />
+                      Edit Job Details
+                    </CardTitle>
+                    <Button size="sm" variant="ghost" className="h-7 w-7 p-0"
+                      onClick={() => setEditPanel(false)}>
+                      <X className="h-4 w-4" />
+                    </Button>
+                  </div>
+                  <p className="text-xs text-blue-600 mt-0.5">
+                    The assigned provider will be notified when you save.
+                  </p>
+                </CardHeader>
+                <CardContent className="space-y-4">
+                  {/* Labour price — read-only */}
+                  <div className="flex items-center gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
+                    <Lock className="h-3.5 w-3.5 shrink-0" />
+                    <span>
+                      <strong>Labour Price ({currency} {data.labourPrice != null ? data.labourPrice.toFixed(2) : '—'}) is locked.</strong>
+                      {' '}To change it, use the Labour Price Change Request flow.
+                    </span>
+                  </div>
+
+                  {/* Description */}
+                  <div className="space-y-1">
+                    <Label className="text-xs font-medium">Description <span className="text-red-500">*</span></Label>
+                    <Textarea
+                      value={editForm.description}
+                      onChange={e => setEditForm(f => ({ ...f, description: e.target.value }))}
+                      rows={4}
+                      className="text-sm"
+                      placeholder="Describe the work required…"
+                    />
+                  </div>
+
+                  {/* Priority + Requested completion date */}
+                  <div className="grid grid-cols-2 gap-3">
+                    <div className="space-y-1">
+                      <Label className="text-xs font-medium">Priority</Label>
+                      <Select value={editForm.priority || 'none'}
+                        onValueChange={v => setEditForm(f => ({ ...f, priority: v === 'none' ? '' : v }))}>
+                        <SelectTrigger className="text-sm h-9">
+                          <SelectValue placeholder="No priority" />
+                        </SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value="none">No priority</SelectItem>
+                          <SelectItem value="low">Low</SelectItem>
+                          <SelectItem value="normal">Normal</SelectItem>
+                          <SelectItem value="high">High</SelectItem>
+                          <SelectItem value="urgent">Urgent</SelectItem>
+                        </SelectContent>
+                      </Select>
+                    </div>
+                    <div className="space-y-1">
+                      <Label className="text-xs font-medium">Requested Completion Date</Label>
+                      <Input
+                        type="date"
+                        className="text-sm h-9"
+                        value={editForm.requestedCompletionDate}
+                        onChange={e => setEditForm(f => ({ ...f, requestedCompletionDate: e.target.value }))}
+                      />
+                    </div>
+                  </div>
+
+                  {/* Appointment datetime */}
+                  <div className="space-y-1">
+                    <Label className="text-xs font-medium">Appointment Date &amp; Time</Label>
+                    <Input
+                      type="datetime-local"
+                      className="text-sm h-9"
+                      value={editForm.appointmentDatetime}
+                      onChange={e => setEditForm(f => ({ ...f, appointmentDatetime: e.target.value }))}
+                    />
+                  </div>
+
+                  {/* Map link + location note */}
+                  <div className="space-y-3">
+                    <div className="space-y-1">
+                      <Label className="text-xs font-medium">Map Link (access info)</Label>
+                      <Input
+                        type="url"
+                        className="text-sm h-9"
+                        placeholder="https://maps.google.com/…"
+                        value={editForm.mapLink}
+                        onChange={e => setEditForm(f => ({ ...f, mapLink: e.target.value }))}
+                      />
+                    </div>
+                    <div className="space-y-1">
+                      <Label className="text-xs font-medium">Location Note
+                        <span className="text-muted-foreground font-normal ml-1">
+                          ({editForm.locationNote.length}/150)
+                        </span>
+                      </Label>
+                      <Input
+                        className="text-sm h-9"
+                        placeholder="Gate code, parking instructions…"
+                        maxLength={150}
+                        value={editForm.locationNote}
+                        onChange={e => setEditForm(f => ({ ...f, locationNote: e.target.value }))}
+                      />
+                    </div>
+                  </div>
+
+                  {/* Admin notes */}
+                  <div className="space-y-1">
+                    <Label className="text-xs font-medium">Internal Notes
+                      <span className="text-muted-foreground font-normal ml-1">(not visible to provider)</span>
+                    </Label>
+                    <Textarea
+                      value={editForm.adminNotes}
+                      onChange={e => setEditForm(f => ({ ...f, adminNotes: e.target.value }))}
+                      rows={2}
+                      className="text-sm"
+                      placeholder="Internal context, reminders…"
+                    />
+                  </div>
+
+                  <div className="flex gap-2 pt-1">
+                    <Button size="sm" className="bg-blue-600 hover:bg-blue-700 text-white"
+                      disabled={editSaving || !editForm.description.trim()}
+                      onClick={handleEditSave}>
+                      {editSaving ? 'Saving…' : 'Save & Notify Provider'}
+                    </Button>
+                    <Button size="sm" variant="ghost" onClick={() => setEditPanel(false)}>
+                      Cancel
+                    </Button>
+                  </div>
+                </CardContent>
+              </Card>
+            )}
 
             {/* ── Completion Review Panel ── */}
             {data.status === 'provider_marked_complete' && (
