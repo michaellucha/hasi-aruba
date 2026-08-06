@@ -25,7 +25,7 @@ interface AuditEntry { id: string; actor: string; actorRole: string; action: str
 interface Detail {
   id: string; assignmentNumber: string; assignmentType: string; status: string;
   propertyName: string; title: string; description: string;
-  priority: string | null; estimatedBudget: number | null;
+  priority: string | null; labourPrice: number | null;
   requestedCompletionDate: string | null; appointmentDatetime: string | null;
   mapLink: string | null; locationNote: string | null; adminNotes: string | null; mediaJson: string;
   clientOrg: { id: string; name: string; defaultCurrency?: string } | null;
@@ -397,9 +397,9 @@ export default function AdminDirectAssignmentDetailPage() {
                 <div className="flex items-center gap-2 text-muted-foreground">
                   <span className="font-medium text-foreground">Property:</span> {data.propertyName}
                 </div>
-                {data.estimatedBudget && (
+                {data.labourPrice && (
                   <div className="text-muted-foreground">
-                    <span className="font-medium text-foreground">Budget:</span> {currency} {data.estimatedBudget.toFixed(2)}
+                    <span className="font-medium text-foreground">Labour Price:</span> {currency} {data.labourPrice.toFixed(2)}
                   </div>
                 )}
                 {data.priority && (

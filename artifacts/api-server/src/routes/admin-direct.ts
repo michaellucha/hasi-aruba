@@ -173,7 +173,7 @@ router.get("/assignments", async (req, res) => {
 router.post("/assignments", async (req, res) => {
   const {
     clientOrgId, assignmentType, propertyName, title, description,
-    categoryId, areaId, priority, estimatedBudget, requestedCompletionDate,
+    categoryId, areaId, priority, labourPrice, requestedCompletionDate,
     appointmentDatetime, mapLink, locationNote, adminNotes, mediaJson,
     providerIds, // array of provider IDs to invite
     sendToAll,   // broadcast to all approved Hasi Direct providers
@@ -227,7 +227,7 @@ router.post("/assignments", async (req, res) => {
     categoryId: categoryId ?? null,
     areaId: areaId ?? null,
     priority: priority ?? null,
-    estimatedBudget: estimatedBudget ?? null,
+    labourPrice: labourPrice ?? null,
     requestedCompletionDate: requestedCompletionDate ?? null,
     appointmentDatetime: appointmentDatetime ?? null,
     mapLink: (mapLink && typeof mapLink === "string" && mapLink.trim()) ? mapLink.trim() : null,
@@ -392,7 +392,7 @@ router.get("/assignments/:id/pdf/proof", async (req, res) => {
 //
 // Allowed via PATCH:
 //   • Metadata fields: propertyName, title, description, categoryId, areaId, priority,
-//     estimatedBudget, requestedCompletionDate, appointmentDatetime, accessInstructions,
+//     labourPrice, requestedCompletionDate, appointmentDatetime, accessInstructions,
 //     adminNotes, mediaJson
 //   • assignedProviderId — only when status is 'draft' or 'invited' (before any acceptance)
 //   • status — only the transition draft→invited OR anything non-terminal→cancelled
@@ -431,7 +431,7 @@ router.patch("/assignments/:id", async (req, res) => {
     }
   }
 
-  const METADATA_FIELDS = ["propertyName","title","description","categoryId","areaId","priority","estimatedBudget","requestedCompletionDate","appointmentDatetime","mapLink","locationNote","adminNotes","mediaJson","assignedProviderId"];
+  const METADATA_FIELDS = ["propertyName","title","description","categoryId","areaId","priority","labourPrice","requestedCompletionDate","appointmentDatetime","mapLink","locationNote","adminNotes","mediaJson","assignedProviderId"];
   // Validate optional URL field when provided in PATCH
   if (req.body.mapLink !== undefined && req.body.mapLink && String(req.body.mapLink).trim()) {
     try { new URL(String(req.body.mapLink).trim()); } catch {

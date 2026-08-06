@@ -49,7 +49,7 @@ export const directAssignmentsTable = pgTable("direct_assignments", {
   categoryId: text("category_id").references(() => serviceCategoriesTable.id),
   areaId: text("area_id").references(() => arubaAreasTable.id),
   priority: text("priority"), // 'low' | 'normal' | 'high' | 'urgent'
-  estimatedBudget: real("estimated_budget"),
+  labourPrice: real("labour_price"),
   requestedCompletionDate: text("requested_completion_date"),
   appointmentDatetime: text("appointment_datetime"),
   // Location details — revealed only after acceptance

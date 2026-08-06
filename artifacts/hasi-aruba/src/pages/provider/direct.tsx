@@ -21,7 +21,7 @@ interface DirectAssignmentOutcome {
   propertyName?: undefined;
   title?: undefined;
   priority?: undefined;
-  estimatedBudget?: undefined;
+  labourPrice?: undefined;
   requestedCompletionDate?: undefined;
   clientOrg?: undefined;
 }
@@ -35,7 +35,7 @@ interface DirectAssignmentFull {
   propertyName: string;
   title: string;
   priority: string | null;
-  estimatedBudget: number | null;
+  labourPrice: number | null;
   requestedCompletionDate: string | null;
   inviteStatus: string;
   invitedAt: string;
@@ -179,9 +179,9 @@ export default function ProviderDirectPage() {
                       {/* Meta */}
                       <div className="flex items-center gap-2 mt-2 flex-wrap">
                         {statusBadge(a.inviteStatus)}
-                        {a.estimatedBudget != null && (
+                        {a.labourPrice != null && (
                           <span className="text-xs text-muted-foreground">
-                            AWG {a.estimatedBudget.toLocaleString()}
+                            AWG {a.labourPrice.toLocaleString()}
                           </span>
                         )}
                         {a.requestedCompletionDate && (

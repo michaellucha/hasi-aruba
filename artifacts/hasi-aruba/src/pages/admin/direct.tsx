@@ -57,7 +57,7 @@ interface Provider { id: string; displayName: string; hasDirectApproved: boolean
 interface AssignmentSummary {
   id: string; assignmentNumber: string; assignmentType: string; status: string;
   propertyName: string; title: string; priority: string | null;
-  estimatedBudget: number | null; clientOrg: { name: string } | null;
+  labourPrice: number | null; clientOrg: { name: string } | null;
   assignedProvider: { displayName: string } | null;
   createdAt: string;
 }
@@ -100,7 +100,7 @@ export default function AdminDirectPage() {
   // Create form state — uses mapLink + locationNote (renamed from accessInstructions in Task #128)
   const [form, setForm] = useState({
     clientOrgId: '', assignmentType: 'direct', propertyName: '', title: '',
-    description: '', priority: 'normal', estimatedBudget: '',
+    description: '', priority: 'normal', labourPrice: '',
     requestedCompletionDate: '', appointmentDatetime: '',
     mapLink: '', locationNote: '', adminNotes: '', providerIds: [] as string[],
     sendToAll: false,
@@ -160,7 +160,7 @@ export default function AdminDirectPage() {
   const resetCreateDialog = () => {
     setForm({
       clientOrgId: '', assignmentType: 'direct', propertyName: '', title: '',
-      description: '', priority: 'normal', estimatedBudget: '',
+      description: '', priority: 'normal', labourPrice: '',
       requestedCompletionDate: '', appointmentDatetime: '',
       mapLink: '', locationNote: '', adminNotes: '', providerIds: [], sendToAll: false,
     });
@@ -337,7 +337,7 @@ export default function AdminDirectPage() {
         headers: { 'Content-Type': 'application/json', ...authHeaders },
         body: JSON.stringify({
           ...form,
-          estimatedBudget: form.estimatedBudget ? parseFloat(form.estimatedBudget) : null,
+          labourPrice: form.labourPrice ? parseFloat(form.labourPrice) : null,
           providerIds: form.sendToAll ? [] : form.providerIds,
           sendToAll: form.sendToAll,
         }),
@@ -473,8 +473,8 @@ export default function AdminDirectPage() {
                     </div>
                   </div>
                   <div className="flex items-center gap-3 shrink-0">
-                    {a.estimatedBudget != null && (
-                      <span className="text-sm font-medium text-muted-foreground">AWG {a.estimatedBudget.toLocaleString()}</span>
+                    {a.labourPrice != null && (
+                      <span className="text-sm font-medium text-muted-foreground">AWG {a.labourPrice.toLocaleString()}</span>
                     )}
                     <ChevronRight className="h-4 w-4 text-muted-foreground" />
                   </div>
@@ -650,14 +650,14 @@ export default function AdminDirectPage() {
               </div>
 
               <div>
-                <Label>Estimated Budget (AWG)</Label>
+                <Label>Labour Price (AWG)</Label>
                 <Input
                   className="mt-1"
                   type="number"
                   min={0}
                   placeholder="0.00"
-                  value={form.estimatedBudget}
-                  onChange={e => setForm(f => ({ ...f, estimatedBudget: e.target.value }))}
+                  value={form.labourPrice}
+                  onChange={e => setForm(f => ({ ...f, labourPrice: e.target.value }))}
                 />
               </div>
 

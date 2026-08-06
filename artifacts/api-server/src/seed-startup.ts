@@ -275,7 +275,7 @@ async function runSchemaMigrations(): Promise<void> {
       category_id text,
       area_id text,
       priority text,
-      estimated_budget real,
+      labour_price real,
       requested_completion_date text,
       appointment_datetime text,
       access_instructions text,
@@ -1184,4 +1184,22 @@ export async function runSeed(): Promise<void> {
   await db.execute(sql`ALTER TABLE direct_invoices ADD COLUMN IF NOT EXISTS snapshot_company_name text`);
   await db.execute(sql`ALTER TABLE direct_invoices ADD COLUMN IF NOT EXISTS snapshot_legal_first_name text`);
   await db.execute(sql`ALTER TABLE direct_invoices ADD COLUMN IF NOT EXISTS snapshot_legal_last_name text`);
+
+  // Migration: Rename estimated_budget → labour_price on direct_assignments
+  // The field represents the labour amount the organisation offers to pay — not a project budget.
+  // For existing rows: rename the column if it still exists under the old name.
+  // For fresh installs: the CREATE TABLE above already uses labour_price.
+  try {
+    const col = await db.execute(sql`
+      SELECT column_name FROM information_schema.columns
+      WHERE table_name = 'direct_assignments' AND column_name = 'estimated_budget'
+      LIMIT 1
+    `);
+    if ((col.rows ?? []).length > 0) {
+      await db.execute(sql`ALTER TABLE direct_assignments RENAME COLUMN estimated_budget TO labour_price`);
+      logger.info("Schema migration applied: direct_assignments.estimated_budget → labour_price");
+    }
+  } catch (err) {
+    logger.warn({ err }, "direct_assignments labour_price rename migration failed (may already be applied)");
+  }
 }

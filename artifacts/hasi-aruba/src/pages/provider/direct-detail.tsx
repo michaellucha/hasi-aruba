@@ -49,7 +49,7 @@ interface DirectAssignmentDetail {
   title: string;
   description: string;
   priority: string | null;
-  estimatedBudget: number | null;
+  labourPrice: number | null;
   requestedCompletionDate: string | null;
   appointmentDatetime: string | null;
   mapLink: string | null;
@@ -659,10 +659,10 @@ export default function ProviderDirectDetailPage() {
                     <span>{t('direct.dueBy')} {data.requestedCompletionDate}</span>
                   </div>
                 )}
-                {data.estimatedBudget && (
+                {data.labourPrice && (
                   <div className="text-muted-foreground">
-                    <span className="font-medium text-foreground">AWG {data.estimatedBudget.toFixed(2)}</span>
-                    {' '}<span className="text-xs">{t('direct.estimatedBudget')}</span>
+                    <span className="font-medium text-foreground">AWG {data.labourPrice.toFixed(2)}</span>
+                    {' '}<span className="text-xs">{t('direct.labourPrice')}</span>
                   </div>
                 )}
               </CardContent>

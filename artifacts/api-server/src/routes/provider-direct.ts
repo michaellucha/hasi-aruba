@@ -124,7 +124,7 @@ router.get("/assignments", async (req, res) => {
       title: r.assignment.title,
       description: r.assignment.description,
       priority: r.assignment.priority,
-      estimatedBudget: r.assignment.estimatedBudget,
+      labourPrice: r.assignment.labourPrice,
       requestedCompletionDate: r.assignment.requestedCompletionDate,
       appointmentDatetime: r.assignment.appointmentDatetime,
       mapLink: ACTIVE_INVITE_STATUSES.includes(r.invite.status)
@@ -194,7 +194,7 @@ router.get("/assignments/:id", async (req, res) => {
     categoryId: a.categoryId,
     areaId: a.areaId,
     priority: a.priority,
-    estimatedBudget: a.estimatedBudget,
+    labourPrice: a.labourPrice,
     requestedCompletionDate: a.requestedCompletionDate,
     appointmentDatetime: a.appointmentDatetime,
     mapLink: showAccess ? a.mapLink : null,
