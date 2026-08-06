@@ -140,7 +140,7 @@ export default function AdminJobsPage() {
                     {data.items.map(job => (
                       <tr key={job.id} className="hover:bg-muted/30 transition-colors">
                         <td className="px-5 py-4">
-                          <Link href={`/admin/jobs`}>
+                          <Link href={`/admin/jobs/${job.id}`}>
                             <span className="font-mono text-xs font-semibold text-primary hover:underline">
                               {job.jobNumber}
                             </span>

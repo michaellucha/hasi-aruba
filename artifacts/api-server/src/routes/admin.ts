@@ -1408,6 +1408,190 @@ router.get("/customers/:id", async (req, res) => {
   });
 });
 
+// GET /api/admin/jobs/:id — full detail for a single normal job
+router.get("/jobs/:id", async (req, res) => {
+  const jobId = req.params.id;
+
+  const rows = await db.execute<{
+    // job
+    job_id: string;
+    job_number: string;
+    job_status: string;
+    final_price: number | null;
+    job_created_at: string;
+    proposed_appointment_at: string | null;
+    appointment_window_end_at: string | null;
+    appointment_confirmed_at: string | null;
+    // request
+    req_id: string;
+    request_number: string;
+    title: string | null;
+    description: string;
+    category_id: string;
+    area_id: string;
+    preferred_date: string | null;
+    is_flexible_date: boolean;
+    is_urgent: boolean;
+    address: string | null;
+    clarification_notes: string | null;
+    full_name: string;
+    email: string;
+    whatsapp: string;
+    // provider
+    provider_id: string;
+    provider_name: string;
+    provider_logo: string | null;
+    // category + area names
+    category_name: string | null;
+    area_name: string | null;
+  }>(sql`
+    SELECT
+      j.id AS job_id, j.job_number, j.status AS job_status, j.final_price,
+      j.created_at AS job_created_at, j.proposed_appointment_at,
+      j.appointment_window_end_at, j.appointment_confirmed_at,
+      cr.id AS req_id, cr.request_number, cr.title, cr.description,
+      cr.category_id, cr.area_id, cr.preferred_date, cr.is_flexible_date,
+      cr.is_urgent, cr.address, cr.clarification_notes,
+      cr.full_name, cr.email, cr.whatsapp,
+      pp.id AS provider_id, pp.display_name AS provider_name, pp.logo_url AS provider_logo,
+      sc.name AS category_name, aa.name AS area_name
+    FROM jobs j
+    JOIN customer_requests cr ON cr.id = j.request_id
+    JOIN provider_profiles pp ON pp.id = j.provider_id
+    LEFT JOIN service_categories sc ON sc.id = cr.category_id
+    LEFT JOIN aruba_areas aa ON aa.id = cr.area_id
+    WHERE j.id = ${jobId}
+    LIMIT 1
+  `);
+
+  const row = rows.rows[0];
+  if (!row) { res.status(404).json({ error: "Job not found" }); return; }
+
+  // Also fetch the provider's quote/response for this job's request
+  const [response] = await db
+    .select({
+      quotePrice: providerResponsesTable.totalClientPrice,
+      notes: providerResponsesTable.providerNotes,
+    })
+    .from(providerResponsesTable)
+    .where(and(
+      eq(providerResponsesTable.requestId, row.req_id),
+      eq(providerResponsesTable.providerId, row.provider_id),
+    ))
+    .limit(1);
+
+  res.json({
+    id: row.job_id,
+    jobNumber: row.job_number,
+    status: row.job_status,
+    finalPrice: row.final_price,
+    createdAt: row.job_created_at,
+    proposedAppointmentAt: row.proposed_appointment_at,
+    appointmentWindowEndAt: row.appointment_window_end_at,
+    appointmentConfirmedAt: row.appointment_confirmed_at,
+    request: {
+      id: row.req_id,
+      requestNumber: row.request_number,
+      title: row.title,
+      description: row.description,
+      categoryId: row.category_id,
+      categoryName: row.category_name,
+      areaId: row.area_id,
+      areaName: row.area_name,
+      preferredDate: row.preferred_date,
+      isFlexibleDate: row.is_flexible_date,
+      isUrgent: row.is_urgent,
+      address: row.address,
+      clarificationNotes: row.clarification_notes,
+      fullName: row.full_name,
+      email: row.email,
+      whatsapp: row.whatsapp,
+    },
+    provider: {
+      id: row.provider_id,
+      displayName: row.provider_name,
+      logoUrl: row.provider_logo,
+    },
+    quote: response ? { quotePrice: response.quotePrice, notes: response.notes } : null,
+  });
+});
+
+// PATCH /api/admin/requests/:id/details — edit editable request fields
+router.patch("/requests/:id/details", async (req, res) => {
+  const reqId = req.params.id;
+  const b = req.body as Record<string, unknown>;
+
+  // ── Field-level validation ────────────────────────────────────────────────
+  if (b.description !== undefined) {
+    if (typeof b.description !== "string" || !b.description.trim()) {
+      res.status(400).json({ error: "description must be a non-empty string" }); return;
+    }
+  }
+  // title is NOT NULL in the schema — reject null and empty strings
+  if (b.title !== undefined) {
+    if (b.title === null || typeof b.title !== "string" || !b.title.trim()) {
+      res.status(400).json({ error: "title must be a non-empty string" }); return;
+    }
+  }
+  if (b.isFlexibleDate !== undefined && typeof b.isFlexibleDate !== "boolean") {
+    res.status(400).json({ error: "isFlexibleDate must be a boolean" }); return;
+  }
+  if (b.isUrgent !== undefined && typeof b.isUrgent !== "boolean") {
+    res.status(400).json({ error: "isUrgent must be a boolean" }); return;
+  }
+  if (b.preferredDate !== undefined && b.preferredDate !== null && typeof b.preferredDate !== "string") {
+    res.status(400).json({ error: "preferredDate must be a string or null" }); return;
+  }
+  if (b.address !== undefined && b.address !== null && typeof b.address !== "string") {
+    res.status(400).json({ error: "address must be a string or null" }); return;
+  }
+  if (b.clarificationNotes !== undefined && b.clarificationNotes !== null && typeof b.clarificationNotes !== "string") {
+    res.status(400).json({ error: "clarificationNotes must be a string or null" }); return;
+  }
+
+  // ── Foreign-key existence checks (both columns are NOT NULL in schema) ────
+  if (b.categoryId !== undefined) {
+    if (b.categoryId === null || typeof b.categoryId !== "string" || !b.categoryId.trim()) {
+      res.status(400).json({ error: "categoryId must be a non-empty string" }); return;
+    }
+    const [cat] = await db
+      .select({ id: serviceCategoriesTable.id })
+      .from(serviceCategoriesTable)
+      .where(eq(serviceCategoriesTable.id, b.categoryId as string))
+      .limit(1);
+    if (!cat) { res.status(400).json({ error: "categoryId does not reference a known category" }); return; }
+  }
+  if (b.areaId !== undefined) {
+    if (b.areaId === null || typeof b.areaId !== "string" || !b.areaId.trim()) {
+      res.status(400).json({ error: "areaId must be a non-empty string" }); return;
+    }
+    const [area] = await db
+      .select({ id: arubaAreasTable.id })
+      .from(arubaAreasTable)
+      .where(eq(arubaAreasTable.id, b.areaId as string))
+      .limit(1);
+    if (!area) { res.status(400).json({ error: "areaId does not reference a known area" }); return; }
+  }
+
+  // ── Build safe update set ─────────────────────────────────────────────────
+  const ALLOWED = ["title", "description", "categoryId", "areaId", "preferredDate", "isFlexibleDate", "isUrgent", "address", "clarificationNotes"] as const;
+  const updates: Record<string, unknown> = {};
+  for (const key of ALLOWED) {
+    if (b[key] !== undefined) updates[key] = b[key];
+  }
+  if (Object.keys(updates).length === 0) {
+    res.status(400).json({ error: "No valid fields to update" }); return;
+  }
+  const [updated] = await db
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    .update(customerRequestsTable)
+    .set(updates as any)
+    .where(eq(customerRequestsTable.id, reqId))
+    .returning({ id: customerRequestsTable.id });
+  if (!updated) { res.status(404).json({ error: "Request not found" }); return; }
+  res.json({ ok: true });
+});
+
 // GET /api/admin/jobs — paginated jobs list with enriched data
 router.get("/jobs", async (req, res) => {
   const { page = "1", limit = "25", status } = req.query as { page?: string; limit?: string; status?: string };

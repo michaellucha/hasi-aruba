@@ -447,6 +447,21 @@ router.patch("/assignments/:id", async (req, res) => {
     }
   }
 
+  // ── Validate labourPrice changes ─────────────────────────────────────────
+  // Any presence of labourPrice in the payload (including null to clear it) counts
+  // as a change attempt and must be restricted to draft/invited status.
+  if (req.body.labourPrice !== undefined) {
+    if (!["draft","invited"].includes(current.status)) {
+      res.status(409).json({ error: "labourPrice cannot be changed after the assignment has been accepted; use the Labour Price Change Request flow instead" }); return;
+    }
+    // When a value (not null) is provided, it must be a finite, non-negative number literal
+    if (req.body.labourPrice !== null) {
+      if (typeof req.body.labourPrice !== "number" || !Number.isFinite(req.body.labourPrice) || req.body.labourPrice < 0) {
+        res.status(400).json({ error: "labourPrice must be a finite, non-negative number" }); return;
+      }
+    }
+  }
+
   const METADATA_FIELDS = ["propertyName","title","description","categoryId","areaId","priority","labourPrice","requestedCompletionDate","appointmentDatetime","mapLink","locationNote","adminNotes","mediaJson","assignedProviderId"];
   // Validate optional URL field when provided in PATCH
   if (req.body.mapLink !== undefined && req.body.mapLink && String(req.body.mapLink).trim()) {
@@ -590,9 +605,12 @@ router.patch("/assignments/:id", async (req, res) => {
     const set: Record<string, unknown> = { ...updates };
     if (req.body.status !== undefined) set.status = req.body.status;
 
-    // If reassigning the provider, the WHERE must be conditional to prevent a stale
-    // PATCH from overwriting an accepted assignment (avoids race with provider accept).
-    const whereClause = req.body.assignedProviderId !== undefined
+    // If the payload includes assignedProviderId or labourPrice (draft/invited-only fields),
+    // make the WHERE clause conditional so a concurrent acceptance cannot sneak through
+    // (avoids TOCTOU race between the pre-read status check and the UPDATE).
+    const needsDraftInvitedGuard =
+      req.body.assignedProviderId !== undefined || req.body.labourPrice !== undefined;
+    const whereClause = needsDraftInvitedGuard
       ? and(
           eq(directAssignmentsTable.id, assignmentId),
           inArray(directAssignmentsTable.status, ["draft", "invited"] as string[]),
@@ -603,7 +621,11 @@ router.patch("/assignments/:id", async (req, res) => {
     if (!updated) {
       // Either not found, or the conditional predicate failed (status changed since pre-read)
       const [exists] = await db.select({ id: directAssignmentsTable.id }).from(directAssignmentsTable).where(eq(directAssignmentsTable.id, assignmentId)).limit(1);
-      res.status(exists ? 409 : 404).json({ error: exists ? "Assignment is no longer in a state where assignedProviderId can be changed" : "Not found" });
+      res.status(exists ? 409 : 404).json({
+        error: exists
+          ? "Assignment is no longer in draft or invited status; labour price and provider cannot be changed"
+          : "Not found",
+      });
       return;
     }
     assignment = updated;

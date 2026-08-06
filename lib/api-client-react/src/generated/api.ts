@@ -5699,6 +5699,86 @@ export const useGetAdminJobs = <TData = Awaited<ReturnType<typeof getAdminJobs>>
   return withQueryKey(query, queryKey);
 };
 
+/** GET /api/admin/jobs/:id */
+export interface AdminJobDetail {
+  id: string;
+  jobNumber: string;
+  status: string;
+  finalPrice: number | null;
+  createdAt: string;
+  proposedAppointmentAt: string | null;
+  appointmentWindowEndAt: string | null;
+  appointmentConfirmedAt: string | null;
+  request: {
+    id: string;
+    requestNumber: string;
+    title: string | null;
+    description: string;
+    categoryId: string;
+    categoryName: string | null;
+    areaId: string;
+    areaName: string | null;
+    preferredDate: string | null;
+    isFlexibleDate: boolean;
+    isUrgent: boolean;
+    address: string | null;
+    clarificationNotes: string | null;
+    fullName: string;
+    email: string;
+    whatsapp: string;
+  };
+  provider: {
+    id: string;
+    displayName: string;
+    logoUrl: string | null;
+  };
+  quote: { quotePrice: number | null; notes: string | null } | null;
+}
+
+export const getAdminJob = async (
+  id: string,
+  options?: Parameters<typeof customFetch>[1],
+): Promise<AdminJobDetail> =>
+  customFetch(`/api/admin/jobs/${id}`, { ...options, method: 'GET' });
+
+export const getGetAdminJobQueryKey = (id: string) => ['getAdminJob', id] as const;
+
+export const useGetAdminJob = <TData = Awaited<ReturnType<typeof getAdminJob>>, TError = ErrorType<unknown>>(
+  id: string,
+  options?: { query?: UseQueryOptions<Awaited<ReturnType<typeof getAdminJob>>, TError, TData>; request?: SecondParameter<typeof customFetch> },
+): UseQueryResult<TData, TError> & { queryKey: QueryKey } => {
+  const { query: queryOptions, request: requestOptions } = options ?? {};
+  const queryKey = queryOptions?.queryKey ?? getGetAdminJobQueryKey(id);
+  const queryFn: QueryFunction<Awaited<ReturnType<typeof getAdminJob>>> = ({ signal }) =>
+    getAdminJob(id, { signal, ...requestOptions });
+  const query = useQuery({ queryKey, queryFn, enabled: !!id, ...queryOptions }) as UseQueryResult<TData, TError> & { queryKey: QueryKey };
+  return withQueryKey(query, queryKey);
+};
+
+export interface UpdateRequestDetailsBody {
+  title?: string | null;
+  description?: string;
+  categoryId?: string;
+  areaId?: string;
+  preferredDate?: string | null;
+  isFlexibleDate?: boolean;
+  isUrgent?: boolean;
+  address?: string | null;
+  clarificationNotes?: string | null;
+}
+
+export const updateRequestDetails = async (
+  id: string,
+  body: UpdateRequestDetailsBody,
+  options?: Parameters<typeof customFetch>[1],
+): Promise<{ ok: boolean }> =>
+  customFetch(`/api/admin/requests/${id}/details`, {
+    ...options,
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json', ...options?.headers },
+    body: JSON.stringify(body),
+  });
+
 /** GET /api/admin/appointments/this-week */
 export interface WeekAppointmentItem {
   id: string;

@@ -37,7 +37,9 @@ interface PriceChangeRequest {
 interface Detail {
   id: string; assignmentNumber: string; assignmentType: string; status: string;
   propertyName: string; title: string; description: string;
+  categoryId: string | null; areaId: string | null;
   priority: string | null; labourPrice: number | null;
+  assignedProviderId: string | null;
   requestedCompletionDate: string | null; appointmentDatetime: string | null;
   mapLink: string | null; locationNote: string | null; adminNotes: string | null; mediaJson: string;
   clientOrg: { id: string; name: string; defaultCurrency?: string } | null;
@@ -210,22 +212,36 @@ export default function AdminDirectAssignmentDetailPage() {
     }
   };
 
-  // Edit details panel (active jobs)
-  const ACTIVE_EDITABLE_STATES = ['accepted', 'in_progress', 'changes_requested', 'provider_marked_complete'];
+  // Edit details panel (active jobs + draft/invited)
+  const ACTIVE_EDITABLE_STATES = ['draft', 'invited', 'accepted', 'in_progress', 'changes_requested', 'provider_marked_complete'];
   interface EditForm {
+    title: string; propertyName: string;
+    categoryId: string; areaId: string;
+    labourPrice: string;
+    assignedProviderId: string;
     description: string; priority: string;
     requestedCompletionDate: string; appointmentDatetime: string;
     mapLink: string; locationNote: string; adminNotes: string;
   }
   const [editPanel, setEditPanel] = useState(false);
   const [editForm, setEditForm] = useState<EditForm>({
+    title: '', propertyName: '', categoryId: '', areaId: '',
+    labourPrice: '', assignedProviderId: '',
     description: '', priority: '', requestedCompletionDate: '', appointmentDatetime: '',
     mapLink: '', locationNote: '', adminNotes: '',
   });
   const [editSaving, setEditSaving] = useState(false);
+  const [editCategories, setEditCategories] = useState<{ id: string; name: string }[]>([]);
+  const [editAreas, setEditAreas] = useState<{ id: string; name: string }[]>([]);
 
   const openEditPanel = (d: Detail) => {
     setEditForm({
+      title: d.title,
+      propertyName: d.propertyName,
+      categoryId: d.categoryId ?? '',
+      areaId: d.areaId ?? '',
+      labourPrice: d.labourPrice != null ? String(d.labourPrice) : '',
+      assignedProviderId: d.assignedProviderId ?? d.assignedProvider?.id ?? '',
       description: d.description,
       priority: d.priority ?? '',
       requestedCompletionDate: d.requestedCompletionDate ?? '',
@@ -235,12 +251,30 @@ export default function AdminDirectAssignmentDetailPage() {
       adminNotes: d.adminNotes ?? '',
     });
     setEditPanel(true);
+    // Lazily load categories and areas for selects
+    if (editCategories.length === 0) {
+      fetch('/api/categories', { headers: ah() })
+        .then(r => r.ok ? r.json() : [])
+        .then((cs: { id: string; name: string }[]) => setEditCategories(Array.isArray(cs) ? cs : []))
+        .catch(() => {});
+    }
+    if (editAreas.length === 0) {
+      fetch('/api/areas', { headers: ah() })
+        .then(r => r.ok ? r.json() : [])
+        .then((as: { id: string; name: string }[]) => setEditAreas(Array.isArray(as) ? as : []))
+        .catch(() => {});
+    }
   };
 
   const handleEditSave = async () => {
     setEditSaving(true);
+    const isDraftOrInvited = ['draft', 'invited'].includes(data?.status ?? '');
     try {
       const body: Record<string, unknown> = {
+        title: editForm.title.trim() || undefined,
+        propertyName: editForm.propertyName.trim() || undefined,
+        categoryId: editForm.categoryId || undefined,
+        areaId: editForm.areaId || undefined,
         description: editForm.description,
         priority: editForm.priority || null,
         requestedCompletionDate: editForm.requestedCompletionDate || null,
@@ -249,6 +283,13 @@ export default function AdminDirectAssignmentDetailPage() {
         locationNote: editForm.locationNote.trim() || null,
         adminNotes: editForm.adminNotes.trim() || null,
       };
+      if (isDraftOrInvited) {
+        // Send null explicitly when cleared so the server can clear an existing price
+        body.labourPrice = editForm.labourPrice.trim() ? parseFloat(editForm.labourPrice) : null;
+        body.assignedProviderId = editForm.assignedProviderId || null;
+      }
+      // Strip undefined keys so the backend doesn't see them
+      for (const k of Object.keys(body)) { if (body[k] === undefined) delete body[k]; }
       const res = await fetch(`/api/admin/direct/assignments/${params.id}`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json', ...ah() },
@@ -553,19 +594,111 @@ export default function AdminDirectAssignmentDetailPage() {
                       <X className="h-4 w-4" />
                     </Button>
                   </div>
-                  <p className="text-xs text-blue-600 mt-0.5">
-                    The assigned provider will be notified when you save.
-                  </p>
+                  {!['draft', 'invited'].includes(data.status) && (
+                    <p className="text-xs text-blue-600 mt-0.5">
+                      The assigned provider will be notified when you save.
+                    </p>
+                  )}
                 </CardHeader>
                 <CardContent className="space-y-4">
-                  {/* Labour price — read-only */}
-                  <div className="flex items-center gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
-                    <Lock className="h-3.5 w-3.5 shrink-0" />
-                    <span>
-                      <strong>Labour Price ({currency} {data.labourPrice != null ? data.labourPrice.toFixed(2) : '—'}) is locked.</strong>
-                      {' '}To change it, use the Labour Price Change Request flow.
-                    </span>
+                  {/* Title */}
+                  <div className="space-y-1">
+                    <Label className="text-xs font-medium">Title</Label>
+                    <Input
+                      className="text-sm h-9"
+                      value={editForm.title}
+                      onChange={e => setEditForm(f => ({ ...f, title: e.target.value }))}
+                      placeholder="e.g. Fix leaking kitchen tap"
+                    />
                   </div>
+
+                  {/* Property name */}
+                  <div className="space-y-1">
+                    <Label className="text-xs font-medium">Property Name</Label>
+                    <Input
+                      className="text-sm h-9"
+                      value={editForm.propertyName}
+                      onChange={e => setEditForm(f => ({ ...f, propertyName: e.target.value }))}
+                      placeholder="Property or site name"
+                    />
+                  </div>
+
+                  {/* Category + Area */}
+                  <div className="grid grid-cols-2 gap-3">
+                    <div className="space-y-1">
+                      <Label className="text-xs font-medium">Category</Label>
+                      <Select value={editForm.categoryId || '_none'}
+                        onValueChange={v => setEditForm(f => ({ ...f, categoryId: v === '_none' ? '' : v }))}>
+                        <SelectTrigger className="text-sm h-9">
+                          <SelectValue placeholder="Select category" />
+                        </SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value="_none">— No category —</SelectItem>
+                          {editCategories.map(c => (
+                            <SelectItem key={c.id} value={c.id}>{c.name}</SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                    </div>
+                    <div className="space-y-1">
+                      <Label className="text-xs font-medium">Area</Label>
+                      <Select value={editForm.areaId || '_none'}
+                        onValueChange={v => setEditForm(f => ({ ...f, areaId: v === '_none' ? '' : v }))}>
+                        <SelectTrigger className="text-sm h-9">
+                          <SelectValue placeholder="Select area" />
+                        </SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value="_none">— No area —</SelectItem>
+                          {editAreas.map(a => (
+                            <SelectItem key={a.id} value={a.id}>{a.name}</SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                    </div>
+                  </div>
+
+                  {/* Labour price — editable for draft/invited, locked for active */}
+                  {['draft', 'invited'].includes(data.status) ? (
+                    <div className="space-y-1">
+                      <Label className="text-xs font-medium">Labour Price ({currency})</Label>
+                      <Input
+                        type="number"
+                        min="0"
+                        step="0.01"
+                        className="text-sm h-9"
+                        value={editForm.labourPrice}
+                        onChange={e => setEditForm(f => ({ ...f, labourPrice: e.target.value }))}
+                        placeholder="0.00"
+                      />
+                    </div>
+                  ) : (
+                    <div className="flex items-center gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
+                      <Lock className="h-3.5 w-3.5 shrink-0" />
+                      <span>
+                        <strong>Labour Price ({currency} {data.labourPrice != null ? data.labourPrice.toFixed(2) : '—'}) is locked.</strong>
+                        {' '}To change it, use the Labour Price Change Request flow.
+                      </span>
+                    </div>
+                  )}
+
+                  {/* Assigned provider — only for draft/invited */}
+                  {['draft', 'invited'].includes(data.status) && (
+                    <div className="space-y-1">
+                      <Label className="text-xs font-medium">Assigned Provider</Label>
+                      <Select value={editForm.assignedProviderId || '_none'}
+                        onValueChange={v => setEditForm(f => ({ ...f, assignedProviderId: v === '_none' ? '' : v }))}>
+                        <SelectTrigger className="text-sm h-9">
+                          <SelectValue placeholder="Select provider" />
+                        </SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value="_none">— No provider —</SelectItem>
+                          {approvedProviders.map(p => (
+                            <SelectItem key={p.id} value={p.id}>{p.displayName}</SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                    </div>
+                  )}
 
                   {/* Description */}
                   <div className="space-y-1">
@@ -665,7 +798,7 @@ export default function AdminDirectAssignmentDetailPage() {
                     <Button size="sm" className="bg-blue-600 hover:bg-blue-700 text-white"
                       disabled={editSaving || !editForm.description.trim()}
                       onClick={handleEditSave}>
-                      {editSaving ? 'Saving…' : 'Save & Notify Provider'}
+                      {editSaving ? 'Saving…' : (['draft', 'invited'].includes(data.status) ? 'Save Changes' : 'Save & Notify Provider')}
                     </Button>
                     <Button size="sm" variant="ghost" onClick={() => setEditPanel(false)}>
                       Cancel
