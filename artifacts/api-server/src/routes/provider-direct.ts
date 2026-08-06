@@ -4,7 +4,7 @@
  * Additional guard: requires hasDirectApproved = true on the provider profile.
  */
 import { Router } from "express";
-import { db, directAssignmentsTable, directAssignmentInvitesTable, directAssignmentAuditTable, directAssignmentMediaTable, directClientOrganizationsTable, providerProfilesTable, directEligibleJobsTable, directInvoicesTable, directInvoiceJobsTable, invoiceSequenceTable, providerInvoiceTemplatesTable, mediaUploadTokensTable, directLabourPriceRequestsTable, serviceCategoriesTable } from "@workspace/db";
+import { db, directAssignmentsTable, directAssignmentInvitesTable, directAssignmentAuditTable, directAssignmentMediaTable, directClientOrganizationsTable, providerProfilesTable, directEligibleJobsTable, directInvoicesTable, directInvoiceJobsTable, invoiceSequenceTable, providerInvoiceTemplatesTable, mediaUploadTokensTable, directLabourPriceRequestsTable, serviceCategoriesTable, directJobReceiptsTable } from "@workspace/db";
 import { eq, desc, and, isNull, inArray, sql, or, ne } from "drizzle-orm";
 import { requireAuth, type AuthenticatedRequest } from "../lib/auth";
 import { generateId } from "../lib/tokens";
@@ -1595,6 +1595,31 @@ router.post("/invoices/:id/finalize", async (req, res) => {
         }
       }
 
+      // Fetch job receipts from directJobReceiptsTable and download image buffers
+      const dbReceipts = await db.select()
+        .from(directJobReceiptsTable)
+        .where(eq(directJobReceiptsTable.assignmentId, r.job.assignmentId))
+        .orderBy(directJobReceiptsTable.createdAt);
+
+      const jobReceiptBuffers: { buffer: Buffer; mimeType: string; filename: string }[] = [];
+      for (const receipt of dbReceipts) {
+        if (receipt.mimeType.startsWith("image/")) {
+          const norm = objectStorageService.normalizeObjectEntityPath(receipt.storageKey);
+          if (norm.startsWith("/objects/")) {
+            try {
+              const file = await objectStorageService.getObjectEntityFile(norm);
+              const [downloaded] = await file.download();
+              const jpegBuffer = await sharp(downloaded as unknown as Buffer).jpeg({ quality: 85 }).toBuffer();
+              jobReceiptBuffers.push({ buffer: jpegBuffer, mimeType: "image/jpeg", filename: receipt.supplier ? `${receipt.supplier} receipt` : `Receipt ${jobReceiptBuffers.length + 1}` });
+            } catch { /* skip receipt if download fails */ }
+          }
+        } else {
+          // PDF receipt — include a filename-only reference (no buffer to embed)
+          const fname = receipt.supplier ? `${receipt.supplier} (PDF)` : `Receipt ${jobReceiptBuffers.length + 1} (PDF)`;
+          jobReceiptBuffers.push({ buffer: Buffer.alloc(0), mimeType: "application/pdf", filename: fname });
+        }
+      }
+
       return {
         assignmentNumber: r.assignmentNumber ?? "",
         propertyName: r.propertyName ?? "",
@@ -1608,6 +1633,7 @@ router.post("/invoices/:id/finalize", async (req, res) => {
         progressPhotoBuffers,
         completionPhotoBuffers,
         receiptPhotoBuffer,
+        jobReceiptBuffers: jobReceiptBuffers.length > 0 ? jobReceiptBuffers : undefined,
       };
     }));
 
@@ -1743,6 +1769,13 @@ router.post("/invoices/:id/finalize", async (req, res) => {
       await tx.update(directAssignmentsTable)
         .set({ status: "invoiced" })
         .where(inArray(directAssignmentsTable.id, assignmentIds));
+
+      // Lock all receipts for these assignments by setting their invoiceId
+      if (assignmentIds.length > 0) {
+        await tx.update(directJobReceiptsTable)
+          .set({ invoiceId: inv.id })
+          .where(inArray(directJobReceiptsTable.assignmentId, assignmentIds));
+      }
 
       // Finalize the invoice record — transition from 'finalizing' to 'finalized'.
       // Matching on 'finalizing' ensures only our request completes this (Step B set it).
@@ -1965,6 +1998,32 @@ router.post("/invoices/:id/regenerate-pdf", async (req, res) => {
           } catch { /* skip */ }
         }
       }
+
+      // Fetch material receipts from directJobReceiptsTable and download image buffers
+      const dbReceipts = await db.select()
+        .from(directJobReceiptsTable)
+        .where(eq(directJobReceiptsTable.assignmentId, r.job.assignmentId))
+        .orderBy(directJobReceiptsTable.createdAt);
+
+      const jobReceiptBuffers: { buffer: Buffer; mimeType: string; filename: string }[] = [];
+      for (const receipt of dbReceipts) {
+        if (receipt.mimeType.startsWith("image/")) {
+          const norm = objectStorageService.normalizeObjectEntityPath(receipt.storageKey);
+          if (norm.startsWith("/objects/")) {
+            try {
+              const file = await objectStorageService.getObjectEntityFile(norm);
+              const [downloaded] = await file.download();
+              const jpegBuffer = await sharp(downloaded as unknown as Buffer).jpeg({ quality: 85 }).toBuffer();
+              jobReceiptBuffers.push({ buffer: jpegBuffer, mimeType: "image/jpeg", filename: receipt.supplier ? `${receipt.supplier} receipt` : `Receipt ${jobReceiptBuffers.length + 1}` });
+            } catch { /* skip if download fails */ }
+          }
+        } else {
+          // PDF receipt — filename reference only
+          const fname = receipt.supplier ? `${receipt.supplier} (PDF)` : `Receipt ${jobReceiptBuffers.length + 1} (PDF)`;
+          jobReceiptBuffers.push({ buffer: Buffer.alloc(0), mimeType: "application/pdf", filename: fname });
+        }
+      }
+
       return {
         assignmentNumber: r.assignmentNumber ?? "",
         propertyName: r.propertyName ?? "",
@@ -1976,6 +2035,7 @@ router.post("/invoices/:id/regenerate-pdf", async (req, res) => {
         progressPhotoBuffers,
         completionPhotoBuffers,
         receiptPhotoBuffer,
+        jobReceiptBuffers: jobReceiptBuffers.length > 0 ? jobReceiptBuffers : undefined,
       };
     }));
 
@@ -2265,6 +2325,216 @@ router.post("/invoices/send-both", async (req, res) => {
   ]);
 
   res.json({ ok: true, sentTo: org.financeEmail, queued: emailResult.status === "queued" });
+});
+
+// ─── Receipt routes ────────────────────────────────────────────────────────────
+
+const RECEIPT_ALLOWED_MIME_TYPES = new Set([
+  "image/jpeg", "image/jpg", "image/png", "image/webp",
+  "image/gif", "image/heic", "image/heif", "application/pdf",
+]);
+const RECEIPT_LOCKED_STATUSES = ["admin_approved", "ready_for_invoice", "invoiced"];
+const RECEIPT_MAX_BYTES = 10 * 1024 * 1024; // 10 MB
+
+// POST /api/provider/direct/receipts/upload-url
+// Returns a presigned PUT URL + token for a receipt file (image or PDF).
+router.post("/receipts/upload-url", async (req, res) => {
+  const { name, size, contentType } = req.body as { name?: string; size?: number; contentType?: string };
+  if (!name || !size || !contentType) {
+    res.status(400).json({ error: "name, size, and contentType are required" }); return;
+  }
+  const mimeBase = (contentType as string).split(";")[0].trim().toLowerCase();
+  if (!RECEIPT_ALLOWED_MIME_TYPES.has(mimeBase)) {
+    res.status(400).json({ error: "Receipt must be an image (JPEG, PNG, WebP, GIF, HEIC) or PDF" }); return;
+  }
+  if (size > RECEIPT_MAX_BYTES) {
+    res.status(400).json({ error: "Receipt file must be 10 MB or smaller" }); return;
+  }
+  const uploadURL = await objectStorageService.getObjectEntityUploadURL();
+  const objectPath = objectStorageService.normalizeObjectEntityPath(uploadURL);
+  const tokenId = generateId();
+  const expiresAt = new Date(Date.now() + 2 * 60 * 60 * 1000);
+  await db.insert(mediaUploadTokensTable).values({
+    id: tokenId, objectPath, contentType: mimeBase, sizeBytes: size, expiresAt,
+  });
+  res.json({ uploadURL, objectPath, uploadTokenId: tokenId });
+});
+
+// POST /api/provider/direct/jobs/:assignmentId/receipts
+router.post("/jobs/:assignmentId/receipts", async (req, res) => {
+  const pid = providerId(req as unknown as AuthenticatedRequest);
+  const row = await getInviteAndAssignment(req.params.assignmentId, pid);
+  if (!row) { res.status(404).json({ error: "Assignment not found or not accessible" }); return; }
+  if (row.assignment.assignedProviderId !== pid) {
+    res.status(403).json({ error: "You are not the assigned provider for this assignment" }); return;
+  }
+  if (RECEIPT_LOCKED_STATUSES.includes(row.assignment.status)) {
+    res.status(409).json({ error: "Receipts cannot be added after the job is approved or invoiced" }); return;
+  }
+  const { uploadTokenId, supplier, receiptDate, amountLocal, currency, description } =
+    req.body as {
+      uploadTokenId?: string;
+      supplier?: string;
+      receiptDate?: string;
+      amountLocal?: number;
+      currency?: string;
+      description?: string;
+    };
+  if (!uploadTokenId?.trim()) {
+    res.status(400).json({ error: "uploadTokenId is required" }); return;
+  }
+  const [tokenRow] = await db
+    .select()
+    .from(mediaUploadTokensTable)
+    .where(and(
+      eq(mediaUploadTokensTable.id, uploadTokenId.trim()),
+      sql`${mediaUploadTokensTable.usedAt} IS NULL`,
+      sql`${mediaUploadTokensTable.expiresAt} > NOW()`,
+    ))
+    .limit(1);
+  if (!tokenRow) {
+    res.status(400).json({ error: "Invalid or expired upload token" }); return;
+  }
+
+  // Validate the stored object before entering the transaction.
+  // This confirms the file was actually uploaded to storage and matches
+  // the allowed type/size — not just what the client declared.
+  const { ObjectNotFoundError } = await import("../lib/objectStorage");
+  try {
+    const meta = await objectStorageService.getObjectEntityMetadata(tokenRow.objectPath);
+    const actualMime = meta.contentType.split(";")[0].trim().toLowerCase();
+    if (!RECEIPT_ALLOWED_MIME_TYPES.has(actualMime)) {
+      res.status(400).json({ error: "Receipt must be an image (JPEG, PNG, WebP, GIF, HEIC) or PDF" }); return;
+    }
+    if (meta.size > RECEIPT_MAX_BYTES) {
+      res.status(400).json({ error: "Receipt file must be 10 MB or smaller" }); return;
+    }
+  } catch (e) {
+    if (e instanceof ObjectNotFoundError) {
+      res.status(400).json({ error: "Receipt file not found in storage — please re-upload" }); return;
+    }
+    throw e;
+  }
+
+  // ── Validate optional metadata fields ──────────────────────────────────────
+  const supplierClean = supplier?.trim() ?? null;
+  const receiptDateClean = receiptDate?.trim() ?? null;
+  const currencyClean = currency?.trim() ?? null;
+  const descriptionClean = description?.trim() ?? null;
+
+  if (supplierClean && supplierClean.length > 255) {
+    res.status(400).json({ error: "Supplier name must be 255 characters or fewer" }); return;
+  }
+  if (currencyClean && currencyClean.length > 10) {
+    res.status(400).json({ error: "Currency code must be 10 characters or fewer" }); return;
+  }
+  if (descriptionClean && descriptionClean.length > 1000) {
+    res.status(400).json({ error: "Description must be 1000 characters or fewer" }); return;
+  }
+  if (receiptDateClean && !/^\d{4}-\d{2}-\d{2}$/.test(receiptDateClean)) {
+    res.status(400).json({ error: "receiptDate must be in YYYY-MM-DD format" }); return;
+  }
+
+  let amountLocalClean: number | null = null;
+  if (amountLocal != null) {
+    const parsed = Number(amountLocal);
+    if (!Number.isFinite(parsed) || parsed < 0) {
+      res.status(400).json({ error: "amountLocal must be a finite non-negative number" }); return;
+    }
+    amountLocalClean = parsed;
+  }
+
+  const receiptId = generateId();
+  const now = new Date();
+  let receipt;
+  try {
+    [receipt] = await db.transaction(async tx => {
+      const claimed = await tx.update(mediaUploadTokensTable)
+        .set({ usedAt: now })
+        .where(and(
+          eq(mediaUploadTokensTable.id, uploadTokenId.trim()),
+          sql`${mediaUploadTokensTable.usedAt} IS NULL`,
+        ))
+        .returning({ id: mediaUploadTokensTable.id });
+      if (claimed.length === 0) {
+        throw Object.assign(new Error("TOKEN_ALREADY_USED"), { httpStatus: 400 });
+      }
+      return tx.insert(directJobReceiptsTable).values({
+        id: receiptId,
+        assignmentId: req.params.assignmentId,
+        storageKey: tokenRow.objectPath,
+        mimeType: tokenRow.contentType,
+        supplier: supplierClean,
+        receiptDate: receiptDateClean,
+        amountLocal: amountLocalClean,
+        currency: currencyClean,
+        description: descriptionClean,
+      }).returning();
+    });
+  } catch (e: unknown) {
+    const err = e as { httpStatus?: number };
+    if (err.httpStatus === 400) { res.status(400).json({ error: "Upload token was already used" }); return; }
+    throw e;
+  }
+  res.status(201).json(receipt);
+});
+
+// GET /api/provider/direct/jobs/:assignmentId/receipts
+router.get("/jobs/:assignmentId/receipts", async (req, res) => {
+  const pid = providerId(req as unknown as AuthenticatedRequest);
+  const row = await getInviteAndAssignment(req.params.assignmentId, pid);
+  if (!row) { res.status(404).json({ error: "Assignment not found or not accessible" }); return; }
+  if (row.assignment.assignedProviderId !== pid) {
+    res.status(403).json({ error: "You are not the assigned provider for this assignment" }); return;
+  }
+  const receipts = await db.select()
+    .from(directJobReceiptsTable)
+    .where(eq(directJobReceiptsTable.assignmentId, req.params.assignmentId))
+    .orderBy(directJobReceiptsTable.createdAt);
+  const locked = RECEIPT_LOCKED_STATUSES.includes(row.assignment.status);
+  res.json({ receipts, locked });
+});
+
+// DELETE /api/provider/direct/receipts/:id
+router.delete("/receipts/:id", async (req, res) => {
+  const pid = providerId(req as unknown as AuthenticatedRequest);
+  const [receipt] = await db.select()
+    .from(directJobReceiptsTable)
+    .where(eq(directJobReceiptsTable.id, req.params.id))
+    .limit(1);
+  if (!receipt) { res.status(404).json({ error: "Receipt not found" }); return; }
+  const row = await getInviteAndAssignment(receipt.assignmentId, pid);
+  if (!row || row.assignment.assignedProviderId !== pid) {
+    res.status(403).json({ error: "Not authorized" }); return;
+  }
+  if (receipt.invoiceId) {
+    res.status(409).json({ error: "Receipt cannot be deleted after the invoice is finalized" }); return;
+  }
+  if (RECEIPT_LOCKED_STATUSES.includes(row.assignment.status)) {
+    res.status(409).json({ error: "Receipt cannot be deleted after the job is approved or invoiced" }); return;
+  }
+  await db.delete(directJobReceiptsTable).where(eq(directJobReceiptsTable.id, req.params.id));
+  res.json({ ok: true });
+});
+
+// GET /api/provider/direct/receipts/:id/download-url
+router.get("/receipts/:id/download-url", async (req, res) => {
+  const pid = providerId(req as unknown as AuthenticatedRequest);
+  const [receipt] = await db.select()
+    .from(directJobReceiptsTable)
+    .where(eq(directJobReceiptsTable.id, req.params.id))
+    .limit(1);
+  if (!receipt) { res.status(404).json({ error: "Receipt not found" }); return; }
+  const row = await getInviteAndAssignment(receipt.assignmentId, pid);
+  if (!row || row.assignment.assignedProviderId !== pid) {
+    res.status(403).json({ error: "Not authorized" }); return;
+  }
+  try {
+    const url = await objectStorageService.getSignedDownloadURL(receipt.storageKey, 600);
+    res.json({ url });
+  } catch {
+    res.status(500).json({ error: "Failed to generate download URL" });
+  }
 });
 
 // POST /api/provider/direct/invoices/:id/mark-sent

@@ -1264,4 +1264,33 @@ export async function runSeed(): Promise<void> {
     WHERE invoice_type IS NULL OR invoice_type = ''
   `);
   logger.info("Schema migration applied: direct_invoices.invoice_type column");
+
+  // Migration: direct_job_receipts table
+  // Receipt images and PDFs uploaded by providers for Hasi Direct jobs.
+  // invoiceId is set at invoice finalization to lock receipts from deletion.
+  await db.execute(sql`
+    CREATE TABLE IF NOT EXISTS direct_job_receipts (
+      id text PRIMARY KEY,
+      assignment_id text NOT NULL REFERENCES direct_assignments(id),
+      invoice_id text REFERENCES direct_invoices(id),
+      supplier text,
+      receipt_date text,
+      amount_local real,
+      currency text,
+      description text,
+      storage_key text NOT NULL,
+      mime_type text NOT NULL,
+      created_at timestamptz NOT NULL DEFAULT NOW(),
+      updated_at timestamptz NOT NULL DEFAULT NOW()
+    )
+  `);
+  await db.execute(sql`
+    CREATE INDEX IF NOT EXISTS direct_job_receipts_assignment_id_idx
+    ON direct_job_receipts(assignment_id)
+  `);
+  await db.execute(sql`
+    CREATE INDEX IF NOT EXISTS direct_job_receipts_invoice_id_idx
+    ON direct_job_receipts(invoice_id)
+  `);
+  logger.info("Schema migration applied: direct_job_receipts table");
 }

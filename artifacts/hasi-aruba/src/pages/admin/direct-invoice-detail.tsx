@@ -5,12 +5,26 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import {
   ArrowLeft, Building2, User, Download, Loader2,
-  Receipt, AlertCircle, CheckCircle, FileText, Thermometer, Wrench,
+  Receipt, AlertCircle, CheckCircle, FileText, Thermometer, Wrench, ExternalLink,
 } from 'lucide-react';
 import { useAuth } from '@/contexts/auth-context';
 import { useToast } from '@/hooks/use-toast';
 
 // ─── Types ────────────────────────────────────────────────────────────────────
+
+interface JobReceipt {
+  id: string;
+  assignmentId: string;
+  invoiceId: string | null;
+  supplier: string | null;
+  receiptDate: string | null;
+  amountLocal: number | null;
+  currency: string | null;
+  description: string | null;
+  storageKey: string;
+  mimeType: string;
+  createdAt: string;
+}
 
 interface InvoiceJob {
   id: string;
@@ -21,6 +35,7 @@ interface InvoiceJob {
   assignmentNumber: string | null;
   propertyName: string | null;
   completionDate: string | null;
+  receipts?: JobReceipt[];
 }
 
 interface ClientOrg {
@@ -201,6 +216,65 @@ function MarkPaidButton({ invoiceId, onPaid }: { invoiceId: string; onPaid: () =
   );
 }
 
+// ─── Job Receipts display ─────────────────────────────────────────────────────
+
+function JobReceiptsPanel({
+  receipts,
+  currency,
+  token,
+}: {
+  receipts: JobReceipt[];
+  currency: string;
+  token: string | null;
+}) {
+  const { toast } = useToast();
+
+  const handleView = async (receiptId: string) => {
+    try {
+      const res = await fetch(`/api/admin/direct/receipts/${receiptId}/download-url`, {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (!res.ok) { toast({ title: 'Failed to get download link', variant: 'destructive' }); return; }
+      const { url } = await res.json() as { url: string };
+      window.open(url, '_blank', 'noopener,noreferrer');
+    } catch {
+      toast({ title: 'Failed to open receipt', variant: 'destructive' });
+    }
+  };
+
+  if (receipts.length === 0) return null;
+
+  return (
+    <div className="mt-2 space-y-1">
+      <p className="text-xs font-medium text-muted-foreground">Receipts</p>
+      {receipts.map(r => (
+        <div key={r.id} className="flex items-center gap-2 text-xs">
+          <FileText className="h-3 w-3 text-muted-foreground shrink-0" />
+          <span className="font-medium">
+            {r.supplier ?? (r.mimeType === 'application/pdf' ? 'PDF Receipt' : 'Receipt')}
+          </span>
+          {r.receiptDate && <span className="text-muted-foreground">{r.receiptDate}</span>}
+          {r.amountLocal != null && (
+            <span className="text-muted-foreground">
+              {r.currency ?? currency} {r.amountLocal.toFixed(2)}
+            </span>
+          )}
+          {r.description && (
+            <span className="text-muted-foreground truncate max-w-[120px]">{r.description}</span>
+          )}
+          <button
+            className="ml-auto flex items-center gap-1 text-primary hover:underline shrink-0"
+            onClick={() => handleView(r.id)}
+          >
+            <ExternalLink className="h-3 w-3" />
+            View
+          </button>
+        </div>
+      ))}
+    </div>
+  );
+}
+
 // ─── Page ─────────────────────────────────────────────────────────────────────
 
 export default function AdminDirectInvoiceDetailPage() {
@@ -361,18 +435,27 @@ export default function AdminDirectInvoiceDetailPage() {
                     </thead>
                     <tbody className="divide-y">
                       {data.jobs.map(job => (
-                        <tr key={job.id} className="hover:bg-muted/10">
-                          <td className="px-4 py-3">
-                            {job.assignmentNumber
-                              ? <code className="text-xs bg-muted px-1.5 py-0.5 rounded">{job.assignmentNumber}</code>
-                              : <span className="text-xs text-muted-foreground">—</span>}
-                          </td>
-                          <td className="px-4 py-3 text-sm">{job.propertyName ?? '—'}</td>
-                          <td className="px-4 py-3 text-sm text-muted-foreground">{job.completionDate ?? '—'}</td>
-                          <td className="px-4 py-3 text-right font-semibold tabular-nums">
-                            {currency} {job.approvedAmount.toFixed(2)}
-                          </td>
-                        </tr>
+                        <>
+                          <tr key={job.id} className="hover:bg-muted/10">
+                            <td className="px-4 py-3">
+                              {job.assignmentNumber
+                                ? <code className="text-xs bg-muted px-1.5 py-0.5 rounded">{job.assignmentNumber}</code>
+                                : <span className="text-xs text-muted-foreground">—</span>}
+                            </td>
+                            <td className="px-4 py-3 text-sm">{job.propertyName ?? '—'}</td>
+                            <td className="px-4 py-3 text-sm text-muted-foreground">{job.completionDate ?? '—'}</td>
+                            <td className="px-4 py-3 text-right font-semibold tabular-nums">
+                              {currency} {job.approvedAmount.toFixed(2)}
+                            </td>
+                          </tr>
+                          {job.receipts && job.receipts.length > 0 && (
+                            <tr key={`${job.id}-receipts`} className="bg-muted/5">
+                              <td colSpan={4} className="px-4 pb-3">
+                                <JobReceiptsPanel receipts={job.receipts} currency={currency} token={token} />
+                              </td>
+                            </tr>
+                          )}
+                        </>
                       ))}
                     </tbody>
                     <tfoot>

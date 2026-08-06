@@ -267,6 +267,26 @@ export const directLabourPriceRequestsTable = pgTable("direct_labour_price_reque
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow().$onUpdate(() => new Date()),
 });
 
+// ─── Direct Job Receipts ──────────────────────────────────────────────────────
+// Receipt images/PDFs attached to a direct assignment job by the provider.
+// invoiceId is set at invoice finalization; once set (or once the job reaches
+// admin_approved+) the receipt is locked from deletion.
+
+export const directJobReceiptsTable = pgTable("direct_job_receipts", {
+  id: text("id").primaryKey(),
+  assignmentId: text("assignment_id").notNull().references(() => directAssignmentsTable.id),
+  invoiceId: text("invoice_id").references(() => directInvoicesTable.id), // null until invoice finalized
+  supplier: text("supplier"),
+  receiptDate: text("receipt_date"),
+  amountLocal: real("amount_local"),
+  currency: text("currency"),
+  description: text("description"),
+  storageKey: text("storage_key").notNull(),  // object-storage path, e.g. /objects/{id}
+  mimeType: text("mime_type").notNull(),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow().$onUpdate(() => new Date()),
+});
+
 // ─── Types ───────────────────────────────────────────────────────────────────
 
 export type DirectClientOrg = typeof directClientOrganizationsTable.$inferSelect;
@@ -277,3 +297,4 @@ export type DirectEligibleJob = typeof directEligibleJobsTable.$inferSelect;
 export type DirectInvoice = typeof directInvoicesTable.$inferSelect;
 export type DirectInvoiceJob = typeof directInvoiceJobsTable.$inferSelect;
 export type DirectLabourPriceRequest = typeof directLabourPriceRequestsTable.$inferSelect;
+export type DirectJobReceipt = typeof directJobReceiptsTable.$inferSelect;

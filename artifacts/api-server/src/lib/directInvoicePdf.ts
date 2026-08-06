@@ -82,6 +82,8 @@ export interface ProofJobData {
   progressPhotoBuffers?: { buffer: Buffer; mimeType: string }[];
   completionPhotoBuffers: { buffer: Buffer; mimeType: string }[];
   receiptPhotoBuffer?: { buffer: Buffer; mimeType: string };
+  /** Multiple receipt images/PDFs from directJobReceiptsTable */
+  jobReceiptBuffers?: Array<{ buffer: Buffer; mimeType: string; filename: string }>;
 }
 
 export interface WorkReportPdfData {
@@ -616,7 +618,7 @@ export async function generateWorkReportPdf(data: WorkReportPdfData): Promise<Bu
         y = await renderPhotoGrid(doc, job.completionPhotoBuffers, y, contentWidth, PAGE_MARGIN);
       }
 
-      // Receipt
+      // Completion receipt (single image uploaded with completion submission)
       if (job.receiptPhotoBuffer) {
         const receiptHeight = 220;
         if (y + 30 + receiptHeight > doc.page.height - PAGE_MARGIN * 2) {
@@ -635,6 +637,40 @@ export async function generateWorkReportPdf(data: WorkReportPdfData): Promise<Bu
           // Skip if image cannot be embedded
         }
         y += receiptHeight + 10;
+      }
+
+      // Material receipts (from directJobReceiptsTable — multiple files)
+      if (job.jobReceiptBuffers && job.jobReceiptBuffers.length > 0) {
+        if (y + 30 > doc.page.height - PAGE_MARGIN * 2) { doc.addPage(); y = PAGE_MARGIN; }
+        doc.font(FONT_BOLD).fontSize(9).fillColor(COLORS.darkGray)
+          .text("MATERIAL RECEIPTS", PAGE_MARGIN, y);
+        y += 14;
+        for (const receipt of job.jobReceiptBuffers) {
+          if (receipt.mimeType.startsWith("image/")) {
+            const receiptHeight = 220;
+            if (y + 30 + receiptHeight > doc.page.height - PAGE_MARGIN * 2) {
+              doc.addPage(); y = PAGE_MARGIN;
+            }
+            // Filename label above the image
+            doc.font(FONT_REGULAR).fontSize(7).fillColor(COLORS.medGray)
+              .text(receipt.filename, PAGE_MARGIN, y, { width: contentWidth });
+            y += 11;
+            try {
+              doc.image(receipt.buffer, PAGE_MARGIN, y, {
+                width: contentWidth / 2,
+                height: receiptHeight,
+                fit: [contentWidth / 2, receiptHeight],
+              });
+              y += receiptHeight + 10;
+            } catch { /* skip if image embedding fails */ }
+          } else {
+            // PDF receipt — embed filename reference only
+            if (y + 16 > doc.page.height - PAGE_MARGIN * 2) { doc.addPage(); y = PAGE_MARGIN; }
+            doc.font(FONT_REGULAR).fontSize(8).fillColor(COLORS.medGray)
+              .text(`[PDF Receipt: ${receipt.filename}]`, PAGE_MARGIN, y, { width: contentWidth });
+            y += 14;
+          }
+        }
       }
     }
   }

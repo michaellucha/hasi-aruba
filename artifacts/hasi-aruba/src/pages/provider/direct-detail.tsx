@@ -15,7 +15,7 @@ import {
   ArrowLeft, Building2, CalendarDays, MapPin, AlertCircle, Lock,
   CheckCircle2, Clock, AlertTriangle, ChevronDown, ChevronUp, XCircle,
   Plus, Trash2, ImageIcon, FileText, MessageSquare, Flag,
-  Loader2, ImagePlus, X as XIcon, MessageCircle,
+  Loader2, ImagePlus, X as XIcon, MessageCircle, ExternalLink,
 } from 'lucide-react';
 import { HasiAssistPanel } from '@/components/hasi-assist/HasiAssistPanel';
 import { useAssignmentConversation } from '@/lib/chat-hooks';
@@ -52,6 +52,20 @@ interface PriceChangeRequest {
   adminNotes: string | null;
   createdAt: string;
   updatedAt: string;
+}
+
+interface Receipt {
+  id: string;
+  assignmentId: string;
+  invoiceId: string | null;
+  supplier: string | null;
+  receiptDate: string | null;
+  amountLocal: number | null;
+  currency: string | null;
+  description: string | null;
+  storageKey: string;
+  mimeType: string;
+  createdAt: string;
 }
 
 interface DirectAssignmentDetail {
@@ -396,6 +410,23 @@ export default function ProviderDirectDetailPage() {
   const [priceChangeExtraWork, setPriceChangeExtraWork] = useState('');
   const [priceChangeBusy, setPriceChangeBusy] = useState(false);
 
+  // Receipts
+  const [receipts, setReceipts] = useState<Receipt[]>([]);
+  const [receiptsLocked, setReceiptsLocked] = useState(false);
+  const [receiptUploading, setReceiptUploading] = useState(false);
+  const [receiptUploadForm, setReceiptUploadForm] = useState<{
+    tokenId: string;
+    localPreviewUrl: string | null;
+    mimeType: string;
+    fileName: string;
+    supplier: string;
+    receiptDate: string;
+    amountLocal: string;
+    currency: string;
+    description: string;
+  } | null>(null);
+  const receiptFileInputRef = useRef<HTMLInputElement>(null);
+
   const authHeader = () => ({ Authorization: `Bearer ${token}` });
 
   const load = () => {
@@ -442,6 +473,123 @@ export default function ProviderDirectDetailPage() {
   };
 
   useEffect(() => { load(); }, [params.id]);
+
+  const SHOW_RECEIPTS_STATUSES = ['accepted', 'in_progress', 'changes_requested', 'completion_rejected', 'provider_marked_complete', 'admin_approved', 'ready_for_invoice', 'invoiced'];
+  const RECEIPTS_LOCKED_STATUSES = ['admin_approved', 'ready_for_invoice', 'invoiced'];
+
+  const loadReceipts = useCallback(async (assignmentId: string) => {
+    if (!token) return;
+    try {
+      const res = await fetch(`/api/provider/direct/jobs/${assignmentId}/receipts`, {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (res.ok) {
+        const d = await res.json();
+        setReceipts(d.receipts ?? []);
+        setReceiptsLocked(d.locked ?? false);
+      }
+    } catch { /* non-fatal */ }
+  }, [token]);
+
+  useEffect(() => {
+    if (data && SHOW_RECEIPTS_STATUSES.includes(data.status)) {
+      loadReceipts(data.id);
+    }
+  }, [data?.id, data?.status]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const handleReceiptFileSelect = async (file: File) => {
+    setReceiptUploading(true);
+    try {
+      const metaRes = await fetch('/api/provider/direct/receipts/upload-url', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...authHeader() },
+        body: JSON.stringify({ name: file.name, size: file.size, contentType: file.type || 'application/octet-stream' }),
+      });
+      if (!metaRes.ok) {
+        const err = await metaRes.json().catch(() => ({})) as { error?: string };
+        toast({ title: 'Upload failed', description: err.error ?? 'Failed to get upload URL', variant: 'destructive' });
+        return;
+      }
+      const { uploadURL, uploadTokenId } = await metaRes.json() as { uploadURL: string; uploadTokenId: string };
+      const putRes = await fetch(uploadURL, { method: 'PUT', headers: { 'Content-Type': file.type }, body: file });
+      if (!putRes.ok) { toast({ title: 'Upload failed', variant: 'destructive' }); return; }
+      setReceiptUploadForm({
+        tokenId: uploadTokenId,
+        localPreviewUrl: file.type.startsWith('image/') ? URL.createObjectURL(file) : null,
+        mimeType: file.type,
+        fileName: file.name,
+        supplier: '',
+        receiptDate: '',
+        amountLocal: '',
+        currency: 'AWG',
+        description: '',
+      });
+    } catch {
+      toast({ title: 'Upload failed', variant: 'destructive' });
+    } finally {
+      setReceiptUploading(false);
+    }
+  };
+
+  const handleReceiptSubmit = async () => {
+    if (!receiptUploadForm || !data) return;
+    setReceiptUploading(true);
+    try {
+      const res = await fetch(`/api/provider/direct/jobs/${data.id}/receipts`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...authHeader() },
+        body: JSON.stringify({
+          uploadTokenId: receiptUploadForm.tokenId,
+          supplier: receiptUploadForm.supplier.trim() || undefined,
+          receiptDate: receiptUploadForm.receiptDate.trim() || undefined,
+          amountLocal: receiptUploadForm.amountLocal ? parseFloat(receiptUploadForm.amountLocal) : undefined,
+          currency: receiptUploadForm.currency.trim() || undefined,
+          description: receiptUploadForm.description.trim() || undefined,
+        }),
+      });
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({})) as { error?: string };
+        toast({ title: 'Failed to save receipt', description: err.error ?? 'Unknown error', variant: 'destructive' });
+        return;
+      }
+      setReceiptUploadForm(null);
+      await loadReceipts(data.id);
+      toast({ title: 'Receipt added' });
+    } catch {
+      toast({ title: 'Failed to save receipt', variant: 'destructive' });
+    } finally {
+      setReceiptUploading(false);
+    }
+  };
+
+  const handleReceiptDelete = async (receiptId: string) => {
+    if (!data) return;
+    try {
+      const res = await fetch(`/api/provider/direct/receipts/${receiptId}`, {
+        method: 'DELETE',
+        headers: authHeader(),
+      });
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({})) as { error?: string };
+        toast({ title: 'Cannot delete receipt', description: err.error ?? 'Unknown error', variant: 'destructive' });
+        return;
+      }
+      await loadReceipts(data.id);
+    } catch {
+      toast({ title: 'Failed to delete receipt', variant: 'destructive' });
+    }
+  };
+
+  const handleReceiptView = async (receiptId: string) => {
+    try {
+      const res = await fetch(`/api/provider/direct/receipts/${receiptId}/download-url`, { headers: authHeader() });
+      if (!res.ok) { toast({ title: 'Failed to get download link', variant: 'destructive' }); return; }
+      const { url } = await res.json() as { url: string };
+      window.open(url, '_blank', 'noopener,noreferrer');
+    } catch {
+      toast({ title: 'Failed to open receipt', variant: 'destructive' });
+    }
+  };
 
   const doAction = async (path: string, body?: Record<string, unknown>) => {
     setActionBusy(true);
@@ -1377,6 +1525,185 @@ export default function ProviderDirectDetailPage() {
                       </div>
                     );
                   })()}
+                </CardContent>
+              </Card>
+            )}
+
+            {/* ── Material Receipts ── */}
+            {canActAsProvider && SHOW_RECEIPTS_STATUSES.includes(data.status) && (
+              <Card>
+                <CardHeader className="pb-2">
+                  <div className="flex items-center justify-between">
+                    <CardTitle className="text-sm flex items-center gap-2">
+                      <FileText className="h-4 w-4 text-muted-foreground" />
+                      Material Receipts
+                      {receiptsLocked && <Lock className="h-3 w-3 text-muted-foreground ml-1" />}
+                    </CardTitle>
+                    {!receiptsLocked && !receiptUploadForm && (
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        disabled={receiptUploading}
+                        onClick={() => receiptFileInputRef.current?.click()}
+                        className="h-7 text-xs"
+                      >
+                        {receiptUploading
+                          ? <Loader2 className="h-3 w-3 animate-spin mr-1.5" />
+                          : <Plus className="h-3 w-3 mr-1.5" />}
+                        Add Receipt
+                      </Button>
+                    )}
+                  </div>
+                </CardHeader>
+                <CardContent className="space-y-3 pt-0">
+                  {/* Hidden file input — accepts images and PDFs */}
+                  <input
+                    ref={receiptFileInputRef}
+                    type="file"
+                    accept="image/*,application/pdf"
+                    className="hidden"
+                    onChange={e => {
+                      const file = e.target.files?.[0];
+                      if (file) { handleReceiptFileSelect(file); e.target.value = ''; }
+                    }}
+                  />
+
+                  {/* Upload form — appears after file is selected and uploaded */}
+                  {receiptUploadForm && (
+                    <div className="border rounded-lg p-3 space-y-3 bg-muted/20">
+                      <div className="flex items-start gap-3">
+                        {receiptUploadForm.localPreviewUrl ? (
+                          <img
+                            src={receiptUploadForm.localPreviewUrl}
+                            alt="Receipt preview"
+                            className="w-16 h-20 object-cover rounded border shrink-0"
+                          />
+                        ) : (
+                          <div className="w-16 h-20 rounded border bg-muted flex items-center justify-center shrink-0">
+                            <FileText className="h-6 w-6 text-muted-foreground" />
+                          </div>
+                        )}
+                        <div className="flex-1 min-w-0">
+                          <p className="text-xs font-medium truncate">{receiptUploadForm.fileName}</p>
+                          <p className="text-xs text-muted-foreground">Add optional details below</p>
+                        </div>
+                      </div>
+                      <div className="grid grid-cols-2 gap-2">
+                        <div className="space-y-1">
+                          <Label className="text-xs">Supplier</Label>
+                          <Input
+                            value={receiptUploadForm.supplier}
+                            onChange={e => setReceiptUploadForm(f => f ? { ...f, supplier: e.target.value } : f)}
+                            placeholder="e.g. Home Depot"
+                            className="text-sm h-8"
+                          />
+                        </div>
+                        <div className="space-y-1">
+                          <Label className="text-xs">Date</Label>
+                          <Input
+                            type="date"
+                            value={receiptUploadForm.receiptDate}
+                            onChange={e => setReceiptUploadForm(f => f ? { ...f, receiptDate: e.target.value } : f)}
+                            className="text-sm h-8"
+                          />
+                        </div>
+                        <div className="space-y-1">
+                          <Label className="text-xs">Amount</Label>
+                          <Input
+                            type="number"
+                            min="0"
+                            step="0.01"
+                            value={receiptUploadForm.amountLocal}
+                            onChange={e => setReceiptUploadForm(f => f ? { ...f, amountLocal: e.target.value } : f)}
+                            placeholder="0.00"
+                            className="text-sm h-8"
+                          />
+                        </div>
+                        <div className="space-y-1">
+                          <Label className="text-xs">Currency</Label>
+                          <Input
+                            value={receiptUploadForm.currency}
+                            onChange={e => setReceiptUploadForm(f => f ? { ...f, currency: e.target.value } : f)}
+                            placeholder="AWG"
+                            className="text-sm h-8"
+                          />
+                        </div>
+                      </div>
+                      <div className="space-y-1">
+                        <Label className="text-xs">Description (optional)</Label>
+                        <Input
+                          value={receiptUploadForm.description}
+                          onChange={e => setReceiptUploadForm(f => f ? { ...f, description: e.target.value } : f)}
+                          placeholder="What was purchased?"
+                          className="text-sm h-8"
+                        />
+                      </div>
+                      <div className="flex gap-2">
+                        <Button size="sm" onClick={handleReceiptSubmit} disabled={receiptUploading}>
+                          {receiptUploading && <Loader2 className="h-3 w-3 animate-spin mr-1.5" />}
+                          Save Receipt
+                        </Button>
+                        <Button size="sm" variant="ghost" onClick={() => setReceiptUploadForm(null)} disabled={receiptUploading}>
+                          Cancel
+                        </Button>
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Empty state */}
+                  {receipts.length === 0 && !receiptUploadForm && (
+                    <p className="text-xs text-muted-foreground text-center py-3">
+                      {RECEIPTS_LOCKED_STATUSES.includes(data.status)
+                        ? 'No receipts were uploaded for this job.'
+                        : 'No receipts yet — add one if you purchased materials.'}
+                    </p>
+                  )}
+
+                  {/* Receipt list */}
+                  {receipts.map(r => (
+                    <div key={r.id} className="flex items-center gap-3 border rounded-lg px-3 py-2">
+                      <FileText className="h-4 w-4 text-muted-foreground shrink-0" />
+                      <div className="flex-1 min-w-0">
+                        <p className="text-sm font-medium truncate">
+                          {r.supplier || (r.mimeType === 'application/pdf' ? 'PDF Receipt' : 'Receipt')}
+                        </p>
+                        <p className="text-xs text-muted-foreground truncate">
+                          {[
+                            r.receiptDate,
+                            r.amountLocal != null ? `${r.currency ?? 'AWG'} ${r.amountLocal.toFixed(2)}` : null,
+                            r.description,
+                          ].filter(Boolean).join(' · ') || new Date(r.createdAt).toLocaleDateString()}
+                        </p>
+                      </div>
+                      <div className="flex items-center gap-1 shrink-0">
+                        <Button
+                          size="sm" variant="ghost"
+                          className="h-7 w-7 p-0"
+                          onClick={() => handleReceiptView(r.id)}
+                          title="View receipt"
+                        >
+                          <ExternalLink className="h-3.5 w-3.5" />
+                        </Button>
+                        {!receiptsLocked && (
+                          <Button
+                            size="sm" variant="ghost"
+                            className="h-7 w-7 p-0 text-destructive hover:text-destructive hover:bg-destructive/10"
+                            onClick={() => handleReceiptDelete(r.id)}
+                            title="Delete receipt"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </Button>
+                        )}
+                      </div>
+                    </div>
+                  ))}
+
+                  {receiptsLocked && (
+                    <p className="text-xs text-muted-foreground flex items-center gap-1 mt-1">
+                      <Lock className="h-3 w-3 shrink-0" />
+                      Receipts are locked after the job is approved for invoicing.
+                    </p>
+                  )}
                 </CardContent>
               </Card>
             )}
