@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { useParams, Link } from 'wouter';
 import { useI18n } from '@/contexts/i18n-context';
 import { PageHead } from '@/components/PageHead';
-import { useGetRequestStatus } from '@workspace/api-client-react';
+import { useGetRequestStatus, useConfirmAppointment, useRequestAppointmentChange } from '@workspace/api-client-react';
 import { Header } from '@/components/header';
 import { Footer } from '@/components/footer';
 import { CustomerPushCard } from '@/components/customer-push-card';
@@ -18,6 +18,8 @@ import {
   User,
   Loader2,
   AlertCircle,
+  Calendar,
+  CalendarCheck,
 } from 'lucide-react';
 import { format } from 'date-fns';
 import { useMarketplaceConversation } from '@/lib/chat-hooks';
@@ -159,6 +161,183 @@ function JourneyTimeline({
         );
       })}
     </div>
+  );
+}
+
+// ── Aruba timezone helpers for status page ─────────────────────────────────
+const APPT_TZ = 'America/Aruba';
+function fmtApptDate(iso: string) {
+  return new Date(iso).toLocaleDateString('en', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric', timeZone: APPT_TZ });
+}
+function fmtApptTime(iso: string) {
+  return new Date(iso).toLocaleTimeString('en', { hour: '2-digit', minute: '2-digit', hour12: false, timeZone: APPT_TZ });
+}
+
+// ── Appointment card (customer confirm / request change) ───────────────────
+interface AppointmentData {
+  proposedAt: string;
+  windowEndAt: string | null;
+  confirmedAt: string | null;
+  changeRequestedAt: string | null;
+  notes: string | null;
+  jobId: string;
+  actionable: boolean;
+}
+
+function AppointmentCard({ token, appointment, lang }: { token: string; appointment: AppointmentData; lang: string }) {
+  const confirm = useConfirmAppointment();
+  const requestChange = useRequestAppointmentChange();
+  const [showChangeForm, setShowChangeForm] = useState(false);
+  const [changeMessage, setChangeMessage] = useState('');
+  const [confirmed, setConfirmed] = useState(false);
+  const [changeRequested, setChangeRequested] = useState(false);
+
+  const isConfirmed = !!appointment.confirmedAt || confirmed;
+  const isChangeRequested = !!appointment.changeRequestedAt || changeRequested;
+
+  const dateStr = fmtApptDate(appointment.proposedAt);
+  const timeStr = fmtApptTime(appointment.proposedAt);
+  const endStr = appointment.windowEndAt ? ` – ${fmtApptTime(appointment.windowEndAt)}` : '';
+
+  const handleConfirm = () => {
+    confirm.mutate({ token }, {
+      onSuccess: () => setConfirmed(true),
+    });
+  };
+
+  const handleRequestChange = () => {
+    requestChange.mutate({ token, data: { message: changeMessage || undefined } }, {
+      onSuccess: () => {
+        setChangeRequested(true);
+        setShowChangeForm(false);
+      },
+    });
+  };
+
+  if (isConfirmed) {
+    return (
+      <Card className="border-green-200 bg-green-50/50 mb-6">
+        <CardContent className="p-5">
+          <div className="flex items-start gap-3">
+            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-green-100 text-green-600">
+              <CalendarCheck className="h-5 w-5" />
+            </div>
+            <div className="flex-1 min-w-0">
+              <p className="text-xs text-green-700 font-semibold uppercase tracking-wide mb-1">
+                {lang === 'es' ? 'Visita confirmada' : 'Visit confirmed'}
+              </p>
+              <p className="font-semibold text-lg leading-tight">{dateStr}</p>
+              <p className="text-sm text-muted-foreground">{timeStr}{endStr}</p>
+              {appointment.notes && (
+                <p className="text-xs text-muted-foreground mt-1.5 italic">{appointment.notes}</p>
+              )}
+            </div>
+          </div>
+        </CardContent>
+      </Card>
+    );
+  }
+
+  if (isChangeRequested) {
+    return (
+      <Card className="border-amber-200 bg-amber-50/50 mb-6">
+        <CardContent className="p-5">
+          <div className="flex items-start gap-3">
+            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-amber-100 text-amber-600">
+              <Calendar className="h-5 w-5" />
+            </div>
+            <div className="flex-1 min-w-0">
+              <p className="text-xs text-amber-700 font-semibold uppercase tracking-wide mb-1">
+                {lang === 'es' ? 'Cambio de horario solicitado' : 'Different time requested'}
+              </p>
+              <p className="text-sm text-amber-800">
+                {lang === 'es'
+                  ? 'Tu proveedor te contactará con una nueva fecha pronto.'
+                  : 'Your provider will reach out with a new date shortly.'}
+              </p>
+            </div>
+          </div>
+        </CardContent>
+      </Card>
+    );
+  }
+
+  // Proposed — awaiting customer action (only show action buttons if job is still actionable)
+  return (
+    <Card className="border-2 border-primary/30 bg-primary/5 mb-6">
+      <CardContent className="p-5 space-y-4">
+        <div className="flex items-start gap-3">
+          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-primary/10 text-primary">
+            <Calendar className="h-5 w-5" />
+          </div>
+          <div className="flex-1 min-w-0">
+            <p className="text-xs text-primary font-semibold uppercase tracking-wide mb-1">
+              {lang === 'es' ? 'Visita propuesta' : 'Visit proposed'}
+            </p>
+            <p className="font-semibold text-lg leading-tight">{dateStr}</p>
+            <p className="text-sm text-muted-foreground">{timeStr}{endStr}</p>
+            {appointment.notes && (
+              <p className="text-xs text-muted-foreground mt-1.5 italic">{appointment.notes}</p>
+            )}
+          </div>
+        </div>
+
+        {appointment.actionable && (
+          showChangeForm ? (
+            <div className="space-y-3">
+              <div>
+                <label className="text-xs font-medium text-muted-foreground block mb-1">
+                  {lang === 'es' ? 'Mensaje (opcional)' : 'Message (optional)'}
+                </label>
+                <textarea
+                  value={changeMessage}
+                  onChange={e => setChangeMessage(e.target.value)}
+                  rows={2}
+                  placeholder={lang === 'es' ? 'ej. Tengo disponibilidad por las mañanas\u2026' : "e.g. I'm available mornings\u2026"}
+                  className="w-full text-sm border rounded-md px-3 py-2 bg-background focus:outline-none focus:ring-1 focus:ring-primary resize-none"
+                />
+              </div>
+              <div className="flex gap-2">
+                <Button
+                  onClick={handleRequestChange}
+                  disabled={requestChange.isPending}
+                  variant="outline"
+                  size="sm"
+                  className="gap-1.5"
+                >
+                  {requestChange.isPending && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                  {lang === 'es' ? 'Enviar solicitud' : 'Send request'}
+                </Button>
+                <Button variant="ghost" size="sm" onClick={() => setShowChangeForm(false)}>
+                  {lang === 'es' ? 'Cancelar' : 'Cancel'}
+                </Button>
+              </div>
+            </div>
+          ) : (
+            <div className="flex gap-3 flex-wrap">
+              <Button
+                onClick={handleConfirm}
+                disabled={confirm.isPending}
+                className="gap-2"
+              >
+                {confirm.isPending
+                  ? <Loader2 className="h-4 w-4 animate-spin" />
+                  : <CalendarCheck className="h-4 w-4" />
+                }
+                {lang === 'es' ? 'Confirmar visita' : 'Confirm visit'}
+              </Button>
+              <Button
+                variant="outline"
+                onClick={() => setShowChangeForm(true)}
+                className="gap-2"
+              >
+                {lang === 'es' ? 'Pedir otro horario' : 'Request a different time'}
+              </Button>
+            </div>
+          )
+        )}
+      </CardContent>
+    </Card>
   );
 }
 
@@ -375,6 +554,15 @@ export default function StatusPage() {
                 </div>
               </CardContent>
             </Card>
+          )}
+
+          {/* ── Appointment card ── */}
+          {(status as any).appointment && (
+            <AppointmentCard
+              token={token!}
+              appointment={(status as any).appointment}
+              lang={lang}
+            />
           )}
 
           {/* ── Push notification onboarding card ── */}

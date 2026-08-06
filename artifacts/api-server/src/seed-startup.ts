@@ -1330,4 +1330,13 @@ export async function runSeed(): Promise<void> {
     ON direct_job_receipts(invoice_id)
   `);
   logger.info("Schema migration applied: direct_job_receipts table");
+
+  // Migration: Appointment scheduling columns
+  await db.execute(sql`ALTER TABLE jobs ADD COLUMN IF NOT EXISTS proposed_appointment_at timestamptz`);
+  await db.execute(sql`ALTER TABLE jobs ADD COLUMN IF NOT EXISTS appointment_window_end_at timestamptz`);
+  await db.execute(sql`ALTER TABLE jobs ADD COLUMN IF NOT EXISTS appointment_confirmed_at timestamptz`);
+  await db.execute(sql`ALTER TABLE jobs ADD COLUMN IF NOT EXISTS appointment_change_requested_at timestamptz`);
+  await db.execute(sql`ALTER TABLE jobs ADD COLUMN IF NOT EXISTS appointment_notes text`);
+  await db.execute(sql`ALTER TABLE jobs ADD COLUMN IF NOT EXISTS appointment_reminder_sent_at timestamptz`);
+  logger.info("Schema migration applied: appointment scheduling columns");
 }

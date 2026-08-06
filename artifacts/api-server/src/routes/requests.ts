@@ -13,7 +13,7 @@ const ALLOWED_IMAGE_CONTENT_TYPES = new Set([
 const MAX_FILE_SIZE_BYTES = 10 * 1024 * 1024;
 import { generateId, generateSecureToken, formatRequestNumber } from "../lib/tokens";
 import { logAudit } from "../lib/audit";
-import { sendEmail, customerRequestConfirmation, completionConfirmationEmail, reviewInvitationEmail, providerSelectedEmail, customerSelectionConfirmationEmail, preferredProviderOpportunityEmail, providerInviteEmail, inspectionScheduledEmail, antiBypassQuestionEmail, inspectionCompletedEmail, providerDeclinedByCustomerEmail } from "../lib/email";
+import { sendEmail, customerRequestConfirmation, completionConfirmationEmail, reviewInvitationEmail, providerSelectedEmail, customerSelectionConfirmationEmail, preferredProviderOpportunityEmail, providerInviteEmail, inspectionScheduledEmail, antiBypassQuestionEmail, inspectionCompletedEmail, providerDeclinedByCustomerEmail, appointmentConfirmedEmail, appointmentChangeRequestedEmail } from "../lib/email";
 import { logger } from "../lib/logger";
 import { triggerGeneralRelease, inviteMoreProviders } from "../lib/autoRelease";
 import { autoPublishResponse } from "../lib/autoPublish";
@@ -343,13 +343,35 @@ router.get("/status/:token", async (req, res) => {
   const { hasiWhatsapp, publicUrl } = await getSettings();
   const whatsappMsg = encodeURIComponent(`Hi Hasi Aruba, I have a question about my request ${request.requestNumber}`);
 
-  // Resolve selected provider name if applicable
+  // Resolve selected provider name + appointment data if applicable
   let selectedProviderName: string | null = null;
+  let appointment: {
+    proposedAt: string;
+    windowEndAt: string | null;
+    confirmedAt: string | null;
+    changeRequestedAt: string | null;
+    notes: string | null;
+    jobId: string;
+    actionable: boolean;
+  } | null = null;
   if (["provider_selected", "inspection_scheduled", "work_in_progress", "completion_pending", "completed"].includes(request.status)) {
     const [job] = await db.select().from(jobsTable).where(eq(jobsTable.requestId, request.id)).limit(1);
     if (job) {
       const [prov] = await db.select({ displayName: providerProfilesTable.displayName }).from(providerProfilesTable).where(eq(providerProfilesTable.id, job.providerId)).limit(1);
       selectedProviderName = prov?.displayName ?? null;
+      if (job.proposedAppointmentAt) {
+        // actionable = customer can still confirm / request-change (job is in an eligible active state)
+        const actionable = APPT_ELIGIBLE_STATUSES.has(job.status);
+        appointment = {
+          proposedAt: job.proposedAppointmentAt.toISOString(),
+          windowEndAt: job.appointmentWindowEndAt?.toISOString() ?? null,
+          confirmedAt: job.appointmentConfirmedAt?.toISOString() ?? null,
+          changeRequestedAt: job.appointmentChangeRequestedAt?.toISOString() ?? null,
+          notes: job.appointmentNotes ?? null,
+          jobId: job.id,
+          actionable,
+        };
+      }
     }
   }
 
@@ -404,12 +426,97 @@ router.get("/status/:token", async (req, res) => {
     comparisonAvailable: comparisonVisible,
     comparisonToken: comparisonVisible ? request.comparisonToken : null,
     selectedProviderName,
+    appointment,
     preferredDate: request.preferredDate,
     isUrgent: request.isUrgent,
     reviewingCount,
     optionsCount,
     unreadChatMessages,
   });
+});
+
+// Statuses where appointment interactions are permitted (must match provider.ts set)
+const APPT_ELIGIBLE_STATUSES = new Set([
+  "selected", "work_in_progress", "in_progress",
+  "inspection_scheduled", "inspection_completed",
+]);
+
+// POST /api/requests/status/:token/appointment/confirm
+router.post("/status/:token/appointment/confirm", async (req, res) => {
+  const [request] = await db.select().from(customerRequestsTable).where(eq(customerRequestsTable.statusToken, req.params.token)).limit(1);
+  if (!request) { res.status(404).json({ error: "Request not found" }); return; }
+
+  const [job] = await db.select().from(jobsTable).where(eq(jobsTable.requestId, request.id)).limit(1);
+  if (!job) { res.status(404).json({ error: "No active job for this request" }); return; }
+  if (!APPT_ELIGIBLE_STATUSES.has(job.status)) { res.status(400).json({ error: "Appointment actions are not available for this job's current status" }); return; }
+  if (!job.proposedAppointmentAt) { res.status(400).json({ error: "No appointment has been proposed yet" }); return; }
+
+  await db.update(jobsTable).set({
+    appointmentConfirmedAt: new Date(),
+    appointmentChangeRequestedAt: null,
+  }).where(eq(jobsTable.id, job.id));
+
+  // Notify provider in-app
+  notify({
+    recipientType: "provider",
+    recipientId: job.providerId,
+    eventKey: `appointment:confirmed:${job.id}`,
+    title: "Appointment confirmed",
+    body: `Customer confirmed the appointment for ${request.requestNumber}`,
+    linkPath: `/provider/jobs/${job.id}`,
+  }).catch(() => {});
+
+  // Email provider — look up account via profile.accountId
+  const [provProfile] = await db.select({ accountId: providerProfilesTable.accountId }).from(providerProfilesTable).where(eq(providerProfilesTable.id, job.providerId)).limit(1);
+  if (provProfile?.accountId) {
+    const [provAccount] = await db.select({ email: providerAccountsTable.email }).from(providerAccountsTable).where(eq(providerAccountsTable.id, provProfile.accountId)).limit(1);
+    if (provAccount?.email) {
+      const html = appointmentConfirmedEmail("en", request.requestNumber, request.fullName ?? "Customer", job.proposedAppointmentAt, job.appointmentWindowEndAt ?? null);
+      sendEmail({ to: provAccount.email, subject: `Appointment confirmed — ${request.requestNumber}`, html }).catch(() => {});
+    }
+  }
+
+  res.json({ ok: true });
+});
+
+// POST /api/requests/status/:token/appointment/request-change
+router.post("/status/:token/appointment/request-change", async (req, res) => {
+  const [request] = await db.select().from(customerRequestsTable).where(eq(customerRequestsTable.statusToken, req.params.token)).limit(1);
+  if (!request) { res.status(404).json({ error: "Request not found" }); return; }
+
+  const [job] = await db.select().from(jobsTable).where(eq(jobsTable.requestId, request.id)).limit(1);
+  if (!job) { res.status(404).json({ error: "No active job for this request" }); return; }
+  if (!APPT_ELIGIBLE_STATUSES.has(job.status)) { res.status(400).json({ error: "Appointment actions are not available for this job's current status" }); return; }
+  if (!job.proposedAppointmentAt) { res.status(400).json({ error: "No appointment has been proposed yet" }); return; }
+
+  const { message } = req.body as { message?: string };
+
+  await db.update(jobsTable).set({
+    appointmentChangeRequestedAt: new Date(),
+    appointmentConfirmedAt: null,
+  }).where(eq(jobsTable.id, job.id));
+
+  // Notify provider in-app
+  notify({
+    recipientType: "provider",
+    recipientId: job.providerId,
+    eventKey: `appointment:change-requested:${job.id}:${Date.now()}`,
+    title: "Different time requested",
+    body: `${request.fullName ?? "Customer"} would like a different time for ${request.requestNumber}`,
+    linkPath: `/provider/jobs/${job.id}`,
+  }).catch(() => {});
+
+  // Email provider — look up account via profile.accountId
+  const [provProfile2] = await db.select({ accountId: providerProfilesTable.accountId }).from(providerProfilesTable).where(eq(providerProfilesTable.id, job.providerId)).limit(1);
+  if (provProfile2?.accountId) {
+    const [provAccount2] = await db.select({ email: providerAccountsTable.email }).from(providerAccountsTable).where(eq(providerAccountsTable.id, provProfile2.accountId)).limit(1);
+    if (provAccount2?.email) {
+      const html = appointmentChangeRequestedEmail("en", request.requestNumber, request.fullName ?? "Customer", message ?? null);
+      sendEmail({ to: provAccount2.email, subject: `Different time requested — ${request.requestNumber}`, html }).catch(() => {});
+    }
+  }
+
+  res.json({ ok: true });
 });
 
 // POST /api/requests/status/:token/subscribe — register a push subscription for a customer (no auth)

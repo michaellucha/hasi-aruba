@@ -29,6 +29,13 @@ export const jobsTable = pgTable("jobs", {
   antiBypassToken: text("anti_bypass_token"),
   antiBypassSentAt: timestamp("anti_bypass_sent_at", { withTimezone: true }),
   antiBypassReminderSentAt: timestamp("anti_bypass_reminder_sent_at", { withTimezone: true }),
+  // Appointment scheduling (proposed by provider, confirmed/changed by customer)
+  proposedAppointmentAt: timestamp("proposed_appointment_at", { withTimezone: true }),
+  appointmentWindowEndAt: timestamp("appointment_window_end_at", { withTimezone: true }),
+  appointmentConfirmedAt: timestamp("appointment_confirmed_at", { withTimezone: true }),
+  appointmentChangeRequestedAt: timestamp("appointment_change_requested_at", { withTimezone: true }),
+  appointmentNotes: text("appointment_notes"),
+  appointmentReminderSentAt: timestamp("appointment_reminder_sent_at", { withTimezone: true }),
   // Inspection completion tracking
   inspectionCompletedAt: timestamp("inspection_completed_at", { withTimezone: true }),
   inspectionOutcome: text("inspection_outcome"), // 'final_quote_submitted' | 'final_quote_accepted' | 'declined_by_customer' | 'provider_declined_work'

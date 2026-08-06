@@ -1,11 +1,13 @@
 import { AdminLayout } from '@/components/admin-layout';
-import { useGetAdminOverview } from '@workspace/api-client-react';
+import { useGetAdminOverview, useGetThisWeekAppointments } from '@workspace/api-client-react';
 import { Link } from 'wouter';
+import { format } from 'date-fns';
 import {
   FileText, FileCheck, MessageSquare, Users, Briefcase, Clock,
   AlertTriangle, MessagesSquare, DollarSign, AlertCircle,
-  CheckCircle2, Star, ArrowRight,
+  CheckCircle2, Star, ArrowRight, Calendar, User,
 } from 'lucide-react';
+import { Card, CardContent } from '@/components/ui/card';
 
 interface MetricCard {
   label: string;
@@ -63,6 +65,87 @@ function SkeletonTile() {
     <div className="rounded-xl border border-border p-4 space-y-3 animate-pulse">
       <div className="h-3 bg-muted rounded w-2/3" />
       <div className="h-7 bg-muted rounded w-1/2" />
+    </div>
+  );
+}
+
+function WeeklyAgenda() {
+  const { data, isLoading } = useGetThisWeekAppointments();
+
+  if (isLoading) {
+    return (
+      <div className="space-y-2">
+        {[1, 2, 3].map(i => (
+          <div key={i} className="h-14 bg-muted rounded-xl animate-pulse" />
+        ))}
+      </div>
+    );
+  }
+
+  const items = data?.items ?? [];
+
+  if (!items.length) {
+    return (
+      <Card>
+        <CardContent className="p-6 flex flex-col items-center justify-center gap-2 text-center text-muted-foreground">
+          <Calendar className="h-8 w-8 opacity-30" />
+          <p className="text-sm">No confirmed appointments this week</p>
+        </CardContent>
+      </Card>
+    );
+  }
+
+  // Group by day
+  const byDay = new Map<string, typeof items>();
+  for (const appt of items) {
+    const dayKey = format(new Date(appt.proposedAppointmentAt), 'EEEE, MMMM d');
+    if (!byDay.has(dayKey)) byDay.set(dayKey, []);
+    byDay.get(dayKey)!.push(appt);
+  }
+
+  return (
+    <div className="space-y-4">
+      {Array.from(byDay.entries()).map(([day, appts]) => (
+        <div key={day}>
+          <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wide mb-2">{day}</p>
+          <div className="space-y-2">
+            {appts.map(appt => {
+              const d = new Date(appt.proposedAppointmentAt);
+              const timeStr = format(d, 'HH:mm');
+              const endStr = appt.appointmentWindowEndAt ? ` – ${format(new Date(appt.appointmentWindowEndAt), 'HH:mm')}` : '';
+              return (
+                <Card key={appt.id} className="border-l-4 border-l-secondary">
+                  <CardContent className="p-4">
+                    <div className="flex items-start justify-between gap-3 flex-wrap">
+                      <div className="flex-1 min-w-0">
+                        <div className="flex items-center gap-2 flex-wrap mb-1">
+                          <span className="text-sm font-semibold">{timeStr}{endStr}</span>
+                          <span className="font-mono text-xs text-muted-foreground">{appt.requestNumber}</span>
+                        </div>
+                        {appt.title && (
+                          <p className="text-sm text-muted-foreground truncate">{appt.title}</p>
+                        )}
+                        <div className="flex items-center gap-3 mt-1.5 flex-wrap text-xs text-muted-foreground">
+                          <span className="flex items-center gap-1">
+                            <User className="h-3 w-3" />
+                            {appt.providerName}
+                          </span>
+                          {appt.customerName && (
+                            <span>Customer: {appt.customerName}</span>
+                          )}
+                        </div>
+                      </div>
+                      <Link href={`/admin/jobs`}>
+                        <span className="text-xs text-primary hover:underline font-medium whitespace-nowrap">{appt.jobNumber}</span>
+                      </Link>
+                    </div>
+                  </CardContent>
+                </Card>
+              );
+            })}
+          </div>
+        </div>
+      ))}
     </div>
   );
 }
@@ -144,6 +227,7 @@ export default function AdminDashboardPage() {
               label="Active Jobs"
               value={o?.activeJobs ?? 0}
               icon={Briefcase}
+              href="/admin/jobs"
               variant="default"
             />
             <MetricTile
@@ -165,6 +249,15 @@ export default function AdminDashboardPage() {
               variant={(o?.disputes ?? 0) > 0 ? 'danger' : 'muted'}
             />
           </div>
+        </section>
+
+        {/* ── This week's appointments ──────────────────────────── */}
+        <section>
+          <SectionHeader
+            title="This week's appointments"
+            description={`Confirmed visits this Mon–Sun · ${o?.appointmentsThisWeek ?? 0} total`}
+          />
+          <WeeklyAgenda />
         </section>
 
         {/* ── Financial & communication ─────────────────────────── */}

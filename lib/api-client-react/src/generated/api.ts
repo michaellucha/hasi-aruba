@@ -5604,6 +5604,132 @@ export const useHasiAssistRecordApproval = <TError = ErrorType<unknown>, TContex
   return useMutation({ mutationFn, ...options?.mutation });
 };
 
+// ─── Appointment scheduling ────────────────────────────────────────────────
+
+/** POST /api/provider/jobs/:id/appointment/propose */
+export const proposeAppointment = async (
+  id: string,
+  data: { startsAt: string; endsAt?: string | null; notes?: string | null },
+  options?: Parameters<typeof customFetch>[1],
+): Promise<{ ok: boolean }> =>
+  customFetch<{ ok: boolean }>(`/api/provider/jobs/${id}/appointment/propose`, {
+    ...options, method: 'POST', headers: { 'Content-Type': 'application/json', ...options?.headers }, body: JSON.stringify(data),
+  });
+
+export const useProposeAppointment = <TError = ErrorType<unknown>, TContext = unknown>(
+  options?: { mutation?: UseMutationOptions<Awaited<ReturnType<typeof proposeAppointment>>, TError, { id: string; data: { startsAt: string; endsAt?: string | null; notes?: string | null } }, TContext> },
+): UseMutationResult<Awaited<ReturnType<typeof proposeAppointment>>, TError, { id: string; data: { startsAt: string; endsAt?: string | null; notes?: string | null } }, TContext> => {
+  const mutationFn: MutationFunction<Awaited<ReturnType<typeof proposeAppointment>>, { id: string; data: { startsAt: string; endsAt?: string | null; notes?: string | null } }> = ({ id, data }) =>
+    proposeAppointment(id, data);
+  return useMutation({ mutationFn, ...options?.mutation });
+};
+
+/** POST /api/requests/status/:token/appointment/confirm */
+export const confirmAppointment = async (
+  token: string,
+  options?: Parameters<typeof customFetch>[1],
+): Promise<{ ok: boolean }> =>
+  customFetch<{ ok: boolean }>(`/api/requests/status/${token}/appointment/confirm`, {
+    ...options, method: 'POST', headers: { 'Content-Type': 'application/json', ...options?.headers },
+  });
+
+export const useConfirmAppointment = <TError = ErrorType<unknown>, TContext = unknown>(
+  options?: { mutation?: UseMutationOptions<Awaited<ReturnType<typeof confirmAppointment>>, TError, { token: string }, TContext> },
+): UseMutationResult<Awaited<ReturnType<typeof confirmAppointment>>, TError, { token: string }, TContext> => {
+  const mutationFn: MutationFunction<Awaited<ReturnType<typeof confirmAppointment>>, { token: string }> = ({ token }) =>
+    confirmAppointment(token);
+  return useMutation({ mutationFn, ...options?.mutation });
+};
+
+/** POST /api/requests/status/:token/appointment/request-change */
+export const requestAppointmentChange = async (
+  token: string,
+  data: { message?: string },
+  options?: Parameters<typeof customFetch>[1],
+): Promise<{ ok: boolean }> =>
+  customFetch<{ ok: boolean }>(`/api/requests/status/${token}/appointment/request-change`, {
+    ...options, method: 'POST', headers: { 'Content-Type': 'application/json', ...options?.headers }, body: JSON.stringify(data),
+  });
+
+export const useRequestAppointmentChange = <TError = ErrorType<unknown>, TContext = unknown>(
+  options?: { mutation?: UseMutationOptions<Awaited<ReturnType<typeof requestAppointmentChange>>, TError, { token: string; data: { message?: string } }, TContext> },
+): UseMutationResult<Awaited<ReturnType<typeof requestAppointmentChange>>, TError, { token: string; data: { message?: string } }, TContext> => {
+  const mutationFn: MutationFunction<Awaited<ReturnType<typeof requestAppointmentChange>>, { token: string; data: { message?: string } }> = ({ token, data }) =>
+    requestAppointmentChange(token, data);
+  return useMutation({ mutationFn, ...options?.mutation });
+};
+
+/** GET /api/admin/jobs */
+export interface AdminJobItem {
+  id: string;
+  jobNumber: string;
+  status: string;
+  finalPrice: number | null;
+  createdAt: string;
+  requestNumber: string;
+  title: string | null;
+  providerName: string;
+  proposedAppointmentAt: string | null;
+  appointmentWindowEndAt: string | null;
+  appointmentConfirmedAt: string | null;
+}
+
+export const getAdminJobs = async (
+  params?: { page?: number; limit?: number; status?: string },
+  options?: Parameters<typeof customFetch>[1],
+): Promise<{ items: AdminJobItem[]; total: number; page: number; limit: number }> => {
+  const qs = params ? new URLSearchParams(
+    Object.fromEntries(Object.entries(params).filter(([, v]) => v !== undefined).map(([k, v]) => [k, String(v)]))
+  ).toString() : '';
+  return customFetch(`/api/admin/jobs${qs ? `?${qs}` : ''}`, { ...options, method: 'GET' });
+};
+
+export const getGetAdminJobsQueryKey = (params?: { page?: number; limit?: number; status?: string }) =>
+  ['getAdminJobs', params] as const;
+
+export const useGetAdminJobs = <TData = Awaited<ReturnType<typeof getAdminJobs>>, TError = ErrorType<unknown>>(
+  params?: { page?: number; limit?: number; status?: string },
+  options?: { query?: UseQueryOptions<Awaited<ReturnType<typeof getAdminJobs>>, TError, TData>; request?: SecondParameter<typeof customFetch> },
+): UseQueryResult<TData, TError> & { queryKey: QueryKey } => {
+  const { query: queryOptions, request: requestOptions } = options ?? {};
+  const queryKey = queryOptions?.queryKey ?? getGetAdminJobsQueryKey(params);
+  const queryFn: QueryFunction<Awaited<ReturnType<typeof getAdminJobs>>> = ({ signal }) =>
+    getAdminJobs(params, { signal, ...requestOptions });
+  const query = useQuery({ queryKey, queryFn, ...queryOptions }) as UseQueryResult<TData, TError> & { queryKey: QueryKey };
+  return withQueryKey(query, queryKey);
+};
+
+/** GET /api/admin/appointments/this-week */
+export interface WeekAppointmentItem {
+  id: string;
+  jobNumber: string;
+  status: string;
+  proposedAppointmentAt: string;
+  appointmentWindowEndAt: string | null;
+  providerName: string;
+  requestNumber: string;
+  title: string | null;
+  customerName: string | null;
+}
+
+export const getThisWeekAppointments = async (
+  options?: Parameters<typeof customFetch>[1],
+): Promise<{ items: WeekAppointmentItem[]; weekStart: string; weekEnd: string }> =>
+  customFetch('/api/admin/appointments/this-week', { ...options, method: 'GET' });
+
+export const getGetThisWeekAppointmentsQueryKey = () => ['getThisWeekAppointments'] as const;
+
+export const useGetThisWeekAppointments = <TData = Awaited<ReturnType<typeof getThisWeekAppointments>>, TError = ErrorType<unknown>>(
+  options?: { query?: UseQueryOptions<Awaited<ReturnType<typeof getThisWeekAppointments>>, TError, TData>; request?: SecondParameter<typeof customFetch> },
+): UseQueryResult<TData, TError> & { queryKey: QueryKey } => {
+  const { query: queryOptions, request: requestOptions } = options ?? {};
+  const queryKey = queryOptions?.queryKey ?? getGetThisWeekAppointmentsQueryKey();
+  const queryFn: QueryFunction<Awaited<ReturnType<typeof getThisWeekAppointments>>> = ({ signal }) =>
+    getThisWeekAppointments({ signal, ...requestOptions });
+  const query = useQuery({ queryKey, queryFn, ...queryOptions }) as UseQueryResult<TData, TError> & { queryKey: QueryKey };
+  return withQueryKey(query, queryKey);
+};
+
 
 
 

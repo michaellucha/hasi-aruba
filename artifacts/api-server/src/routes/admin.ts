@@ -1,6 +1,6 @@
 import { Router } from "express";
 import { db, customerRequestsTable, providerAccountsTable, providerProfilesTable, providerServicesTable, providerAreasTable, requestProviderInvitesTable, providerResponsesTable, jobsTable, reviewsTable, monthlyStatementsTable, statementItemsTable, providerFeeEntriesTable, auditLogsTable, requestStatusHistoryTable, jobStatusHistoryTable, serviceCategoriesTable, arubaAreasTable, platformSettingsTable, requestMediaTable, requestOpportunityEventsTable, jobOriginRecordsTable, providerAgreementsTable, providerInvoiceTemplatesTable, jobConversationsTable, jobConversationParticipantsTable, jobMessagesTable, jobMessageAttachmentsTable, jobMessageReportsTable, jobChatAdminAccessTable, directAssignmentInvitesTable, customerAccountsTable, customerPropertiesTable } from "@workspace/db";
-import { eq, and, desc, count, sum, sql, gte, lt, lte, like, or, inArray, isNull } from "drizzle-orm";
+import { eq, and, desc, count, sum, sql, gte, lt, lte, like, or, inArray, isNull, isNotNull } from "drizzle-orm";
 import { requireAuth, type AuthenticatedRequest } from "../lib/auth";
 import { generateId, generateSecureToken } from "../lib/tokens";
 import { sendEmail, providerInviteEmail, quotesReadyEmail, reviewInvitationEmail, buildEmail, customerRequestStatusEmail } from "../lib/email";
@@ -33,6 +33,19 @@ router.get("/overview", async (req, res) => {
   const [whatsappPending] = await db.select({ count: count() }).from(requestProviderInvitesTable).where(eq(requestProviderInvitesTable.status, "pending"));
   const [directWhatsappPending] = await db.select({ count: count() }).from(directAssignmentInvitesTable).where(and(eq(directAssignmentInvitesTable.status, "invited"), isNull(directAssignmentInvitesTable.whatsappSentAt)));
 
+  const now = new Date();
+  const weekStart = new Date(now);
+  weekStart.setHours(0, 0, 0, 0);
+  weekStart.setDate(weekStart.getDate() - ((weekStart.getDay() + 6) % 7)); // Mon
+  const weekEnd = new Date(weekStart);
+  weekEnd.setDate(weekEnd.getDate() + 7);
+  const [apptThisWeek] = await db.select({ count: count() }).from(jobsTable).where(and(
+    isNotNull(jobsTable.appointmentConfirmedAt),
+    isNotNull(jobsTable.proposedAppointmentAt),
+    gte(jobsTable.proposedAppointmentAt, weekStart),
+    lt(jobsTable.proposedAppointmentAt, weekEnd),
+  ));
+
   res.json({
     newRequests: newReq.count,
     requestsAwaitingReview: review.count,
@@ -47,6 +60,7 @@ router.get("/overview", async (req, res) => {
     overdueStatements: overdue.count,
     completedJobs: completed.count,
     verifiedReviews: verReviews.count,
+    appointmentsThisWeek: apptThisWeek.count,
   });
 });
 
@@ -569,18 +583,6 @@ router.patch("/providers/:id/directory-visibility", async (req, res) => {
   if (!p) { res.status(404).json({ error: "Not found" }); return; }
   await logAudit({ actor: actorEmail(req), actorRole: "admin", action: "update_provider_directory_visibility", entityType: "provider", entityId: req.params.id, description: hidden ? "Hidden from directory" : "Restored to directory" });
   res.json({ isHiddenFromDirectory: p.isHiddenFromDirectory });
-});
-
-// GET /api/admin/jobs
-router.get("/jobs", async (req, res) => {
-  const { status, page = "1", limit = "20" } = req.query as { status?: string; page?: string; limit?: string };
-  const pageNum = Math.max(1, parseInt(page));
-  const limitNum = Math.min(100, Math.max(1, parseInt(limit)));
-  const offset = (pageNum - 1) * limitNum;
-  let q = db.select().from(jobsTable);
-  if (status) q = q.where(eq(jobsTable.status, status)) as typeof q;
-  const jobs = await q.orderBy(desc(jobsTable.createdAt)).limit(limitNum).offset(offset);
-  res.json(jobs);
 });
 
 // POST /api/admin/jobs/:id/confirm — manual completion confirm
@@ -1403,6 +1405,128 @@ router.get("/customers/:id", async (req, res) => {
     account: { ...account, googleLinked: !!account.googleLinked },
     properties,
     requests,
+  });
+});
+
+// GET /api/admin/jobs — paginated jobs list with enriched data
+router.get("/jobs", async (req, res) => {
+  const { page = "1", limit = "25", status } = req.query as { page?: string; limit?: string; status?: string };
+  const pageNum = Math.max(1, parseInt(page));
+  const limitNum = Math.min(100, Math.max(1, parseInt(limit)));
+  const offset = (pageNum - 1) * limitNum;
+
+  const rows = await db.execute<{
+    id: string;
+    job_number: string;
+    status: string;
+    final_price: number | null;
+    created_at: string;
+    proposed_appointment_at: string | null;
+    appointment_window_end_at: string | null;
+    appointment_confirmed_at: string | null;
+    request_number: string;
+    title: string | null;
+    provider_name: string;
+  }>(sql`
+    SELECT
+      j.id,
+      j.job_number,
+      j.status,
+      j.final_price,
+      j.created_at,
+      j.proposed_appointment_at,
+      j.appointment_window_end_at,
+      j.appointment_confirmed_at,
+      cr.request_number,
+      cr.title,
+      pp.display_name AS provider_name
+    FROM jobs j
+    JOIN customer_requests cr ON cr.id = j.request_id
+    JOIN provider_profiles pp ON pp.id = j.provider_id
+    ${status ? sql`WHERE j.status = ${status}` : sql``}
+    ORDER BY j.created_at DESC
+    LIMIT ${limitNum} OFFSET ${offset}
+  `);
+
+  const totalResult = await db.execute<{ cnt: string }>(sql`
+    SELECT COUNT(*) AS cnt FROM jobs j
+    ${status ? sql`WHERE j.status = ${status}` : sql``}
+  `);
+  const totalRow = totalResult.rows[0];
+
+  res.json({
+    items: rows.rows.map(r => ({
+      id: r.id,
+      jobNumber: r.job_number,
+      status: r.status,
+      finalPrice: r.final_price,
+      createdAt: r.created_at,
+      requestNumber: r.request_number,
+      title: r.title,
+      providerName: r.provider_name,
+      proposedAppointmentAt: r.proposed_appointment_at,
+      appointmentWindowEndAt: r.appointment_window_end_at,
+      appointmentConfirmedAt: r.appointment_confirmed_at,
+    })),
+    total: parseInt(String(totalRow?.cnt ?? "0")),
+    page: pageNum,
+    limit: limitNum,
+  });
+});
+
+// GET /api/admin/appointments/this-week — confirmed appointments in the current Mon–Sun week
+router.get("/appointments/this-week", async (req, res) => {
+  const now = new Date();
+  const weekStart = new Date(now);
+  weekStart.setHours(0, 0, 0, 0);
+  weekStart.setDate(weekStart.getDate() - ((weekStart.getDay() + 6) % 7));
+  const weekEnd = new Date(weekStart);
+  weekEnd.setDate(weekEnd.getDate() + 7);
+
+  const rows = await db.execute<{
+    id: string;
+    job_number: string;
+    status: string;
+    proposed_appointment_at: string;
+    appointment_window_end_at: string | null;
+    provider_name: string;
+    request_number: string;
+    title: string | null;
+    customer_name: string | null;
+  }>(sql`
+    SELECT
+      j.id,
+      j.job_number,
+      j.status,
+      j.proposed_appointment_at,
+      j.appointment_window_end_at,
+      pp.display_name AS provider_name,
+      cr.request_number,
+      cr.title,
+      cr.full_name AS customer_name
+    FROM jobs j
+    JOIN customer_requests cr ON cr.id = j.request_id
+    JOIN provider_profiles pp ON pp.id = j.provider_id
+    WHERE j.appointment_confirmed_at IS NOT NULL
+      AND j.proposed_appointment_at >= ${weekStart.toISOString()}
+      AND j.proposed_appointment_at < ${weekEnd.toISOString()}
+    ORDER BY j.proposed_appointment_at ASC
+  `);
+
+  res.json({
+    weekStart: weekStart.toISOString(),
+    weekEnd: weekEnd.toISOString(),
+    items: rows.rows.map(r => ({
+      id: r.id,
+      jobNumber: r.job_number,
+      status: r.status,
+      proposedAppointmentAt: r.proposed_appointment_at,
+      appointmentWindowEndAt: r.appointment_window_end_at,
+      providerName: r.provider_name,
+      requestNumber: r.request_number,
+      title: r.title,
+      customerName: r.customer_name,
+    })),
   });
 });
 

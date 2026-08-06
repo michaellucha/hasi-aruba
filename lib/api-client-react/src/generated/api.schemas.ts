@@ -702,6 +702,7 @@ export interface AdminOverview {
   overdueStatements: number;
   completedJobs: number;
   verifiedReviews: number;
+  appointmentsThisWeek: number;
 }
 
 export type AdminRequestDetailMediaItem = {

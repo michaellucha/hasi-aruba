@@ -7,7 +7,7 @@ import { generateId, generateSecureToken } from "../lib/tokens";
 import { calculatePricingBreakdown } from "../lib/pricing";
 import { autoPublishResponse } from "../lib/autoPublish";
 import { triggerGeneralRelease } from "../lib/autoRelease";
-import { sendEmail, completionConfirmationEmail, antiBypassQuestionEmail, inspectionCompletedEmail, onCallProviderFirstResponseEmail, onCallProviderAdditionalResponseEmail, adminOnCallResponseEmail } from "../lib/email";
+import { sendEmail, completionConfirmationEmail, antiBypassQuestionEmail, inspectionCompletedEmail, onCallProviderFirstResponseEmail, onCallProviderAdditionalResponseEmail, adminOnCallResponseEmail, appointmentProposedEmail } from "../lib/email";
 import { logAudit } from "../lib/audit";
 import { notify, notifyAdmin, notifyCustomersByRequest } from "../lib/notify";
 import { submitToIndexNow, providerProfileUrl } from "../lib/indexnow";
@@ -1108,6 +1108,76 @@ router.get("/jobs/:id", async (req, res) => {
     } : null,
     statusHistory: history,
   });
+});
+
+// Statuses where appointment scheduling is permitted (quote already accepted)
+const APPOINTMENT_ELIGIBLE_STATUSES = new Set([
+  "selected", "work_in_progress", "in_progress",
+  "inspection_scheduled", "inspection_completed",
+]);
+
+// POST /api/provider/jobs/:id/appointment/propose
+router.post("/jobs/:id/appointment/propose", async (req, res) => {
+  const pid = providerId(req);
+  const [job] = await db.select().from(jobsTable).where(and(eq(jobsTable.id, req.params.id), eq(jobsTable.providerId, pid))).limit(1);
+  if (!job) { res.status(404).json({ error: "Job not found" }); return; }
+
+  if (!APPOINTMENT_ELIGIBLE_STATUSES.has(job.status)) {
+    res.status(400).json({ error: `Appointments can only be proposed for active jobs. Current status: ${job.status}` });
+    return;
+  }
+
+  const { startsAt, endsAt, notes } = req.body as { startsAt?: string; endsAt?: string | null; notes?: string | null };
+  if (!startsAt) { res.status(400).json({ error: "startsAt is required" }); return; }
+
+  const startDate = new Date(startsAt);
+  const endDate = endsAt ? new Date(endsAt) : null;
+
+  if (isNaN(startDate.getTime())) { res.status(400).json({ error: "startsAt is not a valid ISO datetime" }); return; }
+  if (endDate && isNaN(endDate.getTime())) { res.status(400).json({ error: "endsAt is not a valid ISO datetime" }); return; }
+  if (endDate && endDate <= startDate) { res.status(400).json({ error: "endsAt must be after startsAt" }); return; }
+
+  await db.update(jobsTable).set({
+    proposedAppointmentAt: startDate,
+    appointmentWindowEndAt: endDate,
+    appointmentNotes: notes ?? null,
+    appointmentConfirmedAt: null,
+    appointmentChangeRequestedAt: null,
+    appointmentReminderSentAt: null,
+  }).where(eq(jobsTable.id, job.id));
+
+  // Notify customer
+  const [request, providerProfile] = await Promise.all([
+    db.select().from(customerRequestsTable).where(eq(customerRequestsTable.id, job.requestId)).limit(1).then(r => r[0] ?? null),
+    db.select({ displayName: providerProfilesTable.displayName }).from(providerProfilesTable).where(eq(providerProfilesTable.id, pid)).limit(1).then(r => r[0] ?? null),
+  ]);
+
+  if (request) {
+    const lang = (request.preferredLanguage === "es" ? "es" : "en") as "en" | "es";
+    const provName = providerProfile?.displayName ?? "Your provider";
+    const ARUBA_TZ = "America/Aruba";
+    const timeStr = startDate.toLocaleTimeString("en", { hour: "2-digit", minute: "2-digit", hour12: false, timeZone: ARUBA_TZ });
+    const dateStr = startDate.toLocaleDateString("en", { weekday: "short", month: "short", day: "numeric", timeZone: ARUBA_TZ });
+
+    notifyCustomersByRequest(request.id, {
+      eventKey: `appointment:proposed:${job.id}:${startDate.getTime()}`,
+      title: lang === "es" ? "Fecha de visita propuesta" : "Visit date proposed",
+      body: `${provName}: ${dateStr} at ${timeStr}`,
+    }).catch(() => {});
+
+    if (request.email) {
+      const [settingsRow] = await db.select().from(platformSettingsTable).where(eq(platformSettingsTable.id, "singleton")).limit(1).catch(() => [null]);
+      const publicUrl = (settingsRow as any)?.hasiPublicUrl ?? "https://hasiaruba.com";
+      const statusUrl = `${publicUrl}/status/${request.statusToken}`;
+      const html = appointmentProposedEmail(lang, request.requestNumber, provName, startDate, endDate, statusUrl, notes ?? null);
+      const subject = lang === "es"
+        ? `Fecha de visita propuesta — ${request.requestNumber}`
+        : `Visit date proposed — ${request.requestNumber}`;
+      sendEmail({ to: request.email, subject, html }).catch(() => {});
+    }
+  }
+
+  res.json({ ok: true });
 });
 
 // PATCH /api/provider/jobs/:id/status

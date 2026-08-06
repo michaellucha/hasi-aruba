@@ -962,6 +962,162 @@ export function directChangesRequestedEmail(
   return buildEmail(lang, subject, lang === "es" ? es : en);
 }
 
+// ─── Appointment scheduling emails ───────────────────────────────────────────
+
+/** Escape user-supplied text before interpolating into HTML email bodies. */
+function escHtml(s: string): string {
+  return s
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
+// All appointment times are stored as UTC; display in Aruba local time (UTC-4, no DST).
+const ARUBA_TZ = "America/Aruba";
+function fmtApptDate(d: Date): string {
+  return d.toLocaleDateString("en", { weekday: "long", year: "numeric", month: "long", day: "numeric", timeZone: ARUBA_TZ });
+}
+function fmtApptTime(d: Date): string {
+  return d.toLocaleTimeString("en", { hour: "2-digit", minute: "2-digit", hour12: false, timeZone: ARUBA_TZ });
+}
+
+export function appointmentProposedEmail(
+  lang: "en" | "es",
+  requestNumber: string,
+  providerName: string,
+  startsAt: Date,
+  endsAt: Date | null,
+  statusUrl: string,
+  notes: string | null,
+): string {
+  const dateStr = fmtApptDate(startsAt);
+  const timeStr = fmtApptTime(startsAt);
+  const endStr = endsAt ? ` – ${fmtApptTime(endsAt)}` : "";
+  const safeProvider = escHtml(providerName);
+  const safeNotes = notes ? escHtml(notes) : null;
+  // statusUrl is server-generated, not user-supplied — no escaping needed
+  const en = `
+    <h2>Visit Date Proposed — ${escHtml(requestNumber)}</h2>
+    <p><strong>${safeProvider}</strong> has proposed a visit date for your request.</p>
+    <table style="border-collapse:collapse;margin:16px 0;">
+      <tr><td style="padding:4px 12px 4px 0;color:#666;">Date:</td><td><strong>${dateStr}</strong></td></tr>
+      <tr><td style="padding:4px 12px 4px 0;color:#666;">Time:</td><td><strong>${timeStr}${endStr}</strong></td></tr>
+      ${safeNotes ? `<tr><td style="padding:4px 12px 4px 0;color:#666;">Notes:</td><td>${safeNotes}</td></tr>` : ""}
+    </table>
+    <p>Please confirm or request a different time by visiting your request status page.</p>
+    <p><a href="${statusUrl}" class="btn">View &amp; Confirm</a></p>`;
+  const es = `
+    <h2>Fecha de Visita Propuesta — ${escHtml(requestNumber)}</h2>
+    <p><strong>${safeProvider}</strong> ha propuesto una fecha de visita para tu solicitud.</p>
+    <table style="border-collapse:collapse;margin:16px 0;">
+      <tr><td style="padding:4px 12px 4px 0;color:#666;">Fecha:</td><td><strong>${dateStr}</strong></td></tr>
+      <tr><td style="padding:4px 12px 4px 0;color:#666;">Hora:</td><td><strong>${timeStr}${endStr}</strong></td></tr>
+      ${safeNotes ? `<tr><td style="padding:4px 12px 4px 0;color:#666;">Notas:</td><td>${safeNotes}</td></tr>` : ""}
+    </table>
+    <p>Confirma o solicita un horario diferente en la página de estado de tu solicitud.</p>
+    <p><a href="${statusUrl}" class="btn">Ver y Confirmar</a></p>`;
+  const subject = lang === "es"
+    ? `Fecha de visita propuesta — ${requestNumber}`
+    : `Visit date proposed — ${requestNumber}`;
+  return buildEmail(lang, subject, lang === "es" ? es : en);
+}
+
+export function appointmentConfirmedEmail(
+  lang: "en" | "es",
+  requestNumber: string,
+  customerName: string,
+  startsAt: Date,
+  endsAt: Date | null,
+): string {
+  const dateStr = fmtApptDate(startsAt);
+  const timeStr = fmtApptTime(startsAt);
+  const endStr = endsAt ? ` – ${fmtApptTime(endsAt)}` : "";
+  const safeName = escHtml(customerName);
+  const en = `
+    <h2>Appointment Confirmed — ${escHtml(requestNumber)}</h2>
+    <p><strong>${safeName}</strong> has confirmed the appointment.</p>
+    <table style="border-collapse:collapse;margin:16px 0;">
+      <tr><td style="padding:4px 12px 4px 0;color:#666;">Date:</td><td><strong>${dateStr}</strong></td></tr>
+      <tr><td style="padding:4px 12px 4px 0;color:#666;">Time:</td><td><strong>${timeStr}${endStr}</strong></td></tr>
+    </table>
+    <p>The visit is confirmed. You will receive a reminder 24 hours before.</p>`;
+  const es = `
+    <h2>Cita Confirmada — ${escHtml(requestNumber)}</h2>
+    <p><strong>${safeName}</strong> ha confirmado la cita.</p>
+    <table style="border-collapse:collapse;margin:16px 0;">
+      <tr><td style="padding:4px 12px 4px 0;color:#666;">Fecha:</td><td><strong>${dateStr}</strong></td></tr>
+      <tr><td style="padding:4px 12px 4px 0;color:#666;">Hora:</td><td><strong>${timeStr}${endStr}</strong></td></tr>
+    </table>
+    <p>La visita está confirmada. Recibirás un recordatorio 24 horas antes.</p>`;
+  const subject = lang === "es"
+    ? `Cita confirmada — ${requestNumber}`
+    : `Appointment confirmed — ${requestNumber}`;
+  return buildEmail(lang, subject, lang === "es" ? es : en);
+}
+
+export function appointmentChangeRequestedEmail(
+  lang: "en" | "es",
+  requestNumber: string,
+  customerName: string,
+  message: string | null,
+): string {
+  const safeName = escHtml(customerName);
+  const safeReqNum = escHtml(requestNumber);
+  const safeMsg = message ? escHtml(message) : null;
+  const en = `
+    <h2>Different Time Requested — ${safeReqNum}</h2>
+    <p><strong>${safeName}</strong> would like a different appointment time for request <strong>${safeReqNum}</strong>.</p>
+    ${safeMsg ? `<p><strong>Message:</strong> ${safeMsg}</p>` : ""}
+    <p>Please propose a new date and time through your provider portal.</p>`;
+  const es = `
+    <h2>Solicitud de Cambio de Horario — ${safeReqNum}</h2>
+    <p><strong>${safeName}</strong> ha solicitado un horario diferente para la solicitud <strong>${safeReqNum}</strong>.</p>
+    ${safeMsg ? `<p><strong>Mensaje:</strong> ${safeMsg}</p>` : ""}
+    <p>Por favor, propone una nueva fecha y hora desde tu portal de proveedor.</p>`;
+  const subject = lang === "es"
+    ? `Cambio de horario solicitado — ${requestNumber}`
+    : `Different time requested — ${requestNumber}`;
+  return buildEmail("en", subject, lang === "es" ? es : en);
+}
+
+export function appointmentReminderEmail(
+  lang: "en" | "es",
+  recipient: "customer" | "provider",
+  requestNumber: string,
+  otherPartyName: string,
+  startsAt: Date,
+  endsAt: Date | null,
+  statusUrl: string | null,
+): string {
+  const dateStr = fmtApptDate(startsAt);
+  const timeStr = fmtApptTime(startsAt);
+  const endStr = endsAt ? ` – ${fmtApptTime(endsAt)}` : "";
+  const ctaLink = statusUrl ? `<p><a href="${statusUrl}" class="btn">View Request</a></p>` : "";
+  const isCustomer = recipient === "customer";
+  const en = `
+    <h2>Appointment Reminder — ${requestNumber}</h2>
+    <p>This is a reminder that ${isCustomer ? `<strong>${otherPartyName}</strong> is scheduled to visit you` : `you have a visit scheduled with <strong>${otherPartyName}</strong>`} <strong>tomorrow</strong>.</p>
+    <table style="border-collapse:collapse;margin:16px 0;">
+      <tr><td style="padding:4px 12px 4px 0;color:#666;">Date:</td><td><strong>${dateStr}</strong></td></tr>
+      <tr><td style="padding:4px 12px 4px 0;color:#666;">Time:</td><td><strong>${timeStr}${endStr}</strong></td></tr>
+    </table>
+    ${ctaLink}`;
+  const es = `
+    <h2>Recordatorio de Cita — ${requestNumber}</h2>
+    <p>Este es un recordatorio de que ${isCustomer ? `<strong>${otherPartyName}</strong> tiene programado visitarte` : `tienes una visita programada con <strong>${otherPartyName}</strong>`} <strong>mañana</strong>.</p>
+    <table style="border-collapse:collapse;margin:16px 0;">
+      <tr><td style="padding:4px 12px 4px 0;color:#666;">Fecha:</td><td><strong>${dateStr}</strong></td></tr>
+      <tr><td style="padding:4px 12px 4px 0;color:#666;">Hora:</td><td><strong>${timeStr}${endStr}</strong></td></tr>
+    </table>
+    ${ctaLink}`;
+  const subject = lang === "es"
+    ? `Recordatorio de cita — ${requestNumber}`
+    : `Appointment reminder — ${requestNumber}`;
+  return buildEmail(lang, subject, lang === "es" ? es : en);
+}
+
 export function directCompletionRejectedEmail(
   lang: "en" | "es",
   assignmentNumber: string,
