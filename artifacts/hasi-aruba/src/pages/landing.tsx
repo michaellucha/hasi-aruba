@@ -6,6 +6,7 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
 import { Header } from '@/components/header';
 import { Footer } from '@/components/footer';
+import { InstallBanner } from '@/components/install-banner';
 import {
   ArrowRight,
   CheckCircle2,
@@ -329,6 +330,11 @@ export default function LandingPage() {
                       {t('cta.applyProvider')}
                     </Button>
                   </Link>
+                </div>
+
+                {/* Install prompt — shown when browser signals the site is installable */}
+                <div className="mb-6">
+                  <InstallBanner variant="customer" />
                 </div>
 
                 {/* Trust line + Made for Aruba — desktop only; shown below mockup on mobile */}

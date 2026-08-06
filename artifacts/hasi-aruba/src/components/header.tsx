@@ -3,7 +3,8 @@ import { Link, useLocation } from 'wouter';
 import { useI18n } from '@/contexts/i18n-context';
 import { useAuth } from '@/contexts/auth-context';
 import { Button } from '@/components/ui/button';
-import { Globe, Menu, X, ChevronRight } from 'lucide-react';
+import { Globe, Menu, X, ChevronRight, Download } from 'lucide-react';
+import { useInstallPrompt } from '@/hooks/use-install-prompt';
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -22,6 +23,7 @@ export function Header() {
   const { isAuthenticated, role, logout } = useAuth();
   const [location] = useLocation();
   const [mobileOpen, setMobileOpen] = useState(false);
+  const { canShow, isIos, triggerInstall } = useInstallPrompt('hasi-install-dismissed-header');
 
   const isActive = (path: string) => location === path;
 
@@ -59,6 +61,20 @@ export function Header() {
 
           {/* Desktop Right */}
           <div className="hidden lg:flex items-center gap-2">
+            {/* Install prompt — Android one-tap or iOS indicator */}
+            {canShow && (
+              <Button
+                variant="outline"
+                size="sm"
+                className="gap-1.5 border-[#10A6A6]/40 text-[#10A6A6] hover:bg-[#EAF9F7] hover:border-[#10A6A6]"
+                onClick={isIos ? undefined : triggerInstall}
+                title={isIos ? t('install.ios.step1') : undefined}
+              >
+                <Download className="h-3.5 w-3.5" />
+                {t('install.action')}
+              </Button>
+            )}
+
             {/* Language switcher */}
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
@@ -238,6 +254,16 @@ export function Header() {
                         {t('nav.apply')}
                       </Button>
                     </Link>
+                    {canShow && (
+                      <Button
+                        variant="outline"
+                        className="w-full mt-2 h-11 gap-2 border-[#10A6A6]/40 text-[#10A6A6] hover:bg-[#EAF9F7] hover:border-[#10A6A6]"
+                        onClick={() => { if (!isIos) triggerInstall(); setMobileOpen(false); }}
+                      >
+                        <Download className="h-4 w-4" />
+                        {t('install.action')}
+                      </Button>
+                    )}
                   </div>
                 </div>
               </SheetContent>
