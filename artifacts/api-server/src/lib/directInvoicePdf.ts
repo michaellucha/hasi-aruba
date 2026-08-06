@@ -239,6 +239,12 @@ export async function generateInvoicePdf(data: InvoicePdfData): Promise<Buffer> 
   doc.font(FONT_REGULAR).fontSize(9).fillColor(COLORS.darkGray)
     .text(`Currency: ${data.currency}`, PAGE_MARGIN, doc.y + 1, { width: contentWidth * 0.55 });
 
+  // Save left-column bottom before drawing the meta box — the meta box uses
+  // absolute Y coordinates which reset doc.y to the meta box's extent, not
+  // the (taller) left column's extent. We need the real left-column bottom
+  // for the dividerY calculation below.
+  const leftColBottomY = doc.y;
+
   // Invoice meta box (right)
   const boxRight = pageWidth - PAGE_MARGIN;
   const boxLeft = boxRight - 210;
@@ -262,7 +268,7 @@ export async function generateInvoicePdf(data: InvoicePdfData): Promise<Buffer> 
   });
 
   // ── Divider ─────────────────────────────────────────────────────────────────
-  const dividerY = Math.max(doc.y, boxY) + 16;
+  const dividerY = Math.max(leftColBottomY, boxY) + 16;
   doc.moveTo(PAGE_MARGIN, dividerY).lineTo(pageWidth - PAGE_MARGIN, dividerY)
     .strokeColor(COLORS.lightGray).lineWidth(0.5).stroke();
 
