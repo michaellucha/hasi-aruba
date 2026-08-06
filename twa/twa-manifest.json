@@ -1,0 +1,80 @@
+{
+  "packageId": "com.hasiaruba.app",
+  "host": "hasiaruba.com",
+  "name": "Hasi Aruba",
+  "launcherName": "Hasi",
+  "display": "standalone",
+  "themeColor": "#062B4F",
+  "navigationColor": "#062B4F",
+  "backgroundColor": "#062B4F",
+  "enableNotifications": false,
+  "startUrl": "/",
+  "iconUrl": "https://hasiaruba.com/icons/icon-512.png",
+  "maskableIconUrl": "https://hasiaruba.com/icons/icon-maskable-512.png",
+  "monochromeIconUrl": "https://hasiaruba.com/icons/icon-512.png",
+  "splashScreenFadeOutDuration": 300,
+  "signingKey": {
+    "path": "android.keystore",
+    "alias": "android"
+  },
+  "appVersionCode": 2,
+  "appVersionName": "1.1.0",
+  "shortcuts": [
+    {
+      "name": "Dashboard",
+      "shortName": "Dashboard",
+      "url": "/provider/dashboard",
+      "icons": [
+        {
+          "src": "https://hasiaruba.com/icons/icon-192.png",
+          "sizes": "192x192"
+        }
+      ]
+    },
+    {
+      "name": "Opportunities",
+      "shortName": "Opportunities",
+      "url": "/provider/invites",
+      "icons": [
+        {
+          "src": "https://hasiaruba.com/icons/icon-192.png",
+          "sizes": "192x192"
+        }
+      ]
+    },
+    {
+      "name": "Jobs",
+      "shortName": "Jobs",
+      "url": "/provider/jobs",
+      "icons": [
+        {
+          "src": "https://hasiaruba.com/icons/icon-192.png",
+          "sizes": "192x192"
+        }
+      ]
+    }
+  ],
+  "generatorApp": "bubblewrap-cli",
+  "webManifestUrl": "https://hasiaruba.com/manifest.webmanifest",
+  "fallbackType": "customtabs",
+  "features": {
+    "locationDelegation": {
+      "enabled": false
+    },
+    "playBilling": {
+      "enabled": false
+    }
+  },
+  "alphaDependencies": {
+    "enabled": false
+  },
+  "enableSiteSettingsShortcut": true,
+  "isChromeOSOnly": false,
+  "isMetaQuest": false,
+  "fullScopeUrl": "https://hasiaruba.com/",
+  "minSdkVersion": 24,
+  "targetSdkVersion": 34,
+  "compileSdkVersion": 34,
+  "orientation": "portrait",
+  "fingerprints": []
+}
