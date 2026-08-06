@@ -823,16 +823,6 @@ export async function runSeed(): Promise<void> {
         created_at timestamptz NOT NULL DEFAULT now()
       )
     `);
-    // Drop the stale UNIQUE constraint on eligible_job_id if it was added in a
-    // previous boot (before we switched to finalization-time locking).
-    await db.execute(sql`
-      ALTER TABLE direct_invoice_jobs
-        DROP CONSTRAINT IF EXISTS direct_invoice_jobs_eligible_job_id_unique
-    `).catch(() => null);
-    await db.execute(sql`
-      ALTER TABLE direct_invoice_jobs
-        DROP CONSTRAINT IF EXISTS direct_invoice_jobs_eligible_job_id_key
-    `).catch(() => null);
     logger.info("Schema migration applied: direct_invoices + direct_invoice_jobs tables");
   } catch (err) {
     logger.warn({ err }, "direct_invoices migration check failed (may already exist)");
@@ -917,23 +907,47 @@ export async function runSeed(): Promise<void> {
     logger.warn({ err }, "direct_assignments map_link/location_note migration failed (may already exist)");
   }
 
-  // Migration: Task #111 — unique constraint on direct_invoice_jobs.eligible_job_id
-  // An eligible job must belong to at most one invoice row at any time.
-  // We previously dropped this constraint (thinking finalization-time locking was enough),
-  // but that left a TOCTOU race: two concurrent draft creates could both pass the
-  // read-then-check and each insert the same eligible_job_id. The DB-level constraint
-  // is the only reliable guard.
+  // Migration: Task #111 — unique index on direct_invoice_jobs.eligible_job_id
+  // Invariant: each eligible job may appear in at most one active (non-cancelled) invoice.
+  // Cancelled invoices' junction rows are deleted transactionally by the POST /invoices
+  // creation endpoint when a replacement invoice is created, so the unique index remains
+  // unconditional: cancelled invoice junction rows are removed before new ones are inserted.
+  //
+  // Safety: there was a period where the constraint was absent, so duplicate rows are a
+  // credible production state. We detect duplicates first. If none exist, we create the
+  // index. If duplicates are found, we log their details for operator resolution and skip
+  // index creation — the application-layer pre-checks in POST/PATCH still guard against
+  // new duplicates, and a subsequent deployment can re-run once the data is cleaned.
+  // The whole block is wrapped in try/catch so a failure does NOT abort startup.
   try {
-    await db.execute(sql`
-      ALTER TABLE direct_invoice_jobs
-        ADD CONSTRAINT direct_invoice_jobs_eligible_job_id_unique UNIQUE (eligible_job_id)
+    const dupCheck = await db.execute(sql`
+      SELECT eligible_job_id, count(*) AS cnt, array_agg(invoice_id) AS invoice_ids
+      FROM direct_invoice_jobs
+      GROUP BY eligible_job_id
+      HAVING count(*) > 1
     `);
-    logger.info("Schema migration applied: direct_invoice_jobs eligible_job_id unique constraint");
-  } catch (err: any) {
-    // 42710 = duplicate_object (constraint already exists) — idempotent, safe to ignore
-    if (err?.code !== "42710") {
-      logger.warn({ err }, "direct_invoice_jobs unique constraint migration check failed (may already exist)");
+    const dupRows = (dupCheck.rows ?? []) as Array<{ eligible_job_id: string; cnt: string; invoice_ids: string[] }>;
+
+    if (dupRows.length > 0) {
+      // Duplicates found — do NOT delete them (could corrupt finalized invoice history).
+      // Log details so an operator can inspect and resolve, then skip index creation.
+      logger.error(
+        { duplicates: dupRows.map(r => ({ eligibleJobId: r.eligible_job_id, invoiceIds: r.invoice_ids })) },
+        `direct_invoice_jobs: ${dupRows.length} eligible_job_id(s) have duplicate junction rows — ` +
+        "skipping unique-index creation to preserve history. " +
+        "Cancel the extra invoices and redeploy to resolve.",
+      );
+    } else {
+      // No duplicates — idempotent index creation (silent if already exists)
+      await db.execute(sql`
+        CREATE UNIQUE INDEX IF NOT EXISTS direct_invoice_jobs_eligible_job_id_unique
+          ON direct_invoice_jobs (eligible_job_id)
+      `);
+      logger.info("Schema migration applied: direct_invoice_jobs eligible_job_id unique index");
     }
+  } catch (err) {
+    // Log and continue — application-layer pre-checks remain active
+    logger.error({ err }, "direct_invoice_jobs unique-index migration failed — continuing without DB-level uniqueness guard");
   }
 
   // Migration: direct_assignment_media — object-storage paths for direct assignment photos
@@ -1235,4 +1249,19 @@ export async function runSeed(): Promise<void> {
   } catch (err) {
     logger.warn({ err }, "direct_assignments labour_price rename migration failed (may already be applied)");
   }
+
+  // Migration: invoice_type column on direct_invoices
+  // Differentiates General Maintenance invoices from Air Conditioning invoices.
+  // For fresh installs: the CREATE TABLE IF NOT EXISTS above uses DEFAULT 'general_maintenance'.
+  // For existing deployments: add the column if absent and backfill all pre-existing rows.
+  await db.execute(sql`
+    ALTER TABLE direct_invoices
+    ADD COLUMN IF NOT EXISTS invoice_type text NOT NULL DEFAULT 'general_maintenance'
+  `);
+  // Backfill any rows that retained the empty-string default from a partial prior migration attempt.
+  await db.execute(sql`
+    UPDATE direct_invoices SET invoice_type = 'general_maintenance'
+    WHERE invoice_type IS NULL OR invoice_type = ''
+  `);
+  logger.info("Schema migration applied: direct_invoices.invoice_type column");
 }

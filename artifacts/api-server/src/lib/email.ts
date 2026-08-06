@@ -9,6 +9,15 @@ interface EmailOptions {
   html: string;
 }
 
+export interface EmailAttachment {
+  filename: string;
+  content: string; // base64-encoded content
+}
+
+interface EmailWithAttachmentsOptions extends EmailOptions {
+  attachments?: EmailAttachment[];
+}
+
 export interface SendEmailResult {
   status: "sent" | "failed" | "queued";
   outboxId: string;
@@ -36,6 +45,19 @@ export interface SendEmailResult {
  * write also fails (both Resend AND outbox persistence failed).
  */
 export async function sendEmail(options: EmailOptions): Promise<SendEmailResult> {
+  return sendEmailInternal(options);
+}
+
+/**
+ * Send an email with optional PDF attachments via Resend.
+ * Attachments are base64-encoded content (Resend format).
+ * Falls back to dev outbox when Resend is not configured; attachments are noted in outbox subject.
+ */
+export async function sendEmailWithAttachments(options: EmailWithAttachmentsOptions): Promise<SendEmailResult> {
+  return sendEmailInternal(options);
+}
+
+async function sendEmailInternal(options: EmailWithAttachmentsOptions): Promise<SendEmailResult> {
   const resendKey = process.env.RESEND_API_KEY;
   const fromEmail = process.env.RESEND_FROM_EMAIL ?? "noreply@hasiaruba.com";
   const replyTo   = process.env.RESEND_REPLY_TO ?? undefined;
@@ -52,6 +74,12 @@ export async function sendEmail(options: EmailOptions): Promise<SendEmailResult>
         html: options.html,
       };
       if (replyTo) payload.reply_to = replyTo;
+      if (options.attachments && options.attachments.length > 0) {
+        payload.attachments = options.attachments.map(a => ({
+          filename: a.filename,
+          content: a.content,
+        }));
+      }
 
       const response = await fetch("https://api.resend.com/emails", {
         method: "POST",
@@ -67,7 +95,7 @@ export async function sendEmail(options: EmailOptions): Promise<SendEmailResult>
         const data = await response.json() as { id?: string };
         const resendMessageId = data.id ?? null;
         // Log only safe, non-sensitive fields — no body, no key, no tokens
-        logger.info({ subject: options.subject, resendId: resendMessageId }, "Email sent via Resend");
+        logger.info({ subject: options.subject, resendId: resendMessageId, attachmentCount: options.attachments?.length ?? 0 }, "Email sent via Resend");
         await storeInOutbox(outboxId, options, "sent", {
           resendMessageId,
           sentAt: new Date(),

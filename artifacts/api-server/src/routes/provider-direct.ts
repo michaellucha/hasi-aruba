@@ -11,7 +11,7 @@ import { generateId } from "../lib/tokens";
 import { notify, notifyAdmin } from "../lib/notify";
 import { openJobConversation, postSystemMessage } from "../lib/chatService";
 import { logger } from "../lib/logger";
-import { sendEmail, directChangesRequestedEmail, directCompletionApprovedEmail, directCompletionRejectedEmail } from "../lib/email";
+import { sendEmail, sendEmailWithAttachments, directChangesRequestedEmail, directCompletionApprovedEmail, directCompletionRejectedEmail } from "../lib/email";
 import { ObjectStorageService } from "../lib/objectStorage";
 import { generateInvoicePdf, generateProofOfWorkPdf } from "../lib/directInvoicePdf";
 import sharp from "sharp";
@@ -1102,6 +1102,22 @@ router.post("/invoices", async (req, res) => {
     return;
   }
 
+  // Guard against duplicate active invoices: reject if any of the eligible jobs are already
+  // attached to a non-cancelled invoice (draft, finalizing, finalized, sent, paid, corrected).
+  const alreadyOwned = await db
+    .select({ eligibleJobId: directInvoiceJobsTable.eligibleJobId })
+    .from(directInvoiceJobsTable)
+    .innerJoin(directInvoicesTable, eq(directInvoiceJobsTable.invoiceId, directInvoicesTable.id))
+    .where(and(
+      inArray(directInvoiceJobsTable.eligibleJobId, jobs.map(r => r.eligibleJob.id)),
+      ne(directInvoicesTable.status, "cancelled"),
+    ))
+    .limit(1);
+  if (alreadyOwned.length > 0) {
+    res.status(409).json({ error: "One or more jobs are already included in an active invoice. Cancel that invoice before creating a new one." });
+    return;
+  }
+
   // Get provider template for currency
   const [template] = await db.select().from(providerInvoiceTemplatesTable)
     .where(eq(providerInvoiceTemplatesTable.providerId, pid)).limit(1);
@@ -1114,13 +1130,33 @@ router.post("/invoices", async (req, res) => {
   const taxAmount = 0;
   const totalAmount = subtotal + taxAmount;
 
-  // Create invoice + junction rows atomically so the DB-level UNIQUE constraint on
-  // eligible_job_id is the race-safe guard: a concurrent draft claiming the same job
-  // will fail with a unique violation, which we translate to 409.
+  const eligibleIds = jobs.map(r => r.eligibleJob.id);
+
+  // Create invoice + junction rows atomically.
+  // Before inserting the new junction rows, the transaction deletes any stale rows from
+  // CANCELLED invoices for these eligible jobs. Cancellation preserves the invoice record
+  // itself for audit/history but releases ownership of its jobs so they can be re-invoiced.
+  // The DB-level unique index on eligible_job_id is then the race-safe last-line guard:
+  // a concurrent draft that races past the application-level pre-check above will fail
+  // on the unique index, which we translate to 409.
   let invoice: typeof directInvoicesTable.$inferSelect;
   try {
     const invoiceId = generateId();
     const result = await db.transaction(async (tx) => {
+      // Release eligible jobs from any cancelled invoice junction rows before claiming them
+      const cancelledJunctionIds = await tx
+        .select({ id: directInvoiceJobsTable.id })
+        .from(directInvoiceJobsTable)
+        .innerJoin(directInvoicesTable, eq(directInvoiceJobsTable.invoiceId, directInvoicesTable.id))
+        .where(and(
+          inArray(directInvoiceJobsTable.eligibleJobId, eligibleIds),
+          eq(directInvoicesTable.status, "cancelled"),
+        ));
+      if (cancelledJunctionIds.length > 0) {
+        await tx.delete(directInvoiceJobsTable)
+          .where(inArray(directInvoiceJobsTable.id, cancelledJunctionIds.map(r => r.id)));
+      }
+
       const [inv] = await tx.insert(directInvoicesTable).values({
         id: invoiceId,
         providerId: pid,
@@ -1203,8 +1239,16 @@ router.patch("/invoices/:id", async (req, res) => {
     if (newJobIds.length === 0) { res.status(400).json({ error: "Must include at least one job" }); return; }
 
     // Validate all replacement jobs: belong to this provider, the SAME client org as the
-    // invoice, and are not yet invoiced.
-    const jobs = await db.select().from(directEligibleJobsTable)
+    // invoice, and are not yet invoiced. Join assignments to get categoryId for type check.
+    const jobs = await db
+      .select({
+        id: directEligibleJobsTable.id,
+        assignmentId: directEligibleJobsTable.assignmentId,
+        approvedAmount: directEligibleJobsTable.approvedAmount,
+        categoryId: directAssignmentsTable.categoryId,
+      })
+      .from(directEligibleJobsTable)
+      .leftJoin(directAssignmentsTable, eq(directEligibleJobsTable.assignmentId, directAssignmentsTable.id))
       .where(and(
         inArray(directEligibleJobsTable.id, newJobIds),
         eq(directEligibleJobsTable.providerId, pid),
@@ -1213,6 +1257,41 @@ router.patch("/invoices/:id", async (req, res) => {
       ));
     if (jobs.length !== newJobIds.length) {
       res.status(400).json({ error: "One or more jobs are invalid, already invoiced, or belong to a different client" }); return;
+    }
+
+    // Enforce invoiceType consistency: every replacement job must match the invoice's type.
+    // An Air Conditioning invoice can only contain AC jobs (categoryId === AC_CATEGORY_ID)
+    // and a General Maintenance invoice can only contain non-AC jobs.
+    const expectedAc = inv.invoiceType === "air_conditioning";
+    const mismatch = jobs.find(j => {
+      const isAc = j.categoryId === AC_CATEGORY_ID;
+      return isAc !== expectedAc;
+    });
+    if (mismatch) {
+      const label = expectedAc ? "Air Conditioning" : "General Maintenance";
+      res.status(400).json({
+        error: `All replacement jobs must match the invoice type (${label}). ` +
+               `Job ${mismatch.id} belongs to a different service category.`,
+      });
+      return;
+    }
+
+    // Guard: reject any replacement job already owned by another non-cancelled invoice.
+    // This is the same invariant enforced at creation time; we exclude the current invoice
+    // because its own junction rows will be deleted before the new ones are inserted.
+    const alreadyOwnedByOther = await db
+      .select({ eligibleJobId: directInvoiceJobsTable.eligibleJobId })
+      .from(directInvoiceJobsTable)
+      .innerJoin(directInvoicesTable, eq(directInvoiceJobsTable.invoiceId, directInvoicesTable.id))
+      .where(and(
+        inArray(directInvoiceJobsTable.eligibleJobId, jobs.map(j => j.id)),
+        ne(directInvoicesTable.id, inv.id),             // exclude this invoice's own rows
+        ne(directInvoicesTable.status, "cancelled"),
+      ))
+      .limit(1);
+    if (alreadyOwnedByOther.length > 0) {
+      res.status(409).json({ error: "One or more replacement jobs are already included in another active invoice." });
+      return;
     }
 
     const [template] = await db.select().from(providerInvoiceTemplatesTable)
@@ -1945,6 +2024,167 @@ router.post("/invoices/:id/regenerate-pdf", async (req, res) => {
   }
 
   res.json({ ok: true, pdfStorageKey: updated.pdfStorageKey, proofOfWorkPdfStorageKey: updated.proofOfWorkPdfStorageKey });
+});
+
+// POST /api/provider/direct/invoices/send-both
+// Sends both a General Maintenance and an Air Conditioning invoice for the same billing period
+// as separate PDF attachments in one email to the client finance contact.
+// Validates: both invoices belong to this provider, same period, same client org, both finalized+.
+// Marks both as provider_marked_sent if not already.
+router.post("/invoices/send-both", async (req, res) => {
+  const pid = providerId(req as unknown as AuthenticatedRequest);
+  const { generalInvoiceId, acInvoiceId } = req.body ?? {};
+
+  if (!generalInvoiceId || !acInvoiceId) {
+    res.status(400).json({ error: "generalInvoiceId and acInvoiceId are required" });
+    return;
+  }
+
+  // Load both invoices, verifying they belong to this provider
+  const [generalInv, acInv] = await Promise.all([
+    getProviderInvoice(generalInvoiceId, pid),
+    getProviderInvoice(acInvoiceId, pid),
+  ]);
+
+  if (!generalInv) { res.status(404).json({ error: "General Maintenance invoice not found" }); return; }
+  if (!acInv) { res.status(404).json({ error: "Air Conditioning invoice not found" }); return; }
+
+  // Validate types
+  if (generalInv.invoiceType !== "general_maintenance") {
+    res.status(400).json({ error: "First invoice is not a General Maintenance invoice" }); return;
+  }
+  if (acInv.invoiceType !== "air_conditioning") {
+    res.status(400).json({ error: "Second invoice is not an Air Conditioning invoice" }); return;
+  }
+
+  // Validate same client org and billing period
+  if (generalInv.clientOrgId !== acInv.clientOrgId) {
+    res.status(400).json({ error: "Both invoices must belong to the same client organization" }); return;
+  }
+  if (generalInv.billingPeriod !== acInv.billingPeriod) {
+    res.status(400).json({ error: "Both invoices must have the same billing period" }); return;
+  }
+
+  // Validate both are in a sendable status (finalized or later, not draft/cancelled)
+  const SENDABLE = ["finalized", "downloaded", "provider_marked_sent"];
+  if (!SENDABLE.includes(generalInv.status)) {
+    res.status(400).json({ error: `General Maintenance invoice cannot be sent from status '${generalInv.status}'. Finalize it first.` }); return;
+  }
+  if (!SENDABLE.includes(acInv.status)) {
+    res.status(400).json({ error: `Air Conditioning invoice cannot be sent from status '${acInv.status}'. Finalize it first.` }); return;
+  }
+
+  // Both must have PDFs
+  if (!generalInv.pdfStorageKey) {
+    res.status(422).json({ error: "General Maintenance invoice PDF has not been generated yet" }); return;
+  }
+  if (!acInv.pdfStorageKey) {
+    res.status(422).json({ error: "Air Conditioning invoice PDF has not been generated yet" }); return;
+  }
+
+  // Load client org for finance email
+  const [org] = await db.select({
+    name: directClientOrganizationsTable.name,
+    financeEmail: directClientOrganizationsTable.financeEmail,
+  }).from(directClientOrganizationsTable)
+    .where(eq(directClientOrganizationsTable.id, generalInv.clientOrgId))
+    .limit(1);
+
+  if (!org?.financeEmail) {
+    res.status(422).json({ error: "Client organization does not have a finance email configured" }); return;
+  }
+
+  // Fetch PDF bytes from object storage
+  let generalPdfBase64: string;
+  let acPdfBase64: string;
+  try {
+    const [generalFile, acFile] = await Promise.all([
+      objectStorageService.getObjectEntityFile(generalInv.pdfStorageKey),
+      objectStorageService.getObjectEntityFile(acInv.pdfStorageKey),
+    ]);
+    const [generalResponse, acResponse] = await Promise.all([
+      objectStorageService.downloadObject(generalFile),
+      objectStorageService.downloadObject(acFile),
+    ]);
+    const [generalBuffer, acBuffer] = await Promise.all([
+      generalResponse.arrayBuffer(),
+      acResponse.arrayBuffer(),
+    ]);
+    generalPdfBase64 = Buffer.from(generalBuffer).toString("base64");
+    acPdfBase64 = Buffer.from(acBuffer).toString("base64");
+  } catch (err) {
+    logger.error({ err }, "send-both: failed to fetch PDF bytes from object storage");
+    res.status(500).json({ error: "Failed to retrieve invoice PDFs. Please try again." });
+    return;
+  }
+
+  // Build descriptive filenames
+  const period = generalInv.billingPeriod ?? "invoice";
+  const generalFilename = `General-Maintenance-${generalInv.invoiceNumber ?? period}.pdf`;
+  const acFilename = `Air-Conditioning-${acInv.invoiceNumber ?? period}.pdf`;
+
+  // Send email with both PDFs attached
+  const subject = `Invoices for ${org.name} — ${period}`;
+  const html = `
+    <p>Dear ${org.name} Finance Team,</p>
+    <p>Please find attached your invoices for the billing period <strong>${period}</strong>:</p>
+    <ul>
+      <li><strong>${generalFilename}</strong> — General Maintenance</li>
+      <li><strong>${acFilename}</strong> — Air Conditioning &amp; Refrigeration</li>
+    </ul>
+    <p>Please do not hesitate to reach out if you have any questions.</p>
+    <p>Kind regards,<br/>Hasi Aruba</p>
+  `;
+
+  let emailResult: Awaited<ReturnType<typeof sendEmailWithAttachments>>;
+  try {
+    emailResult = await sendEmailWithAttachments({
+      to: org.financeEmail,
+      subject,
+      html,
+      attachments: [
+        { filename: generalFilename, content: generalPdfBase64 },
+        { filename: acFilename, content: acPdfBase64 },
+      ],
+    });
+  } catch (err) {
+    logger.error({ err }, "send-both: email dispatch threw unexpectedly");
+    res.status(500).json({ error: "Failed to send email. Please try again." });
+    return;
+  }
+
+  // sendEmailWithAttachments returns status:"failed" (not throws) on Resend API errors.
+  // Only advance the invoices to provider_marked_sent when the email was actually delivered
+  // or queued (dev mode — Resend not configured, stored in outbox for manual review).
+  if (emailResult.status === "failed") {
+    logger.error({ outboxId: emailResult.outboxId, errMsg: emailResult.errorMessage }, "send-both: Resend delivery failed");
+    res.status(502).json({
+      error: "Email delivery failed. Please try again or send the invoices manually.",
+      detail: emailResult.errorMessage ?? undefined,
+    });
+    return;
+  }
+
+  // Email sent or queued — mark both invoices as provider_marked_sent
+  // (idempotent — only transition from finalized/downloaded; already-sent invoices are unaffected)
+  const MARK_SENT_FROM = ["finalized", "downloaded"];
+  const now = new Date();
+  await Promise.all([
+    MARK_SENT_FROM.includes(generalInv.status)
+      ? db.update(directInvoicesTable)
+          .set({ status: "provider_marked_sent", markedSentAt: now, markedSentBy: pid })
+          .where(and(eq(directInvoicesTable.id, generalInv.id), inArray(directInvoicesTable.status, MARK_SENT_FROM)))
+          .catch(() => null)
+      : Promise.resolve(),
+    MARK_SENT_FROM.includes(acInv.status)
+      ? db.update(directInvoicesTable)
+          .set({ status: "provider_marked_sent", markedSentAt: now, markedSentBy: pid })
+          .where(and(eq(directInvoicesTable.id, acInv.id), inArray(directInvoicesTable.status, MARK_SENT_FROM)))
+          .catch(() => null)
+      : Promise.resolve(),
+  ]);
+
+  res.json({ ok: true, sentTo: org.financeEmail, queued: emailResult.status === "queued" });
 });
 
 // POST /api/provider/direct/invoices/:id/mark-sent
