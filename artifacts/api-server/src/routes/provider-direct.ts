@@ -798,6 +798,7 @@ router.post("/assignments/:id/problem", async (req, res) => {
 
 // GET /api/provider/direct/eligible-jobs
 // Returns admin-approved assignments that are ready to be included in a direct invoice
+const AC_CATEGORY_ID = "cat-003";
 router.get("/eligible-jobs", async (req, res) => {
   const pid = (req as unknown as AuthenticatedRequest).auth?.providerId ?? "";
   const rows = await db
@@ -806,6 +807,7 @@ router.get("/eligible-jobs", async (req, res) => {
       assignmentNumber: directAssignmentsTable.assignmentNumber,
       propertyName: directAssignmentsTable.propertyName,
       assignmentType: directAssignmentsTable.assignmentType,
+      categoryId: directAssignmentsTable.categoryId,
       orgName: directClientOrganizationsTable.name,
     })
     .from(directEligibleJobsTable)
@@ -823,6 +825,7 @@ router.get("/eligible-jobs", async (req, res) => {
     propertyName: r.propertyName,
     assignmentType: r.assignmentType,
     clientOrgName: r.orgName,
+    invoiceType: r.categoryId === AC_CATEGORY_ID ? "ac" : "general",
   })));
 });
 
@@ -875,15 +878,28 @@ router.get("/invoices", async (req, res) => {
 // POST /api/provider/direct/invoices  — create a draft invoice
 router.post("/invoices", async (req, res) => {
   const pid = providerId(req as unknown as AuthenticatedRequest);
-  const { clientOrgId, billingPeriod, eligibleJobIds, language, invoiceDate } = req.body ?? {};
+  const { clientOrgId, billingPeriod, eligibleJobIds, language, invoiceDate, invoiceType } = req.body ?? {};
 
   if (!clientOrgId || !Array.isArray(eligibleJobIds) || eligibleJobIds.length === 0) {
     res.status(400).json({ error: "clientOrgId and at least one eligibleJobId are required" });
     return;
   }
 
+  // Validate invoiceType
+  const resolvedInvoiceType: string = invoiceType === "ac" ? "air_conditioning" : "general_maintenance";
+  if (invoiceType !== undefined && invoiceType !== "ac" && invoiceType !== "general") {
+    res.status(400).json({ error: "invoiceType must be 'ac' or 'general'" });
+    return;
+  }
+
   // Verify all eligible jobs belong to this provider + same client org + not yet invoiced
-  const jobs = await db.select().from(directEligibleJobsTable)
+  const jobs = await db
+    .select({
+      eligibleJob: directEligibleJobsTable,
+      categoryId: directAssignmentsTable.categoryId,
+    })
+    .from(directEligibleJobsTable)
+    .leftJoin(directAssignmentsTable, eq(directEligibleJobsTable.assignmentId, directAssignmentsTable.id))
     .where(and(
       inArray(directEligibleJobsTable.id, eligibleJobIds),
       eq(directEligibleJobsTable.providerId, pid),
@@ -896,14 +912,28 @@ router.post("/invoices", async (req, res) => {
     return;
   }
 
+  // Validate that every job matches the declared invoice type
+  const isAcInvoice = resolvedInvoiceType === "air_conditioning";
+  const mismatchedJobs = jobs.filter(r => {
+    const isAcJob = r.categoryId === AC_CATEGORY_ID;
+    return isAcInvoice ? !isAcJob : isAcJob;
+  });
+  if (mismatchedJobs.length > 0) {
+    const expected = isAcInvoice ? "Air Conditioning & Refrigeration" : "General Maintenance";
+    res.status(400).json({
+      error: `All jobs in an ${isAcInvoice ? "Air Conditioning" : "General Maintenance"} invoice must be ${expected} jobs. ${mismatchedJobs.length} job(s) do not match.`,
+    });
+    return;
+  }
+
   // Get provider template for currency
   const [template] = await db.select().from(providerInvoiceTemplatesTable)
     .where(eq(providerInvoiceTemplatesTable.providerId, pid)).limit(1);
-  const currency = jobs[0]?.approvedAmount !== undefined
+  const currency = jobs[0]?.eligibleJob?.approvedAmount !== undefined
     ? (template?.defaultCurrency ?? "AWG")
     : "AWG";
 
-  const subtotal = jobs.reduce((s, j) => s + (j.approvedAmount ?? 0), 0);
+  const subtotal = jobs.reduce((s, r) => s + (r.eligibleJob.approvedAmount ?? 0), 0);
   // Tax is no longer calculated from the template — providers manage it off-platform.
   const taxAmount = 0;
   const totalAmount = subtotal + taxAmount;
@@ -927,14 +957,15 @@ router.post("/invoices", async (req, res) => {
         taxAmount,
         totalAmount,
         currency,
+        invoiceType: resolvedInvoiceType,
       }).returning();
       await tx.insert(directInvoiceJobsTable).values(
-        jobs.map(j => ({
+        jobs.map(r => ({
           id: generateId(),
           invoiceId,
-          eligibleJobId: j.id,
-          assignmentId: j.assignmentId,
-          approvedAmount: j.approvedAmount,
+          eligibleJobId: r.eligibleJob.id,
+          assignmentId: r.eligibleJob.assignmentId,
+          approvedAmount: r.eligibleJob.approvedAmount,
         }))
       );
       return inv;

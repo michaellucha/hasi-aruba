@@ -177,6 +177,9 @@ export const directInvoicesTable = pgTable("direct_invoices", {
   // Provider mark-as-sent (self-reported only — Hasi makes no delivery claim)
   markedSentAt: timestamp("marked_sent_at", { withTimezone: true }),
   markedSentBy: text("marked_sent_by"),              // providerId of actor
+  // Invoice type — 'general_maintenance' or 'air_conditioning'
+  // Existing invoices default to 'general_maintenance'
+  invoiceType: text("invoice_type").notNull().default("general_maintenance"),
   // Admin mark-as-paid
   paidAt: timestamp("paid_at", { withTimezone: true }),
   paidBy: text("paid_by"),                           // admin email

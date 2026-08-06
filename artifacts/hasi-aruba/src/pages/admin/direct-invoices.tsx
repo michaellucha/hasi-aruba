@@ -5,7 +5,7 @@ import { Card } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { useAuth } from '@/contexts/auth-context';
 import {
-  Loader2, Receipt, ChevronRight, Building2, User,
+  Loader2, Receipt, ChevronRight, Building2, User, Thermometer, Wrench,
 } from 'lucide-react';
 
 // ─── Types ────────────────────────────────────────────────────────────────────
@@ -16,6 +16,7 @@ interface AdminDirectInvoice {
   billingPeriod: string | null;
   invoiceDate: string | null;
   status: string;
+  invoiceType: string;
   subtotal: number;
   taxAmount: number;
   totalAmount: number;
@@ -70,6 +71,22 @@ function StatusBadge({ status }: { status: string }) {
   return (
     <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium border ${STATUS_STYLES[status] ?? 'bg-gray-100 text-gray-600 border-gray-200'}`}>
       {STATUS_LABELS[status] ?? status}
+    </span>
+  );
+}
+
+function InvoiceTypeBadge({ invoiceType }: { invoiceType: string }) {
+  const isAc = invoiceType === 'air_conditioning';
+  return (
+    <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium border ${
+      isAc
+        ? 'bg-sky-50 text-sky-700 border-sky-200'
+        : 'bg-orange-50 text-orange-700 border-orange-200'
+    }`}>
+      {isAc
+        ? <Thermometer className="h-3 w-3 shrink-0" />
+        : <Wrench className="h-3 w-3 shrink-0" />}
+      {isAc ? 'Air Conditioning' : 'General Maintenance'}
     </span>
   );
 }
@@ -191,6 +208,7 @@ export default function AdminDirectInvoicesPage() {
                     <th className="px-4 py-3 text-left font-medium text-muted-foreground">Invoice #</th>
                     <th className="px-4 py-3 text-left font-medium text-muted-foreground">Provider</th>
                     <th className="px-4 py-3 text-left font-medium text-muted-foreground">Client Org</th>
+                    <th className="px-4 py-3 text-left font-medium text-muted-foreground">Type</th>
                     <th className="px-4 py-3 text-left font-medium text-muted-foreground">Period</th>
                     <th className="px-4 py-3 text-right font-medium text-muted-foreground">Total</th>
                     <th className="px-4 py-3 text-left font-medium text-muted-foreground">Status</th>
@@ -222,6 +240,9 @@ export default function AdminDirectInvoicesPage() {
                           <Building2 className="h-3.5 w-3.5 shrink-0" />
                           <span>{inv.clientOrgName ?? '—'}</span>
                         </div>
+                      </td>
+                      <td className="px-4 py-3">
+                        <InvoiceTypeBadge invoiceType={inv.invoiceType ?? 'general_maintenance'} />
                       </td>
                       <td className="px-4 py-3 text-muted-foreground text-sm">
                         {inv.billingPeriod ?? inv.invoiceDate ?? '—'}

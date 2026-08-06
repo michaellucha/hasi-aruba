@@ -5,7 +5,7 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import {
   ArrowLeft, Building2, User, Download, Loader2,
-  Receipt, AlertCircle, CheckCircle, FileText,
+  Receipt, AlertCircle, CheckCircle, FileText, Thermometer, Wrench,
 } from 'lucide-react';
 import { useAuth } from '@/contexts/auth-context';
 import { useToast } from '@/hooks/use-toast';
@@ -37,6 +37,7 @@ interface InvoiceDetail {
   billingPeriod: string | null;
   invoiceDate: string | null;
   status: string;
+  invoiceType: string;
   language: string;
   subtotal: number;
   taxAmount: number;
@@ -79,6 +80,24 @@ const STATUS_LABELS: Record<string, string> = {
   corrected:            'Corrected',
   cancelled:            'Cancelled',
 };
+
+// ─── Invoice type badge ───────────────────────────────────────────────────────
+
+function InvoiceTypeBadge({ invoiceType }: { invoiceType: string }) {
+  const isAc = invoiceType === 'air_conditioning';
+  return (
+    <span className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-medium ${
+      isAc
+        ? 'bg-sky-100 text-sky-700'
+        : 'bg-orange-100 text-orange-700'
+    }`}>
+      {isAc
+        ? <Thermometer className="h-3 w-3 shrink-0" />
+        : <Wrench className="h-3 w-3 shrink-0" />}
+      {isAc ? 'Air Conditioning' : 'General Maintenance'}
+    </span>
+  );
+}
 
 // ─── PDF download helper ──────────────────────────────────────────────────────
 
@@ -249,6 +268,7 @@ export default function AdminDirectInvoiceDetailPage() {
                       <span className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium ${STATUS_STYLES[data.status] ?? 'bg-gray-100 text-gray-600'}`}>
                         {STATUS_LABELS[data.status] ?? data.status}
                       </span>
+                      <InvoiceTypeBadge invoiceType={data.invoiceType ?? 'general_maintenance'} />
                     </div>
                     {data.billingPeriod && (
                       <p className="text-muted-foreground text-sm">Billing period: <span className="font-medium text-foreground">{data.billingPeriod}</span></p>
