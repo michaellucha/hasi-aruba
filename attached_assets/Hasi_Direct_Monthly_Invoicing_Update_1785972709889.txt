@@ -1,0 +1,436 @@
+FINAL HASI DIRECT MONTHLY INVOICING UPDATE
+
+Add support for separate monthly Air Conditioning and General Maintenance invoices in Hasi Direct.
+
+This must work when the same provider performs both general maintenance work and AC work for the same organization during the same billing month.
+
+Do not create a separate provider account for AC work. The same provider account must be able to generate both invoices.
+
+==================================================
+1. PROVIDER IDENTITY
+==================================================
+
+Every provider account must always contain these separate required fields:
+
+- Company or business name
+- Legal first name
+- Legal last name
+
+Store the company name and real legal name separately.
+
+Do not combine them into one field.
+
+For independent providers without a formally registered company, require a business or trading name together with their real legal name.
+
+Admin must always be able to see:
+
+- Company or business name
+- Provider’s full legal name
+- Contact details
+- Verification status
+
+After a provider is selected or assigned, show:
+
+Company Name
+Contact person: Full Legal Name
+
+Before selection, continue following the existing anonymous provider-comparison rules.
+
+Store both the company name and responsible person’s real name on:
+
+- Hasi Direct assignments
+- Job records
+- Completion reports
+- Work reports
+- Invoice records
+- Payment records
+- Audit history
+
+Changes to the company name or legal name must be recorded in the audit history.
+
+==================================================
+2. MONTHLY INVOICE TYPES
+==================================================
+
+For each provider, organization and billing period, allow the provider to generate two separate invoice types:
+
+1. General Maintenance Invoice
+2. Air Conditioning Invoice
+
+The invoices belong to the same provider and organization, but must remain separate.
+
+Each invoice must have its own:
+
+- Invoice number
+- Invoice date
+- Billing period
+- Job list
+- Total
+- PDF
+- Status
+- Sent date
+- Payment status
+
+Never combine jobs from different providers into the same invoice.
+
+==================================================
+3. GENERAL MAINTENANCE INVOICE
+==================================================
+
+The General Maintenance Invoice may include completed and approved jobs such as:
+
+- Handyman work
+- Plumbing
+- Electrical
+- Painting
+- Carpentry
+- Tiling
+- Masonry
+- Roofing
+- Appliance repair
+- Landscaping
+- Pool maintenance
+- Cleaning
+- Pest control
+- Security systems
+- Home electronics
+- Other non-AC maintenance work
+
+Do not include Air Conditioning or refrigeration jobs when separate AC invoicing is enabled.
+
+==================================================
+4. AIR CONDITIONING INVOICE
+==================================================
+
+The Air Conditioning Invoice must contain only AC and refrigeration-related jobs, including:
+
+- AC inspections
+- AC servicing
+- AC cleaning
+- AC repairs
+- AC installations
+- AC replacements
+- Refrigeration repairs
+- Refrigeration servicing
+- Other approved AC-related work
+
+AC jobs must not also appear in the General Maintenance Invoice.
+
+Prevent the same job from being invoiced twice.
+
+==================================================
+5. ELIGIBLE JOBS
+==================================================
+
+Only include jobs that:
+
+- Belong to the selected provider
+- Belong to the selected organization
+- Were completed by the provider
+- Were confirmed or approved by the authorized organization user
+- Are marked ready for invoicing
+- Fall within the selected billing period
+- Have not already been added to another finalized invoice
+
+Use the organization’s configured invoice cutoff and billing schedule.
+
+The provider should be able to prepare both invoices before the organization’s monthly cutoff date.
+
+==================================================
+6. MONTHLY INVOICE SCREEN
+==================================================
+
+Add a clean monthly invoicing screen for providers.
+
+At the top, allow filtering by:
+
+- Organization
+- Month
+- Year
+- Property
+- Invoice type
+- Invoice status
+
+Show two clear invoice cards:
+
+GENERAL MAINTENANCE
+
+Display:
+
+- Number of eligible jobs
+- Billing month
+- Draft total
+- Current invoice status
+- Preview button
+- Generate invoice button
+
+AIR CONDITIONING
+
+Display:
+
+- Number of eligible jobs
+- Billing month
+- Draft total
+- Current invoice status
+- Preview button
+- Generate invoice button
+
+Statuses:
+
+- Draft
+- Ready to finalize
+- Finalized
+- Sent
+- Paid
+- Cancelled
+
+Allow the provider to:
+
+- Preview each invoice
+- Review included jobs
+- Remove an incorrectly grouped job before finalization
+- Finalize each invoice separately
+- Download each PDF separately
+- Send each invoice separately
+- Send both invoices together in one email while keeping two separate PDF attachments
+
+Finalized invoices must be locked against silent editing.
+
+Any permitted correction must create an audit record and preserve the previous finalized version.
+
+==================================================
+7. INVOICE CONTENT
+==================================================
+
+Both invoices must use the same clean, professional layout.
+
+Show:
+
+PROVIDER DETAILS
+
+- Company or business name
+- Provider’s full legal name
+- Provider logo when supplied
+- Address when supplied
+- Email
+- Phone
+- KVK number or Persoonsnummer
+- Tax information when applicable
+- Bank name
+- Account holder
+- Bank account number
+- Currency
+- Payment instructions
+
+CLIENT DETAILS
+
+- Organization name
+- Billing address
+- Finance email when configured
+- Billing period
+- Invoice date
+- Invoice number
+- Payment terms
+
+JOB LINES
+
+For every included job, show:
+
+- Property name
+- Property address when permitted
+- Job reference
+- Service date
+- Service category
+- Short approved work description
+- Labour amount
+- Materials and reimbursable expenses
+- Tax when applicable
+- Job total
+
+TOTALS
+
+Show:
+
+- Labour subtotal
+- Materials and expenses subtotal
+- Tax
+- Invoice total
+- Amount paid
+- Remaining balance when applicable
+
+The provider company name should be the main identity on the invoice.
+
+Also show:
+
+Contact person: Provider’s Full Legal Name
+
+==================================================
+8. PHOTOS, RECEIPTS AND WORK REPORTS
+==================================================
+
+Keep the main invoice clean and easy to read.
+
+Create a supporting work report for the jobs included in each invoice.
+
+The work report must use the same invoice type:
+
+- General Maintenance Work Report
+- Air Conditioning Work Report
+
+Organize supporting information by property and job.
+
+For each job, include:
+
+- Property
+- Job reference
+- Service date
+- Service category
+- Full approved work description
+- Provider company name
+- Responsible provider’s real name
+- Before photos when available
+- Progress photos when available
+- Completion photos
+- Material receipts
+- Expense receipts
+- Relevant approved notes
+
+Do not place every large image directly inside the main invoice pages.
+
+The provider should be able to download:
+
+- Invoice PDF
+- Supporting work-report PDF
+- Receipt bundle when applicable
+
+Allow the invoice and supporting documents to be sent together.
+
+==================================================
+9. RECEIPT RULES
+==================================================
+
+Receipts are required for:
+
+- Materials
+- Parts
+- Reimbursable purchases
+- Other approved expenses
+
+Labour does not require a receipt.
+
+Each expense must store:
+
+- Supplier
+- Date
+- Amount
+- Currency
+- Job reference
+- Property
+- Receipt image or PDF
+
+Receipts must belong to the correct job.
+
+Do not allow the same receipt to be reused on unrelated jobs.
+
+If one receipt covers multiple jobs, require a clear allocation of the amount between those jobs.
+
+==================================================
+10. DESIGN
+==================================================
+
+Use a professional and modern invoice design.
+
+The provider-facing monthly invoice screen should match the existing Hasi Direct design.
+
+Use:
+
+- Clean cards
+- Clear invoice-type labels
+- Mobile-friendly layout
+- Easy job grouping
+- Clear totals
+- Professional PDF spacing
+- Consistent typography
+- Provider logo when available
+
+The General Maintenance Invoice and Air Conditioning Invoice should look related, but each must be clearly labelled so the organization can immediately identify which document is which.
+
+Do not make the invoice visually crowded.
+
+==================================================
+11. NEUTRAL PROVIDER-OWNED DOCUMENTS
+==================================================
+
+The invoices and work reports belong to the provider.
+
+Do not display:
+
+- Hasi Aruba branding
+- Hasi Direct branding
+- Hasi platform fees
+- Internal administrative notes
+- Other providers’ information
+- “Generated by Hasi”
+- Advertising
+- Watermarks
+
+The final documents must appear as professional documents issued directly by the provider to the organization.
+
+The Hasi platform fee must remain in the provider’s separate Hasi billing balance and must never appear on the client invoice.
+
+==================================================
+12. SECURITY
+==================================================
+
+Protect provider legal and financial information.
+
+Do not expose:
+
+- Bank details publicly
+- Persoonsnummer publicly
+- Private provider details before selection
+- Client access instructions
+- Internal organization notes
+- Platform fees
+- Other providers’ invoices
+
+Only authorized users may view, generate, finalize, download or send invoices.
+
+==================================================
+13. ACCEPTANCE TESTS
+==================================================
+
+Confirm all of the following:
+
+1. Every provider has a required company or business name.
+2. Every provider has a required real legal first and last name.
+3. Company name and legal name are stored separately.
+4. Admin can see both names.
+5. Selected organizations can see the provider company and contact person.
+6. One provider can perform general maintenance and AC work.
+7. The provider can generate two invoices for the same month.
+8. General maintenance jobs appear only on the General Maintenance Invoice.
+9. AC jobs appear only on the Air Conditioning Invoice.
+10. The same job cannot appear on both finalized invoices.
+11. Jobs from different providers are never combined.
+12. Both invoices have separate invoice numbers.
+13. Both invoices have separate totals and PDFs.
+14. Both invoices can be downloaded separately.
+15. Both invoices can be sent separately.
+16. Both invoices can be sent together as two PDF attachments.
+17. Each invoice shows property, date, reference, description, labour, materials, tax and total.
+18. Supporting work reports include organized job photos.
+19. Material and expense receipts are included with the correct job.
+20. Finalized invoices are locked.
+21. Corrections preserve audit history and prior versions.
+22. Hasi branding and platform fees do not appear on provider invoices.
+23. The existing invoicing flow continues working for organizations that do not use separate AC invoicing.
+
+FINAL EXPECTED RESULT
+
+For one provider working for one organization during the same month, the provider can produce:
+
+- One professional General Maintenance Invoice covering all approved non-AC work
+- One professional Air Conditioning Invoice covering only approved AC and refrigeration work
+
+Both invoices use the provider’s company name and real legal name, contain their own job lists and totals, and include organized supporting photos and receipts.
