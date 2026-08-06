@@ -1,9 +1,10 @@
 import { useState, useEffect, useCallback } from 'react';
-import { useLocation } from 'wouter';
+import { useLocation, Link } from 'wouter';
 import { AdminLayout } from '@/components/admin-layout';
 import { Card, CardContent } from '@/components/ui/card';
+import { Button } from '@/components/ui/button';
 import { useAuth } from '@/contexts/auth-context';
-import { Loader2, TrendingUp, AlertCircle, ChevronRight } from 'lucide-react';
+import { Loader2, TrendingUp, AlertCircle, ChevronRight, Receipt } from 'lucide-react';
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -85,18 +86,28 @@ export default function AdminBillingSummaryPage() {
               Provider fee accrual and statement status by month
             </p>
           </div>
-          {/* Month picker */}
-          <div className="flex items-center gap-2">
-            <label htmlFor="month-picker" className="text-sm font-medium text-muted-foreground whitespace-nowrap">
-              Period
-            </label>
-            <input
-              id="month-picker"
-              type="month"
-              value={month}
-              onChange={handleMonthChange}
-              className="h-9 rounded-md border border-input bg-background px-3 text-sm"
-            />
+          <div className="flex items-center gap-3 flex-wrap">
+            {/* View all invoices link */}
+            <Link href="/admin/statements">
+              <Button variant="outline" className="gap-2 h-9">
+                <Receipt className="h-4 w-4" />
+                View all invoices
+                <ChevronRight className="h-4 w-4" />
+              </Button>
+            </Link>
+            {/* Month picker */}
+            <div className="flex items-center gap-2">
+              <label htmlFor="month-picker" className="text-sm font-medium text-muted-foreground whitespace-nowrap">
+                Period
+              </label>
+              <input
+                id="month-picker"
+                type="month"
+                value={month}
+                onChange={handleMonthChange}
+                className="h-9 rounded-md border border-input bg-background px-3 text-sm"
+              />
+            </div>
           </div>
         </div>
 

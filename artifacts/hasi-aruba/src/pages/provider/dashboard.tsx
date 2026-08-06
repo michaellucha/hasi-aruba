@@ -68,36 +68,80 @@ function AgreementModal({
     }
   };
 
+  const billingPoints = lang === 'es'
+    ? [
+        { icon: '💰', label: 'Tarifa de plataforma', value: '10% sobre la mano de obra de cada trabajo completado' },
+        { icon: '📅', label: 'Fecha de facturación', value: 'El día 27 de cada mes se emite el estado de cuenta' },
+        { icon: '🏦', label: 'Método de pago', value: 'Transferencia bancaria dentro del plazo indicado' },
+      ]
+    : [
+        { icon: '💰', label: 'Platform fee', value: '10% on the labour portion of each completed job' },
+        { icon: '📅', label: 'Billing date', value: 'Statement issued on the 27th of each calendar month' },
+        { icon: '🏦', label: 'Payment method', value: 'Bank transfer within the period stated on the invoice' },
+      ];
+
   return (
-    <div className="fixed inset-0 z-50 bg-background/95 backdrop-blur-sm flex items-center justify-center p-4">
-      <div className="w-full max-w-lg bg-card border border-border rounded-xl shadow-xl flex flex-col max-h-[88vh]">
+    <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4">
+      <div className="w-full max-w-lg bg-card border border-border rounded-2xl shadow-2xl flex flex-col max-h-[90vh]">
+        {/* Header */}
         <div className="p-6 border-b border-border shrink-0">
           <h2 className="font-display text-xl font-bold mb-1">
-            {lang === 'es' ? 'Acuerdo de Proveedor' : 'Provider Agreement'}
+            {lang === 'es' ? 'Acuerdo de Proveedor Actualizado' : 'Updated Provider Agreement'}
           </h2>
           <p className="text-sm text-muted-foreground">
             {lang === 'es'
-              ? 'Debes aceptar este acuerdo antes de recibir oportunidades de trabajo a través de Hasi Aruba.'
-              : 'You must accept this agreement before receiving job opportunities through Hasi Aruba.'}
+              ? 'Hemos actualizado los términos para incluir información clara sobre tarifas y facturación. Debes aceptar antes de continuar.'
+              : 'We\'ve updated our terms to include clear fee and billing information. You must accept before continuing.'}
           </p>
         </div>
-        <div className="flex-1 overflow-y-auto p-6">
-          <pre className="text-xs text-muted-foreground whitespace-pre-wrap leading-relaxed font-sans">
-            {AGREEMENT_TEXT[lang]}
-          </pre>
+
+        <div className="flex-1 overflow-y-auto">
+          {/* Fee summary banner */}
+          <div className="p-5 shrink-0">
+            <div className="rounded-xl bg-amber-50 border border-amber-200 p-4">
+              <p className="text-xs font-semibold text-amber-800 uppercase tracking-wide mb-3">
+                {lang === 'es' ? '📋 Resumen de tarifas y facturación' : '📋 Fee & Billing Summary'}
+              </p>
+              <div className="space-y-3">
+                {billingPoints.map(point => (
+                  <div key={point.label} className="flex items-start gap-3">
+                    <span className="text-base leading-none mt-0.5 shrink-0">{point.icon}</span>
+                    <div>
+                      <p className="text-xs font-semibold text-amber-900">{point.label}</p>
+                      <p className="text-xs text-amber-800 leading-relaxed">{point.value}</p>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          </div>
+
+          {/* Full agreement text */}
+          <div className="px-5 pb-5">
+            <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wide mb-2">
+              {lang === 'es' ? 'Acuerdo completo' : 'Full agreement'}
+            </p>
+            <div className="border rounded-lg bg-muted/30 p-4 max-h-44 overflow-y-auto">
+              <pre className="text-xs text-muted-foreground whitespace-pre-wrap leading-relaxed font-sans">
+                {AGREEMENT_TEXT[lang]}
+              </pre>
+            </div>
+          </div>
         </div>
-        <div className="p-6 border-t border-border shrink-0 space-y-4">
-          <label className="flex items-start gap-3 cursor-pointer">
+
+        {/* Footer */}
+        <div className="p-5 border-t border-border shrink-0 space-y-4">
+          <label className="flex items-start gap-3 cursor-pointer group rounded-lg p-3 hover:bg-muted/40 transition-colors border border-transparent hover:border-border/60">
             <input
               type="checkbox"
-              className="mt-0.5 shrink-0 h-4 w-4 rounded border border-input"
+              className="mt-0.5 shrink-0 h-4 w-4 rounded border border-input accent-primary"
               checked={agreed}
               onChange={e => setAgreed(e.target.checked)}
             />
-            <span className="text-sm leading-relaxed">
+            <span className="text-sm leading-relaxed font-medium">
               {lang === 'es'
-                ? `He leído y acepto el Acuerdo de Proveedor de Hasi Aruba (v${AGREEMENT_VERSION})`
-                : `I have read and accept the Hasi Aruba Provider Agreement (v${AGREEMENT_VERSION})`}
+                ? `He leído, entiendo y acepto el Acuerdo de Proveedor de Hasi Aruba (v${AGREEMENT_VERSION}), incluyendo las tarifas y condiciones de facturación.`
+                : `I have read, understand, and accept the Hasi Aruba Provider Agreement (v${AGREEMENT_VERSION}), including the fee and billing terms.`}
             </span>
           </label>
           {acceptError && (
@@ -106,11 +150,11 @@ function AgreementModal({
           <Button
             onClick={handleAccept}
             disabled={!agreed || accepting}
-            className="w-full h-11"
+            className="w-full h-11 text-sm font-semibold"
           >
             {accepting
               ? (lang === 'es' ? 'Aceptando...' : 'Accepting...')
-              : (lang === 'es' ? 'Aceptar y continuar' : 'Accept and Continue')}
+              : (lang === 'es' ? 'Acepto y continúo' : 'I Agree & Continue')}
           </Button>
         </div>
       </div>

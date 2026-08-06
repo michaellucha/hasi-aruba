@@ -797,6 +797,36 @@ export default function ProviderRegisterPage() {
                             : 'Please read the full agreement before accepting.'}
                         </p>
                       </div>
+
+                      {/* Fee & Billing summary banner */}
+                      <div className="rounded-xl bg-amber-50 border border-amber-200 p-4">
+                        <p className="text-xs font-semibold text-amber-800 uppercase tracking-wide mb-3">
+                          {lang === 'es' ? '📋 Tarifas y facturación' : '📋 Fee & Billing'}
+                        </p>
+                        <div className="space-y-2.5">
+                          {(lang === 'es'
+                            ? [
+                                { icon: '💰', label: 'Tarifa de plataforma', value: '10% sobre la mano de obra de cada trabajo completado' },
+                                { icon: '📅', label: 'Fecha de facturación', value: 'Estado de cuenta emitido el día 27 de cada mes' },
+                                { icon: '🏦', label: 'Método de pago', value: 'Transferencia bancaria dentro del plazo indicado' },
+                              ]
+                            : [
+                                { icon: '💰', label: 'Platform fee', value: '10% on the labour portion of each completed job' },
+                                { icon: '📅', label: 'Billing date', value: 'Statement issued on the 27th of each calendar month' },
+                                { icon: '🏦', label: 'Payment method', value: 'Bank transfer within the period stated on the invoice' },
+                              ]
+                          ).map(point => (
+                            <div key={point.label} className="flex items-start gap-2.5">
+                              <span className="text-sm leading-none mt-0.5 shrink-0">{point.icon}</span>
+                              <div>
+                                <span className="text-xs font-semibold text-amber-900">{point.label}: </span>
+                                <span className="text-xs text-amber-800">{point.value}</span>
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+
                       <div className="border rounded-md bg-muted/30 p-4 max-h-48 overflow-y-auto">
                         <pre className="text-xs text-muted-foreground whitespace-pre-wrap leading-relaxed font-sans">
                           {AGREEMENT_TEXT[lang === 'es' ? 'es' : 'en']}
@@ -808,10 +838,10 @@ export default function ProviderRegisterPage() {
                           checked={form.acceptTerms}
                           onCheckedChange={v => set('acceptTerms', !!v)}
                         />
-                        <span className="text-sm leading-relaxed">
+                        <span className="text-sm leading-relaxed font-medium">
                           {lang === 'es'
-                            ? 'He leído y acepto el Acuerdo de Proveedor de Hasi Aruba (v' + AGREEMENT_VERSION + ') *'
-                            : 'I have read and accept the Hasi Aruba Provider Agreement (v' + AGREEMENT_VERSION + ') *'}
+                            ? 'He leído, entiendo y acepto el Acuerdo de Proveedor de Hasi Aruba (v' + AGREEMENT_VERSION + '), incluyendo las tarifas y condiciones de facturación. *'
+                            : 'I have read, understand, and accept the Hasi Aruba Provider Agreement (v' + AGREEMENT_VERSION + '), including the fee and billing terms. *'}
                         </span>
                       </label>
                     </div>

@@ -4,7 +4,7 @@
  * remain valid and reference the old version. Providers with an older version
  * will be prompted to re-accept on next dashboard visit.
  */
-export const AGREEMENT_VERSION = "1.0";
+export const AGREEMENT_VERSION = "1.1";
 
 export const AGREEMENT_TEXT: Record<"en" | "es", string> = {
   en: `By registering as a service provider on Hasi Aruba, I agree to the following:
@@ -21,6 +21,9 @@ The anti-circumvention obligation applies to the first job with each Hasi-introd
 4. Enforcement
 Violations may result in immediate suspension or permanent removal from the Hasi platform and may be subject to a platform bypass fee equivalent to the standard Hasi service fee on the estimated job value.
 
+5. Fee & Billing
+A platform service fee of 10% applies to the labour portion of every completed job received through Hasi Aruba. On the 27th of each calendar month, Hasi Aruba issues a statement covering all completed jobs from that calendar month. Payment of the statement total is due by bank transfer within the period stated on the invoice. Failure to pay on time may result in suspension of job referrals until the outstanding balance is settled.
+
 I understand and accept these conditions.`,
 
   es: `Al registrarme como proveedor de servicios en Hasi Aruba, acepto lo siguiente:
@@ -36,6 +39,9 @@ La obligación contra la elusión se aplica al primer trabajo con cada cliente p
 
 4. Cumplimiento
 Las infracciones pueden resultar en la suspensión inmediata o eliminación permanente de la plataforma Hasi, y pueden estar sujetas a una tarifa de elusión equivalente a la tarifa de servicio estándar de Hasi sobre el valor estimado del trabajo.
+
+5. Tarifas y facturación
+Se aplica una tarifa de servicio de plataforma del 10% sobre la parte de mano de obra de cada trabajo completado recibido a través de Hasi Aruba. El día 27 de cada mes calendario, Hasi Aruba emite un estado de cuenta que cubre todos los trabajos completados de ese mes. El pago del total del estado de cuenta vence por transferencia bancaria dentro del plazo indicado en la factura. El incumplimiento del pago puede resultar en la suspensión de referencias de trabajo hasta que el saldo pendiente sea liquidado.
 
 Comprendo y acepto estas condiciones.`,
 };
