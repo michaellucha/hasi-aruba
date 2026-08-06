@@ -6,7 +6,7 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
 import { Header } from '@/components/header';
 import { Footer } from '@/components/footer';
-import { InstallBanner } from '@/components/install-banner';
+import { AppInstallBar } from '@/components/app-install-bar';
 import {
   ArrowRight,
   CheckCircle2,
@@ -122,19 +122,21 @@ function HeroMockup({ t }: { t: (key: string) => string }) {
       <div className="relative space-y-4" style={{ zIndex: 1 }}>
         {/* Step 1 — request card */}
         <div
-          className="rounded-2xl p-5 shadow-md border hasi-step hasi-step-1"
+          className="rounded-2xl p-4 shadow-md border hasi-step hasi-step-1"
           style={{ background: 'white', borderColor: '#e2e8f0' }}
         >
-          <div className="flex items-center gap-3 mb-4">
+          {/* Row 1: step number + title/subtitle */}
+          <div className="flex items-center gap-3 mb-2">
             <div className="w-8 h-8 rounded-full flex items-center justify-center text-xs font-bold text-white flex-shrink-0" style={{ background: '#062B4F' }}>1</div>
-            <div className="flex-1 min-w-0">
-              <p className="text-xs font-semibold" style={{ color: '#062B4F' }}>{t('landing.hero.mockup.requestTitle')}</p>
+            <div className="min-w-0">
+              <p className="text-xs font-semibold truncate" style={{ color: '#062B4F' }}>{t('landing.hero.mockup.requestTitle')}</p>
               <p className="text-xs" style={{ color: '#60758A' }}>{t('landing.hero.mockup.submitted')}</p>
             </div>
-            <div className="flex items-center gap-1.5 flex-shrink-0">
-              <span className="text-xs px-2 py-0.5 rounded-full font-medium" style={{ background: '#EAF9F7', color: '#10A6A6' }}>{t('status.under_review')}</span>
-              <span className="text-[10px] px-2 py-0.5 rounded-full font-semibold" style={{ background: '#FFF8E6', color: '#B07D00' }}>{t('landing.hero.mockup.free')}</span>
-            </div>
+          </div>
+          {/* Row 2: status + free badge — own row so nothing clips on narrow screens */}
+          <div className="flex items-center gap-1.5 pl-11 mb-3">
+            <span className="text-xs px-2 py-0.5 rounded-full font-medium whitespace-nowrap" style={{ background: '#EAF9F7', color: '#10A6A6' }}>{t('status.under_review')}</span>
+            <span className="text-[10px] px-2 py-0.5 rounded-full font-semibold whitespace-nowrap" style={{ background: '#FFF8E6', color: '#B07D00' }}>{t('landing.hero.mockup.free')}</span>
           </div>
           <div className="flex gap-2">
             <div className="h-1.5 rounded-full flex-1" style={{ background: '#EAF9F7' }} />
@@ -261,8 +263,8 @@ export default function LandingPage() {
               <rect width="100%" height="100%" fill="url(#hero-grid)" />
             </svg>
           </div>
-          <div className="container mx-auto px-4 sm:px-6 lg:px-8 py-14 sm:py-20 lg:py-24">
-            <div className="grid lg:grid-cols-2 gap-12 lg:gap-16 items-center">
+          <div className="container mx-auto px-4 sm:px-6 lg:px-8 py-8 sm:py-20 lg:py-24">
+            <div className="grid lg:grid-cols-2 gap-6 sm:gap-10 lg:gap-16 items-center">
               {/* Left copy */}
               <div>
                 <span
@@ -327,12 +329,7 @@ export default function LandingPage() {
                   </Link>
                 </div>
 
-                {/* Install prompt — shown when browser signals the site is installable */}
-                <div className="mb-6">
-                  <InstallBanner variant="customer" />
-                </div>
-
-                {/* Trust line + Made for Aruba — desktop only; shown below mockup on mobile */}
+                {/* Trust line + Made for Aruba — desktop only */}
                 <div className="hidden sm:block">
                   <p className="text-xs" style={{ color: '#60758A' }}>
                     {t('landing.hero.trustLine')}
@@ -370,33 +367,8 @@ export default function LandingPage() {
               </div>
 
               {/* Right — illustrated mockup */}
-              <div className="flex flex-col items-center lg:items-end gap-4">
+              <div className="flex flex-col items-center lg:items-end">
                 <HeroMockup t={t} />
-
-                {/* Trust line + Made for Aruba — mobile only; shown above on sm+ */}
-                <div className="sm:hidden text-center">
-                  <p className="text-xs" style={{ color: '#60758A' }}>
-                    {t('landing.hero.trustLine')}
-                  </p>
-                  <div className="flex items-center justify-center gap-1.5 mt-2">
-                    <svg
-                      viewBox="0 0 42 18"
-                      className="w-7 h-3 flex-shrink-0"
-                      xmlns="http://www.w3.org/2000/svg"
-                      aria-hidden
-                    >
-                      <path
-                        d="M 4,9 C 5,6 8,4 11,3 C 14,2 18,1.5 21,1.5 C 25,1.5 29,2.5 32,4.5 C 35,6.5 37,9 37.5,11 C 38,13 36,14.5 33,14.5 C 29,14.5 24,13 19.5,11.5 C 14,10 8,10 5.5,10.5 C 3.5,11 3.2,11 4,9 Z"
-                        fill="none"
-                        stroke="#10A6A6"
-                        strokeWidth="1.5"
-                        strokeLinecap="round"
-                        strokeLinejoin="round"
-                      />
-                    </svg>
-                    <span className="text-xs font-medium" style={{ color: '#10A6A6', opacity: 0.75 }}>Made for Aruba</span>
-                  </div>
-                </div>
               </div>
             </div>
           </div>
@@ -669,6 +641,8 @@ export default function LandingPage() {
       </main>
 
       <Footer />
+      {/* Fixed bottom install bar — mobile only, replaces the in-hero install card */}
+      <AppInstallBar />
     </div>
   );
 }
