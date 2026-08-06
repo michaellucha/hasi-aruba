@@ -119,30 +119,33 @@ function HeroMockup({ t }: { t: (key: string) => string }) {
       </div>
 
       {/* Card stack visual */}
-      <div className="relative space-y-3" style={{ zIndex: 1 }}>
+      <div className="relative space-y-4" style={{ zIndex: 1 }}>
         {/* Step 1 — request card */}
         <div
-          className="rounded-2xl p-4 shadow-lg border hasi-step hasi-step-1"
+          className="rounded-2xl p-5 shadow-md border hasi-step hasi-step-1"
           style={{ background: 'white', borderColor: '#e2e8f0' }}
         >
-          <div className="flex items-center gap-3 mb-3">
+          <div className="flex items-center gap-3 mb-4">
             <div className="w-8 h-8 rounded-full flex items-center justify-center text-xs font-bold text-white flex-shrink-0" style={{ background: '#062B4F' }}>1</div>
-            <div>
+            <div className="flex-1 min-w-0">
               <p className="text-xs font-semibold" style={{ color: '#062B4F' }}>{t('landing.hero.mockup.requestTitle')}</p>
               <p className="text-xs" style={{ color: '#60758A' }}>{t('landing.hero.mockup.submitted')}</p>
             </div>
-            <span className="ml-auto text-xs px-2 py-0.5 rounded-full font-medium" style={{ background: '#EAF9F7', color: '#10A6A6' }}>{t('status.under_review')}</span>
+            <div className="flex items-center gap-1.5 flex-shrink-0">
+              <span className="text-xs px-2 py-0.5 rounded-full font-medium" style={{ background: '#EAF9F7', color: '#10A6A6' }}>{t('status.under_review')}</span>
+              <span className="text-[10px] px-2 py-0.5 rounded-full font-semibold" style={{ background: '#FFF8E6', color: '#B07D00' }}>{t('landing.hero.mockup.free')}</span>
+            </div>
           </div>
           <div className="flex gap-2">
-            <div className="h-2 rounded-full flex-1" style={{ background: '#EAF9F7' }} />
-            <div className="h-2 rounded-full flex-1" style={{ background: '#EAF9F7' }} />
-            <div className="h-2 rounded-full w-1/2" style={{ background: '#EAF9F7' }} />
+            <div className="h-1.5 rounded-full flex-1" style={{ background: '#EAF9F7' }} />
+            <div className="h-1.5 rounded-full flex-1" style={{ background: '#EAF9F7' }} />
+            <div className="h-1.5 rounded-full w-1/2" style={{ background: '#EAF9F7' }} />
           </div>
         </div>
 
         {/* Step 2 — responses received */}
         <div
-          className="rounded-2xl p-4 shadow-lg border hasi-step hasi-step-2"
+          className="rounded-2xl p-5 shadow-md border hasi-step hasi-step-2"
           style={{ background: 'white', borderColor: '#e2e8f0' }}
         >
           <p className="text-xs font-semibold mb-3" style={{ color: '#062B4F' }}>{t('landing.hero.mockup.quotesReceived')}</p>
@@ -151,7 +154,7 @@ function HeroMockup({ t }: { t: (key: string) => string }) {
             { label: 'Provider B', price: 'AWG 310', rating: '4.7' },
             { label: 'Provider C', price: 'AWG 260', rating: '4.5' },
           ].map((q, i) => (
-            <div key={i} className="flex items-center gap-2 py-1.5" style={{ borderTop: i > 0 ? '1px solid #f1f5f9' : undefined }}>
+            <div key={i} className="flex items-center gap-2 py-2" style={{ borderTop: i > 0 ? '1px solid #f1f5f9' : undefined }}>
               <div className="w-6 h-6 rounded-full flex items-center justify-center text-xs font-bold text-white flex-shrink-0" style={{ background: i === 0 ? '#10A6A6' : '#084C74' }}>
                 {q.label.split(' ')[1]}
               </div>
@@ -167,25 +170,17 @@ function HeroMockup({ t }: { t: (key: string) => string }) {
 
         {/* Step 3 — chosen */}
         <div
-          className="rounded-2xl p-4 shadow-lg border-2 hasi-step hasi-step-3"
+          className="rounded-2xl p-5 shadow-md border-2 hasi-step hasi-step-3"
           style={{ background: '#EAF9F7', borderColor: '#10A6A6' }}
         >
           <div className="flex items-center gap-3">
             <CheckCircle2 className="h-5 w-5 flex-shrink-0" style={{ color: '#10A6A6' }} />
             <div>
               <p className="text-xs font-bold" style={{ color: '#062B4F' }}>{t('landing.hero.mockup.selected')}</p>
-              <p className="text-xs" style={{ color: '#60758A' }}>{t('landing.hero.mockup.selectedSub')}</p>
+              <p className="text-xs mt-0.5" style={{ color: '#60758A' }}>{t('landing.hero.mockup.selectedSub')}</p>
             </div>
           </div>
         </div>
-      </div>
-
-      {/* Floating badge */}
-      <div
-        className="absolute -top-3 -right-3 rounded-xl px-3 py-2 shadow-lg text-xs font-bold"
-        style={{ background: '#FFB51B', color: '#062B4F', zIndex: 2 }}
-      >
-        {t('landing.hero.mockup.free')}
       </div>
     </div>
   );
@@ -266,7 +261,7 @@ export default function LandingPage() {
               <rect width="100%" height="100%" fill="url(#hero-grid)" />
             </svg>
           </div>
-          <div className="container mx-auto px-4 sm:px-6 lg:px-8 py-12 sm:py-16 lg:py-20">
+          <div className="container mx-auto px-4 sm:px-6 lg:px-8 py-14 sm:py-20 lg:py-24">
             <div className="grid lg:grid-cols-2 gap-12 lg:gap-16 items-center">
               {/* Left copy */}
               <div>
@@ -324,8 +319,8 @@ export default function LandingPage() {
                     <Button
                       size="lg"
                       variant="outline"
-                      className="w-full sm:w-auto text-sm h-11 px-6"
-                      style={{ borderColor: 'rgba(6,43,79,0.3)', color: '#60758A' }}
+                      className="w-full sm:w-auto text-sm h-11 px-6 font-medium"
+                      style={{ borderColor: 'rgba(16,166,166,0.45)', color: '#10A6A6', background: 'rgba(16,166,166,0.06)' }}
                     >
                       {t('cta.applyProvider')}
                     </Button>
