@@ -224,6 +224,8 @@ router.get("/assignments/:id", async (req, res) => {
     completionSubmittedAt: showWorkflowData ? a.completionSubmittedAt : null,
     changesRequestedNotes: showWorkflowData ? a.changesRequestedNotes : null,
     changesRequestedAt: showWorkflowData ? a.changesRequestedAt : null,
+    rejectionNotes: showWorkflowData ? a.rejectionNotes : null,
+    rejectionAt: showWorkflowData ? a.rejectionAt : null,
     adminApprovedAmount: showWorkflowData ? a.adminApprovedAmount : null,
     adminApprovedAt: showWorkflowData ? a.adminApprovedAt : null,
     // Labour price change workflow
@@ -561,8 +563,8 @@ router.post("/assignments/:id/complete", async (req, res) => {
   const pid = providerId(req as unknown as AuthenticatedRequest);
   const row = await getInviteAndAssignment(req.params.id, pid);
   if (!row) { res.status(404).json({ error: "Not found" }); return; }
-  if (!["in_progress", "changes_requested"].includes(row.assignment.status)) {
-    res.status(409).json({ error: "Assignment must be in_progress or changes_requested to submit completion" }); return;
+  if (!["in_progress", "changes_requested", "completion_rejected"].includes(row.assignment.status)) {
+    res.status(409).json({ error: "Assignment must be in progress, have changes requested, or have a rejected completion to submit" }); return;
   }
   if (row.assignment.assignedProviderId !== pid) {
     res.status(403).json({ error: "You are not the assigned provider for this assignment" }); return;
@@ -688,7 +690,7 @@ router.post("/assignments/:id/complete", async (req, res) => {
         .limit(1);
 
       // Re-verify lifecycle on the locked row.
-      if (!locked || locked.assignedProviderId !== pid || !["in_progress", "changes_requested"].includes(locked.status)) {
+      if (!locked || locked.assignedProviderId !== pid || !["in_progress", "changes_requested", "completion_rejected"].includes(locked.status)) {
         throw Object.assign(new Error("ASSIGNMENT_STATUS_CONFLICT"), { statusConflict: true });
       }
 
@@ -719,10 +721,12 @@ router.post("/assignments/:id/complete", async (req, res) => {
           completionSubmittedAt: now,
           changesRequestedNotes: null,
           changesRequestedAt: null,
+          rejectionNotes: null,
+          rejectionAt: null,
         })
         .where(and(
           eq(directAssignmentsTable.id, req.params.id),
-          inArray(directAssignmentsTable.status, ["in_progress", "changes_requested"]),
+          inArray(directAssignmentsTable.status, ["in_progress", "changes_requested", "completion_rejected"]),
           eq(directAssignmentsTable.assignedProviderId, pid),
         ))
         .returning({ id: directAssignmentsTable.id });

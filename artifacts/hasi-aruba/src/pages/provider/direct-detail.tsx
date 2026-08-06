@@ -13,7 +13,7 @@ import { Textarea } from '@/components/ui/textarea';
 import { useToast } from '@/hooks/use-toast';
 import {
   ArrowLeft, Building2, CalendarDays, MapPin, AlertCircle, Lock,
-  CheckCircle2, Clock, AlertTriangle, ChevronDown, ChevronUp,
+  CheckCircle2, Clock, AlertTriangle, ChevronDown, ChevronUp, XCircle,
   Plus, Trash2, ImageIcon, FileText, MessageSquare, Flag,
   Loader2, ImagePlus, X as XIcon, MessageCircle,
 } from 'lucide-react';
@@ -87,6 +87,8 @@ interface DirectAssignmentDetail {
   completionSubmittedAt: string | null;
   changesRequestedNotes: string | null;
   changesRequestedAt: string | null;
+  rejectionNotes: string | null;
+  rejectionAt: string | null;
   adminApprovedAmount: number | null;
   adminApprovedAt: string | null;
   // Labour price change workflow
@@ -402,8 +404,8 @@ export default function ProviderDirectDetailPage() {
       .then(r => r.ok ? r.json() : Promise.reject(r.status))
       .then((d: DirectAssignmentDetail) => {
         setData(d);
-        // Pre-fill completion form if changes_requested (resubmit with previous values)
-        if (d.status === 'changes_requested') {
+        // Pre-fill completion form if changes_requested or completion_rejected (resubmit with previous values)
+        if (d.status === 'changes_requested' || d.status === 'completion_rejected') {
           if (d.completionFinalAmount) setCompletionAmount(String(d.completionFinalAmount));
           if (d.completionDate) setCompletionDate(d.completionDate);
           if (d.completionDescription) setCompletionDesc(d.completionDescription);
@@ -592,7 +594,7 @@ export default function ProviderDirectDetailPage() {
   try { media = data ? JSON.parse(data.mediaJson) : []; } catch { media = []; }
 
   const canActAsProvider = data?.inviteStatus === 'accepted';
-  const showWorkActions = canActAsProvider && ['in_progress', 'changes_requested'].includes(data?.status ?? '');
+  const showWorkActions = canActAsProvider && ['in_progress', 'changes_requested', 'completion_rejected'].includes(data?.status ?? '');
 
   // Full-screen messages view
   if (activeTab === 'messages' && conversation) {
@@ -814,6 +816,27 @@ export default function ProviderDirectDetailPage() {
                       {data.changesRequestedAt && (
                         <p className="text-xs text-orange-500">{new Date(data.changesRequestedAt).toLocaleString()}</p>
                       )}
+                    </div>
+                  </div>
+                </CardContent>
+              </Card>
+            )}
+
+            {/* ── COMPLETION REJECTED ── */}
+            {data.status === 'completion_rejected' && (
+              <Card className="border-red-300 bg-red-50">
+                <CardContent className="pt-5">
+                  <div className="flex gap-2">
+                    <XCircle className="h-5 w-5 text-red-600 shrink-0 mt-0.5" />
+                    <div className="space-y-1">
+                      <p className="font-semibold text-sm text-red-800">Completion Rejected</p>
+                      {data.rejectionNotes && (
+                        <p className="text-sm text-red-700 whitespace-pre-wrap">{data.rejectionNotes}</p>
+                      )}
+                      {data.rejectionAt && (
+                        <p className="text-xs text-red-500">{new Date(data.rejectionAt).toLocaleString()}</p>
+                      )}
+                      <p className="text-xs text-red-600 mt-1">Please address the issues above and resubmit your completion below.</p>
                     </div>
                   </div>
                 </CardContent>
@@ -1359,7 +1382,7 @@ export default function ProviderDirectDetailPage() {
             )}
 
             {/* ── Clarification / Problem ── */}
-            {canActAsProvider && !['cancelled', 'completion_rejected', 'invoiced'].includes(data.status) && (
+            {canActAsProvider && !['cancelled', 'invoiced'].includes(data.status) && (
               <div className="flex gap-3 flex-wrap">
                 <Button size="sm" variant="outline" onClick={() => { setShowClarification(v => !v); setShowProblem(false); }}>
                   <MessageSquare className="h-3.5 w-3.5 mr-1.5" />
