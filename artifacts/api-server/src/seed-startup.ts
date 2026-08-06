@@ -1159,4 +1159,29 @@ export async function runSeed(): Promise<void> {
   // Migration: whatsapp_sent_at on direct_assignment_invites — tracks whether the admin has
   // manually sent the WhatsApp invite message for each Hasi Direct invite row.
   await db.execute(sql`ALTER TABLE direct_assignment_invites ADD COLUMN IF NOT EXISTS whatsapp_sent_at timestamptz`);
+
+  // Migration: Separate company name and legal name on provider profiles
+  // Adds three new identity columns and backfills companyName from displayName for existing rows.
+  await db.execute(sql`ALTER TABLE provider_profiles ADD COLUMN IF NOT EXISTS company_name text NOT NULL DEFAULT ''`);
+  await db.execute(sql`ALTER TABLE provider_profiles ADD COLUMN IF NOT EXISTS legal_first_name text NOT NULL DEFAULT ''`);
+  await db.execute(sql`ALTER TABLE provider_profiles ADD COLUMN IF NOT EXISTS legal_last_name text NOT NULL DEFAULT ''`);
+  // Backfill: populate company_name from display_name for any rows that still have the empty default
+  await db.execute(sql`UPDATE provider_profiles SET company_name = display_name WHERE company_name = '' AND display_name <> ''`);
+  // Backfill: split existing legal_name (single string) into first/last for rows with no legal_first_name yet.
+  // Strategy: first word → legal_first_name, everything after the first space → legal_last_name.
+  // Providers who have neither legal_name nor display_name retain empty strings (they must fill in via profile edit).
+  await db.execute(sql`
+    UPDATE provider_profiles
+    SET
+      legal_first_name = TRIM(SPLIT_PART(COALESCE(NULLIF(TRIM(legal_name), ''), display_name, ''), ' ', 1)),
+      legal_last_name  = TRIM(SUBSTRING(COALESCE(NULLIF(TRIM(legal_name), ''), display_name, '') FROM POSITION(' ' IN COALESCE(NULLIF(TRIM(legal_name), ''), display_name, '')) + 1))
+    WHERE legal_first_name = ''
+      AND (COALESCE(NULLIF(TRIM(legal_name), ''), display_name, '') <> '')
+  `);
+
+  // Migration: provider identity snapshot columns on direct_invoices
+  // Captured at finalization time so PDFs and records are stable even if the provider renames.
+  await db.execute(sql`ALTER TABLE direct_invoices ADD COLUMN IF NOT EXISTS snapshot_company_name text`);
+  await db.execute(sql`ALTER TABLE direct_invoices ADD COLUMN IF NOT EXISTS snapshot_legal_first_name text`);
+  await db.execute(sql`ALTER TABLE direct_invoices ADD COLUMN IF NOT EXISTS snapshot_legal_last_name text`);
 }

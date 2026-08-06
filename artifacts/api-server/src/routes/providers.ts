@@ -212,7 +212,9 @@ router.get("/:id/reviews", async (req, res) => {
 // POST /api/providers/apply
 router.post("/apply", async (req, res) => {
   const body = req.body as {
-    email: string; password: string; displayName: string; bio?: string;
+    email: string; password: string; displayName?: string;
+    companyName?: string; legalFirstName?: string; legalLastName?: string;
+    bio?: string;
     whatsapp?: string; isCompany?: boolean; legalName?: string;
     preferredLanguage?: string;
     categoriesServed?: string[]; areasServed?: string[];
@@ -220,8 +222,21 @@ router.post("/apply", async (req, res) => {
     agreementVersion?: string; agreementLanguage?: string;
   };
 
-  if (!body.email || !body.displayName || !body.password) {
-    res.status(400).json({ error: "Email, display name, and password are required" });
+  // Support both old (displayName) and new (companyName + legalFirstName + legalLastName) shapes
+  const resolvedCompanyName = (body.companyName ?? body.displayName ?? "").trim();
+  const resolvedLegalFirstName = (body.legalFirstName ?? "").trim();
+  const resolvedLegalLastName = (body.legalLastName ?? "").trim();
+
+  if (!body.email || !resolvedCompanyName || !body.password) {
+    res.status(400).json({ error: "Email, company name, and password are required" });
+    return;
+  }
+  if (!resolvedLegalFirstName) {
+    res.status(400).json({ error: "Legal first name is required" });
+    return;
+  }
+  if (!resolvedLegalLastName) {
+    res.status(400).json({ error: "Legal last name is required" });
     return;
   }
   if (body.password.length < 8) {
@@ -258,7 +273,10 @@ router.post("/apply", async (req, res) => {
   await db.insert(providerProfilesTable).values({
     id: profileId,
     accountId,
-    displayName: body.displayName,
+    displayName: resolvedCompanyName,
+    companyName: resolvedCompanyName,
+    legalFirstName: resolvedLegalFirstName,
+    legalLastName: resolvedLegalLastName,
     bio: body.bio ?? null,
     whatsapp: body.whatsapp ?? null,
     isCompany: body.isCompany ?? false,
@@ -289,7 +307,7 @@ router.post("/apply", async (req, res) => {
     ipAddress: req.ip ?? null,
   });
 
-  await logAudit({ actor: body.email, action: "provider_apply", entityType: "provider", entityId: profileId, description: `New provider application: ${body.displayName}` });
+  await logAudit({ actor: body.email, action: "provider_apply", entityType: "provider", entityId: profileId, description: `New provider application: ${resolvedCompanyName}` });
 
   // Send emails (non-fatal)
   const { sendEmail, providerApplicationConfirmation, adminNewApplicationNotification } = await import("../lib/email");
@@ -301,20 +319,20 @@ router.post("/apply", async (req, res) => {
   sendEmail({
     to: body.email.toLowerCase(),
     subject: lang === "es" ? "Solicitud de proveedor recibida — Hasi Aruba" : "Provider application received — Hasi Aruba",
-    html: providerApplicationConfirmation(lang, body.displayName),
+    html: providerApplicationConfirmation(lang, resolvedCompanyName),
   }).catch(() => {});
 
   sendEmail({
     to: adminEmail,
-    subject: `New provider application: ${body.displayName}`,
-    html: adminNewApplicationNotification(body.displayName, body.email.toLowerCase(), `${publicUrl}/admin/providers`),
+    subject: `New provider application: ${resolvedCompanyName}`,
+    html: adminNewApplicationNotification(resolvedCompanyName, body.email.toLowerCase(), `${publicUrl}/admin/providers`),
   }).catch(() => {});
 
   // Return a JWT so the provider can log in immediately
   const { signToken } = await import("../lib/auth");
   const token = signToken({ sub: accountId, role: "provider", email: body.email.toLowerCase(), providerId: profileId });
 
-  res.status(201).json({ token, role: "provider", providerId: profileId, displayName: body.displayName });
+  res.status(201).json({ token, role: "provider", providerId: profileId, displayName: resolvedCompanyName });
 });
 
 // POST /api/providers/complete-application — for Google-registered providers completing the form
@@ -323,6 +341,7 @@ router.post("/complete-application", requireAuth("provider"), async (req, res) =
   const body = req.body as {
     whatsapp?: string; bio?: string;
     isCompany?: boolean; legalName?: string;
+    companyName?: string; legalFirstName?: string; legalLastName?: string;
     preferredLanguage?: string;
     categoriesServed?: string[]; areasServed?: string[];
     minimumCallout?: number; quotesFromPhotos?: boolean; inspectionRequired?: boolean;
@@ -351,9 +370,31 @@ router.post("/complete-application", requireAuth("provider"), async (req, res) =
 
   const lang = (body.preferredLanguage === "es" ? "es" : "en") as "en" | "es";
 
+  const completeCompanyName = (body.companyName ?? "").trim() || profile.companyName || profile.displayName;
+  const completeLegalFirstName = (body.legalFirstName ?? "").trim() || profile.legalFirstName || "";
+  const completeLegalLastName = (body.legalLastName ?? "").trim() || profile.legalLastName || "";
+
+  // All three identity fields are required to complete an application
+  if (!completeCompanyName) {
+    res.status(400).json({ error: "companyName (company or business name) is required" });
+    return;
+  }
+  if (!completeLegalFirstName) {
+    res.status(400).json({ error: "legalFirstName is required" });
+    return;
+  }
+  if (!completeLegalLastName) {
+    res.status(400).json({ error: "legalLastName is required" });
+    return;
+  }
+
   await db
     .update(providerProfilesTable)
     .set({
+      displayName: completeCompanyName,
+      companyName: completeCompanyName,
+      legalFirstName: completeLegalFirstName,
+      legalLastName: completeLegalLastName,
       bio: body.bio ?? null,
       whatsapp: body.whatsapp ?? null,
       isCompany: body.isCompany ?? false,

@@ -1112,8 +1112,12 @@ router.post("/invoices/:id/finalize", async (req, res) => {
     .where(eq(directClientOrganizationsTable.id, inv.clientOrgId)).limit(1);
   if (!org) { res.status(422).json({ error: "Client organization not found" }); return; }
 
-  const [profile] = await db.select({ displayName: providerProfilesTable.displayName })
-    .from(providerProfilesTable).where(eq(providerProfilesTable.id, pid)).limit(1);
+  const [profile] = await db.select({
+    displayName: providerProfilesTable.displayName,
+    companyName: providerProfilesTable.companyName,
+    legalFirstName: providerProfilesTable.legalFirstName,
+    legalLastName: providerProfilesTable.legalLastName,
+  }).from(providerProfilesTable).where(eq(providerProfilesTable.id, pid)).limit(1);
 
   // ── Step B: atomic status lock + junction snapshot ────────────────────────────
   // Transition 'draft'→'finalizing' inside a transaction, then snapshot the junction
@@ -1307,9 +1311,14 @@ router.post("/invoices/:id/finalize", async (req, res) => {
       }
     }
 
+    const providerCompanyName = profile?.companyName || profile?.displayName || "Provider";
+    const providerContactPerson = profile?.legalFirstName
+      ? [profile.legalFirstName, profile.legalLastName].filter(Boolean).join(" ")
+      : undefined;
     [invoicePdfBuffer, proofPdfBuffer] = await Promise.all([
       generateInvoicePdf({
-        legalName: template.legalName ?? profile?.displayName ?? "Provider",
+        legalName: providerCompanyName,
+        contactPerson: providerContactPerson,
         kvkOrPersoonsnummer: kvkDisplay,
         businessAddress: template.businessAddress ?? undefined,
         invoiceEmail: template.invoiceEmail ?? undefined,
@@ -1337,7 +1346,8 @@ router.post("/invoices/:id/finalize", async (req, res) => {
         totalAmount: inv.subtotal,
       }),
       generateProofOfWorkPdf({
-        providerName: template.legalName ?? profile?.displayName ?? "Provider",
+        providerName: providerCompanyName,
+        contactPerson: providerContactPerson,
         clientOrgName: org.name,
         invoiceNumber,
         invoiceDate,
@@ -1415,6 +1425,10 @@ router.post("/invoices/:id/finalize", async (req, res) => {
         finalizedAt,
         pdfStorageKey: invoicePdfKey,
         proofOfWorkPdfStorageKey: proofPdfKey,
+        // Snapshot provider identity at finalization time
+        snapshotCompanyName: profile?.companyName || profile?.displayName || null,
+        snapshotLegalFirstName: profile?.legalFirstName || null,
+        snapshotLegalLastName: profile?.legalLastName || null,
         // Normalize legacy tax-inclusive drafts: persist zero tax so admin/API views are consistent.
         taxAmount: 0,
         totalAmount: inv.subtotal,
@@ -1519,8 +1533,12 @@ router.post("/invoices/:id/regenerate-pdf", async (req, res) => {
     .where(eq(directClientOrganizationsTable.id, inv.clientOrgId)).limit(1);
   if (!org) { res.status(422).json({ error: "Client organization not found" }); return; }
 
-  const [profile] = await db.select({ displayName: providerProfilesTable.displayName })
-    .from(providerProfilesTable).where(eq(providerProfilesTable.id, pid)).limit(1);
+  const [profile] = await db.select({
+    displayName: providerProfilesTable.displayName,
+    companyName: providerProfilesTable.companyName,
+    legalFirstName: providerProfilesTable.legalFirstName,
+    legalLastName: providerProfilesTable.legalLastName,
+  }).from(providerProfilesTable).where(eq(providerProfilesTable.id, pid)).limit(1);
 
   // Load job snapshot
   const jobSnapshot = await getInvoiceJobs(inv.id);
@@ -1621,9 +1639,18 @@ router.post("/invoices/:id/regenerate-pdf", async (req, res) => {
       } catch { /* Non-fatal */ }
     }
 
+    // Prefer identity snapshot stored at original finalization time; fall back to current profile.
+    // This ensures a provider name change cannot silently alter a finalized invoice.
+    const regenCompanyName = inv.snapshotCompanyName || profile?.companyName || profile?.displayName || "Provider";
+    const regenLegalFirst = inv.snapshotLegalFirstName || profile?.legalFirstName || "";
+    const regenLegalLast = inv.snapshotLegalLastName || profile?.legalLastName || "";
+    const regenContactPerson = regenLegalFirst
+      ? [regenLegalFirst, regenLegalLast].filter(Boolean).join(" ")
+      : undefined;
     [invoicePdfBuffer, proofPdfBuffer] = await Promise.all([
       generateInvoicePdf({
-        legalName: template.legalName ?? profile?.displayName ?? "Provider",
+        legalName: regenCompanyName,
+        contactPerson: regenContactPerson,
         kvkOrPersoonsnummer: kvkDisplay,
         businessAddress: template.businessAddress ?? undefined,
         invoiceEmail: template.invoiceEmail ?? undefined,
@@ -1650,7 +1677,8 @@ router.post("/invoices/:id/regenerate-pdf", async (req, res) => {
         totalAmount: inv.subtotal,
       }),
       generateProofOfWorkPdf({
-        providerName: template.legalName ?? profile?.displayName ?? "Provider",
+        providerName: regenCompanyName,
+        contactPerson: regenContactPerson,
         clientOrgName: org.name,
         invoiceNumber,
         invoiceDate,

@@ -24,6 +24,7 @@ export interface InvoiceLineItem {
 export interface InvoicePdfData {
   // Provider
   legalName: string;
+  contactPerson?: string; // "First Last" shown beneath the company name
   kvkOrPersoonsnummer?: string; // display as-is (pre-formatted by caller)
   businessAddress?: string;
   invoiceEmail?: string;
@@ -66,6 +67,7 @@ export interface ProofJobData {
 
 export interface ProofOfWorkPdfData {
   providerName: string;
+  contactPerson?: string; // "First Last" shown beneath provider name
   clientOrgName: string;
   invoiceNumber: string;
   invoiceDate: string;
@@ -144,6 +146,11 @@ export async function generateInvoicePdf(data: InvoicePdfData): Promise<Buffer> 
   // Provider identity (left)
   doc.font(FONT_BOLD).fontSize(18).fillColor(COLORS.black)
     .text(data.legalName, PAGE_MARGIN, headerY + logoHeight, { width: contentWidth * 0.55 });
+
+  if (data.contactPerson) {
+    doc.font(FONT_REGULAR).fontSize(9).fillColor(COLORS.darkGray)
+      .text(`Contact person: ${data.contactPerson}`, PAGE_MARGIN, doc.y + 2, { width: contentWidth * 0.55 });
+  }
 
   if (data.kvkOrPersoonsnummer) {
     doc.font(FONT_REGULAR).fontSize(9).fillColor(COLORS.darkGray)
@@ -395,8 +402,11 @@ export async function generateProofOfWorkPdf(data: ProofOfWorkPdfData): Promise<
   // ── Cover header ─────────────────────────────────────────────────────────────
   doc.font(FONT_BOLD).fontSize(20).fillColor(COLORS.black)
     .text("PROOF OF WORK", PAGE_MARGIN, PAGE_MARGIN, { width: contentWidth });
+  const proofProviderLine = data.contactPerson
+    ? `${data.providerName}  ·  Contact: ${data.contactPerson}  ·  ${data.clientOrgName}`
+    : `${data.providerName}  ·  ${data.clientOrgName}`;
   doc.font(FONT_REGULAR).fontSize(10).fillColor(COLORS.darkGray)
-    .text(`${data.providerName}  ·  ${data.clientOrgName}`, PAGE_MARGIN, doc.y + 4);
+    .text(proofProviderLine, PAGE_MARGIN, doc.y + 4);
   doc.font(FONT_REGULAR).fontSize(9).fillColor(COLORS.medGray)
     .text(`Invoice ${data.invoiceNumber}  ·  ${data.invoiceDate}`, PAGE_MARGIN, doc.y + 2);
 

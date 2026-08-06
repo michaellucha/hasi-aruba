@@ -32,6 +32,9 @@ interface Area { id: string; name: string; nameEs: string; }
 
 interface FormData {
   displayName: string;
+  companyName: string;
+  legalFirstName: string;
+  legalLastName: string;
   isCompany: boolean;
   legalName: string;
   email: string;
@@ -132,6 +135,9 @@ export default function ProviderRegisterPage() {
 
   const [form, setForm] = useState<FormData>({
     displayName: '',
+    companyName: '',
+    legalFirstName: '',
+    legalLastName: '',
     isCompany: false,
     legalName: '',
     email: '',
@@ -168,8 +174,10 @@ export default function ProviderRegisterPage() {
 
   const validateStep = (): string | null => {
     if (step === 1) {
+      if (!form.companyName.trim()) return lang === 'es' ? 'El nombre de empresa es obligatorio' : 'Company or business name is required';
+      if (!form.legalFirstName.trim()) return lang === 'es' ? 'El nombre legal es obligatorio' : 'Legal first name is required';
+      if (!form.legalLastName.trim()) return lang === 'es' ? 'El apellido legal es obligatorio' : 'Legal last name is required';
       if (!googleMode) {
-        if (!form.displayName.trim()) return t('register.error.required');
         if (!form.email.trim()) return t('register.error.required');
         if (form.password.length < 8) return t('register.error.passwordShort');
         if (form.password !== form.confirmPassword) return t('register.error.passwordMismatch');
@@ -212,11 +220,13 @@ export default function ProviderRegisterPage() {
             ...(token ? { Authorization: `Bearer ${token}` } : {}),
           },
           body: JSON.stringify({
+            companyName: form.companyName.trim() || undefined,
+            legalFirstName: form.legalFirstName.trim() || undefined,
+            legalLastName: form.legalLastName.trim() || undefined,
             whatsapp: form.whatsapp.trim(),
             preferredLanguage: form.preferredLanguage,
             bio: form.bio.trim() || undefined,
             isCompany: form.isCompany,
-            legalName: form.legalName.trim() || undefined,
             categoriesServed: form.categoriesServed,
             areasServed: form.areasServed,
             minimumCallout: form.minimumCallout ? parseFloat(form.minimumCallout) : undefined,
@@ -230,9 +240,11 @@ export default function ProviderRegisterPage() {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
-            displayName: form.displayName.trim(),
+            companyName: form.companyName.trim(),
+            legalFirstName: form.legalFirstName.trim(),
+            legalLastName: form.legalLastName.trim(),
+            displayName: form.companyName.trim(), // backward compat
             isCompany: form.isCompany,
-            legalName: form.legalName.trim() || undefined,
             email: form.email.trim().toLowerCase(),
             password: form.password,
             whatsapp: form.whatsapp.trim(),
@@ -376,55 +388,66 @@ export default function ProviderRegisterPage() {
                 {/* ── STEP 1: Account & Contact ───────────────────────────── */}
                 {step === 1 && (
                   <>
-                    {/* Standard mode: display name, company toggle, email, password */}
+                    {/* Identity fields — shown for all registration modes */}
+                    <div className="space-y-2">
+                      <Label htmlFor="companyName" className="text-sm font-medium">
+                        {lang === 'es' ? 'Nombre de empresa o negocio *' : 'Company or business name *'}
+                      </Label>
+                      <Input
+                        id="companyName"
+                        value={form.companyName}
+                        onChange={e => set('companyName', e.target.value)}
+                        placeholder={lang === 'es' ? 'Ej. Electricidad Aruba S.A.' : 'e.g. Aruba Electric Co.'}
+                        autoComplete="organization"
+                        className="h-11"
+                        required
+                      />
+                      <p className="text-xs text-muted-foreground">
+                        {lang === 'es'
+                          ? 'Nombre visible para los clientes.'
+                          : 'This is the name customers will see.'}
+                      </p>
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-3">
+                      <div className="space-y-2">
+                        <Label htmlFor="legalFirstName" className="text-sm font-medium">
+                          {lang === 'es' ? 'Nombre legal *' : 'Legal first name *'}
+                        </Label>
+                        <Input
+                          id="legalFirstName"
+                          value={form.legalFirstName}
+                          onChange={e => set('legalFirstName', e.target.value)}
+                          placeholder={lang === 'es' ? 'Ej. Juan' : 'e.g. John'}
+                          autoComplete="given-name"
+                          className="h-11"
+                          required
+                        />
+                      </div>
+                      <div className="space-y-2">
+                        <Label htmlFor="legalLastName" className="text-sm font-medium">
+                          {lang === 'es' ? 'Apellido legal *' : 'Legal last name *'}
+                        </Label>
+                        <Input
+                          id="legalLastName"
+                          value={form.legalLastName}
+                          onChange={e => set('legalLastName', e.target.value)}
+                          placeholder={lang === 'es' ? 'Ej. Pérez' : 'e.g. Smith'}
+                          autoComplete="family-name"
+                          className="h-11"
+                          required
+                        />
+                      </div>
+                    </div>
+                    <p className="text-xs text-muted-foreground -mt-1">
+                      {lang === 'es'
+                        ? 'Nombre legal completo de la persona de contacto — se usa en facturas y reportes.'
+                        : 'Legal name of the contact person — used on invoices and reports.'}
+                    </p>
+
+                    {/* Standard mode: email and password */}
                     {!googleMode && (
                       <>
-                        <div className="space-y-2">
-                          <Label htmlFor="displayName" className="text-sm font-medium">
-                            {t('register.field.displayName')} *
-                          </Label>
-                          <Input
-                            id="displayName"
-                            value={form.displayName}
-                            onChange={e => set('displayName', e.target.value)}
-                            placeholder={lang === 'es' ? 'Ej. Juan Pérez o Electricidad Aruba S.A.' : 'e.g. John Smith or Aruba Electric Co.'}
-                            autoComplete="name"
-                            className="h-11"
-                            required
-                          />
-                          <p className="text-xs text-muted-foreground">
-                            {lang === 'es'
-                              ? 'Nombre visible para los clientes.'
-                              : 'This is what customers will see.'}
-                          </p>
-                        </div>
-
-                        <div className="flex items-center gap-3 py-1 px-3 bg-muted/30 rounded-md border border-border/50">
-                          <Switch
-                            id="isCompany"
-                            checked={form.isCompany}
-                            onCheckedChange={v => set('isCompany', v)}
-                          />
-                          <Label htmlFor="isCompany" className="cursor-pointer font-normal text-sm">
-                            {t('register.field.isCompany')}
-                          </Label>
-                        </div>
-
-                        {form.isCompany && (
-                          <div className="space-y-2">
-                            <Label htmlFor="legalName" className="text-sm font-medium">
-                              {t('register.field.legalName')}
-                            </Label>
-                            <Input
-                              id="legalName"
-                              value={form.legalName}
-                              onChange={e => set('legalName', e.target.value)}
-                              placeholder={lang === 'es' ? 'Nombre legal registrado' : 'Official registered name'}
-                              className="h-11"
-                            />
-                          </div>
-                        )}
-
                         <div className="space-y-2">
                           <Label htmlFor="email" className="text-sm font-medium">
                             {t('register.field.email')} *
@@ -694,9 +717,17 @@ export default function ProviderRegisterPage() {
                           <>
                             <div className="flex gap-2 flex-wrap">
                               <dt className="text-muted-foreground min-w-32 shrink-0">
-                                {t('register.field.displayName')}:
+                                {lang === 'es' ? 'Empresa:' : 'Company:'}
                               </dt>
-                              <dd className="font-medium">{form.displayName || '—'}</dd>
+                              <dd className="font-medium">{form.companyName || '—'}</dd>
+                            </div>
+                            <div className="flex gap-2 flex-wrap">
+                              <dt className="text-muted-foreground min-w-32 shrink-0">
+                                {lang === 'es' ? 'Persona de contacto:' : 'Contact person:'}
+                              </dt>
+                              <dd className="font-medium">
+                                {[form.legalFirstName, form.legalLastName].filter(Boolean).join(' ') || '—'}
+                              </dd>
                             </div>
                             <div className="flex gap-2 flex-wrap">
                               <dt className="text-muted-foreground min-w-32 shrink-0">

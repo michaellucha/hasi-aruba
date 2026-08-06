@@ -111,18 +111,57 @@ router.get("/me/profile", async (req, res) => {
   if (!profile) { res.status(404).json({ error: "Profile not found" }); return; }
   const services = await db.select().from(providerServicesTable).where(eq(providerServicesTable.providerId, pid));
   const areas = await db.select().from(providerAreasTable).where(eq(providerAreasTable.providerId, pid));
-  res.json({ ...profile, categoriesServed: services.map(s => s.categoryId), areasServed: areas.map(a => a.areaId) });
+  const legalFullName = [profile.legalFirstName, profile.legalLastName].filter(Boolean).join(" ") || null;
+  res.json({ ...profile, legalFullName, categoriesServed: services.map(s => s.categoryId), areasServed: areas.map(a => a.areaId) });
 });
 
 // PATCH /api/provider/me/profile
 router.patch("/me/profile", async (req, res) => {
   const pid = providerId(req);
   const { categoriesServed, areasServed, ...rest } = req.body;
-  const allowed = ["displayName", "bio", "logoUrl", "whatsapp", "address", "languages", "minimumCallout", "inspectionPolicy", "inspectionFee", "quotesFromPhotos", "isPaused", "isCompany", "legalName"];
+  const allowed = ["displayName", "bio", "logoUrl", "whatsapp", "address", "languages", "minimumCallout", "inspectionPolicy", "inspectionFee", "quotesFromPhotos", "isPaused", "isCompany", "legalName", "companyName", "legalFirstName", "legalLastName"];
+
+  // Read the current profile first so we can:
+  // (a) audit identity field changes
+  // (b) merge omitted identity fields with persisted values when validating
+  const [beforeUpdate] = await db.select({
+    companyName: providerProfilesTable.companyName,
+    legalFirstName: providerProfilesTable.legalFirstName,
+    legalLastName: providerProfilesTable.legalLastName,
+  }).from(providerProfilesTable).where(eq(providerProfilesTable.id, pid)).limit(1);
+
+  // Validate required identity fields when any of them are being updated.
+  // Omitted fields fall back to the persisted value so callers can update a single field at a time.
+  if (rest.companyName !== undefined || rest.legalFirstName !== undefined || rest.legalLastName !== undefined) {
+    const effectiveCompanyName = String(rest.companyName ?? beforeUpdate?.companyName ?? "").trim();
+    const effectiveLegalFirstName = String(rest.legalFirstName ?? beforeUpdate?.legalFirstName ?? "").trim();
+    const effectiveLegalLastName = String(rest.legalLastName ?? beforeUpdate?.legalLastName ?? "").trim();
+    if (!effectiveCompanyName) { res.status(400).json({ error: "companyName is required" }); return; }
+    if (!effectiveLegalFirstName) { res.status(400).json({ error: "legalFirstName is required" }); return; }
+    if (!effectiveLegalLastName) { res.status(400).json({ error: "legalLastName is required" }); return; }
+  }
+
   const updates: Record<string, unknown> = {};
   for (const key of allowed) { if (rest[key] !== undefined) updates[key] = rest[key]; }
   if (Object.keys(updates).length > 0) {
     await db.update(providerProfilesTable).set(updates).where(eq(providerProfilesTable.id, pid));
+  }
+
+  // Audit log identity field changes
+  if (beforeUpdate) {
+    const identityChanges: string[] = [];
+    if (updates.companyName !== undefined && updates.companyName !== beforeUpdate.companyName) {
+      identityChanges.push(`companyName: "${beforeUpdate.companyName}" → "${updates.companyName}"`);
+    }
+    if (updates.legalFirstName !== undefined && updates.legalFirstName !== beforeUpdate.legalFirstName) {
+      identityChanges.push(`legalFirstName: "${beforeUpdate.legalFirstName}" → "${updates.legalFirstName}"`);
+    }
+    if (updates.legalLastName !== undefined && updates.legalLastName !== beforeUpdate.legalLastName) {
+      identityChanges.push(`legalLastName: "${beforeUpdate.legalLastName}" → "${updates.legalLastName}"`);
+    }
+    if (identityChanges.length > 0) {
+      logAudit({ actor: pid, actorRole: "provider", action: "update_provider_identity", entityType: "provider", entityId: pid, description: identityChanges.join("; ") }).catch(() => {});
+    }
   }
   if (Array.isArray(categoriesServed)) {
     await db.delete(providerServicesTable).where(eq(providerServicesTable.providerId, pid));

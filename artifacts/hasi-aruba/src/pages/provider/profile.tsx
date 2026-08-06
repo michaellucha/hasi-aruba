@@ -83,6 +83,9 @@ export default function ProviderProfilePage() {
   // Edit mode state
   const [editing, setEditing] = useState(false);
   const [displayName, setDisplayName] = useState('');
+  const [companyName, setCompanyName] = useState('');
+  const [legalFirstName, setLegalFirstName] = useState('');
+  const [legalLastName, setLegalLastName] = useState('');
   const [bio, setBio] = useState('');
   const [whatsapp, setWhatsapp] = useState('');
   const [minimumCallout, setMinimumCallout] = useState('');
@@ -94,6 +97,9 @@ export default function ProviderProfilePage() {
   const startEdit = () => {
     if (!profile) return;
     setDisplayName(profile.displayName ?? '');
+    setCompanyName((profile as unknown as Record<string,string>).companyName ?? profile.displayName ?? '');
+    setLegalFirstName((profile as unknown as Record<string,string>).legalFirstName ?? '');
+    setLegalLastName((profile as unknown as Record<string,string>).legalLastName ?? '');
     setBio(profile.bio ?? '');
     setWhatsapp(profile.whatsapp ?? '');
     setMinimumCallout(profile.minimumCallout != null ? String(profile.minimumCallout) : '');
@@ -105,6 +111,9 @@ export default function ProviderProfilePage() {
 
   const handleSave = async () => {
     if (!token) return;
+    if (!companyName.trim()) { toast({ title: lang === 'es' ? 'Nombre de empresa requerido' : 'Company name is required', variant: 'destructive' }); return; }
+    if (!legalFirstName.trim()) { toast({ title: lang === 'es' ? 'Nombre legal requerido' : 'Legal first name is required', variant: 'destructive' }); return; }
+    if (!legalLastName.trim()) { toast({ title: lang === 'es' ? 'Apellido legal requerido' : 'Legal last name is required', variant: 'destructive' }); return; }
     setSaving(true);
     try {
       const res = await fetch('/api/provider/me/profile', {
@@ -112,6 +121,9 @@ export default function ProviderProfilePage() {
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
         body: JSON.stringify({
           displayName: displayName || undefined,
+          companyName: companyName.trim(),
+          legalFirstName: legalFirstName.trim(),
+          legalLastName: legalLastName.trim(),
           bio: bio || undefined,
           whatsapp: whatsapp || undefined,
           minimumCallout: minimumCallout ? parseFloat(minimumCallout) : undefined,
@@ -503,13 +515,33 @@ export default function ProviderProfilePage() {
                 {editing ? (
                   <div className="space-y-3">
                     <div className="space-y-1.5">
+                      <Label htmlFor="edit-company">{lang === 'es' ? 'Nombre de empresa o negocio' : 'Company or business name'} <span className="text-destructive">*</span></Label>
+                      <Input id="edit-company" value={companyName} onChange={(e) => setCompanyName(e.target.value)} placeholder={lang === 'es' ? 'p.ej. Renovaciones García' : 'e.g. Garcia Renovations'} />
+                    </div>
+                    <div className="grid sm:grid-cols-2 gap-3">
+                      <div className="space-y-1.5">
+                        <Label htmlFor="edit-legal-first">{lang === 'es' ? 'Nombre legal' : 'Legal first name'} <span className="text-destructive">*</span></Label>
+                        <Input id="edit-legal-first" value={legalFirstName} onChange={(e) => setLegalFirstName(e.target.value)} />
+                      </div>
+                      <div className="space-y-1.5">
+                        <Label htmlFor="edit-legal-last">{lang === 'es' ? 'Apellido legal' : 'Legal last name'} <span className="text-destructive">*</span></Label>
+                        <Input id="edit-legal-last" value={legalLastName} onChange={(e) => setLegalLastName(e.target.value)} />
+                      </div>
+                    </div>
+                    <div className="space-y-1.5">
                       <Label htmlFor="edit-name">{t('profile.field.displayName')}</Label>
                       <Input id="edit-name" value={displayName} onChange={(e) => setDisplayName(e.target.value)} />
+                      <p className="text-xs text-muted-foreground">{lang === 'es' ? 'Nombre que ven los clientes en tu perfil público' : 'Name customers see on your public profile'}</p>
                     </div>
                   </div>
                 ) : (
                   <>
-                    <h2 className="font-display text-2xl font-bold mb-1">{profile.displayName}</h2>
+                    <h2 className="font-display text-2xl font-bold mb-1">{(profile as unknown as Record<string,string>).companyName || profile.displayName}</h2>
+                    {(profile as unknown as Record<string,string>).legalFirstName && (
+                      <div className="text-sm text-muted-foreground mb-1">
+                        {lang === 'es' ? 'Persona de contacto' : 'Contact person'}: {(profile as unknown as Record<string,string>).legalFirstName} {(profile as unknown as Record<string,string>).legalLastName}
+                      </div>
+                    )}
                     <div className="text-sm text-muted-foreground mb-2">
                       {profile.isCompany ? (lang === 'es' ? 'Empresa' : 'Business') : (lang === 'es' ? 'Individual' : 'Individual')} · {profile.status}
                     </div>

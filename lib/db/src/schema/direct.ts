@@ -165,6 +165,10 @@ export const directInvoicesTable = pgTable("direct_invoices", {
   taxAmount: real("tax_amount").notNull().default(0),
   totalAmount: real("total_amount").notNull().default(0),
   currency: text("currency").notNull().default("AWG"),
+  // Snapshot of provider identity at finalization time
+  snapshotCompanyName: text("snapshot_company_name"),
+  snapshotLegalFirstName: text("snapshot_legal_first_name"),
+  snapshotLegalLastName: text("snapshot_legal_last_name"),
   pdfStorageKey: text("pdf_storage_key"),            // set when finalized, never overwritten
   proofOfWorkPdfStorageKey: text("proof_of_work_pdf_storage_key"), // set when finalized
   finalizedAt: timestamp("finalized_at", { withTimezone: true }),

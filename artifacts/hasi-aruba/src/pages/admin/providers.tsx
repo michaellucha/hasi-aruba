@@ -18,6 +18,9 @@ import { Loader2, User, CheckCircle, XCircle, AlertCircle, Clock, ChevronRight, 
 interface Provider {
   id: string;
   displayName: string;
+  companyName?: string;
+  legalFirstName?: string;
+  legalLastName?: string;
   bio: string | null;
   whatsapp: string | null;
   isCompany: boolean;
@@ -283,7 +286,7 @@ export default function AdminProvidersPage() {
                         </div>
                         <div className="min-w-0">
                           <div className="flex items-center gap-2 flex-wrap">
-                            <span className="font-semibold text-sm truncate">{p.displayName}</span>
+                            <span className="font-semibold text-sm truncate">{p.companyName || p.displayName}</span>
                             {p.isCompany && (
                               <span className="text-xs text-muted-foreground border rounded px-1.5 py-0.5">Company</span>
                             )}
@@ -323,11 +326,16 @@ export default function AdminProvidersPage() {
                 <DialogTitle className="flex items-center gap-3">
                   <div className="h-10 w-10 rounded-full bg-primary/10 flex items-center justify-center shrink-0">
                     <span className="font-display font-bold text-primary">
-                      {selected.displayName.charAt(0).toUpperCase()}
+                      {(selected.companyName || selected.displayName).charAt(0).toUpperCase()}
                     </span>
                   </div>
                   <div>
-                    <span className="block">{selected.displayName}</span>
+                    <span className="block">{selected.companyName || selected.displayName}</span>
+                    {selected.legalFirstName && (
+                      <span className="block text-sm font-normal text-muted-foreground">
+                        Contact person: {selected.legalFirstName} {selected.legalLastName}
+                      </span>
+                    )}
                     <StatusBadge status={selected.status} />
                   </div>
                 </DialogTitle>
@@ -449,7 +457,10 @@ export default function AdminProvidersPage() {
                       {selected.whatsapp && (
                         <div><dt className="text-muted-foreground">WhatsApp</dt><dd className="font-medium">{selected.whatsapp}</dd></div>
                       )}
-                      {selected.legalName && (
+                      {selected.legalFirstName && (
+                        <div><dt className="text-muted-foreground">Contact person</dt><dd className="font-medium">{selected.legalFirstName} {selected.legalLastName}</dd></div>
+                      )}
+                      {!selected.legalFirstName && selected.legalName && (
                         <div><dt className="text-muted-foreground">Legal Name</dt><dd className="font-medium">{selected.legalName}</dd></div>
                       )}
                       <div><dt className="text-muted-foreground">Type</dt><dd className="font-medium">{selected.isCompany ? 'Company' : 'Individual'}</dd></div>
