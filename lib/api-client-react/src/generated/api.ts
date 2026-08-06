@@ -5779,6 +5779,37 @@ export const updateRequestDetails = async (
     body: JSON.stringify(body),
   });
 
+/** GET /api/providers/recent-reviews */
+export interface RecentReviewItem {
+  id: string;
+  reviewType: string;
+  overallRating: number;
+  reviewText: string | null;
+  reviewerFirstName: string | null;
+  createdAt: string;
+  providerId: string;
+  providerName: string;
+  providerSlug: string | null;
+}
+
+export const getRecentReviews = async (
+  options?: Parameters<typeof customFetch>[1],
+): Promise<{ reviews: RecentReviewItem[] }> =>
+  customFetch('/api/providers/recent-reviews', { ...options, method: 'GET' });
+
+export const getGetRecentReviewsQueryKey = () => ['getRecentReviews'] as const;
+
+export const useGetRecentReviews = <TData = Awaited<ReturnType<typeof getRecentReviews>>, TError = ErrorType<unknown>>(
+  options?: { query?: UseQueryOptions<Awaited<ReturnType<typeof getRecentReviews>>, TError, TData>; request?: SecondParameter<typeof customFetch> },
+): UseQueryResult<TData, TError> & { queryKey: QueryKey } => {
+  const { query: queryOptions, request: requestOptions } = options ?? {};
+  const queryKey = queryOptions?.queryKey ?? getGetRecentReviewsQueryKey();
+  const queryFn: QueryFunction<Awaited<ReturnType<typeof getRecentReviews>>> = ({ signal }) =>
+    getRecentReviews({ signal, ...requestOptions });
+  const query = useQuery({ queryKey, queryFn, ...queryOptions }) as UseQueryResult<TData, TError> & { queryKey: QueryKey };
+  return withQueryKey(query, queryKey);
+};
+
 /** GET /api/admin/appointments/this-week */
 export interface WeekAppointmentItem {
   id: string;

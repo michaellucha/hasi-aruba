@@ -1,6 +1,6 @@
 import { Link } from 'wouter';
 import { useI18n } from '@/contexts/i18n-context';
-import { useListCategories } from '@workspace/api-client-react';
+import { useListCategories, useGetRecentReviews } from '@workspace/api-client-react';
 import { PageHead } from '@/components/PageHead';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
@@ -235,6 +235,7 @@ function StepPath({
 export default function LandingPage() {
   const { t, lang } = useI18n();
   const { data: categories, isLoading } = useListCategories();
+  const { data: recentReviewsData } = useGetRecentReviews();
 
   return (
     <div className="min-h-screen flex flex-col" style={{ background: '#FCFBF8' }}>
@@ -603,17 +604,87 @@ export default function LandingPage() {
             <h2 className="font-display text-3xl sm:text-4xl font-bold text-center mb-10" style={{ color: '#062B4F' }}>
               {t('landing.reviews.title')}
             </h2>
-            <div className="max-w-xl mx-auto">
-              <div
-                className="rounded-2xl p-12 text-center border-2 border-dashed"
-                style={{ borderColor: 'rgba(16,166,166,0.25)', background: '#EAF9F7' }}
-              >
-                <Star className="h-10 w-10 mx-auto mb-4 opacity-30" style={{ color: '#10A6A6' }} />
-                <p className="text-sm" style={{ color: '#60758A' }}>
-                  {t('landing.reviews.empty')}
-                </p>
+
+            {(!recentReviewsData?.reviews?.length) ? (
+              /* Empty state */
+              <div className="max-w-xl mx-auto">
+                <div
+                  className="rounded-2xl p-12 text-center border-2 border-dashed"
+                  style={{ borderColor: 'rgba(16,166,166,0.25)', background: '#EAF9F7' }}
+                >
+                  <Star className="h-10 w-10 mx-auto mb-4 opacity-30" style={{ color: '#10A6A6' }} />
+                  <p className="text-sm" style={{ color: '#60758A' }}>
+                    {t('landing.reviews.empty')}
+                  </p>
+                </div>
               </div>
-            </div>
+            ) : (
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5 max-w-5xl mx-auto">
+                {recentReviewsData.reviews.map((review) => (
+                  <div
+                    key={review.id}
+                    className="rounded-2xl p-5 flex flex-col gap-3 border"
+                    style={{ background: 'white', borderColor: '#e2e8f0' }}
+                  >
+                    {/* Stars + date */}
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <div className="flex">
+                        {Array.from({ length: 5 }).map((_, i) => (
+                          <Star
+                            key={i}
+                            className="h-4 w-4"
+                            style={{
+                              fill: i < review.overallRating ? '#FFB51B' : 'transparent',
+                              color: i < review.overallRating ? '#FFB51B' : '#CBD5E1',
+                            }}
+                          />
+                        ))}
+                      </div>
+                      <span className="text-xs" style={{ color: '#60758A' }}>
+                        {review.createdAt
+                          ? new Date(review.createdAt).toLocaleDateString('en-US', { month: 'short', year: 'numeric' })
+                          : null}
+                      </span>
+                      {review.reviewType === 'admin_direct' && (
+                        <span
+                          className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-medium"
+                          style={{ background: 'rgba(16,166,166,0.1)', color: '#10A6A6', border: '1px solid rgba(16,166,166,0.25)' }}
+                        >
+                          ✓ {t('providerProfile.verifiedManagedAssignment')}
+                        </span>
+                      )}
+                    </div>
+
+                    {/* Review text */}
+                    {review.reviewText && (
+                      <p className="text-sm leading-relaxed flex-1 italic" style={{ color: '#444' }}>
+                        "{review.reviewText}"
+                      </p>
+                    )}
+
+                    {/* Provider attribution */}
+                    <div className="flex items-center gap-2 pt-1 border-t" style={{ borderColor: '#f1f5f9' }}>
+                      <div
+                        className="w-7 h-7 rounded-full flex items-center justify-center text-xs font-bold text-white flex-shrink-0"
+                        style={{ background: '#062B4F' }}
+                      >
+                        {review.providerName?.charAt(0).toUpperCase() ?? '?'}
+                      </div>
+                      {review.providerSlug ? (
+                        <Link href={`/providers/${review.providerSlug}`} className="text-xs font-semibold hover:underline" style={{ color: '#062B4F' }}>
+                          {review.providerName}
+                        </Link>
+                      ) : (
+                        <span className="text-xs font-semibold" style={{ color: '#062B4F' }}>{review.providerName}</span>
+                      )}
+                      {review.reviewType !== 'admin_direct' && review.reviewerFirstName && (
+                        <span className="text-xs ml-auto" style={{ color: '#60758A' }}>— {review.reviewerFirstName}</span>
+                      )}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
         </section>
 

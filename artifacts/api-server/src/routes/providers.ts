@@ -123,6 +123,42 @@ router.get("/", async (req, res) => {
   res.json({ data: providers.filter(Boolean), total: totalCount.count, page: pageNum, limit: limitNum });
 });
 
+// GET /api/providers/recent-reviews — latest non-hidden reviews across all providers for the landing page
+router.get("/recent-reviews", async (req, res) => {
+  const rows = await db
+    .select({
+      id: reviewsTable.id,
+      reviewType: reviewsTable.reviewType,
+      overallRating: reviewsTable.overallRating,
+      reviewText: reviewsTable.reviewText,
+      reviewerFirstName: reviewsTable.reviewerFirstName,
+      allowFirstName: reviewsTable.allowFirstName,
+      createdAt: reviewsTable.createdAt,
+      providerId: reviewsTable.providerId,
+      providerName: providerProfilesTable.displayName,
+      providerSlug: providerProfilesTable.profileSlug,
+    })
+    .from(reviewsTable)
+    .innerJoin(providerProfilesTable, eq(reviewsTable.providerId, providerProfilesTable.id))
+    .where(and(eq(reviewsTable.isHidden, false), sql`${reviewsTable.reviewText} IS NOT NULL AND trim(${reviewsTable.reviewText}) != ''`))
+    .orderBy(sql`${reviewsTable.createdAt} DESC`)
+    .limit(8);
+
+  res.json({
+    reviews: rows.map(r => ({
+      id: r.id,
+      reviewType: r.reviewType ?? "customer",
+      overallRating: r.overallRating,
+      reviewText: r.reviewText,
+      reviewerFirstName: r.allowFirstName ? r.reviewerFirstName : null,
+      createdAt: r.createdAt,
+      providerId: r.providerId,
+      providerName: r.providerName,
+      providerSlug: r.providerSlug,
+    })),
+  });
+});
+
 // GET /api/providers/:id — public profile; :id may be an internal ID or a profileSlug
 router.get("/:id", async (req, res) => {
   let provider = await getProviderPublic(req.params.id);
