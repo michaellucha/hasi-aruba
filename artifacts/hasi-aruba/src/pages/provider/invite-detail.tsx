@@ -355,22 +355,25 @@ function QuoteForm({
         <Label>{t('invite.field.lineItems')}</Label>
         <div className="mt-2 space-y-2">
           {lineItems.map((li, idx) => (
-            <div key={idx} className="grid grid-cols-[100px_1fr_56px_80px_auto] gap-1.5 items-center">
-              {/* Type selector */}
+            <div key={idx} className="grid grid-cols-3 sm:grid-cols-[100px_1fr_56px_80px_auto] gap-1.5 items-center">
+              {/* Type selector — full width on mobile */}
               <select
                 value={li.type}
                 onChange={e => setLineItemField(idx, 'type', e.target.value)}
-                className={`h-9 rounded-md border text-xs font-medium px-2 cursor-pointer ${TYPE_COLORS[li.type]}`}
+                className={`col-span-3 sm:col-span-1 h-9 rounded-md border text-xs font-medium px-2 cursor-pointer ${TYPE_COLORS[li.type]}`}
               >
                 {LINE_TYPES.map(type => (
                   <option key={type} value={type}>{t(`invite.field.lineItem.type.${type}`)}</option>
                 ))}
               </select>
+              {/* Description — full width on mobile */}
               <Input
                 placeholder={t('invite.field.lineItem.description')}
                 value={li.description}
                 onChange={e => setLineItemField(idx, 'description', e.target.value)}
+                className="col-span-3 sm:col-span-1"
               />
+              {/* Qty */}
               <Input
                 type="number"
                 min="1"
@@ -379,6 +382,7 @@ function QuoteForm({
                 onChange={e => setLineItemField(idx, 'qty', e.target.value)}
                 className="text-center"
               />
+              {/* Unit price */}
               <Input
                 type="number"
                 min="0"
@@ -387,6 +391,7 @@ function QuoteForm({
                 value={li.unitPrice}
                 onChange={e => setLineItemField(idx, 'unitPrice', e.target.value)}
               />
+              {/* Delete */}
               <Button
                 variant="ghost"
                 size="icon"
