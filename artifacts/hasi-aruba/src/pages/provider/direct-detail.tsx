@@ -40,6 +40,20 @@ interface UploadedPhoto {
   uploadTokenId?: string; // server-issued token ID; present only for newly uploaded photos
 }
 
+interface PriceChangeRequest {
+  id: string;
+  assignmentId: string;
+  status: string; // pending | approved | rejected | clarification_requested
+  currentLabourPrice: number;
+  additionalAmount: number;
+  proposedTotal: number;
+  reason: string;
+  extraWorkDescription: string;
+  adminNotes: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
 interface DirectAssignmentDetail {
   id: string;
   assignmentNumber: string;
@@ -75,6 +89,10 @@ interface DirectAssignmentDetail {
   changesRequestedAt: string | null;
   adminApprovedAmount: number | null;
   adminApprovedAt: string | null;
+  // Labour price change workflow
+  originalLabourPrice: number | null;
+  approvedLabourPrice: number | null;
+  activePriceChangeRequest: PriceChangeRequest | null;
 }
 
 function statusBadge(status: string) {
@@ -369,6 +387,13 @@ export default function ProviderDirectDetailPage() {
   const [problemMsg, setProblemMsg] = useState('');
   const [msgBusy, setMsgBusy] = useState(false);
 
+  // Labour price change request form
+  const [showPriceChangeForm, setShowPriceChangeForm] = useState(false);
+  const [priceChangeAdditional, setPriceChangeAdditional] = useState('');
+  const [priceChangeReason, setPriceChangeReason] = useState('');
+  const [priceChangeExtraWork, setPriceChangeExtraWork] = useState('');
+  const [priceChangeBusy, setPriceChangeBusy] = useState(false);
+
   const authHeader = () => ({ Authorization: `Bearer ${token}` });
 
   const load = () => {
@@ -503,6 +528,42 @@ export default function ProviderDirectDetailPage() {
       toast({ title: 'Error', description: e instanceof Error ? e.message : 'Submission failed', variant: 'destructive' });
     } finally {
       setCompletionBusy(false);
+    }
+  };
+
+  const handlePriceChangeSubmit = async () => {
+    const additional = parseFloat(priceChangeAdditional);
+    if (!Number.isFinite(additional) || additional <= 0) {
+      toast({ title: 'Invalid amount', description: 'Please enter a positive additional amount.', variant: 'destructive' }); return;
+    }
+    if (!priceChangeReason.trim()) {
+      toast({ title: 'Reason required', variant: 'destructive' }); return;
+    }
+    if (!priceChangeExtraWork.trim()) {
+      toast({ title: 'Extra work description required', variant: 'destructive' }); return;
+    }
+    setPriceChangeBusy(true);
+    try {
+      const r = await fetch(`/api/provider/direct/assignments/${params.id}/price-change-request`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...authHeader() },
+        body: JSON.stringify({
+          additionalAmount: additional,
+          reason: priceChangeReason.trim(),
+          extraWorkDescription: priceChangeExtraWork.trim(),
+        }),
+      });
+      if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error ?? 'Failed');
+      setPriceChangeAdditional('');
+      setPriceChangeReason('');
+      setPriceChangeExtraWork('');
+      setShowPriceChangeForm(false);
+      load();
+      toast({ title: 'Price change request submitted', description: 'The Hasi team will review your request.' });
+    } catch (e: unknown) {
+      toast({ title: 'Error', description: e instanceof Error ? e.message : 'Failed to submit', variant: 'destructive' });
+    } finally {
+      setPriceChangeBusy(false);
     }
   };
 
@@ -659,7 +720,20 @@ export default function ProviderDirectDetailPage() {
                     <span>{t('direct.dueBy')} {data.requestedCompletionDate}</span>
                   </div>
                 )}
-                {data.labourPrice && (
+                {data.approvedLabourPrice != null ? (
+                  <div className="space-y-0.5">
+                    <div className="text-muted-foreground text-xs">
+                      <span>Original: AWG {(data.originalLabourPrice ?? data.labourPrice ?? 0).toFixed(2)}</span>
+                    </div>
+                    <div className="text-muted-foreground text-xs">
+                      <span>Additional: +AWG {(data.approvedLabourPrice - (data.originalLabourPrice ?? data.labourPrice ?? 0)).toFixed(2)}</span>
+                    </div>
+                    <div>
+                      <span className="font-semibold text-foreground">AWG {data.approvedLabourPrice.toFixed(2)}</span>
+                      {' '}<span className="text-xs text-muted-foreground">{t('direct.labourPrice')} (approved)</span>
+                    </div>
+                  </div>
+                ) : data.labourPrice != null && (
                   <div className="text-muted-foreground">
                     <span className="font-medium text-foreground">AWG {data.labourPrice.toFixed(2)}</span>
                     {' '}<span className="text-xs">{t('direct.labourPrice')}</span>
@@ -917,6 +991,155 @@ export default function ProviderDirectDetailPage() {
                   )}
                   {data.progressNotes?.length === 0 && !showProgressForm && (
                     <p className="text-sm text-muted-foreground">{t('direct.noProgressNotes')}</p>
+                  )}
+                </CardContent>
+              </Card>
+            )}
+
+            {/* ── Labour Price Change Request ── */}
+            {canActAsProvider && ['in_progress', 'changes_requested'].includes(data.status) && (
+              <Card>
+                <CardHeader className="pb-2">
+                  <CardTitle className="text-sm flex items-center justify-between">
+                    <span>Labour Price Change</span>
+                    {/* Show request button only when no pending request and job is in an editable state */}
+                    {showWorkActions && !data.activePriceChangeRequest && !showPriceChangeForm && (
+                      <Button size="sm" variant="outline" onClick={() => setShowPriceChangeForm(true)}>
+                        <Plus className="h-3.5 w-3.5 mr-1" />
+                        Request Increase
+                      </Button>
+                    )}
+                  </CardTitle>
+                </CardHeader>
+                <CardContent className="space-y-3">
+                  {/* Current price change request status */}
+                  {data.activePriceChangeRequest && (
+                    <div className={`rounded-lg border p-3 text-sm space-y-2 ${
+                      data.activePriceChangeRequest.status === 'pending' ? 'border-amber-300 bg-amber-50' :
+                      data.activePriceChangeRequest.status === 'approved' ? 'border-emerald-300 bg-emerald-50' :
+                      data.activePriceChangeRequest.status === 'rejected' ? 'border-red-200 bg-red-50' :
+                      'border-blue-200 bg-blue-50'
+                    }`}>
+                      <div className="flex items-center justify-between flex-wrap gap-2">
+                        <span className="font-medium">
+                          {data.activePriceChangeRequest.status === 'pending' && '⏳ Pending review'}
+                          {data.activePriceChangeRequest.status === 'approved' && '✅ Approved'}
+                          {data.activePriceChangeRequest.status === 'rejected' && '❌ Declined'}
+                          {data.activePriceChangeRequest.status === 'clarification_requested' && '💬 Clarification needed'}
+                        </span>
+                        <span className="text-xs text-muted-foreground">
+                          {new Date(data.activePriceChangeRequest.createdAt).toLocaleDateString()}
+                        </span>
+                      </div>
+                      <div className="space-y-1 text-xs text-muted-foreground">
+                        <div className="flex gap-2">
+                          <span className="w-28 shrink-0">Current price:</span>
+                          <span>AWG {data.activePriceChangeRequest.currentLabourPrice.toFixed(2)}</span>
+                        </div>
+                        <div className="flex gap-2">
+                          <span className="w-28 shrink-0">Additional:</span>
+                          <span>+AWG {data.activePriceChangeRequest.additionalAmount.toFixed(2)}</span>
+                        </div>
+                        <div className="flex gap-2 font-medium text-foreground">
+                          <span className="w-28 shrink-0">Proposed total:</span>
+                          <span>AWG {data.activePriceChangeRequest.proposedTotal.toFixed(2)}</span>
+                        </div>
+                      </div>
+                      {data.activePriceChangeRequest.reason && (
+                        <div className="text-xs">
+                          <span className="font-medium">Reason: </span>
+                          {data.activePriceChangeRequest.reason}
+                        </div>
+                      )}
+                      {data.activePriceChangeRequest.adminNotes && (
+                        <div className="text-xs bg-white rounded border p-2 mt-1">
+                          <span className="font-medium">Hasi team note: </span>
+                          {data.activePriceChangeRequest.adminNotes}
+                        </div>
+                      )}
+                      {/* After clarification or rejection, allow submitting a new request */}
+                      {showWorkActions && ['rejected', 'clarification_requested'].includes(data.activePriceChangeRequest.status) && !showPriceChangeForm && (
+                        <Button size="sm" variant="outline" className="mt-1"
+                          onClick={() => setShowPriceChangeForm(true)}>
+                          Submit revised request
+                        </Button>
+                      )}
+                    </div>
+                  )}
+                  {!data.activePriceChangeRequest && !showPriceChangeForm && (
+                    <p className="text-xs text-muted-foreground">
+                      If additional work was discovered or materials cost more than expected, you can request a labour price increase.
+                    </p>
+                  )}
+                  {/* Price change request form */}
+                  {showPriceChangeForm && (
+                    <div className="border rounded-lg p-3 space-y-3 bg-muted/20">
+                      <div className="grid grid-cols-2 gap-3">
+                        <div className="space-y-1">
+                          <Label className="text-xs font-medium">Current labour price</Label>
+                          <Input
+                            type="text"
+                            readOnly
+                            value={`AWG ${(data.approvedLabourPrice ?? data.labourPrice ?? 0).toFixed(2)}`}
+                            className="text-sm bg-muted/50"
+                          />
+                        </div>
+                        <div className="space-y-1">
+                          <Label className="text-xs font-medium">Additional amount <span className="text-red-500">*</span></Label>
+                          <Input
+                            type="number"
+                            min="0.01"
+                            step="0.01"
+                            value={priceChangeAdditional}
+                            onChange={e => setPriceChangeAdditional(e.target.value)}
+                            placeholder="0.00"
+                            className="text-sm"
+                          />
+                        </div>
+                      </div>
+                      {priceChangeAdditional && parseFloat(priceChangeAdditional) > 0 && (
+                        <div className="text-xs text-muted-foreground">
+                          Proposed total: <strong>AWG {((data.approvedLabourPrice ?? data.labourPrice ?? 0) + parseFloat(priceChangeAdditional)).toFixed(2)}</strong>
+                        </div>
+                      )}
+                      <div className="space-y-1">
+                        <Label className="text-xs font-medium">Reason for increase <span className="text-red-500">*</span></Label>
+                        <Input
+                          value={priceChangeReason}
+                          onChange={e => setPriceChangeReason(e.target.value)}
+                          placeholder="e.g. Hidden damage discovered, material costs increased…"
+                          className="text-sm"
+                        />
+                      </div>
+                      <div className="space-y-1">
+                        <Label className="text-xs font-medium">Extra work description <span className="text-red-500">*</span></Label>
+                        <Textarea
+                          value={priceChangeExtraWork}
+                          onChange={e => setPriceChangeExtraWork(e.target.value)}
+                          placeholder="Describe the additional work or costs in detail…"
+                          rows={3}
+                          className="text-sm"
+                        />
+                      </div>
+                      <div className="flex gap-2">
+                        <Button
+                          size="sm"
+                          onClick={handlePriceChangeSubmit}
+                          disabled={priceChangeBusy || !priceChangeAdditional || !priceChangeReason.trim() || !priceChangeExtraWork.trim()}
+                        >
+                          {priceChangeBusy ? <Loader2 className="h-3.5 w-3.5 mr-1 animate-spin" /> : null}
+                          Submit Request
+                        </Button>
+                        <Button size="sm" variant="ghost" onClick={() => {
+                          setShowPriceChangeForm(false);
+                          setPriceChangeAdditional('');
+                          setPriceChangeReason('');
+                          setPriceChangeExtraWork('');
+                        }}>
+                          Cancel
+                        </Button>
+                      </div>
+                    </div>
                   )}
                 </CardContent>
               </Card>

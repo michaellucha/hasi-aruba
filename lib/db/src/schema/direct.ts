@@ -91,6 +91,10 @@ export const directAssignmentsTable = pgTable("direct_assignments", {
   adminApprovedAt: timestamp("admin_approved_at", { withTimezone: true }),
   adminApprovedBy: text("admin_approved_by"),
 
+  // Labour price change workflow
+  originalLabourPrice: real("original_labour_price"),  // frozen at first price-change approval
+  approvedLabourPrice: real("approved_labour_price"),  // updated on each approved price change
+
   // Audit
   createdBy: text("created_by").notNull(), // admin email
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
@@ -236,6 +240,33 @@ export const directAssignmentMediaTable = pgTable("direct_assignment_media", {
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 });
 
+// ─── Labour Price Change Requests ─────────────────────────────────────────────
+// Provider-initiated requests to increase the agreed labour price mid-job.
+// Admin reviews: approve (sets approvedLabourPrice on assignment), reject, or
+// request clarification (asks the provider to add more detail before deciding).
+
+export const directLabourPriceRequestsTable = pgTable("direct_labour_price_requests", {
+  id: text("id").primaryKey(),
+  assignmentId: text("assignment_id").notNull().references(() => directAssignmentsTable.id),
+  requestedByProviderId: text("requested_by_provider_id").notNull().references(() => providerProfilesTable.id),
+  // pending | approved | rejected | clarification_requested
+  status: text("status").notNull().default("pending"),
+  // Amounts at request time
+  currentLabourPrice: real("current_labour_price").notNull(),
+  additionalAmount: real("additional_amount").notNull(),
+  proposedTotal: real("proposed_total").notNull(),
+  // Provider explanation
+  reason: text("reason").notNull(),
+  extraWorkDescription: text("extra_work_description").notNull(),
+  mediaJson: text("media_json").notNull().default("[]"),
+  // Admin decision
+  adminNotes: text("admin_notes"),
+  resolvedByAdminEmail: text("resolved_by_admin_email"),
+  resolvedAt: timestamp("resolved_at", { withTimezone: true }),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow().$onUpdate(() => new Date()),
+});
+
 // ─── Types ───────────────────────────────────────────────────────────────────
 
 export type DirectClientOrg = typeof directClientOrganizationsTable.$inferSelect;
@@ -245,3 +276,4 @@ export type DirectAssignmentAudit = typeof directAssignmentAuditTable.$inferSele
 export type DirectEligibleJob = typeof directEligibleJobsTable.$inferSelect;
 export type DirectInvoice = typeof directInvoicesTable.$inferSelect;
 export type DirectInvoiceJob = typeof directInvoiceJobsTable.$inferSelect;
+export type DirectLabourPriceRequest = typeof directLabourPriceRequestsTable.$inferSelect;

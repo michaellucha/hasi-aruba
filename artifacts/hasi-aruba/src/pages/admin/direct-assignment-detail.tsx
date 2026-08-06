@@ -22,6 +22,18 @@ interface Invite {
   provider: { id: string; displayName: string; logoUrl: string | null } | null;
 }
 interface AuditEntry { id: string; actor: string; actorRole: string; action: string; description: string; createdAt: string; }
+interface PriceChangeRequest {
+  id: string;
+  status: string; // pending | approved | rejected | clarification_requested
+  currentLabourPrice: number;
+  additionalAmount: number;
+  proposedTotal: number;
+  reason: string;
+  extraWorkDescription: string;
+  adminNotes: string | null;
+  createdAt: string;
+}
+
 interface Detail {
   id: string; assignmentNumber: string; assignmentType: string; status: string;
   propertyName: string; title: string; description: string;
@@ -49,6 +61,10 @@ interface Detail {
   adminApprovedAt: string | null;
   adminApprovedBy: string | null;
   progressNotesJson: string;
+  // Labour price change workflow
+  originalLabourPrice: number | null;
+  approvedLabourPrice: number | null;
+  activePriceChangeRequest: PriceChangeRequest | null;
 }
 
 /** Downloads a protected storage object with the admin auth token. */
@@ -163,6 +179,36 @@ export default function AdminDirectAssignmentDetailPage() {
   const [ratingPunct, setRatingPunct] = useState<number | null>(null);
   const [ratingProf, setRatingProf] = useState<number | null>(null);
   const [ratingSaving, setRatingSaving] = useState(false);
+
+  // Labour price change request review
+  const [priceChangeAction, setPriceChangeAction] = useState<'approve' | 'reject' | 'clarify' | null>(null);
+  const [priceChangeAdminNotes, setPriceChangeAdminNotes] = useState('');
+  const [priceChangeBusy, setPriceChangeBusy] = useState(false);
+
+  const handlePriceChangeAction = async (action: 'approve' | 'reject' | 'clarify') => {
+    if (!data?.activePriceChangeRequest) return;
+    if ((action === 'clarify') && !priceChangeAdminNotes.trim()) {
+      toast({ title: 'Notes required for clarification', variant: 'destructive' }); return;
+    }
+    setPriceChangeBusy(true);
+    try {
+      const body: Record<string, unknown> = {};
+      if (action !== 'approve') body.adminNotes = priceChangeAdminNotes.trim();
+      const res = await fetch(
+        `/api/admin/direct/assignments/${params.id}/price-change-request/${data.activePriceChangeRequest.id}/${action}`,
+        { method: 'POST', headers: { 'Content-Type': 'application/json', ...ah() }, body: JSON.stringify(body) },
+      );
+      if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error ?? 'Failed');
+      toast({ title: action === 'approve' ? 'Labour price increase approved' : action === 'reject' ? 'Request declined' : 'Clarification requested from provider' });
+      setPriceChangeAction(null);
+      setPriceChangeAdminNotes('');
+      load();
+    } catch (e: unknown) {
+      toast({ title: 'Error', description: e instanceof Error ? e.message : 'Failed', variant: 'destructive' });
+    } finally {
+      setPriceChangeBusy(false);
+    }
+  };
 
   // Edit details panel (active jobs)
   const ACTIVE_EDITABLE_STATES = ['accepted', 'in_progress', 'changes_requested', 'provider_marked_complete'];
@@ -462,7 +508,13 @@ export default function AdminDirectAssignmentDetailPage() {
                 <div className="flex items-center gap-2 text-muted-foreground">
                   <span className="font-medium text-foreground">Property:</span> {data.propertyName}
                 </div>
-                {data.labourPrice && (
+                {data.approvedLabourPrice != null ? (
+                  <div className="text-muted-foreground space-y-0.5">
+                    <div className="text-xs">Original: {currency} {(data.originalLabourPrice ?? data.labourPrice ?? 0).toFixed(2)}</div>
+                    <div className="text-xs">Additional: +{currency} {(data.approvedLabourPrice - (data.originalLabourPrice ?? data.labourPrice ?? 0)).toFixed(2)}</div>
+                    <div><span className="font-medium text-foreground">Labour Price:</span> {currency} {data.approvedLabourPrice.toFixed(2)} <span className="text-xs">(approved)</span></div>
+                  </div>
+                ) : data.labourPrice != null && (
                   <div className="text-muted-foreground">
                     <span className="font-medium text-foreground">Labour Price:</span> {currency} {data.labourPrice.toFixed(2)}
                   </div>
@@ -623,6 +675,177 @@ export default function AdminDirectAssignmentDetailPage() {
               </Card>
             )}
 
+            {/* ── Labour Price Change Request Review ── */}
+            {data.activePriceChangeRequest && (
+              <Card className={`${
+                data.activePriceChangeRequest.status === 'pending'
+                  ? 'border-amber-300 bg-amber-50/40'
+                  : data.activePriceChangeRequest.status === 'approved'
+                  ? 'border-emerald-300 bg-emerald-50/40'
+                  : data.activePriceChangeRequest.status === 'rejected'
+                  ? 'border-red-200 bg-red-50/40'
+                  : 'border-blue-200 bg-blue-50/40'
+              }`}>
+                <CardHeader className="pb-3">
+                  <CardTitle className="text-sm flex items-center gap-2">
+                    <AlertTriangle className={`h-4 w-4 ${
+                      data.activePriceChangeRequest.status === 'pending' ? 'text-amber-600' :
+                      data.activePriceChangeRequest.status === 'approved' ? 'text-emerald-600' :
+                      data.activePriceChangeRequest.status === 'rejected' ? 'text-red-600' :
+                      'text-blue-600'
+                    }`} />
+                    <span>Labour Price Change Request —{' '}
+                      {data.activePriceChangeRequest.status === 'pending' ? 'Awaiting Decision' :
+                       data.activePriceChangeRequest.status === 'approved' ? 'Approved' :
+                       data.activePriceChangeRequest.status === 'rejected' ? 'Declined' :
+                       'Clarification Requested'}
+                    </span>
+                  </CardTitle>
+                </CardHeader>
+                <CardContent className="space-y-4">
+                  {/* Request details */}
+                  <div className="bg-white rounded-lg border p-4 space-y-2 text-sm">
+                    <div className="flex gap-3">
+                      <span className="text-muted-foreground w-40 shrink-0">Current labour price:</span>
+                      <span>{currency} {data.activePriceChangeRequest.currentLabourPrice.toFixed(2)}</span>
+                    </div>
+                    <div className="flex gap-3">
+                      <span className="text-muted-foreground w-40 shrink-0">Additional requested:</span>
+                      <span>+{currency} {data.activePriceChangeRequest.additionalAmount.toFixed(2)}</span>
+                    </div>
+                    <div className="flex gap-3 font-semibold border-t pt-2 mt-1">
+                      <span className="text-muted-foreground w-40 shrink-0 font-normal">Proposed total:</span>
+                      <span>{currency} {data.activePriceChangeRequest.proposedTotal.toFixed(2)}</span>
+                    </div>
+                    <div className="pt-1">
+                      <p className="text-xs text-muted-foreground font-medium mb-0.5">Reason:</p>
+                      <p className="text-sm">{data.activePriceChangeRequest.reason}</p>
+                    </div>
+                    {data.activePriceChangeRequest.extraWorkDescription && (
+                      <div>
+                        <p className="text-xs text-muted-foreground font-medium mb-0.5">Extra work description:</p>
+                        <p className="text-sm whitespace-pre-wrap">{data.activePriceChangeRequest.extraWorkDescription}</p>
+                      </div>
+                    )}
+                    {data.activePriceChangeRequest.adminNotes && (
+                      <div className="bg-blue-50 rounded p-2 mt-1">
+                        <p className="text-xs font-medium text-blue-700 mb-0.5">Admin notes / clarification question:</p>
+                        <p className="text-xs text-blue-800">{data.activePriceChangeRequest.adminNotes}</p>
+                      </div>
+                    )}
+                    <p className="text-xs text-muted-foreground">
+                      Submitted {new Date(data.activePriceChangeRequest.createdAt).toLocaleString()}
+                    </p>
+                  </div>
+
+                  {/* Action buttons — only shown for pending requests */}
+                  {data.activePriceChangeRequest.status === 'pending' && !priceChangeAction && (
+                    <div className="flex gap-3 flex-wrap">
+                      <Button
+                        className="bg-emerald-600 hover:bg-emerald-700 text-white"
+                        onClick={() => setPriceChangeAction('approve')}
+                      >
+                        <CheckCircle2 className="h-4 w-4 mr-1.5" />
+                        Approve Increase
+                      </Button>
+                      <Button
+                        variant="outline"
+                        className="border-blue-400 text-blue-700 hover:bg-blue-50"
+                        onClick={() => setPriceChangeAction('clarify')}
+                      >
+                        Request Clarification
+                      </Button>
+                      <Button
+                        variant="outline"
+                        className="border-red-400 text-red-700 hover:bg-red-50"
+                        onClick={() => setPriceChangeAction('reject')}
+                      >
+                        <XCircle className="h-4 w-4 mr-1.5" />
+                        Decline
+                      </Button>
+                    </div>
+                  )}
+
+                  {/* Approve confirmation */}
+                  {priceChangeAction === 'approve' && (
+                    <div className="bg-emerald-50 border border-emerald-200 rounded-lg p-4 space-y-3">
+                      <p className="text-sm font-medium text-emerald-800">
+                        Approve labour price increase to <strong>{currency} {data.activePriceChangeRequest.proposedTotal.toFixed(2)}</strong>?
+                      </p>
+                      <p className="text-xs text-emerald-700">
+                        This will update the approved labour price on the assignment. The provider will be notified.
+                      </p>
+                      <div className="flex gap-2">
+                        <Button
+                          className="bg-emerald-600 hover:bg-emerald-700 text-white"
+                          onClick={() => handlePriceChangeAction('approve')}
+                          disabled={priceChangeBusy}
+                        >
+                          {priceChangeBusy ? 'Approving…' : 'Confirm Approval'}
+                        </Button>
+                        <Button variant="ghost" size="sm" onClick={() => setPriceChangeAction(null)}>Cancel</Button>
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Clarify form */}
+                  {priceChangeAction === 'clarify' && (
+                    <div className="bg-blue-50 border border-blue-200 rounded-lg p-4 space-y-3">
+                      <p className="text-sm font-medium text-blue-800">Request Clarification</p>
+                      <div className="space-y-1">
+                        <Label className="text-xs text-blue-700">Question for the provider <span className="text-red-500">*</span></Label>
+                        <Textarea
+                          value={priceChangeAdminNotes}
+                          onChange={e => setPriceChangeAdminNotes(e.target.value)}
+                          placeholder="What additional information do you need?…"
+                          rows={2}
+                          className="text-sm"
+                        />
+                      </div>
+                      <div className="flex gap-2">
+                        <Button
+                          variant="outline"
+                          className="border-blue-400 text-blue-700 hover:bg-blue-100"
+                          onClick={() => handlePriceChangeAction('clarify')}
+                          disabled={priceChangeBusy || !priceChangeAdminNotes.trim()}
+                        >
+                          {priceChangeBusy ? 'Sending…' : 'Send to Provider'}
+                        </Button>
+                        <Button variant="ghost" size="sm" onClick={() => { setPriceChangeAction(null); setPriceChangeAdminNotes(''); }}>Cancel</Button>
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Reject form */}
+                  {priceChangeAction === 'reject' && (
+                    <div className="bg-red-50 border border-red-200 rounded-lg p-4 space-y-3">
+                      <p className="text-sm font-medium text-red-800">Decline Request</p>
+                      <div className="space-y-1">
+                        <Label className="text-xs text-red-700">Reason (optional — will be shown to provider)</Label>
+                        <Textarea
+                          value={priceChangeAdminNotes}
+                          onChange={e => setPriceChangeAdminNotes(e.target.value)}
+                          placeholder="Explain why the request is being declined…"
+                          rows={2}
+                          className="text-sm"
+                        />
+                      </div>
+                      <div className="flex gap-2">
+                        <Button
+                          variant="destructive"
+                          onClick={() => handlePriceChangeAction('reject')}
+                          disabled={priceChangeBusy}
+                        >
+                          {priceChangeBusy ? 'Declining…' : 'Confirm Decline'}
+                        </Button>
+                        <Button variant="ghost" size="sm" onClick={() => { setPriceChangeAction(null); setPriceChangeAdminNotes(''); }}>Cancel</Button>
+                      </div>
+                    </div>
+                  )}
+                </CardContent>
+              </Card>
+            )}
+
             {/* ── Completion Review Panel ── */}
             {data.status === 'provider_marked_complete' && (
               <Card className="border-purple-300 bg-purple-50/40">
@@ -736,20 +959,35 @@ export default function AdminDirectAssignmentDetailPage() {
                   {reviewAction === 'approve' && (
                     <div className="bg-emerald-50 border border-emerald-200 rounded-lg p-4 space-y-3">
                       <p className="text-sm font-medium text-emerald-800">Approve Completion</p>
-                      <div className="space-y-1">
-                        <Label className="text-xs text-emerald-700">
-                          Adjusted labour amount (optional — leave blank to keep submitted labour: {currency} {data.completionFinalAmount?.toFixed(2) ?? '—'})
-                        </Label>
-                        <Input
-                          type="number" min="0" step="0.01"
-                          value={approveAdjustedLabour}
-                          onChange={e => setApproveAdjustedLabour(e.target.value)}
-                          placeholder={`Leave blank to keep submitted labour ${currency} ${data.completionFinalAmount?.toFixed(2) ?? '—'}`}
-                          className="text-sm"
-                        />
-                        <p className="text-xs text-emerald-600">Hasi Direct fee is calculated on labour only. Materials from the breakdown are always added on top.</p>
-                      </div>
-                      {approveAdjustedLabour.trim() && (
+                      {data.approvedLabourPrice != null ? (
+                        // When a price change was approved the labour amount is fixed — no override allowed.
+                        <div className="bg-emerald-100 rounded p-3 text-sm text-emerald-800 space-y-1">
+                          <p className="font-medium">Agreed labour: {currency} {data.approvedLabourPrice.toFixed(2)}</p>
+                          <p className="text-xs text-emerald-700">
+                            This assignment has an approved price change. The agreed labour amount is applied automatically — a manual override is not available.
+                          </p>
+                          {data.completionBreakdownJson && JSON.parse(data.completionBreakdownJson ?? '[]').length > 0 && (
+                            <p className="text-xs text-emerald-700">
+                              Materials from the provider's breakdown will be added on top.
+                            </p>
+                          )}
+                        </div>
+                      ) : (
+                        <div className="space-y-1">
+                          <Label className="text-xs text-emerald-700">
+                            Adjusted labour amount (optional — leave blank to keep submitted labour: {currency} {data.completionFinalAmount?.toFixed(2) ?? '—'})
+                          </Label>
+                          <Input
+                            type="number" min="0" step="0.01"
+                            value={approveAdjustedLabour}
+                            onChange={e => setApproveAdjustedLabour(e.target.value)}
+                            placeholder={`Leave blank to keep submitted labour ${currency} ${data.completionFinalAmount?.toFixed(2) ?? '—'}`}
+                            className="text-sm"
+                          />
+                          <p className="text-xs text-emerald-600">Hasi Direct fee is calculated on labour only. Materials from the breakdown are always added on top.</p>
+                        </div>
+                      )}
+                      {!data.approvedLabourPrice && approveAdjustedLabour.trim() && (
                         <div className="space-y-1">
                           <Label className="text-xs text-emerald-700">Reason for adjustment <span className="text-red-500">*</span></Label>
                           <Textarea
@@ -765,7 +1003,7 @@ export default function AdminDirectAssignmentDetailPage() {
                         <Button
                           className="bg-emerald-600 hover:bg-emerald-700 text-white"
                           onClick={handleReviewAction}
-                          disabled={reviewBusy || (!!approveAdjustedLabour.trim() && !approveReason.trim())}
+                          disabled={reviewBusy || (!data.approvedLabourPrice && !!approveAdjustedLabour.trim() && !approveReason.trim())}
                         >
                           {reviewBusy ? 'Approving…' : 'Confirm Approval'}
                         </Button>

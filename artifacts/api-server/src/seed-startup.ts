@@ -1185,6 +1185,39 @@ export async function runSeed(): Promise<void> {
   await db.execute(sql`ALTER TABLE direct_invoices ADD COLUMN IF NOT EXISTS snapshot_legal_first_name text`);
   await db.execute(sql`ALTER TABLE direct_invoices ADD COLUMN IF NOT EXISTS snapshot_legal_last_name text`);
 
+  // Migration: Labour price change request workflow
+  // Adds two columns on direct_assignments and a new tracking table.
+  await db.execute(sql`ALTER TABLE direct_assignments ADD COLUMN IF NOT EXISTS original_labour_price real`);
+  await db.execute(sql`ALTER TABLE direct_assignments ADD COLUMN IF NOT EXISTS approved_labour_price real`);
+  await db.execute(sql`
+    CREATE TABLE IF NOT EXISTS direct_labour_price_requests (
+      id text PRIMARY KEY,
+      assignment_id text NOT NULL REFERENCES direct_assignments(id),
+      requested_by_provider_id text NOT NULL REFERENCES provider_profiles(id),
+      status text NOT NULL DEFAULT 'pending',
+      current_labour_price real NOT NULL,
+      additional_amount real NOT NULL,
+      proposed_total real NOT NULL,
+      reason text NOT NULL,
+      extra_work_description text NOT NULL,
+      media_json text NOT NULL DEFAULT '[]',
+      admin_notes text,
+      resolved_by_admin_email text,
+      resolved_at timestamptz,
+      created_at timestamptz NOT NULL DEFAULT now(),
+      updated_at timestamptz NOT NULL DEFAULT now()
+    )
+  `);
+  await db.execute(sql`CREATE INDEX IF NOT EXISTS dlpr_assignment_id_idx ON direct_labour_price_requests(assignment_id)`);
+  await db.execute(sql`CREATE INDEX IF NOT EXISTS dlpr_provider_id_idx ON direct_labour_price_requests(requested_by_provider_id)`);
+  // Enforce at most one pending request per assignment at the DB level so concurrent
+  // inserts are rejected without relying on application-level read-then-insert checks.
+  await db.execute(sql`
+    CREATE UNIQUE INDEX IF NOT EXISTS dlpr_one_pending_per_assignment_idx
+    ON direct_labour_price_requests(assignment_id)
+    WHERE status = 'pending'
+  `);
+
   // Migration: Rename estimated_budget → labour_price on direct_assignments
   // The field represents the labour amount the organisation offers to pay — not a project budget.
   // For existing rows: rename the column if it still exists under the old name.

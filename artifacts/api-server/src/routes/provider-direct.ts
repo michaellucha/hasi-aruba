@@ -4,7 +4,7 @@
  * Additional guard: requires hasDirectApproved = true on the provider profile.
  */
 import { Router } from "express";
-import { db, directAssignmentsTable, directAssignmentInvitesTable, directAssignmentAuditTable, directAssignmentMediaTable, directClientOrganizationsTable, providerProfilesTable, directEligibleJobsTable, directInvoicesTable, directInvoiceJobsTable, invoiceSequenceTable, providerInvoiceTemplatesTable, mediaUploadTokensTable } from "@workspace/db";
+import { db, directAssignmentsTable, directAssignmentInvitesTable, directAssignmentAuditTable, directAssignmentMediaTable, directClientOrganizationsTable, providerProfilesTable, directEligibleJobsTable, directInvoicesTable, directInvoiceJobsTable, invoiceSequenceTable, providerInvoiceTemplatesTable, mediaUploadTokensTable, directLabourPriceRequestsTable } from "@workspace/db";
 import { eq, desc, and, isNull, inArray, sql, or, ne } from "drizzle-orm";
 import { requireAuth, type AuthenticatedRequest } from "../lib/auth";
 import { generateId } from "../lib/tokens";
@@ -179,6 +179,18 @@ router.get("/assignments/:id", async (req, res) => {
     try { progressNotes = JSON.parse(a.progressNotesJson ?? "[]"); } catch { progressNotes = []; }
   }
 
+  // Fetch most-recent price change request for the assigned provider
+  let activePriceChangeRequest = null;
+  if (showWorkflowData) {
+    const [pcr] = await db
+      .select()
+      .from(directLabourPriceRequestsTable)
+      .where(eq(directLabourPriceRequestsTable.assignmentId, req.params.id))
+      .orderBy(desc(directLabourPriceRequestsTable.createdAt))
+      .limit(1);
+    activePriceChangeRequest = pcr ?? null;
+  }
+
   res.json({
     inviteId: row.invite.id,
     inviteStatus: row.invite.status,
@@ -214,6 +226,10 @@ router.get("/assignments/:id", async (req, res) => {
     changesRequestedAt: showWorkflowData ? a.changesRequestedAt : null,
     adminApprovedAmount: showWorkflowData ? a.adminApprovedAmount : null,
     adminApprovedAt: showWorkflowData ? a.adminApprovedAt : null,
+    // Labour price change workflow
+    originalLabourPrice: showWorkflowData ? a.originalLabourPrice : null,
+    approvedLabourPrice: showWorkflowData ? a.approvedLabourPrice : null,
+    activePriceChangeRequest: showWorkflowData ? activePriceChangeRequest : null,
     createdAt: a.createdAt,
     updatedAt: a.updatedAt,
   });
@@ -658,6 +674,24 @@ router.post("/assignments/:id/complete", async (req, res) => {
   let assignmentUpdated = false;
   try {
     await db.transaction(async (tx) => {
+      // Lock the assignment row FIRST — joins the per-assignment serialization protocol.
+      // PCR-submission and admin-completion-approval both acquire this lock at the start
+      // of their transactions. By locking here before any writes (including the token
+      // claim), we ensure that a concurrent PCR insert cannot sneak in between this
+      // transaction's status read and its status update, leaving a stranded pending request
+      // against an already-approved assignment.
+      const [locked] = await tx
+        .select({ status: directAssignmentsTable.status, assignedProviderId: directAssignmentsTable.assignedProviderId })
+        .from(directAssignmentsTable)
+        .where(eq(directAssignmentsTable.id, req.params.id))
+        .for("update")
+        .limit(1);
+
+      // Re-verify lifecycle on the locked row.
+      if (!locked || locked.assignedProviderId !== pid || !["in_progress", "changes_requested"].includes(locked.status)) {
+        throw Object.assign(new Error("ASSIGNMENT_STATUS_CONFLICT"), { statusConflict: true });
+      }
+
       // For new receipt uploads: atomically claim the token inside the transaction.
       // The WHERE usedAt IS NULL guard prevents double-use by concurrent submissions.
       if (receiptTokenId) {
@@ -794,6 +828,148 @@ router.post("/assignments/:id/problem", async (req, res) => {
   }).catch(() => {});
 
   res.json({ ok: true });
+});
+
+// ─── Labour price change requests ─────────────────────────────────────────────
+
+// GET /api/provider/direct/assignments/:id/price-change-request
+// Returns the most recent price change request for this assignment (or null).
+router.get("/assignments/:id/price-change-request", async (req, res) => {
+  const pid = providerId(req as unknown as AuthenticatedRequest);
+  const row = await getInviteAndAssignment(req.params.id, pid);
+  if (!row) { res.status(404).json({ error: "Not found" }); return; }
+  if (row.assignment.assignedProviderId !== pid) {
+    res.status(403).json({ error: "You are not the assigned provider" }); return;
+  }
+
+  const [pcr] = await db
+    .select()
+    .from(directLabourPriceRequestsTable)
+    .where(eq(directLabourPriceRequestsTable.assignmentId, req.params.id))
+    .orderBy(desc(directLabourPriceRequestsTable.createdAt))
+    .limit(1);
+
+  res.json(pcr ?? null);
+});
+
+// POST /api/provider/direct/assignments/:id/price-change-request
+// Submit a new labour price change request.
+//
+// CONCURRENCY PROTOCOL: acquires SELECT ... FOR UPDATE on the assignment row inside the
+// transaction, matching the lock used by admin completion approval. This prevents a PCR
+// from being inserted after the assignment has been approved/closed and guarantees that
+// currentLabourPrice is derived from the authoritative committed state.
+router.post("/assignments/:id/price-change-request", async (req, res) => {
+  const pid = providerId(req as unknown as AuthenticatedRequest);
+
+  // Pre-tx fast checks: existence + authorisation (stable data, no lock needed here).
+  const preRow = await getInviteAndAssignment(req.params.id, pid);
+  if (!preRow) { res.status(404).json({ error: "Not found" }); return; }
+  if (preRow.assignment.assignedProviderId !== pid) {
+    res.status(403).json({ error: "You are not the assigned provider" }); return;
+  }
+
+  // Validate body fields before entering the transaction.
+  const { additionalAmount, reason, extraWorkDescription } = req.body as {
+    additionalAmount?: number;
+    reason?: string;
+    extraWorkDescription?: string;
+  };
+  const parsed = Number(additionalAmount);
+  if (!Number.isFinite(parsed) || parsed <= 0) {
+    res.status(400).json({ error: "additionalAmount must be a positive number" }); return;
+  }
+  if (!reason?.trim()) {
+    res.status(400).json({ error: "reason is required" }); return;
+  }
+  if (!extraWorkDescription?.trim()) {
+    res.status(400).json({ error: "extraWorkDescription is required" }); return;
+  }
+
+  const ALLOWED_STATUSES = ["in_progress", "changes_requested"];
+
+  // Sentinel error classes for clean 409/404 signalling out of the transaction.
+  class LifecycleConflictError extends Error {}
+  class PendingConflictError extends Error {}
+
+  const requestId = generateId();
+  let assignmentNumber: string | null = null;
+
+  try {
+    await db.transaction(async (tx) => {
+      // 1. Lock the assignment row — serializes with concurrent admin completion approval.
+      //    Any completion-approval tx that started before this will hold the lock; we wait
+      //    for it to commit and then see the resulting status (admin_approved → 409).
+      const [current] = await tx
+        .select()
+        .from(directAssignmentsTable)
+        .where(eq(directAssignmentsTable.id, req.params.id))
+        .for("update")
+        .limit(1);
+
+      // Re-verify lifecycle and assignment inside the locked context.
+      if (!current || current.assignedProviderId !== pid) {
+        throw new LifecycleConflictError();
+      }
+      if (!ALLOWED_STATUSES.includes(current.status)) {
+        throw new LifecycleConflictError();
+      }
+
+      // 2. Derive currentLabourPrice from the locked row (never from the pre-tx snapshot).
+      const currentLabourPrice = current.approvedLabourPrice ?? current.labourPrice ?? 0;
+      const proposedTotal = currentLabourPrice + parsed;
+      assignmentNumber = current.assignmentNumber;
+
+      // 3. Insert the PCR. The partial unique index (dlpr_one_pending_per_assignment_idx)
+      //    prevents a second concurrent pending request; map 23505 → PendingConflictError.
+      try {
+        await tx.insert(directLabourPriceRequestsTable).values({
+          id: requestId,
+          assignmentId: req.params.id,
+          requestedByProviderId: pid,
+          status: "pending",
+          currentLabourPrice,
+          additionalAmount: parsed,
+          proposedTotal,
+          reason: reason.trim(),
+          extraWorkDescription: extraWorkDescription.trim(),
+          mediaJson: "[]",
+        });
+      } catch (err: unknown) {
+        const pgErr = err as { code?: string };
+        if (pgErr.code === "23505") throw new PendingConflictError();
+        throw err;
+      }
+
+      // 4. Audit — inside the same transaction so it cannot be persisted without the PCR.
+      await tx.insert(directAssignmentAuditTable).values({
+        id: generateId(),
+        assignmentId: req.params.id,
+        actor: pid,
+        actorRole: "provider",
+        action: "price_change_request",
+        description: `Provider requested a labour price increase of ${parsed} (current: ${currentLabourPrice}, proposed total: ${proposedTotal})`,
+      });
+    });
+  } catch (e) {
+    if (e instanceof LifecycleConflictError) {
+      res.status(409).json({ error: "Price change requests can only be submitted while the job is in progress or changes have been requested" }); return;
+    }
+    if (e instanceof PendingConflictError) {
+      res.status(409).json({ error: "A price change request is already pending for this assignment" }); return;
+    }
+    throw e;
+  }
+
+  // Notify admin — best-effort, outside the transaction.
+  notifyAdmin({
+    eventKey: `direct:${req.params.id}:price-change-request:${Date.now()}`,
+    title: "Hasi Direct — Labour Price Change Request",
+    body: `${assignmentNumber ?? req.params.id}: provider requested a labour price change`,
+    linkPath: `/admin/direct/assignments/${req.params.id}`,
+  }).catch(() => {});
+
+  res.json({ ok: true, requestId });
 });
 
 // GET /api/provider/direct/eligible-jobs

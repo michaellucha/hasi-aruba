@@ -3,7 +3,7 @@
  * Mounted at /api/admin/direct (inside the admin router which already guards admin/staff)
  */
 import { Router } from "express";
-import { db, directClientOrganizationsTable, directAssignmentsTable, directAssignmentInvitesTable, directAssignmentAuditTable, directAssignmentSequenceTable, directAssignmentMediaTable, providerProfilesTable, providerAccountsTable, providerFeeEntriesTable, pricingTiersTable, platformSettingsTable, directEligibleJobsTable, directInvoicesTable, directInvoiceJobsTable, providerInvoiceTemplatesTable, reviewsTable } from "@workspace/db";
+import { db, directClientOrganizationsTable, directAssignmentsTable, directAssignmentInvitesTable, directAssignmentAuditTable, directAssignmentSequenceTable, directAssignmentMediaTable, providerProfilesTable, providerAccountsTable, providerFeeEntriesTable, pricingTiersTable, platformSettingsTable, directEligibleJobsTable, directInvoicesTable, directInvoiceJobsTable, providerInvoiceTemplatesTable, reviewsTable, directLabourPriceRequestsTable } from "@workspace/db";
 import { eq, desc, and, inArray, not, sql, isNull, count, avg, sum } from "drizzle-orm";
 import { ObjectStorageService } from "../lib/objectStorage";
 import { generateProofOfWorkPdf } from "../lib/directInvoicePdf";
@@ -305,12 +305,28 @@ router.get("/assignments/:id", async (req, res) => {
     .where(eq(directAssignmentAuditTable.assignmentId, req.params.id))
     .orderBy(desc(directAssignmentAuditTable.createdAt));
 
+  // Fetch ALL price change requests (ordered newest first) so admin can see full history.
+  // The "active" request is the pending one (of which at most one can exist at a time,
+  // enforced by the DB-level partial unique index). Fall back to the most recent overall.
+  const labourPriceRequests = await db
+    .select()
+    .from(directLabourPriceRequestsTable)
+    .where(eq(directLabourPriceRequestsTable.assignmentId, req.params.id))
+    .orderBy(desc(directLabourPriceRequestsTable.createdAt));
+
+  const activePriceChangeRequest =
+    labourPriceRequests.find(r => r.status === "pending") ??
+    labourPriceRequests[0] ??
+    null;
+
   res.json({
     ...row.assignment,
     clientOrg: row.org,
     assignedProvider: row.provider?.id ? row.provider : null,
     invites: invites.map(i => ({ ...i.invite, provider: i.provider })),
     auditTrail: audit,
+    labourPriceRequests,
+    activePriceChangeRequest,
   });
 });
 
@@ -840,8 +856,304 @@ router.get("/pending-completions", async (_req, res) => {
   })));
 });
 
+// ─── Labour Price Change Request — Admin Actions ──────────────────────────────
+//
+// CONCURRENCY PROTOCOL: every PCR action acquires SELECT ... FOR UPDATE on the
+// assignment row at the start of its transaction. The completion-approval endpoint
+// does the same. This serializes the two admin workflows on a per-assignment basis:
+//
+//   PCR approve:      FOR UPDATE → lifecycle check → PCR update → assignment update → audit
+//   PCR reject/clarify: FOR UPDATE → lifecycle check → PCR update → audit
+//   Completion approve: FOR UPDATE → status check → pending-PCR check → compute amounts → write
+//
+// Whichever transaction acquires the lock first commits its state change; the second
+// transaction then re-reads the freshly committed row and either proceeds or fails
+// with the appropriate error (409 / TerminalStateError).
+//
+// The DB-level partial unique index (dlpr_one_pending_per_assignment_idx) prevents
+// two concurrent PCR inserts from both succeeding.
+
+const VALID_PCR_LIFECYCLE_STATES = ["in_progress", "changes_requested", "provider_marked_complete"];
+
+// POST /api/admin/direct/assignments/:id/price-change-request/:requestId/approve
+router.post("/assignments/:id/price-change-request/:requestId/approve", async (req, res) => {
+  // Pre-tx fast 404 check — only for a quick response before entering the tx.
+  // Lifecycle check moves inside the tx so it is evaluated on the locked row.
+  const [preCheck] = await db
+    .select({ id: directAssignmentsTable.id, assignedProviderId: directAssignmentsTable.assignedProviderId, assignmentNumber: directAssignmentsTable.assignmentNumber })
+    .from(directAssignmentsTable)
+    .where(eq(directAssignmentsTable.id, req.params.id))
+    .limit(1);
+  if (!preCheck) { res.status(404).json({ error: "Assignment not found" }); return; }
+
+  const actor = actorEmail(req);
+  const now = new Date();
+
+  class PcrConflictError extends Error {}
+  class PcrNotFoundError extends Error {}
+  class TerminalStateError extends Error {}
+
+  let approvedTotal!: number;
+  try {
+    await db.transaction(async (tx) => {
+      // 1. Lock assignment row — serializes with concurrent completion approval.
+      const [current] = await tx
+        .select()
+        .from(directAssignmentsTable)
+        .where(eq(directAssignmentsTable.id, req.params.id))
+        .for("update")
+        .limit(1);
+
+      // 2. Lifecycle check on the locked row (not the pre-tx snapshot).
+      if (!current || !VALID_PCR_LIFECYCLE_STATES.includes(current.status)) {
+        throw new TerminalStateError();
+      }
+
+      // 3. Conditionally mark PCR pending → approved; get full row back atomically.
+      const [updated] = await tx
+        .update(directLabourPriceRequestsTable)
+        .set({ status: "approved", resolvedByAdminEmail: actor, resolvedAt: now, updatedAt: now })
+        .where(and(
+          eq(directLabourPriceRequestsTable.id, req.params.requestId),
+          eq(directLabourPriceRequestsTable.assignmentId, req.params.id),
+          eq(directLabourPriceRequestsTable.status, "pending"),
+        ))
+        .returning();
+
+      if (!updated) {
+        const [exists] = await tx
+          .select({ id: directLabourPriceRequestsTable.id })
+          .from(directLabourPriceRequestsTable)
+          .where(and(
+            eq(directLabourPriceRequestsTable.id, req.params.requestId),
+            eq(directLabourPriceRequestsTable.assignmentId, req.params.id),
+          ))
+          .limit(1);
+        throw exists ? new PcrConflictError() : new PcrNotFoundError();
+      }
+
+      approvedTotal = updated.proposedTotal;
+
+      // 4. Update assignment — originalLabourPrice frozen on first approval only.
+      //    Uses current.originalLabourPrice from the locked row (not the pre-tx snapshot).
+      const originalLabourPrice =
+        current.originalLabourPrice ?? current.labourPrice ?? updated.currentLabourPrice;
+      await tx
+        .update(directAssignmentsTable)
+        .set({ approvedLabourPrice: updated.proposedTotal, originalLabourPrice })
+        .where(eq(directAssignmentsTable.id, req.params.id));
+
+      // 5. Audit.
+      await tx.insert(directAssignmentAuditTable).values({
+        id: generateId(), assignmentId: req.params.id, actor, actorRole: "admin",
+        action: "price_change_approved",
+        description: `Labour price change approved. Original: ${originalLabourPrice}, Additional: ${updated.additionalAmount}, Approved total: ${updated.proposedTotal}`,
+      });
+    });
+  } catch (e) {
+    if (e instanceof PcrNotFoundError) { res.status(404).json({ error: "Price change request not found" }); return; }
+    if (e instanceof PcrConflictError) { res.status(409).json({ error: "Price change request is no longer pending" }); return; }
+    if (e instanceof TerminalStateError) { res.status(409).json({ error: "Labour price change requests cannot be modified after the assignment has been completed or cancelled" }); return; }
+    throw e;
+  }
+
+  // Notify — best-effort, outside tx.
+  if (preCheck.assignedProviderId) {
+    notify({
+      recipientType: "provider",
+      recipientId: preCheck.assignedProviderId,
+      eventKey: `direct:${req.params.id}:price-change-approved:${now.getTime()}`,
+      title: "Labour Price Increase Approved",
+      body: `${preCheck.assignmentNumber} — your labour price change request has been approved`,
+      linkPath: `/provider/direct/${req.params.id}`,
+    }).catch(() => {});
+  }
+
+  res.json({ ok: true, approvedTotal });
+});
+
+// POST /api/admin/direct/assignments/:id/price-change-request/:requestId/reject
+router.post("/assignments/:id/price-change-request/:requestId/reject", async (req, res) => {
+  const [preCheck] = await db
+    .select({ id: directAssignmentsTable.id, assignedProviderId: directAssignmentsTable.assignedProviderId, assignmentNumber: directAssignmentsTable.assignmentNumber })
+    .from(directAssignmentsTable)
+    .where(eq(directAssignmentsTable.id, req.params.id))
+    .limit(1);
+  if (!preCheck) { res.status(404).json({ error: "Assignment not found" }); return; }
+
+  const { adminNotes } = req.body as { adminNotes?: string };
+  const actor = actorEmail(req);
+  const now = new Date();
+
+  class PcrConflictError extends Error {}
+  class PcrNotFoundError extends Error {}
+  class TerminalStateError extends Error {}
+
+  let resolvedProposedTotal!: number;
+  try {
+    await db.transaction(async (tx) => {
+      // 1. Lock assignment row.
+      const [current] = await tx
+        .select({ status: directAssignmentsTable.status })
+        .from(directAssignmentsTable)
+        .where(eq(directAssignmentsTable.id, req.params.id))
+        .for("update")
+        .limit(1);
+
+      // 2. Lifecycle check on the locked row.
+      if (!current || !VALID_PCR_LIFECYCLE_STATES.includes(current.status)) {
+        throw new TerminalStateError();
+      }
+
+      // 3. Conditionally update PCR.
+      const [updated] = await tx
+        .update(directLabourPriceRequestsTable)
+        .set({ status: "rejected", adminNotes: adminNotes?.trim() ?? null, resolvedByAdminEmail: actor, resolvedAt: now, updatedAt: now })
+        .where(and(
+          eq(directLabourPriceRequestsTable.id, req.params.requestId),
+          eq(directLabourPriceRequestsTable.assignmentId, req.params.id),
+          eq(directLabourPriceRequestsTable.status, "pending"),
+        ))
+        .returning();
+
+      if (!updated) {
+        const [exists] = await tx
+          .select({ id: directLabourPriceRequestsTable.id })
+          .from(directLabourPriceRequestsTable)
+          .where(and(
+            eq(directLabourPriceRequestsTable.id, req.params.requestId),
+            eq(directLabourPriceRequestsTable.assignmentId, req.params.id),
+          ))
+          .limit(1);
+        throw exists ? new PcrConflictError() : new PcrNotFoundError();
+      }
+
+      resolvedProposedTotal = updated.proposedTotal;
+
+      // 4. Audit.
+      await tx.insert(directAssignmentAuditTable).values({
+        id: generateId(), assignmentId: req.params.id, actor, actorRole: "admin",
+        action: "price_change_rejected",
+        description: `Labour price change rejected. Proposed total was: ${updated.proposedTotal}${adminNotes?.trim() ? `. Notes: ${adminNotes.trim().slice(0, 200)}` : ""}`,
+      });
+    });
+  } catch (e) {
+    if (e instanceof PcrNotFoundError) { res.status(404).json({ error: "Price change request not found" }); return; }
+    if (e instanceof PcrConflictError) { res.status(409).json({ error: "Price change request is no longer pending" }); return; }
+    if (e instanceof TerminalStateError) { res.status(409).json({ error: "Labour price change requests cannot be modified after the assignment has been completed or cancelled" }); return; }
+    throw e;
+  }
+
+  // Notify — best-effort, outside tx.
+  if (preCheck.assignedProviderId) {
+    notify({
+      recipientType: "provider",
+      recipientId: preCheck.assignedProviderId,
+      eventKey: `direct:${req.params.id}:price-change-rejected:${now.getTime()}`,
+      title: "Labour Price Request Declined",
+      body: `${preCheck.assignmentNumber} — your labour price change request was not approved`,
+      linkPath: `/provider/direct/${req.params.id}`,
+    }).catch(() => {});
+  }
+
+  res.json({ ok: true });
+});
+
+// POST /api/admin/direct/assignments/:id/price-change-request/:requestId/clarify
+router.post("/assignments/:id/price-change-request/:requestId/clarify", async (req, res) => {
+  const [preCheck] = await db
+    .select({ id: directAssignmentsTable.id, assignedProviderId: directAssignmentsTable.assignedProviderId, assignmentNumber: directAssignmentsTable.assignmentNumber })
+    .from(directAssignmentsTable)
+    .where(eq(directAssignmentsTable.id, req.params.id))
+    .limit(1);
+  if (!preCheck) { res.status(404).json({ error: "Assignment not found" }); return; }
+
+  const { adminNotes } = req.body as { adminNotes?: string };
+  if (!adminNotes?.trim()) {
+    res.status(400).json({ error: "adminNotes is required to request clarification" }); return;
+  }
+
+  const actor = actorEmail(req);
+  const now = new Date();
+
+  class PcrConflictError extends Error {}
+  class PcrNotFoundError extends Error {}
+  class TerminalStateError extends Error {}
+
+  try {
+    await db.transaction(async (tx) => {
+      // 1. Lock assignment row.
+      const [current] = await tx
+        .select({ status: directAssignmentsTable.status })
+        .from(directAssignmentsTable)
+        .where(eq(directAssignmentsTable.id, req.params.id))
+        .for("update")
+        .limit(1);
+
+      // 2. Lifecycle check on the locked row.
+      if (!current || !VALID_PCR_LIFECYCLE_STATES.includes(current.status)) {
+        throw new TerminalStateError();
+      }
+
+      // 3. Conditionally update PCR.
+      const [updated] = await tx
+        .update(directLabourPriceRequestsTable)
+        .set({ status: "clarification_requested", adminNotes: adminNotes.trim(), updatedAt: now })
+        .where(and(
+          eq(directLabourPriceRequestsTable.id, req.params.requestId),
+          eq(directLabourPriceRequestsTable.assignmentId, req.params.id),
+          eq(directLabourPriceRequestsTable.status, "pending"),
+        ))
+        .returning();
+
+      if (!updated) {
+        const [exists] = await tx
+          .select({ id: directLabourPriceRequestsTable.id })
+          .from(directLabourPriceRequestsTable)
+          .where(and(
+            eq(directLabourPriceRequestsTable.id, req.params.requestId),
+            eq(directLabourPriceRequestsTable.assignmentId, req.params.id),
+          ))
+          .limit(1);
+        throw exists ? new PcrConflictError() : new PcrNotFoundError();
+      }
+
+      // 4. Audit.
+      await tx.insert(directAssignmentAuditTable).values({
+        id: generateId(), assignmentId: req.params.id, actor, actorRole: "admin",
+        action: "price_change_clarification_requested",
+        description: `Admin requested clarification on labour price change. Question: ${adminNotes.trim().slice(0, 200)}`,
+      });
+    });
+  } catch (e) {
+    if (e instanceof PcrNotFoundError) { res.status(404).json({ error: "Price change request not found" }); return; }
+    if (e instanceof PcrConflictError) { res.status(409).json({ error: "Price change request is no longer pending" }); return; }
+    if (e instanceof TerminalStateError) { res.status(409).json({ error: "Labour price change requests cannot be modified after the assignment has been completed or cancelled" }); return; }
+    throw e;
+  }
+
+  // Notify — best-effort, outside tx.
+  if (preCheck.assignedProviderId) {
+    notify({
+      recipientType: "provider",
+      recipientId: preCheck.assignedProviderId,
+      eventKey: `direct:${req.params.id}:price-change-clarify:${now.getTime()}`,
+      title: "Labour Price Request — Clarification Needed",
+      body: `${preCheck.assignmentNumber} — Hasi needs more info on your price change request`,
+      linkPath: `/provider/direct/${req.params.id}`,
+    }).catch(() => {});
+  }
+
+  res.json({ ok: true });
+});
+
 // POST /api/admin/direct/assignments/:id/approve
 router.post("/assignments/:id/approve", async (req, res) => {
+  // ── Pre-transaction: existence / status guard + stable ancillary data ─────────
+  // The assignment is re-read INSIDE the transaction for all financial calculations
+  // so that a concurrent price-change approval cannot produce stale economics.
+  // This pre-tx fetch is only used for the early 404/status guard and for
+  // notification/email data (provider email, org name) after the transaction.
   const [row] = await db
     .select({ assignment: directAssignmentsTable, org: directClientOrganizationsTable, provider: providerProfilesTable })
     .from(directAssignmentsTable)
@@ -855,77 +1167,122 @@ router.post("/assignments/:id/approve", async (req, res) => {
     res.status(409).json({ error: "Assignment is not awaiting completion review" }); return;
   }
 
-  // adjustedLabourAmount: optional admin override for the labour portion only.
-  // Materials from completionBreakdownJson are always added on top regardless of whether
-  // labour is overridden — this guarantees the Direct fee base is always labour-only.
+  // Validate the optional admin labour override before entering the tx.
+  // adjustedLabourAmount overrides the labour portion only; materials are always added on top.
   const { adjustedLabourAmount, adjustmentReason } = req.body as { adjustedLabourAmount?: number; adjustmentReason?: string };
-  let finalApprovedAmount: number | null | undefined;
-  // labourForFee: the Direct fee base — always labour only, never includes materials.
-  let labourForFee: number | null | undefined;
-
-  // Materials from the provider's completion breakdown — always included in finalApprovedAmount.
-  const materialBreakdown: Array<{ label: string; amount: number }> = (() => {
-    try { return JSON.parse(row.assignment.completionBreakdownJson ?? "[]"); } catch { return []; }
-  })();
-  const materialsTotal = materialBreakdown.reduce((s, item) => s + (Number(item.amount) || 0), 0);
-
+  let parsedAdjustedLabour: number | null = null;
   if (adjustedLabourAmount !== undefined && adjustedLabourAmount !== null && String(adjustedLabourAmount).trim() !== "") {
-    // Admin overrode the labour amount — materials from the breakdown are still added on top.
-    const parsed = Number(adjustedLabourAmount);
-    if (!Number.isFinite(parsed) || parsed <= 0) {
+    parsedAdjustedLabour = Number(adjustedLabourAmount);
+    if (!Number.isFinite(parsedAdjustedLabour) || parsedAdjustedLabour <= 0) {
       res.status(400).json({ error: "Adjusted labour amount must be a positive finite number" }); return;
     }
     if (!adjustmentReason?.trim()) {
       res.status(400).json({ error: "A reason is required when adjusting the amount" }); return;
     }
-    labourForFee = parsed;
-    finalApprovedAmount = parsed + materialsTotal;
-  } else {
-    // No override — use submitted labour and add any logged materials
-    labourForFee = row.assignment.completionFinalAmount ?? null;
-    if (row.assignment.completionFinalAmount != null || materialsTotal > 0) {
-      finalApprovedAmount = (row.assignment.completionFinalAmount ?? 0) + materialsTotal;
-    } else {
-      finalApprovedAmount = row.assignment.completionFinalAmount; // null/undefined — no completion data
-    }
   }
+
+  // Fetch platform settings + provider founding status outside the tx.
+  // These are stable over the window of a single completion approval and do not
+  // need to be part of the financial-correctness guarantee from the in-tx re-read.
+  const [settingsRows, provFoundingRows] = await Promise.all([
+    db.select().from(platformSettingsTable).where(eq(platformSettingsTable.id, "singleton")).limit(1),
+    row.assignment.assignedProviderId
+      ? db.select({ isFoundingProvider: providerProfilesTable.isFoundingProvider, foundingJobsUsed: providerProfilesTable.foundingJobsUsed })
+          .from(providerProfilesTable).where(eq(providerProfilesTable.id, row.assignment.assignedProviderId)).limit(1)
+      : Promise.resolve([] as { isFoundingProvider: boolean | null; foundingJobsUsed: number | null }[]),
+  ]);
+  const s0 = settingsRows[0];
+  const foundingCtx = {
+    isFoundingProvider: provFoundingRows[0]?.isFoundingProvider ?? false,
+    foundingJobsUsed: provFoundingRows[0]?.foundingJobsUsed ?? 0,
+    foundingJobsAllowed: s0?.foundingProviderFreeJobs ?? 2,
+    foundingProviderEnabled: s0?.foundingProviderEnabled !== false,
+  };
+
   const now = new Date();
   const billingPeriod = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`;
   const assignmentId = req.params.id;
   const actor = actorEmail(req);
 
-  // ── Pre-calculate Direct fee (labour-only base, hardcoded Direct tiers) ───────
-  let feeBreakdown: ReturnType<typeof calculateDirectBreakdown> | null = null;
-  if (labourForFee && row.assignment.assignedProviderId) {
-    const [settings, provRow] = await Promise.all([
-      db.select().from(platformSettingsTable).where(eq(platformSettingsTable.id, "singleton")).limit(1),
-      db.select({
-        isFoundingProvider: providerProfilesTable.isFoundingProvider,
-        foundingJobsUsed: providerProfilesTable.foundingJobsUsed,
-      }).from(providerProfilesTable)
-        .where(eq(providerProfilesTable.id, row.assignment.assignedProviderId!))
-        .limit(1),
-    ]);
-    const s = settings[0];
-    const foundingEnabled: boolean = s?.foundingProviderEnabled !== false;
-    const foundingFreeJobs: number = s?.foundingProviderFreeJobs ?? 2;
-    const foundingCtx = {
-      isFoundingProvider: provRow[0]?.isFoundingProvider ?? false,
-      foundingJobsUsed: provRow[0]?.foundingJobsUsed ?? 0,
-      foundingJobsAllowed: foundingFreeJobs,
-      foundingProviderEnabled: foundingEnabled,
-    };
-    feeBreakdown = calculateDirectBreakdown(labourForFee, foundingCtx);
-  }
-
   // ── Atomic write: approve + audit + fee records + founding-counter ────────────
-  // A sentinel error class lets us distinguish a workflow conflict from a DB error
+  // Sentinel error classes distinguish workflow conflicts from genuine DB errors
   // so we can return 409 without masking genuine failures.
   class ApprovalConflictError extends Error {}
+  class PendingPcrConflictError extends Error {}
+  class OverrideBlockedError extends Error {}
+
+  // Declared in outer scope; assigned inside the tx callback for post-tx use.
+  let finalApprovedAmount: number | null = null;
 
   try {
     await db.transaction(async (tx) => {
-      // 1. Approve (conditional on current status to guard against races)
+      // ── Step 0: Lock + re-read assignment (FOR UPDATE) ────────────────────────
+      // SELECT ... FOR UPDATE acquires an exclusive row lock that serializes this
+      // transaction against concurrent PCR approvals that also lock the same row.
+      // One of the two concurrent transactions blocks here until the other commits,
+      // guaranteeing that approvedLabourPrice (and all derived amounts) are computed
+      // from the actual committed state — never a stale pre-lock snapshot.
+      const [current] = await tx
+        .select()
+        .from(directAssignmentsTable)
+        .where(eq(directAssignmentsTable.id, assignmentId))
+        .for("update")
+        .limit(1);
+
+      if (!current || current.status !== "provider_marked_complete") {
+        throw new ApprovalConflictError();
+      }
+
+      // ── Step 1a: Block labour override when an approved price change sets the contract ─
+      // Once approvedLabourPrice is set, the provider and admin agreed on that amount.
+      // An adjustedLabourAmount override would circumvent that agreement, so it is rejected.
+      if (parsedAdjustedLabour !== null && current.approvedLabourPrice != null) {
+        throw new OverrideBlockedError();
+      }
+
+      // ── Step 1b: Block while a price change request is still pending ───────────
+      // Checked after re-reading the assignment so the pending-PCR check and all
+      // financial computations share the same consistent READ COMMITTED snapshot.
+      const [pendingPcr] = await tx
+        .select({ id: directLabourPriceRequestsTable.id })
+        .from(directLabourPriceRequestsTable)
+        .where(and(
+          eq(directLabourPriceRequestsTable.assignmentId, assignmentId),
+          eq(directLabourPriceRequestsTable.status, "pending"),
+        ))
+        .limit(1);
+      if (pendingPcr) throw new PendingPcrConflictError();
+
+      // ── Step 2: Compute financial values from the freshly-read assignment ──────
+      // Materials from the provider's completion breakdown — always added on top of labour.
+      const materialBreakdown: Array<{ label: string; amount: number }> = (() => {
+        try { return JSON.parse(current.completionBreakdownJson ?? "[]"); } catch { return []; }
+      })();
+      const materialsTotal = materialBreakdown.reduce((s, item) => s + (Number(item.amount) || 0), 0);
+
+      // labourForFee: the Direct fee base — always labour only, never includes materials.
+      let labourForFee: number | null;
+      if (parsedAdjustedLabour !== null) {
+        // Admin override — materials still added on top.
+        labourForFee = parsedAdjustedLabour;
+        finalApprovedAmount = parsedAdjustedLabour + materialsTotal;
+      } else {
+        // Prefer approvedLabourPrice from an approved price-change request.
+        // This enforces the economic contract so fee, eligible-job, and invoice
+        // always reflect the agreed amount regardless of completionFinalAmount.
+        const baseLabour = current.approvedLabourPrice ?? current.completionFinalAmount;
+        labourForFee = baseLabour ?? null;
+        finalApprovedAmount = baseLabour != null || materialsTotal > 0
+          ? (baseLabour ?? 0) + materialsTotal
+          : null;
+      }
+
+      const feeBreakdown: ReturnType<typeof calculateDirectBreakdown> | null =
+        labourForFee && current.assignedProviderId
+          ? calculateDirectBreakdown(labourForFee, foundingCtx)
+          : null;
+
+      // ── Step 3: Approve (secondary conditional WHERE guards against races) ─────
       const approveUpdated = await tx.update(directAssignmentsTable)
         .set({
           status: "admin_approved",
@@ -942,46 +1299,52 @@ router.post("/assignments/:id/approve", async (req, res) => {
 
       if (approveUpdated.length === 0) throw new ApprovalConflictError();
 
-      // 2. Audit record
+      // ── Step 4: Audit record ───────────────────────────────────────────────────
       await tx.insert(directAssignmentAuditTable).values({
         id: generateId(), assignmentId, actor, actorRole: "admin",
         action: "approve_completion",
-        description: adjustedLabourAmount
-          ? `Completion approved with adjusted labour ${adjustedLabourAmount} + materials ${materialsTotal} = ${finalApprovedAmount} (reason: ${adjustmentReason})`
+        description: parsedAdjustedLabour !== null
+          ? `Completion approved with adjusted labour ${parsedAdjustedLabour} + materials ${materialsTotal} = ${finalApprovedAmount} (reason: ${adjustmentReason})`
           : `Completion approved. Amount: ${finalApprovedAmount}`,
       });
 
-      // 3. Fee entry + eligible invoice item + founding-jobs counter
-      if (feeBreakdown && finalApprovedAmount && row.assignment.assignedProviderId) {
+      // ── Step 5: Fee entry + eligible invoice item + founding-jobs counter ──────
+      if (feeBreakdown && finalApprovedAmount && current.assignedProviderId) {
         await tx.insert(providerFeeEntriesTable).values({
           id: generateId(),
-          providerId: row.assignment.assignedProviderId!,
+          providerId: current.assignedProviderId,
           directAssignmentId: assignmentId,
           entryType: "hasi_fee",
           amountAwg: feeBreakdown.amountDueToHasi,
-          description: `Hasi Direct fee — ${row.assignment.assignmentNumber} (${row.org?.name ?? "direct"}) ${billingPeriod}`,
+          description: `Hasi Direct fee — ${current.assignmentNumber} (${row.org?.name ?? "direct"}) ${billingPeriod}`,
           isBilled: false,
         });
 
         await tx.insert(directEligibleJobsTable).values({
           id: generateId(),
           assignmentId,
-          providerId: row.assignment.assignedProviderId!,
-          clientOrgId: row.assignment.clientOrgId!,
+          providerId: current.assignedProviderId,
+          clientOrgId: current.clientOrgId!,
           approvedAmount: finalApprovedAmount,
           billingPeriod,
           eligibleAt: now,
         }).onConflictDoNothing();
 
-        // Increment founding-jobs counter if a founding discount was applied
+        // Increment founding-jobs counter if a founding discount was applied.
         if (feeBreakdown.foundingDiscount > 0) {
           await tx.update(providerProfilesTable)
             .set({ foundingJobsUsed: sql`${providerProfilesTable.foundingJobsUsed} + 1` })
-            .where(eq(providerProfilesTable.id, row.assignment.assignedProviderId!));
+            .where(eq(providerProfilesTable.id, current.assignedProviderId));
         }
       }
     });
   } catch (e) {
+    if (e instanceof OverrideBlockedError) {
+      res.status(400).json({ error: "This assignment has an approved labour price change. The agreed amount is used automatically — a manual labour override is not allowed." }); return;
+    }
+    if (e instanceof PendingPcrConflictError) {
+      res.status(409).json({ error: "There is a pending labour price change request. Resolve it (approve, decline, or request clarification) before approving completion." }); return;
+    }
     if (e instanceof ApprovalConflictError) {
       res.status(409).json({ error: "Assignment is no longer awaiting completion review" }); return;
     }
