@@ -1386,7 +1386,8 @@ router.post("/assignments/:id/request-changes", async (req, res) => {
     .limit(1);
 
   if (!row) { res.status(404).json({ error: "Not found" }); return; }
-  if (row.assignment.status !== "provider_marked_complete") {
+  const REQUESTABLE_STATUSES = ["provider_marked_complete", "completion_rejected"];
+  if (!REQUESTABLE_STATUSES.includes(row.assignment.status)) {
     res.status(409).json({ error: "Assignment is not awaiting completion review" }); return;
   }
 
@@ -1398,12 +1399,12 @@ router.post("/assignments/:id/request-changes", async (req, res) => {
     .set({ status: "changes_requested", changesRequestedNotes: notes.trim(), changesRequestedAt: now })
     .where(and(
       eq(directAssignmentsTable.id, req.params.id),
-      eq(directAssignmentsTable.status, "provider_marked_complete"),
+      inArray(directAssignmentsTable.status, REQUESTABLE_STATUSES),
     ))
     .returning({ id: directAssignmentsTable.id });
 
   if (changesUpdated.length === 0) {
-    res.status(409).json({ error: "Assignment is no longer awaiting completion review" }); return;
+    res.status(409).json({ error: "Assignment is no longer in a state that allows requesting changes" }); return;
   }
 
   await db.insert(directAssignmentAuditTable).values({

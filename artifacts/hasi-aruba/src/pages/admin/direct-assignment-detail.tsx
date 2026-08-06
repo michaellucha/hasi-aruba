@@ -847,12 +847,12 @@ export default function AdminDirectAssignmentDetailPage() {
             )}
 
             {/* ── Completion Review Panel ── */}
-            {data.status === 'provider_marked_complete' && (
-              <Card className="border-purple-300 bg-purple-50/40">
+            {(data.status === 'provider_marked_complete' || data.status === 'completion_rejected') && (
+              <Card className={data.status === 'completion_rejected' ? 'border-red-300 bg-red-50/40' : 'border-purple-300 bg-purple-50/40'}>
                 <CardHeader className="pb-3">
-                  <CardTitle className="text-sm flex items-center gap-2 text-purple-800">
+                  <CardTitle className={`text-sm flex items-center gap-2 ${data.status === 'completion_rejected' ? 'text-red-800' : 'text-purple-800'}`}>
                     <Clock className="h-4 w-4" />
-                    Completion Submission — Awaiting Review
+                    {data.status === 'completion_rejected' ? 'Completion Submission — Rejected' : 'Completion Submission — Awaiting Review'}
                   </CardTitle>
                 </CardHeader>
                 <CardContent className="space-y-4">
