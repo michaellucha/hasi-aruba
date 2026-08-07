@@ -149,6 +149,11 @@ async function authorizeConversation(
 
   // Provider participant check
   if (caller.role === "provider" && caller.providerId) {
+    // Providers may only access provider-side conversations
+    if (conversation.conversationSide !== "provider") {
+      res.status(403).json({ error: "Not a participant in this conversation" });
+      return null;
+    }
     const [participant] = await db
       .select()
       .from(jobConversationParticipantsTable)
@@ -170,6 +175,11 @@ async function authorizeConversation(
 
   // Guest customer participant check
   if (caller.role === "customer" && caller.guestToken) {
+    // Customers may only access customer-side conversations
+    if (conversation.conversationSide !== "customer") {
+      res.status(403).json({ error: "Not a participant in this conversation" });
+      return null;
+    }
     // Verify the token belongs to the conversation's request
     if (conversation.requestId) {
       const [request] = await db
@@ -252,11 +262,27 @@ router.get("/by-request/:requestId/conversation", async (req: Request, res: Resp
     }
   }
 
+  // Resolve conversation_side based on caller role:
+  //   customers/guests  → 'customer' side (their Customer↔HASI thread)
+  //   providers         → 'provider' side (their Provider↔HASI thread)
+  //   admins/staff      → respect ?side= query param; default 'provider' for backwards compat
+  const sideParam = req.query.side as string | undefined;
+  let targetSide: string;
+  if (caller.role === "customer") {
+    targetSide = "customer";
+  } else if (caller.role === "provider") {
+    targetSide = "provider";
+  } else {
+    // admin / staff
+    targetSide = sideParam === "customer" ? "customer" : "provider";
+  }
+
   // For providers, ensure they are listed as providerId on the conversation
   const conditions: ReturnType<typeof eq>[] = [eq(jobConversationsTable.requestId, requestId)];
   if (caller.role === "provider" && caller.providerId) {
     conditions.push(eq(jobConversationsTable.providerId, caller.providerId));
   }
+  conditions.push(eq(jobConversationsTable.conversationSide, targetSide));
 
   const [conversation] = await db
     .select()
@@ -274,7 +300,7 @@ router.get("/by-request/:requestId/conversation", async (req: Request, res: Resp
     return;
   }
 
-  res.json({ conversationId: conversation.id, conversationStatus: conversation.conversationStatus });
+  res.json({ conversationId: conversation.id, conversationStatus: conversation.conversationStatus, conversationSide: conversation.conversationSide });
 });
 
 /**
@@ -393,8 +419,14 @@ router.get("/:jobId/messages", async (req: Request, res: Response) => {
     if (cursorMsg) cursorDate = cursorMsg.createdAt;
   }
 
+  const isAdminOrStaff = ctx.caller.role === "admin" || ctx.caller.role === "staff";
+
   const conditions = [eq(jobMessagesTable.conversationId, conversationId)];
   if (cursorDate) conditions.push(lt(jobMessagesTable.createdAt, cursorDate));
+  // Internal notes are only visible to admin/staff callers
+  if (!isAdminOrStaff) {
+    conditions.push(sql`${jobMessagesTable.messageType} <> 'internal_note'`);
+  }
 
   const messages = await db
     .select()
@@ -489,6 +521,14 @@ router.post("/:jobId/messages", async (req: Request, res: Response) => {
     return;
   }
 
+  // Internal notes are admin/staff only
+  if (messageType === "internal_note") {
+    if (ctx.caller.role !== "admin" && ctx.caller.role !== "staff") {
+      res.status(403).json({ error: "Only admins can send internal notes" });
+      return;
+    }
+  }
+
   // Determine sender identity
   const senderType =
     ctx.caller.role === "admin" || ctx.caller.role === "staff"
@@ -551,6 +591,16 @@ router.post("/:jobId/messages", async (req: Request, res: Response) => {
   // freshly-generated msgId.  Return the existing message without any side effects
   // (no unread increment, no SSE fan-out, no push notifications).
   if (clientMessageId && savedMsg.id !== msgId) {
+    // Security: re-check the *persisted* message type against the caller's role.
+    // A non-admin caller must never receive an internal_note, even on a retry where
+    // the clientMessageId happens to collide with a note posted by an admin.
+    const isPersistedNote = savedMsg.messageType === "internal_note";
+    const callerIsAdminOrStaff = ctx.caller.role === "admin" || ctx.caller.role === "staff";
+    if (isPersistedNote && !callerIsAdminOrStaff) {
+      res.status(403).json({ error: "Not authorized" });
+      return;
+    }
+
     const existingAtts = await db
       .select()
       .from(jobMessageAttachmentsTable)
@@ -631,9 +681,11 @@ router.post("/:jobId/messages", async (req: Request, res: Response) => {
     }
   }
 
-  // Increment unread_count for all other participants.
-  // Also set unread_since to the current time on the 0→1 transition so the
-  // fallback email job knows exactly when the unread streak started.
+  const isInternalNote = (savedMsg.messageType ?? messageType) === "internal_note";
+
+  // Increment unread_count for other participants.
+  // Internal notes only count as unread for admin/staff — never for customers or providers.
+  // Also set unread_since on the 0→1 transition so the fallback email job knows when the streak started.
   await db.execute(sql`
     UPDATE job_conversation_participants
     SET unread_count = unread_count + 1,
@@ -641,6 +693,9 @@ router.post("/:jobId/messages", async (req: Request, res: Response) => {
     WHERE conversation_id = ${conversationId}
       AND id <> ${ctx.participant.id}
       AND removed_at IS NULL
+      AND (
+        ${isInternalNote ? sql`participant_type IN ('admin', 'staff')` : sql`TRUE`}
+      )
   `);
 
   const serialized = serializeMessage(savedMsg, savedAttachments);
@@ -668,13 +723,21 @@ router.post("/:jobId/messages", async (req: Request, res: Response) => {
     }
   }
 
-  // Fan out via SSE
-  fanOutSse(conversationId, "message", serialized);
+  // Fan out via SSE.
+  // Internal notes are only delivered to admin/staff SSE connections.
+  // Until the SSE registry tracks participant roles, we skip SSE fan-out for
+  // internal notes entirely — admins see the note in the 201 response immediately.
+  if (!isInternalNote) {
+    fanOutSse(conversationId, "message", serialized);
+  }
 
-  // Fire-and-forget: in-app + push notifications for all other participants
-  notifyChatMessage(conversationId, ctx.participant.id, savedMsg.id).catch(
-    (err) => logger.warn({ err, conversationId }, "notifyChatMessage fire-and-forget failed"),
-  );
+  // Fire-and-forget: in-app + push notifications for all other participants.
+  // Skip push for internal notes — they are admin-only and never notify customers/providers.
+  if (!isInternalNote) {
+    notifyChatMessage(conversationId, ctx.participant.id, savedMsg.id).catch(
+      (err) => logger.warn({ err, conversationId }, "notifyChatMessage fire-and-forget failed"),
+    );
+  }
 
   res.status(201).json(serialized);
 });

@@ -6,6 +6,12 @@ import { directAssignmentsTable } from "./direct";
 // job_conversations — one conversation thread per job (marketplace or direct)
 // Exactly one of request_id / direct_assignment_id is set; job_type discriminates.
 // The CHECK constraint enforces the XOR invariant at the DB level.
+//
+// conversation_side distinguishes the two parallel conversation threads per job:
+//   'customer' — Customer ↔ HASI: created immediately when a HASI Public request is submitted
+//   'provider' — Provider ↔ HASI: created/activated when a provider is assigned/accepts
+// Providers see only their own 'provider' conversation; customers only see 'customer'.
+// Admins can access both sides. All pre-existing conversations default to 'provider'.
 export const jobConversationsTable = pgTable("job_conversations", {
   id: text("id").primaryKey(),
   /** 'marketplace' | 'direct' — discriminates which FK is set */
@@ -14,10 +20,15 @@ export const jobConversationsTable = pgTable("job_conversations", {
   requestId: text("request_id").references(() => customerRequestsTable.id, { onDelete: "cascade" }),
   /** Set when job_type = 'direct'; FK to direct_assignments */
   directAssignmentId: text("direct_assignment_id").references(() => directAssignmentsTable.id, { onDelete: "cascade" }),
-  /** Denormalized provider FK for marketplace conversations; NULL for org/admin direct channels */
+  /** Denormalized provider FK for provider-side marketplace conversations; NULL for customer-side */
   providerId: text("provider_id"),
   conversationType: text("conversation_type").notNull().default("marketplace"), // 'marketplace' | 'direct'
   conversationStatus: text("conversation_status").notNull().default("active"), // 'active' | 'read_only' | 'cancelled'
+  /**
+   * 'customer' | 'provider' — which party (other than HASI) this conversation is with.
+   * All pre-existing conversations default to 'provider'.
+   */
+  conversationSide: text("conversation_side").notNull().default("provider"),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   closedAt: timestamp("closed_at", { withTimezone: true }),
   readOnlyAt: timestamp("read_only_at", { withTimezone: true }),
@@ -30,10 +41,14 @@ export const jobConversationsTable = pgTable("job_conversations", {
   ),
   index("job_conversations_request_id_idx").on(t.requestId),
   index("job_conversations_direct_assignment_id_idx").on(t.directAssignmentId),
-  // At most one active (non-cancelled) conversation per marketplace request+provider pair
+  // At most one active (non-cancelled) provider-side conversation per marketplace request+provider pair
   uniqueIndex("job_conversations_active_request_provider_idx")
     .on(t.requestId, t.providerId)
     .where(sql`request_id IS NOT NULL AND provider_id IS NOT NULL AND conversation_status <> 'cancelled'`),
+  // At most one active (non-cancelled) customer-side conversation per marketplace request
+  uniqueIndex("job_conversations_active_customer_request_idx")
+    .on(t.requestId)
+    .where(sql`conversation_side = 'customer' AND request_id IS NOT NULL AND conversation_status <> 'cancelled'`),
   // At most one active (non-cancelled) conversation per direct assignment
   uniqueIndex("job_conversations_active_direct_assignment_idx")
     .on(t.directAssignmentId)
@@ -76,11 +91,19 @@ export const jobMessagesTable = pgTable("job_messages", {
   senderGuestAccessId: text("sender_guest_access_id"),
   /** Client-supplied idempotency key; unique within a conversation when set */
   clientMessageId: text("client_message_id"),
-  messageType: text("message_type").notNull().default("text"), // 'text' | 'photo' | 'system'
+  /** 'text' | 'photo' | 'system' | 'internal_note' — internal_note is admin-only, never fan-out to customers/providers */
+  messageType: text("message_type").notNull().default("text"),
   body: text("body"),
   editedAt: timestamp("edited_at", { withTimezone: true }),
   removedAt: timestamp("removed_at", { withTimezone: true }),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  /**
+   * 'silent' | 'normal' | 'critical' — controls push notification behavior.
+   * silent: appears in timeline, no push.
+   * normal: push when recipient is not actively viewing (default for human messages).
+   * critical: always notify (e.g. approval required, cancellation).
+   */
+  notificationLevel: text("notification_level").notNull().default("normal"),
 }, (t) => [
   index("job_messages_conversation_id_created_at_idx").on(t.conversationId, t.createdAt),
   uniqueIndex("job_messages_conversation_client_message_id_idx")
@@ -132,9 +155,23 @@ export const jobChatAdminAccessTable = pgTable("job_chat_admin_access", {
   index("job_chat_admin_access_conversation_id_idx").on(t.conversationId),
 ]);
 
+// conversation_mutes — per-participant mute preferences for notification suppression.
+// muted_until = NULL means "muted indefinitely until unmuted".
+// Muting suppresses 'normal' level notifications; 'critical' events still notify.
+export const conversationMutesTable = pgTable("conversation_mutes", {
+  id: text("id").primaryKey(),
+  conversationId: text("conversation_id").notNull().references(() => jobConversationsTable.id, { onDelete: "cascade" }),
+  participantId: text("participant_id").notNull().references(() => jobConversationParticipantsTable.id, { onDelete: "cascade" }),
+  mutedUntil: timestamp("muted_until", { withTimezone: true }),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+}, (t) => [
+  uniqueIndex("conversation_mutes_conversation_participant_idx").on(t.conversationId, t.participantId),
+]);
+
 export type JobConversation = typeof jobConversationsTable.$inferSelect;
 export type JobConversationParticipant = typeof jobConversationParticipantsTable.$inferSelect;
 export type JobMessage = typeof jobMessagesTable.$inferSelect;
 export type JobMessageAttachment = typeof jobMessageAttachmentsTable.$inferSelect;
 export type JobMessageReport = typeof jobMessageReportsTable.$inferSelect;
 export type JobChatAdminAccess = typeof jobChatAdminAccessTable.$inferSelect;
+export type ConversationMute = typeof conversationMutesTable.$inferSelect;

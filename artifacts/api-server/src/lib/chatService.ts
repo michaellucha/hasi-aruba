@@ -57,6 +57,7 @@ export function fanOutSse(conversationId: string, eventName: string, data: unkno
 // ── Conversation opener ───────────────────────────────────────────────────────
 
 export type JobType = "marketplace" | "direct";
+export type ConversationSide = "customer" | "provider";
 
 export interface OpenConversationOptions {
   /** FK to customer_requests (marketplace) */
@@ -64,9 +65,15 @@ export interface OpenConversationOptions {
   /** FK to direct_assignments (direct) */
   directAssignmentId?: string | null;
   jobType: JobType;
-  /** Provider UUID for marketplace conversations; null/undefined for org-user direct channels */
+  /** Provider UUID for provider-side marketplace conversations; null/undefined for customer-side */
   providerId?: string | null;
   conversationType?: string;
+  /**
+   * 'customer' | 'provider' — which party (other than HASI) this conversation is with.
+   * Defaults to 'provider' for backwards compatibility.
+   * Customer-side conversations have providerId = null.
+   */
+  conversationSide?: ConversationSide;
   /**
    * For marketplace conversations: the customer participant is identified by
    * their requestId stored in the `userId` column (no guestAccessId FK needed).
@@ -83,14 +90,33 @@ export interface OpenConversationOptions {
 
 /**
  * Idempotent: inserts a job_conversations row and its participant rows.
- * If a prior read_only conversation exists for same job+provider, reopens it.
+ * If a prior read_only conversation exists for same job+provider+side, reopens it.
  * Returns the conversation id.
  */
 export async function openJobConversation(opts: OpenConversationOptions): Promise<string> {
+  const side: ConversationSide = opts.conversationSide ?? "provider";
+
   try {
     // Look for existing non-cancelled conversation
     const existing = await (async () => {
-      if (opts.jobType === "marketplace" && opts.requestId && opts.providerId) {
+      if (opts.jobType === "marketplace" && opts.requestId) {
+        if (side === "customer") {
+          // Customer-side: unique per request (no provider FK needed)
+          const [row] = await db
+            .select({ id: jobConversationsTable.id, status: jobConversationsTable.conversationStatus })
+            .from(jobConversationsTable)
+            .where(
+              and(
+                eq(jobConversationsTable.requestId, opts.requestId),
+                eq(jobConversationsTable.conversationSide, "customer"),
+                sql`${jobConversationsTable.conversationStatus} <> 'cancelled'`,
+              ),
+            )
+            .limit(1);
+          return row ?? null;
+        }
+        // Provider-side: unique per request + provider
+        if (!opts.providerId) return null;
         const [row] = await db
           .select({ id: jobConversationsTable.id, status: jobConversationsTable.conversationStatus })
           .from(jobConversationsTable)
@@ -183,6 +209,7 @@ export async function openJobConversation(opts: OpenConversationOptions): Promis
         providerId: opts.providerId ?? null,
         conversationType: opts.conversationType ?? opts.jobType,
         conversationStatus: "active",
+        conversationSide: side,
       });
 
       if (participants.length > 0) {
@@ -197,16 +224,37 @@ export async function openJobConversation(opts: OpenConversationOptions): Promis
   }
 }
 
+/**
+ * Idempotent helper: ensure a Customer↔HASI conversation exists for a marketplace request.
+ * Called immediately after a HASI Public request is submitted.
+ * Never throws — non-fatal if it fails (the request itself is already persisted).
+ */
+export async function ensureCustomerConversation(requestId: string): Promise<string | null> {
+  try {
+    return await openJobConversation({
+      jobType: "marketplace",
+      requestId,
+      conversationSide: "customer",
+      customerRequestId: requestId,
+    });
+  } catch (err) {
+    logger.error({ err, requestId }, "ensureCustomerConversation failed");
+    return null;
+  }
+}
+
 // ── System message poster ─────────────────────────────────────────────────────
 
 /**
  * Insert a system message and fan out via SSE.
  * Never throws — fire-and-forget safe.
+ * System messages default to 'silent' notification level.
  */
 export async function postSystemMessage(
   conversationId: string,
   eventKey: string,
   body: string,
+  notificationLevel: "silent" | "normal" | "critical" = "silent",
 ): Promise<void> {
   try {
     const id = generateId();
@@ -219,6 +267,7 @@ export async function postSystemMessage(
         messageType: "system",
         clientMessageId: eventKey,
         body,
+        notificationLevel,
       })
       .onConflictDoNothing();
 
@@ -259,7 +308,7 @@ export async function markConversationCancelled(conversationId: string): Promise
 // ── Serialization helper ─────────────────────────────────────────────────────
 
 export function serializeMessage(
-  msg: { id: string; conversationId: string; senderType: string; senderUserId: string | null; senderGuestAccessId: string | null; clientMessageId: string | null; messageType: string; body: string | null; editedAt: Date | null; removedAt: Date | null; createdAt: Date },
+  msg: { id: string; conversationId: string; senderType: string; senderUserId: string | null; senderGuestAccessId: string | null; clientMessageId: string | null; messageType: string; body: string | null; editedAt: Date | null; removedAt: Date | null; createdAt: Date; notificationLevel?: string | null },
   attachments: Array<{ id: string; storageKey: string; mediaType: string; originalFileName: string | null; fileSize: number | null }>,
 ) {
   return {
@@ -273,6 +322,7 @@ export function serializeMessage(
     edited: !!msg.editedAt,
     editedAt: msg.editedAt,
     createdAt: msg.createdAt,
+    notificationLevel: msg.notificationLevel ?? "normal",
     attachments,
   };
 }

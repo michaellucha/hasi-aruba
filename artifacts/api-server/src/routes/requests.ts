@@ -19,7 +19,7 @@ import { logger } from "../lib/logger";
 import { triggerGeneralRelease, inviteMoreProviders } from "../lib/autoRelease";
 import { autoPublishResponse } from "../lib/autoPublish";
 import { notify, notifyCustomersByRequest, deactivateCustomerPushSubscriptions } from "../lib/notify";
-import { openJobConversation, postSystemMessage } from "../lib/chatService";
+import { openJobConversation, postSystemMessage, ensureCustomerConversation } from "../lib/chatService";
 
 const router = Router();
 
@@ -212,6 +212,13 @@ router.post("/", async (req, res) => {
   const emailHtml = customerRequestConfirmation(lang, requestNumber, statusUrl, hasiWhatsapp, onCallComparisonUrl ?? undefined);
   await sendEmail({ to: body.email, subject: lang === "es" ? `Solicitud recibida — ${requestNumber}` : `Request received — ${requestNumber}`, html: emailHtml });
   await logAudit({ actor: body.email, action: "submit_request", entityType: "request", entityId: requestId, description: `Customer submitted request ${requestNumber}` });
+
+  // Create the Customer↔HASI conversation thread immediately so customers can
+  // communicate with HASI from the moment their request is submitted.
+  // Fire-and-forget — non-fatal if it fails; ensureCustomerConversation never throws.
+  ensureCustomerConversation(requestId).catch(
+    (err) => logger.error({ err, requestId }, "ensureCustomerConversation fire-and-forget failed"),
+  );
 
   // Mark this request as needing distribution BEFORE any async work.
   // earlyAccessGrantAttempted=true is the durable signal the background job uses

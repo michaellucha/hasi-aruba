@@ -1348,4 +1348,54 @@ export async function runSeed(): Promise<void> {
   await db.execute(sql`ALTER TABLE direct_assignments ADD COLUMN IF NOT EXISTS num_ac_units integer`);
   await db.execute(sql`ALTER TABLE direct_assignments ADD COLUMN IF NOT EXISTS ac_details text`);
   logger.info("Schema migration applied: AC-specific columns on customer_requests and direct_assignments");
+
+  // Migration: Dual conversations (conversation_side) + notification_level + conversation_mutes
+  // conversation_side: 'customer' | 'provider' — which party (other than HASI) the conversation is with.
+  // All pre-existing conversations are Provider↔HASI, so they default to 'provider'.
+  await db.execute(sql`
+    ALTER TABLE job_conversations
+    ADD COLUMN IF NOT EXISTS conversation_side text NOT NULL DEFAULT 'provider'
+  `);
+  // Backfill: ensure all existing rows have the correct value (handles any rows from prior partial migrations)
+  await db.execute(sql`
+    UPDATE job_conversations
+    SET conversation_side = 'provider'
+    WHERE conversation_side IS NULL OR conversation_side = ''
+  `);
+  // Unique index: at most one active Customer↔HASI conversation per marketplace request
+  await db.execute(sql`
+    CREATE UNIQUE INDEX IF NOT EXISTS job_conversations_active_customer_request_idx
+    ON job_conversations(request_id)
+    WHERE conversation_side = 'customer' AND request_id IS NOT NULL AND conversation_status <> 'cancelled'
+  `);
+
+  // notification_level on job_messages: 'silent' | 'normal' | 'critical'
+  // Defaults to 'normal' (appropriate for human messages).
+  // System events use 'silent'; critical actions (approvals, cancellations) use 'critical'.
+  await db.execute(sql`
+    ALTER TABLE job_messages
+    ADD COLUMN IF NOT EXISTS notification_level text NOT NULL DEFAULT 'normal'
+  `);
+  // Backfill existing system messages to 'silent'
+  await db.execute(sql`
+    UPDATE job_messages SET notification_level = 'silent'
+    WHERE message_type = 'system' AND notification_level = 'normal'
+  `);
+
+  // conversation_mutes: per-participant notification muting
+  // muted_until = NULL means indefinitely muted; 'critical' events still notify when muted.
+  await db.execute(sql`
+    CREATE TABLE IF NOT EXISTS conversation_mutes (
+      id text PRIMARY KEY,
+      conversation_id text NOT NULL REFERENCES job_conversations(id) ON DELETE CASCADE,
+      participant_id text NOT NULL REFERENCES job_conversation_participants(id) ON DELETE CASCADE,
+      muted_until timestamptz,
+      created_at timestamptz NOT NULL DEFAULT now()
+    )
+  `);
+  await db.execute(sql`
+    CREATE UNIQUE INDEX IF NOT EXISTS conversation_mutes_conversation_participant_idx
+    ON conversation_mutes(conversation_id, participant_id)
+  `);
+  logger.info("Schema migration applied: conversation_side, notification_level, conversation_mutes");
 }
