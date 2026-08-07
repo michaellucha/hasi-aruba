@@ -50,6 +50,7 @@ import ProviderMyProfilePage from '@/pages/provider/profile';
 import ProviderDirectPage from '@/pages/provider/direct';
 import ProviderDirectDetailPage from '@/pages/provider/direct-detail';
 import ProviderDirectInvoicesPage from '@/pages/provider/direct-invoices';
+import ProviderMessagesPage from '@/pages/provider/messages';
 
 // Admin portal
 import AdminLoginPage from '@/pages/admin/login';
@@ -213,6 +214,17 @@ function Router() {
       <Route path="/provider/direct">
         <ProtectedRoute requiredRole="provider" redirectTo="/provider/login">
           <ProviderDirectPage />
+        </ProtectedRoute>
+      </Route>
+      {/* Provider messages inbox — deep-link route must come BEFORE the base route */}
+      <Route path="/provider/messages/:conversationId">
+        <ProtectedRoute requiredRole="provider" redirectTo="/provider/login">
+          <ProviderMessagesPage />
+        </ProtectedRoute>
+      </Route>
+      <Route path="/provider/messages">
+        <ProtectedRoute requiredRole="provider" redirectTo="/provider/login">
+          <ProviderMessagesPage />
         </ProtectedRoute>
       </Route>
 

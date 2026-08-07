@@ -17,6 +17,7 @@ import {
   Menu,
   X,
   Handshake,
+  MessageSquare,
 } from 'lucide-react';
 import { useGetMyProviderProfile, useGetProviderDashboardOverview, getGetProviderDashboardOverviewQueryOptions } from '@workspace/api-client-react';
 import { PageHead } from '@/components/PageHead';
@@ -52,7 +53,8 @@ export function ProviderLayout({ children }: ProviderLayoutProps) {
     { name: t('provider.dashboard'), href: '/provider/dashboard', icon: LayoutDashboard },
     { name: t('provider.invites'), href: '/provider/invites', icon: Mail },
     { name: t('provider.responses'), href: '/provider/responses', icon: FileText },
-    { name: t('provider.jobs'), href: '/provider/jobs', icon: Briefcase, badge: unreadChat > 0 ? unreadChat : undefined },
+    { name: t('provider.jobs'), href: '/provider/jobs', icon: Briefcase },
+    { name: t('provider.messages'), href: '/provider/messages', icon: MessageSquare, badge: unreadChat > 0 ? unreadChat : undefined },
     { name: t('provider.invoices'), href: '/provider/invoices', icon: FileSpreadsheet },
     { name: t('provider.balance'), href: '/provider/balance', icon: DollarSign },
     { name: t('provider.statements'), href: '/provider/statements', icon: Receipt },

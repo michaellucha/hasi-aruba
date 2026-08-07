@@ -894,6 +894,17 @@ export default function ProviderDirectDetailPage() {
                     </div>
                     <h1 className="text-lg font-semibold">{data.title}</h1>
                   </div>
+                  {conversationDiscovery?.conversationId && (
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      className="gap-1.5 shrink-0"
+                      onClick={() => navigate(`/provider/messages/${conversationDiscovery.conversationId}`)}
+                    >
+                      <MessageSquare className="h-3.5 w-3.5" />
+                      Message HASI
+                    </Button>
+                  )}
                 </div>
               </CardHeader>
               <CardContent className="space-y-3 text-sm">

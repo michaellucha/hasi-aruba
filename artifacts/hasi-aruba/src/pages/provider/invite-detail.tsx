@@ -12,9 +12,10 @@ import { useI18n } from '@/contexts/i18n-context';
 import { useToast } from '@/hooks/use-toast';
 import {
   AlertCircle, ArrowLeft, Calendar, CheckCircle2, Clock,
-  DollarSign, Edit2, Eye, FileText, Loader2, Lock, MapPin, Plus, Trash2, X, ImageIcon,
+  DollarSign, Edit2, Eye, FileText, Loader2, Lock, MapPin, MessageSquare, Plus, Trash2, X, ImageIcon,
 } from 'lucide-react';
 import { HasiAssistPanel } from '@/components/hasi-assist/HasiAssistPanel';
+import { useMarketplaceConversation } from '@/lib/chat-hooks';
 import { FeeBreakdown, fetchFeePreview } from '@/components/fee-breakdown';
 import type { FeePreviewData } from '@/components/fee-breakdown';
 
@@ -1020,12 +1021,17 @@ export default function ProviderInviteDetailPage() {
   const mode = urlParams.get('mode') as 'edit' | 'view' | null;
   const jobId = urlParams.get('jobId');
 
+  const authHeaders: Record<string, string> = authToken ? { Authorization: `Bearer ${authToken}` } : {};
+
   const [invite, setInvite] = useState<InviteDetail | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [responseType, setResponseType] = useState<ResponseType>('quote');
   const [submitting, setSubmitting] = useState(false);
   const [submitted, setSubmitted] = useState(false);
+
+  // Discover the conversation for this invite's request — used for "Message HASI" button
+  const { data: conversationDiscovery } = useMarketplaceConversation(invite?.requestId, authHeaders);
 
   const fetchInvite = useCallback(async () => {
     if (!token || !authToken) return;
@@ -1190,6 +1196,17 @@ export default function ProviderInviteDetailPage() {
               </Badge>
             ) : (
               <Badge variant="secondary" className="bg-primary/10 text-primary border-primary/20">{t('invite.pending')}</Badge>
+            )}
+            {conversationDiscovery?.conversationId && (
+              <Button
+                variant="outline"
+                size="sm"
+                className="gap-1.5"
+                onClick={() => navigate(`/provider/messages/${conversationDiscovery.conversationId}`)}
+              >
+                <MessageSquare className="h-3.5 w-3.5" />
+                Message HASI
+              </Button>
             )}
           </div>
         </div>

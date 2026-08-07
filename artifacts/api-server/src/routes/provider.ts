@@ -1,5 +1,5 @@
 import { Router } from "express";
-import { db, providerProfilesTable, providerServicesTable, providerAreasTable, requestProviderInvitesTable, providerResponsesTable, customerRequestsTable, jobsTable, jobStatusHistoryTable, reviewsTable, invoicesTable, invoiceSequenceTable, monthlyStatementsTable, statementItemsTable, providerFeeEntriesTable, requestStatusHistoryTable, platformSettingsTable, pricingTiersTable, serviceCategoriesTable, arubaAreasTable, requestMediaTable, providerWorkPhotosTable, mediaUploadTokensTable, providerAgreementsTable, antiBypassResponsesTable, providerInvoiceTemplatesTable, jobConversationParticipantsTable, onCallResponsesTable } from "@workspace/db";
+import { db, providerProfilesTable, providerServicesTable, providerAreasTable, requestProviderInvitesTable, providerResponsesTable, customerRequestsTable, jobsTable, jobStatusHistoryTable, reviewsTable, invoicesTable, invoiceSequenceTable, monthlyStatementsTable, statementItemsTable, providerFeeEntriesTable, requestStatusHistoryTable, platformSettingsTable, pricingTiersTable, serviceCategoriesTable, arubaAreasTable, requestMediaTable, providerWorkPhotosTable, mediaUploadTokensTable, providerAgreementsTable, antiBypassResponsesTable, providerInvoiceTemplatesTable, jobConversationParticipantsTable, onCallResponsesTable, jobConversationsTable, directAssignmentsTable } from "@workspace/db";
 import { AGREEMENT_VERSION } from "../lib/agreement";
 import { eq, and, desc, sql, avg, count, sum, isNull, gt, or } from "drizzle-orm";
 import { requireAuth, type AuthenticatedRequest } from "../lib/auth";
@@ -1919,6 +1919,249 @@ router.post("/invites/:token/on-call-respond", async (req, res) => {
   })();
 
   return res.status(201).json({ responseId, message: "On-call response submitted" });
+});
+
+// ── Provider Messaging Hub ────────────────────────────────────────────────────
+
+/**
+ * GET /api/provider/conversations
+ * List all conversations where this provider is a participant.
+ * Ordered by latest activity (latest message, or conversation created_at).
+ *
+ * Query params:
+ *   search      — filter by request number, assignment number, or job title (case-insensitive)
+ *   unread_only — 'true' to show only conversations with unread messages
+ *   limit       — page size (default 60, max 100)
+ *   cursor      — ISO timestamp; returns conversations with latest_at < cursor
+ */
+router.get("/conversations", async (req, res) => {
+  const pid = providerId(req);
+  const { search, unread_only, limit = "60", cursor } = req.query as {
+    search?: string;
+    unread_only?: string;
+    limit?: string;
+    cursor?: string;
+  };
+
+  const limitNum = Math.min(100, Math.max(1, parseInt(limit)));
+  const onlyUnread = unread_only === "true";
+
+  // Build dynamic WHERE fragments with bound parameters (no sql.raw interpolation)
+  type SQLFragment = ReturnType<typeof sql>;
+  const fragments: SQLFragment[] = [
+    // Only conversations where this provider is an active participant
+    sql`jcp.participant_type = 'provider'`,
+    sql`jcp.user_id = ${pid}`,
+    sql`jcp.removed_at IS NULL`,
+  ];
+
+  if (onlyUnread) {
+    fragments.push(sql`jcp.unread_count > 0`);
+  }
+  if (cursor) {
+    const cursorDate = new Date(cursor);
+    if (!isNaN(cursorDate.getTime())) {
+      fragments.push(sql`COALESCE(lm.msg_at, jc.created_at) < ${cursorDate}`);
+    }
+  }
+  if (search?.trim()) {
+    const term = `%${search.trim().toLowerCase()}%`;
+    fragments.push(sql`(
+      LOWER(cr.request_number)       LIKE ${term}
+      OR LOWER(cr.title)             LIKE ${term}
+      OR LOWER(da.assignment_number) LIKE ${term}
+      OR LOWER(da.title)             LIKE ${term}
+      OR LOWER(sc.name)              LIKE ${term}
+    )`);
+  }
+
+  const whereClause = sql`WHERE ${sql.join(fragments, sql` AND `)}`;
+
+  const rawResult = await db.execute(sql`
+    WITH latest_msg AS (
+      SELECT DISTINCT ON (conversation_id)
+        conversation_id,
+        body,
+        sender_type,
+        created_at AS msg_at
+      FROM job_messages
+      WHERE message_type <> 'internal_note'
+      ORDER BY conversation_id, created_at DESC
+    )
+    SELECT
+      jc.id,
+      jc.job_type,
+      jc.conversation_status,
+      jc.request_id,
+      jc.direct_assignment_id,
+      jc.created_at,
+      lm.body         AS latest_body,
+      lm.sender_type  AS latest_sender_type,
+      lm.msg_at       AS latest_at,
+      jcp.unread_count AS provider_unread_count,
+      -- Marketplace metadata
+      cr.request_number,
+      cr.title         AS cr_title,
+      cr.status        AS cr_status,
+      sc.name          AS category_name,
+      -- Direct assignment metadata
+      da.assignment_number,
+      da.title         AS da_title,
+      da.status        AS da_status
+    FROM job_conversations jc
+    JOIN job_conversation_participants jcp ON (
+      jcp.conversation_id = jc.id
+      AND jcp.participant_type = 'provider'
+      AND jcp.user_id = ${pid}
+      AND jcp.removed_at IS NULL
+    )
+    LEFT JOIN latest_msg lm       ON lm.conversation_id = jc.id
+    LEFT JOIN customer_requests cr ON jc.request_id = cr.id
+    LEFT JOIN service_categories sc ON cr.category_id = sc.id
+    LEFT JOIN direct_assignments da ON jc.direct_assignment_id = da.id
+    ${whereClause}
+    ORDER BY COALESCE(lm.msg_at, jc.created_at) DESC
+    LIMIT ${limitNum}
+  `);
+
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const rows: any[] = Array.isArray(rawResult) ? rawResult : (rawResult as any).rows ?? [];
+
+  const conversations = rows.map((r) => ({
+    id: r.id as string,
+    jobType: r.job_type as string,
+    conversationStatus: r.conversation_status as string,
+    requestId: r.request_id as string | null,
+    directAssignmentId: r.direct_assignment_id as string | null,
+    createdAt: r.created_at as string,
+    latestMessage: r.latest_at
+      ? {
+          body: r.latest_body as string | null,
+          senderType: r.latest_sender_type as string | null,
+          createdAt: r.latest_at as string,
+        }
+      : null,
+    providerUnreadCount: r.provider_unread_count != null ? Number(r.provider_unread_count) : 0,
+    requestNumber: r.request_number as string | null,
+    assignmentNumber: r.assignment_number as string | null,
+    jobTitle: (r.cr_title ?? r.da_title) as string | null,
+    jobStatus: (r.cr_status ?? r.da_status) as string | null,
+    categoryName: r.category_name as string | null,
+  }));
+
+  const hasMore = conversations.length === limitNum;
+  const nextCursor =
+    hasMore && conversations.length > 0
+      ? (conversations[conversations.length - 1].latestMessage?.createdAt ??
+         conversations[conversations.length - 1].createdAt)
+      : null;
+
+  res.json({ conversations, hasMore, nextCursor });
+});
+
+/**
+ * GET /api/provider/conversations/unread-count
+ * Total unread messages across all provider conversations.
+ * Used for the nav badge.
+ * NOTE: This MUST be registered before /conversations/:conversationId so Express
+ * does not treat the literal "unread-count" string as a conversationId param.
+ */
+router.get("/conversations/unread-count", async (req, res) => {
+  const pid = providerId(req);
+
+  const [row] = await db
+    .select({ total: sql<number>`COALESCE(SUM(unread_count), 0)::int` })
+    .from(jobConversationParticipantsTable)
+    .where(
+      and(
+        eq(jobConversationParticipantsTable.participantType, "provider"),
+        eq(jobConversationParticipantsTable.userId, pid),
+        sql`${jobConversationParticipantsTable.removedAt} IS NULL`,
+      ),
+    );
+
+  res.json({ unreadCount: row?.total ?? 0 });
+});
+
+/**
+ * GET /api/provider/conversations/:conversationId
+ * Fetch a single conversation's metadata if this provider is a participant.
+ * Used by the messages page deep-link fallback when the conversation is not
+ * in the current (paginated) list.
+ */
+router.get("/conversations/:conversationId", async (req, res) => {
+  const pid = providerId(req);
+  const { conversationId } = req.params;
+
+  const rawResult = await db.execute(sql`
+    WITH latest_msg AS (
+      SELECT DISTINCT ON (conversation_id)
+        conversation_id,
+        body,
+        sender_type,
+        created_at AS msg_at
+      FROM job_messages
+      WHERE conversation_id = ${conversationId}
+        AND message_type <> 'internal_note'
+      ORDER BY conversation_id, created_at DESC
+    )
+    SELECT
+      jc.id,
+      jc.job_type,
+      jc.conversation_status,
+      jc.request_id,
+      jc.direct_assignment_id,
+      jc.created_at,
+      lm.body         AS latest_body,
+      lm.sender_type  AS latest_sender_type,
+      lm.msg_at       AS latest_at,
+      jcp.unread_count AS provider_unread_count,
+      cr.request_number,
+      cr.title         AS cr_title,
+      cr.status        AS cr_status,
+      sc.name          AS category_name,
+      da.assignment_number,
+      da.title         AS da_title,
+      da.status        AS da_status
+    FROM job_conversations jc
+    JOIN job_conversation_participants jcp ON (
+      jcp.conversation_id = jc.id
+      AND jcp.participant_type = 'provider'
+      AND jcp.user_id = ${pid}
+      AND jcp.removed_at IS NULL
+    )
+    LEFT JOIN latest_msg lm       ON lm.conversation_id = jc.id
+    LEFT JOIN customer_requests cr ON jc.request_id = cr.id
+    LEFT JOIN service_categories sc ON cr.category_id = sc.id
+    LEFT JOIN direct_assignments da ON jc.direct_assignment_id = da.id
+    WHERE jc.id = ${conversationId}
+    LIMIT 1
+  `);
+
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const rows: any[] = Array.isArray(rawResult) ? rawResult : (rawResult as any).rows ?? [];
+  if (rows.length === 0) {
+    return res.status(404).json({ error: "Conversation not found or access denied" });
+  }
+
+  const r = rows[0];
+  return res.json({
+    id: r.id as string,
+    jobType: r.job_type as string,
+    conversationStatus: r.conversation_status as string,
+    requestId: r.request_id as string | null,
+    directAssignmentId: r.direct_assignment_id as string | null,
+    createdAt: r.created_at as string,
+    latestMessage: r.latest_at
+      ? { body: r.latest_body as string | null, senderType: r.latest_sender_type as string | null, createdAt: r.latest_at as string }
+      : null,
+    providerUnreadCount: r.provider_unread_count != null ? Number(r.provider_unread_count) : 0,
+    requestNumber: r.request_number as string | null,
+    assignmentNumber: r.assignment_number as string | null,
+    jobTitle: (r.cr_title ?? r.da_title) as string | null,
+    jobStatus: (r.cr_status ?? r.da_status) as string | null,
+    categoryName: r.category_name as string | null,
+  });
 });
 
 export default router;
