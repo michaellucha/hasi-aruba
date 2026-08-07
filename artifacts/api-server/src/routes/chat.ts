@@ -173,7 +173,7 @@ async function authorizeConversation(
     return { conversation, participant, caller };
   }
 
-  // Guest customer participant check
+  // Guest customer participant check (statusToken-based / unauthenticated)
   if (caller.role === "customer" && caller.guestToken) {
     // Customers may only access customer-side conversations
     if (conversation.conversationSide !== "customer") {
@@ -217,6 +217,52 @@ async function authorizeConversation(
       return { conversation, participant, caller };
     }
     res.status(403).json({ error: "Guest access not supported for this conversation type" });
+    return null;
+  }
+
+  // JWT-authenticated customer (logged-in account via /account/messages inbox)
+  // caller.userId is the customer account ID (JWT sub); participant.userId is requestId.
+  if (caller.role === "customer" && caller.userId) {
+    if (conversation.conversationSide !== "customer") {
+      res.status(403).json({ error: "Not a participant in this conversation" });
+      return null;
+    }
+    if (conversation.requestId) {
+      // Verify the request belongs to this customer account
+      const [request] = await db
+        .select({ id: customerRequestsTable.id })
+        .from(customerRequestsTable)
+        .where(
+          and(
+            eq(customerRequestsTable.id, conversation.requestId),
+            eq(customerRequestsTable.customerId, caller.userId),
+          ),
+        )
+        .limit(1);
+      if (!request) {
+        res.status(403).json({ error: "Not a participant in this conversation" });
+        return null;
+      }
+      // Customer participant row stores requestId as userId
+      const [participant] = await db
+        .select()
+        .from(jobConversationParticipantsTable)
+        .where(
+          and(
+            eq(jobConversationParticipantsTable.conversationId, conversationId),
+            eq(jobConversationParticipantsTable.participantType, "customer"),
+            eq(jobConversationParticipantsTable.userId, request.id),
+            sql`${jobConversationParticipantsTable.removedAt} IS NULL`,
+          ),
+        )
+        .limit(1);
+      if (!participant) {
+        res.status(403).json({ error: "Not a participant in this conversation" });
+        return null;
+      }
+      return { conversation, participant, caller };
+    }
+    res.status(403).json({ error: "Conversation type not accessible via account" });
     return null;
   }
 

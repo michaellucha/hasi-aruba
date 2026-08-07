@@ -10,7 +10,7 @@ import { Badge } from '@/components/ui/badge';
 import { Input } from '@/components/ui/input';
 import {
   Building2, Clock, ExternalLink, Home, Plus, Loader2, User, LogOut,
-  CheckCircle2, AlertCircle, ClipboardList, Link2
+  CheckCircle2, AlertCircle, ClipboardList, Link2, MessageSquare,
 } from 'lucide-react';
 import { format } from 'date-fns';
 
@@ -57,6 +57,7 @@ export default function AccountDashboardPage() {
   const [claimLoading, setClaimLoading] = useState(false);
   const [claimError, setClaimError] = useState<string | null>(null);
   const [claimSuccess, setClaimSuccess] = useState(false);
+  const [unreadMessages, setUnreadMessages] = useState(0);
 
   const authHeaders = { Authorization: `Bearer ${token}` };
 
@@ -66,10 +67,12 @@ export default function AccountDashboardPage() {
       fetch('/api/customer/me', { headers: authHeaders }).then(r => r.json()),
       fetch('/api/customer/properties', { headers: authHeaders }).then(r => r.json()),
       fetch('/api/customer/requests', { headers: authHeaders }).then(r => r.json()),
-    ]).then(([me, props, reqs]) => {
+      fetch('/api/customer/conversations/unread-count', { headers: authHeaders }).then(r => r.json()).catch(() => ({ unreadCount: 0 })),
+    ]).then(([me, props, reqs, unread]) => {
       setAccount(me as CustomerAccount);
       setProperties(Array.isArray(props) ? props : []);
       setRequests(Array.isArray(reqs) ? reqs : []);
+      setUnreadMessages((unread as { unreadCount?: number })?.unreadCount ?? 0);
     }).finally(() => setLoading(false));
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [token]);
@@ -131,6 +134,16 @@ export default function AccountDashboardPage() {
               <p className="text-sm text-muted-foreground mt-1">{account?.email}</p>
             </div>
             <div className="flex items-center gap-2">
+              <Link href="/account/messages">
+                <Button variant="outline" size="sm" className="gap-1.5 relative">
+                  <MessageSquare className="h-4 w-4" /> Messages
+                  {unreadMessages > 0 && (
+                    <span className="absolute -top-1.5 -right-1.5 flex h-4 min-w-[1rem] items-center justify-center rounded-full bg-secondary text-[10px] font-bold text-white px-1">
+                      {unreadMessages > 99 ? '99+' : unreadMessages}
+                    </span>
+                  )}
+                </Button>
+              </Link>
               <Link href="/account/profile">
                 <Button variant="outline" size="sm" className="gap-1.5">
                   <User className="h-4 w-4" /> Profile

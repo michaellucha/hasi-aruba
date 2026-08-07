@@ -6,8 +6,10 @@ import {
   customerRequestsTable,
   serviceCategoriesTable,
   arubaAreasTable,
+  jobConversationsTable,
+  jobConversationParticipantsTable,
 } from "@workspace/db";
-import { eq, and, desc, inArray } from "drizzle-orm";
+import { eq, and, desc, inArray, sql } from "drizzle-orm";
 import { requireAuth, type AuthenticatedRequest } from "../lib/auth";
 import { generateId } from "../lib/tokens";
 
@@ -204,6 +206,220 @@ router.get("/requests", async (req, res) => {
     .orderBy(desc(customerRequestsTable.createdAt))
     .limit(200);
   res.json(requests);
+});
+
+// ── Conversation endpoints ────────────────────────────────────────────────────
+
+/**
+ * GET /api/customer/conversations/unread-count
+ * Total unread messages across all customer-side conversations.
+ * NOTE: Must be registered BEFORE /conversations/:conversationId so Express
+ * does not match the literal "unread-count" string as a conversationId param.
+ */
+router.get("/conversations/unread-count", async (req, res) => {
+  const id = cid(req);
+
+  // Join through customer_requests to scope to this customer account.
+  // Participant userId stores requestId; filter on customer_requests.customerId.
+  const rawResult = await db.execute(sql`
+    SELECT COALESCE(SUM(jcp.unread_count), 0)::int AS total
+    FROM job_conversation_participants jcp
+    JOIN job_conversations jc ON jc.id = jcp.conversation_id
+      AND jc.conversation_side = 'customer'
+    JOIN customer_requests cr ON cr.id = jc.request_id
+      AND cr.customer_id = ${id}
+    WHERE jcp.participant_type = 'customer'
+      AND jcp.user_id = cr.id
+      AND jcp.removed_at IS NULL
+  `);
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const unreadRows: any[] = Array.isArray(rawResult) ? rawResult : (rawResult as any).rows ?? [];
+  const total = unreadRows[0]?.total ?? 0;
+  res.json({ unreadCount: Number(total) });
+});
+
+/**
+ * GET /api/customer/conversations
+ * Cursor-paginated list of all customer-side conversations for this account.
+ */
+router.get("/conversations", async (req, res) => {
+  const id = cid(req);
+  const { search, limit = "60", cursor } = req.query as {
+    search?: string;
+    limit?: string;
+    cursor?: string;
+  };
+
+  const limitNum = Math.min(100, Math.max(1, parseInt(limit)));
+
+  type SQLFragment = ReturnType<typeof sql>;
+  const fragments: SQLFragment[] = [
+    sql`jc.conversation_side = 'customer'`,
+    sql`cr.customer_id = ${id}`,
+    sql`jcp.participant_type = 'customer'`,
+    sql`jcp.user_id = cr.id`,
+    sql`jcp.removed_at IS NULL`,
+  ];
+
+  if (cursor) {
+    const cursorDate = new Date(cursor);
+    if (!isNaN(cursorDate.getTime())) {
+      fragments.push(sql`COALESCE(lm.msg_at, jc.created_at) < ${cursorDate}`);
+    }
+  }
+  if (search?.trim()) {
+    const term = `%${search.trim().toLowerCase()}%`;
+    fragments.push(sql`(
+      LOWER(cr.request_number) LIKE ${term}
+      OR LOWER(cr.title)       LIKE ${term}
+      OR LOWER(sc.name)        LIKE ${term}
+    )`);
+  }
+
+  const whereClause = sql`WHERE ${sql.join(fragments, sql` AND `)}`;
+
+  const rawResult = await db.execute(sql`
+    WITH latest_msg AS (
+      SELECT DISTINCT ON (conversation_id)
+        conversation_id,
+        body,
+        sender_type,
+        created_at AS msg_at
+      FROM job_messages
+      WHERE message_type <> 'internal_note'
+      ORDER BY conversation_id, created_at DESC
+    )
+    SELECT
+      jc.id,
+      jc.conversation_status,
+      jc.request_id,
+      jc.created_at,
+      lm.body         AS latest_body,
+      lm.sender_type  AS latest_sender_type,
+      lm.msg_at       AS latest_at,
+      jcp.unread_count AS customer_unread_count,
+      cr.request_number,
+      cr.title         AS cr_title,
+      cr.status        AS cr_status,
+      sc.name          AS category_name
+    FROM job_conversations jc
+    JOIN customer_requests cr ON cr.id = jc.request_id
+    JOIN job_conversation_participants jcp ON (
+      jcp.conversation_id = jc.id
+      AND jcp.participant_type = 'customer'
+      AND jcp.user_id = cr.id
+      AND jcp.removed_at IS NULL
+    )
+    LEFT JOIN latest_msg lm      ON lm.conversation_id = jc.id
+    LEFT JOIN service_categories sc ON sc.id = cr.category_id
+    ${whereClause}
+    ORDER BY COALESCE(lm.msg_at, jc.created_at) DESC
+    LIMIT ${limitNum}
+  `);
+
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const rows: any[] = Array.isArray(rawResult) ? rawResult : (rawResult as any).rows ?? [];
+
+  const conversations = rows.map((r) => ({
+    id: r.id as string,
+    conversationStatus: r.conversation_status as string,
+    requestId: r.request_id as string | null,
+    createdAt: r.created_at as string,
+    latestMessage: r.latest_at
+      ? {
+          body: r.latest_body as string | null,
+          senderType: r.latest_sender_type as string | null,
+          createdAt: r.latest_at as string,
+        }
+      : null,
+    customerUnreadCount: r.customer_unread_count != null ? Number(r.customer_unread_count) : 0,
+    requestNumber: r.request_number as string | null,
+    jobTitle: r.cr_title as string | null,
+    jobStatus: r.cr_status as string | null,
+    categoryName: r.category_name as string | null,
+  }));
+
+  const hasMore = conversations.length === limitNum;
+  const nextCursor =
+    hasMore && conversations.length > 0
+      ? (conversations[conversations.length - 1].latestMessage?.createdAt ??
+         conversations[conversations.length - 1].createdAt)
+      : null;
+
+  res.json({ conversations, hasMore, nextCursor });
+});
+
+/**
+ * GET /api/customer/conversations/:conversationId
+ * Fetch a single conversation's metadata if this customer is a participant.
+ * Used for deep-link fallback when the conversation isn't in the current page.
+ */
+router.get("/conversations/:conversationId", async (req, res) => {
+  const id = cid(req);
+  const { conversationId } = req.params;
+
+  const rawResult = await db.execute(sql`
+    WITH latest_msg AS (
+      SELECT DISTINCT ON (conversation_id)
+        conversation_id,
+        body,
+        sender_type,
+        created_at AS msg_at
+      FROM job_messages
+      WHERE conversation_id = ${conversationId}
+        AND message_type <> 'internal_note'
+      ORDER BY conversation_id, created_at DESC
+    )
+    SELECT
+      jc.id,
+      jc.conversation_status,
+      jc.request_id,
+      jc.created_at,
+      lm.body         AS latest_body,
+      lm.sender_type  AS latest_sender_type,
+      lm.msg_at       AS latest_at,
+      jcp.unread_count AS customer_unread_count,
+      cr.request_number,
+      cr.title         AS cr_title,
+      cr.status        AS cr_status,
+      sc.name          AS category_name
+    FROM job_conversations jc
+    JOIN customer_requests cr ON cr.id = jc.request_id
+      AND cr.customer_id = ${id}
+    JOIN job_conversation_participants jcp ON (
+      jcp.conversation_id = jc.id
+      AND jcp.participant_type = 'customer'
+      AND jcp.user_id = cr.id
+      AND jcp.removed_at IS NULL
+    )
+    LEFT JOIN latest_msg lm      ON lm.conversation_id = jc.id
+    LEFT JOIN service_categories sc ON sc.id = cr.category_id
+    WHERE jc.id = ${conversationId}
+      AND jc.conversation_side = 'customer'
+    LIMIT 1
+  `);
+
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const rows: any[] = Array.isArray(rawResult) ? rawResult : (rawResult as any).rows ?? [];
+  if (rows.length === 0) {
+    return res.status(404).json({ error: "Conversation not found or access denied" });
+  }
+
+  const r = rows[0];
+  return res.json({
+    id: r.id as string,
+    conversationStatus: r.conversation_status as string,
+    requestId: r.request_id as string | null,
+    createdAt: r.created_at as string,
+    latestMessage: r.latest_at
+      ? { body: r.latest_body as string | null, senderType: r.latest_sender_type as string | null, createdAt: r.latest_at as string }
+      : null,
+    customerUnreadCount: r.customer_unread_count != null ? Number(r.customer_unread_count) : 0,
+    requestNumber: r.request_number as string | null,
+    jobTitle: r.cr_title as string | null,
+    jobStatus: r.cr_status as string | null,
+    categoryName: r.category_name as string | null,
+  });
 });
 
 // POST /api/customer/requests/claim — link a token-based request to this account

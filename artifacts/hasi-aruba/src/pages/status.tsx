@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { useParams, Link } from 'wouter';
 import { useI18n } from '@/contexts/i18n-context';
+import { useAuth } from '@/contexts/auth-context';
 import { PageHead } from '@/components/PageHead';
 import { useGetRequestStatus, useConfirmAppointment, useRequestAppointmentChange } from '@workspace/api-client-react';
 import { Header } from '@/components/header';
@@ -383,6 +384,7 @@ function ErrorState({ t }: { t: (k: string) => string }) {
 export default function StatusPage() {
   const { token } = useParams<{ token: string }>();
   const { t, lang } = useI18n();
+  const { token: authToken } = useAuth();
   const { data: status, isLoading, isError } = useGetRequestStatus(token!);
   const [activeTab, setActiveTab] = useState<'details' | 'messages'>('details');
 
@@ -466,34 +468,47 @@ export default function StatusPage() {
 
           {/* ── Tab navigation (only when conversation exists) ── */}
           {conversation && (
-            <div className="flex gap-0 border rounded-xl overflow-hidden mb-6 bg-muted/40">
-              <button
-                onClick={() => setActiveTab('details')}
-                className={`flex-1 py-2.5 text-sm font-medium transition-colors ${
-                  activeTab === 'details'
-                    ? 'bg-background text-foreground shadow-sm'
-                    : 'text-muted-foreground hover:text-foreground'
-                }`}
-              >
-                {t('chat.tab.details')}
-              </button>
-              <button
-                onClick={() => setActiveTab('messages')}
-                className={`flex-1 py-2.5 text-sm font-medium flex items-center justify-center gap-1.5 transition-colors ${
-                  activeTab === 'messages'
-                    ? 'bg-background text-foreground shadow-sm'
-                    : 'text-muted-foreground hover:text-foreground'
-                }`}
-              >
-                <MessageCircle className="h-3.5 w-3.5" />
-                {t('chat.tab.messages')}
-                {(conversation.unreadCount ?? 0) > 0 && (
-                  <span className="flex h-4 w-4 items-center justify-center rounded-full bg-secondary text-[10px] font-bold text-secondary-foreground">
-                    {conversation.unreadCount}
-                  </span>
-                )}
-              </button>
-            </div>
+            <>
+              <div className="flex gap-0 border rounded-xl overflow-hidden mb-3 bg-muted/40">
+                <button
+                  onClick={() => setActiveTab('details')}
+                  className={`flex-1 py-2.5 text-sm font-medium transition-colors ${
+                    activeTab === 'details'
+                      ? 'bg-background text-foreground shadow-sm'
+                      : 'text-muted-foreground hover:text-foreground'
+                  }`}
+                >
+                  {t('chat.tab.details')}
+                </button>
+                <button
+                  onClick={() => setActiveTab('messages')}
+                  className={`flex-1 py-2.5 text-sm font-medium flex items-center justify-center gap-1.5 transition-colors ${
+                    activeTab === 'messages'
+                      ? 'bg-background text-foreground shadow-sm'
+                      : 'text-muted-foreground hover:text-foreground'
+                  }`}
+                >
+                  <MessageCircle className="h-3.5 w-3.5" />
+                  {t('chat.tab.messages')}
+                  {(conversation.unreadCount ?? 0) > 0 && (
+                    <span className="flex h-4 w-4 items-center justify-center rounded-full bg-secondary text-[10px] font-bold text-secondary-foreground">
+                      {conversation.unreadCount}
+                    </span>
+                  )}
+                </button>
+              </div>
+              {/* For logged-in customers: shortcut to the full inbox */}
+              {authToken && (
+                <div className="flex justify-end mb-4">
+                  <Link href={`/account/messages/${conversation.id}`}>
+                    <span className="text-xs font-medium hover:underline flex items-center gap-1" style={{ color: '#10A6A6' }}>
+                      <MessageCircle className="h-3 w-3" />
+                      View in your messages inbox →
+                    </span>
+                  </Link>
+                </div>
+              )}
+            </>
           )}
 
           {/* ── Page header ── */}

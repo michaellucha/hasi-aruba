@@ -95,6 +95,7 @@ import AccountDashboardPage from '@/pages/account/dashboard';
 import AccountProfilePage from '@/pages/account/profile';
 import AccountPropertiesPage from '@/pages/account/properties';
 import PropertyDetailPage from '@/pages/account/property-detail';
+import AccountMessagesPage from '@/pages/account/messages';
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -368,6 +369,16 @@ function Router() {
       <Route path="/account/profile">
         <ProtectedRoute requiredRole="customer" redirectTo="/account/login">
           <AccountProfilePage />
+        </ProtectedRoute>
+      </Route>
+      <Route path="/account/messages/:conversationId">
+        <ProtectedRoute requiredRole="customer" redirectTo="/account/login">
+          <AccountMessagesPage />
+        </ProtectedRoute>
+      </Route>
+      <Route path="/account/messages">
+        <ProtectedRoute requiredRole="customer" redirectTo="/account/login">
+          <AccountMessagesPage />
         </ProtectedRoute>
       </Route>
       <Route path="/account">
