@@ -292,14 +292,15 @@ export async function generateInvoicePdf(data: InvoicePdfData): Promise<Buffer> 
   currentY = doc.y + 24;
 
   // Columns: REF # | PROPERTY | DATE | DESCRIPTION | LABOUR | MATERIALS | TOTAL
-  // Total content width ≈ 495pt
+  // Content width = pageWidth - 2*PAGE_MARGIN = 595 - 100 = 495pt
+  // Layout: ref(55)+gap(4)+property(95)+gap(4)+date(55)+gap(4)+description(108)+gap(4)+labour(48)+gap(4)+materials(44)+~10pt gap+total(60) = 495pt
   const colW = {
     ref:         55,
     property:    95,
     date:        55,
-    description: 120,
-    labour:      55,
-    materials:   55,
+    description: 108,
+    labour:      48,
+    materials:   44,
     total:       60,
   };
   const colX = {
