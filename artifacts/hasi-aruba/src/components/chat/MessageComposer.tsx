@@ -1,8 +1,10 @@
 import React, { useState, useRef, useEffect, useCallback } from 'react';
-import { Send, Paperclip, X, Loader2, ShieldAlert, Sparkles } from 'lucide-react';
+import { Send, Paperclip, X, Loader2, ShieldAlert, Sparkles, Lock } from 'lucide-react';
 import { useI18n } from '@/contexts/i18n-context';
 import { PhotoAttachmentPreview } from './PhotoAttachmentPreview';
 import { requestAttachmentUploadUrl } from '@/lib/chat-hooks';
+import type { ChatAction } from './ChatActionMenu';
+import { ChatActionMenu } from './ChatActionMenu';
 
 const MAX_LENGTH = 2000;
 
@@ -24,7 +26,7 @@ interface MessageComposerProps {
    * Called on send (text message) or save (edit).
    * uploadTokenId is provided when a photo was successfully uploaded.
    */
-  onSend: (body: string, uploadTokenId?: string) => void;
+  onSend: (body: string, uploadTokenId?: string, messageType?: string) => void;
   onImproveWithAssist?: (draft: string, onApprove: (text: string) => void) => void;
   disabled?: boolean;
   /** Initial value — set when editing an existing message */
@@ -32,6 +34,19 @@ interface MessageComposerProps {
   /** When true, shows "Save" mode with a cancel banner */
   editMode?: boolean;
   onCancelEdit?: () => void;
+  /** Role of the sender — determines which action menu to show */
+  senderRole?: 'customer' | 'provider' | 'admin';
+  /** Current job status — passed to the action menu */
+  jobStatus?: string | null;
+  /** Called when the user picks an action from the action menu */
+  onAction?: (action: ChatAction) => void;
+  /** When true, composer is in internal-note mode (admin only) */
+  isInternalNote?: boolean;
+  /**
+   * 'marketplace' | 'direct' — passed through to ChatActionMenu.
+   * Status-change action is hidden for direct conversations.
+   */
+  conversationType?: 'marketplace' | 'direct';
 }
 
 export function MessageComposer({
@@ -43,6 +58,11 @@ export function MessageComposer({
   initialValue = '',
   editMode = false,
   onCancelEdit,
+  senderRole,
+  jobStatus,
+  onAction,
+  isInternalNote = false,
+  conversationType = 'marketplace',
 }: MessageComposerProps) {
   const { t } = useI18n();
   const [text, setText] = useState(initialValue);
@@ -125,13 +145,13 @@ export function MessageComposer({
 
     setSending(true);
     try {
-      await onSend(body, photo?.uploadTokenId ?? undefined);
+      await onSend(body, photo?.uploadTokenId ?? undefined, isInternalNote ? 'internal_note' : undefined);
       setText('');
       setPhoto(null);
     } finally {
       setSending(false);
     }
-  }, [text, photo, sending, onSend]);
+  }, [text, photo, sending, onSend, isInternalNote]);
 
   const handleKeyDown = useCallback(
     (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
@@ -148,19 +168,34 @@ export function MessageComposer({
     !sending &&
     !disabled;
 
+  const showActionMenu =
+    !editMode && (senderRole === 'provider' || senderRole === 'admin') && !!onAction;
+
   return (
     <div
       ref={composerRef}
       className="fixed left-0 right-0 z-20 bg-background border-t"
       style={{ bottom: 0, paddingBottom: 'env(safe-area-inset-bottom, 0px)' }}
     >
-      {/* Privacy reminder */}
-      <div className="flex items-start gap-2 px-4 pt-2 pb-1">
-        <ShieldAlert className="h-3.5 w-3.5 text-amber-500 shrink-0 mt-0.5" />
-        <p className="text-[11px] text-muted-foreground leading-snug">
-          {t('chat.privacyReminder')}
-        </p>
-      </div>
+      {/* Internal note banner */}
+      {isInternalNote && (
+        <div className="flex items-center gap-2 px-4 py-1.5 bg-amber-50 border-b border-amber-200">
+          <Lock className="h-3.5 w-3.5 text-amber-600 shrink-0" />
+          <span className="text-xs font-medium text-amber-700">
+            INTERNAL NOTE — only visible to admins
+          </span>
+        </div>
+      )}
+
+      {/* Privacy reminder (hidden in internal-note mode) */}
+      {!isInternalNote && (
+        <div className="flex items-start gap-2 px-4 pt-2 pb-1">
+          <ShieldAlert className="h-3.5 w-3.5 text-amber-500 shrink-0 mt-0.5" />
+          <p className="text-[11px] text-muted-foreground leading-snug">
+            {t('chat.privacyReminder')}
+          </p>
+        </div>
+      )}
 
       {/* Edit mode banner */}
       {editMode && (
@@ -193,8 +228,32 @@ export function MessageComposer({
 
       {/* Input row */}
       <div className="flex items-end gap-2 px-3 py-2">
-        {/* Attach photo button */}
+        {/* Action menu OR attach-photo button */}
         {!editMode && (
+          showActionMenu ? (
+            <ChatActionMenu
+              senderRole={senderRole as 'provider' | 'admin'}
+              jobStatus={jobStatus}
+              isInternalNote={isInternalNote}
+              onAction={onAction!}
+              disabled={disabled}
+              conversationType={conversationType}
+            />
+          ) : (
+            <button
+              type="button"
+              onClick={() => fileRef.current?.click()}
+              disabled={disabled || !!photo}
+              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full border bg-muted hover:bg-muted/70 transition-colors disabled:opacity-40"
+              aria-label={t('chat.attachPhoto')}
+            >
+              <Paperclip className="h-4 w-4 text-muted-foreground" />
+            </button>
+          )
+        )}
+
+        {/* Attach photo button (alongside action menu for provider/admin) */}
+        {showActionMenu && !editMode && (
           <button
             type="button"
             onClick={() => fileRef.current?.click()}
@@ -205,6 +264,7 @@ export function MessageComposer({
             <Paperclip className="h-4 w-4 text-muted-foreground" />
           </button>
         )}
+
         <input
           ref={fileRef}
           type="file"
@@ -220,10 +280,14 @@ export function MessageComposer({
             value={text}
             onChange={(e) => setText(e.target.value.slice(0, MAX_LENGTH))}
             onKeyDown={handleKeyDown}
-            placeholder={t('chat.typeMessage')}
+            placeholder={isInternalNote ? 'Write an internal note…' : t('chat.typeMessage')}
             rows={1}
             disabled={disabled}
-            className="w-full resize-none rounded-2xl border bg-muted/40 px-3.5 py-2 text-sm leading-relaxed focus:outline-none focus:ring-2 focus:ring-secondary/30 focus:border-secondary/50 disabled:opacity-50 overflow-hidden"
+            className={`w-full resize-none rounded-2xl border px-3.5 py-2 text-sm leading-relaxed focus:outline-none focus:ring-2 disabled:opacity-50 overflow-hidden ${
+              isInternalNote
+                ? 'bg-amber-50 border-amber-200 focus:ring-amber-200/50 italic'
+                : 'bg-muted/40 focus:ring-secondary/30 focus:border-secondary/50'
+            }`}
             style={{ minHeight: 40, maxHeight: 140 }}
           />
           {text.length > MAX_LENGTH * 0.8 && (
@@ -250,7 +314,11 @@ export function MessageComposer({
           type="button"
           onClick={handleSend}
           disabled={!canSend}
-          className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-secondary text-secondary-foreground hover:bg-secondary/90 transition-colors disabled:opacity-40"
+          className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full transition-colors disabled:opacity-40 ${
+            isInternalNote
+              ? 'bg-amber-500 text-white hover:bg-amber-600'
+              : 'bg-secondary text-secondary-foreground hover:bg-secondary/90'
+          }`}
           aria-label={editMode ? t('chat.saveEdit') : t('chat.send')}
         >
           {sending ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />}

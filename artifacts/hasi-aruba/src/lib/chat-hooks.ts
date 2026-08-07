@@ -129,6 +129,7 @@ export function useSendMessage(
       body: string;
       clientMessageId?: string;
       uploadTokenIds?: string[];
+      messageType?: string;
     }) => {
       if (!conversationId) throw new Error('No conversation');
       return apiFetch<ChatMessage>(
@@ -139,6 +140,71 @@ export function useSendMessage(
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['messages', conversationId] });
+    },
+  });
+}
+
+// ── Conversation mute ─────────────────────────────────────────────────────────
+
+export interface MuteStatus {
+  muted: boolean;
+  mutedUntil: string | null;
+}
+
+export function useMuteStatus(
+  conversationId: string | null,
+  headers?: Record<string, string>,
+) {
+  return useQuery<MuteStatus | null>({
+    queryKey: ['mute-status', conversationId],
+    queryFn: () => {
+      if (!conversationId) throw new Error('No conversation');
+      return apiFetch<MuteStatus>(`/api/jobs/${conversationId}/mute-status`, {}, headers);
+    },
+    enabled: !!conversationId && !!headers, // only fetch when authenticated (not customer guest)
+    staleTime: 30_000,
+  });
+}
+
+export function useSetMute(
+  conversationId: string | null,
+  headers?: Record<string, string>,
+) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async (duration: '1h' | '8h' | 'indefinite' | null): Promise<MuteStatus> => {
+      if (!conversationId) throw new Error('No conversation');
+      const result = await apiFetch<MuteStatus>(
+        `/api/jobs/${conversationId}/mute`,
+        { method: 'POST', body: JSON.stringify(duration ? { duration } : {}) },
+        headers,
+      );
+      if (!result) throw new Error('Mute update failed');
+      return result;
+    },
+    onSuccess: (data) => {
+      queryClient.setQueryData(['mute-status', conversationId], data);
+    },
+  });
+}
+
+// ── Conversation actions (status change) ──────────────────────────────────────
+
+export function useConversationAction(
+  conversationId: string | null,
+  headers?: Record<string, string>,
+) {
+  return useMutation({
+    mutationFn: async (payload: { type: 'status'; status: string }) => {
+      if (!conversationId) throw new Error('No conversation');
+      if (payload.type === 'status') {
+        return apiFetch<{ ok: boolean; status: string }>(
+          `/api/jobs/${conversationId}/actions/status`,
+          { method: 'POST', body: JSON.stringify({ status: payload.status }) },
+          headers,
+        );
+      }
+      throw new Error(`Unknown action type: ${payload.type}`);
     },
   });
 }

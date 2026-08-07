@@ -1,5 +1,5 @@
 import React, { useState, useRef, useCallback } from 'react';
-import { Check, CheckCheck, Clock, AlertCircle, RotateCcw, Pencil, Trash2, Flag, MoreVertical } from 'lucide-react';
+import { Check, CheckCheck, Clock, AlertCircle, RotateCcw, Pencil, Trash2, Flag, MoreVertical, Lock } from 'lucide-react';
 import { format } from 'date-fns';
 import { useI18n } from '@/contexts/i18n-context';
 import { PhotoAttachmentPreview } from './PhotoAttachmentPreview';
@@ -91,10 +91,18 @@ export function MessageBubble({
     );
   }
 
+  const isInternalNote = message.messageType === 'internal_note';
   const hasMenu = (isSelf && (canEdit || onRemove)) || (!isSelf && onReport);
 
   return (
     <div className={`flex flex-col ${isSelf ? 'items-end' : 'items-start'} px-4 my-1`}>
+      {/* Internal note label */}
+      {isInternalNote && (
+        <div className={`flex items-center gap-1 mb-0.5 ${isSelf ? 'flex-row-reverse' : 'flex-row'}`}>
+          <Lock className="h-2.5 w-2.5 text-amber-500" />
+          <span className="text-[10px] font-medium text-amber-600 uppercase tracking-wide">Admin only</span>
+        </div>
+      )}
       <div
         className={`relative max-w-[80%] sm:max-w-[60%] group select-none`}
         onPointerDown={handlePointerDown}
@@ -105,7 +113,9 @@ export function MessageBubble({
         {/* Bubble */}
         <div
           className={`rounded-2xl px-3.5 py-2.5 text-sm leading-relaxed shadow-sm ${
-            isSelf
+            isInternalNote
+              ? 'bg-amber-50 border border-amber-200 rounded-br-md italic text-amber-900'
+              : isSelf
               ? 'bg-secondary text-secondary-foreground rounded-br-md'
               : 'bg-card border rounded-bl-md text-foreground'
           }`}

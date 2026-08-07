@@ -827,6 +827,7 @@ export default function AdminDirectAssignmentDetailPage() {
             conversation={conversation}
             showBack
             onBack={() => setActiveTab('details')}
+            authHeaders={authHeaders}
           />
           <div className="flex-1 relative overflow-hidden">
             <ChatView
@@ -834,6 +835,7 @@ export default function AdminDirectAssignmentDetailPage() {
               conversation={conversation}
               currentSenderType="admin"
               authHeaders={authHeaders}
+              conversationType="direct"
             />
           </div>
         </div>

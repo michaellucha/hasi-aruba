@@ -12,6 +12,7 @@ import {
   useMarkMessageRead,
   useChatStream,
   requestAttachmentUploadUrl,
+  useConversationAction,
 } from '@/lib/chat-hooks';
 import { MessageBubble } from './MessageBubble';
 import { SystemMessage } from './SystemMessage';
@@ -20,6 +21,7 @@ import { NewMessagesDivider } from './NewMessagesDivider';
 import { MessageComposer } from './MessageComposer';
 import { ReportMessageModal } from './ReportMessageModal';
 import type { Conversation, ChatMessage, MessagesPage } from './types';
+import type { ChatAction } from './ChatActionMenu';
 
 // Approximate height of the fixed composer (px)
 const COMPOSER_HEIGHT = 140;
@@ -35,6 +37,12 @@ interface ChatViewProps {
   guestToken?: string;
   /** Provider / admin auth headers — used for fetch-based SSE and API calls */
   authHeaders?: Record<string, string>;
+  /**
+   * 'marketplace' | 'direct' — controls which action-menu items are available.
+   * Status changes from chat are only supported for marketplace conversations.
+   * Defaults to 'marketplace' when omitted.
+   */
+  conversationType?: 'marketplace' | 'direct';
 }
 
 export function ChatView({
@@ -43,9 +51,16 @@ export function ChatView({
   currentSenderType,
   guestToken,
   authHeaders,
+  conversationType = 'marketplace',
 }: ChatViewProps) {
   const { t } = useI18n();
   const queryClient = useQueryClient();
+
+  // ── Internal note state (admin only) ────────────────────────────────────────
+  const [isInternalNote, setIsInternalNote] = useState(false);
+
+  // ── Action error (shown in chat area for failed actions) ─────────────────────
+  const [actionError, setActionError] = useState<string | null>(null);
 
   const scrollRef = useRef<HTMLDivElement>(null);
   const prevScrollHeightRef = useRef<number>(0);
@@ -73,6 +88,7 @@ export function ChatView({
   } = useJobMessages(conversationId, effectiveHeaders);
 
   const sendMessage = useSendMessage(conversationId, effectiveHeaders);
+  const conversationAction = useConversationAction(conversationId, effectiveHeaders);
   const editMessage = useEditMessage(conversationId, effectiveHeaders);
   const removeMessage = useRemoveMessage(conversationId, effectiveHeaders);
   const reportMessage = useReportMessage(conversationId, effectiveHeaders);
@@ -201,16 +217,43 @@ export function ChatView({
 
   // ── Send / Edit / Remove / Report ──────────────────────────────────────────
   const handleSend = useCallback(
-    async (body: string, uploadTokenId?: string) => {
+    async (body: string, uploadTokenId?: string, messageType?: string) => {
       const clientMessageId = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
       await sendMessage.mutateAsync({
         body,
         clientMessageId,
         uploadTokenIds: uploadTokenId ? [uploadTokenId] : undefined,
+        messageType,
       });
+      // Reset internal note mode after sending a note
+      if (messageType === 'internal_note') setIsInternalNote(false);
       setTimeout(scrollToBottom, 50);
     },
     [sendMessage, scrollToBottom],
+  );
+
+  // ── Chat action menu handler ─────────────────────────────────────────────────
+  const handleChatAction = useCallback(
+    async (action: ChatAction) => {
+      if (action.type === 'toggle_internal_note') {
+        setIsInternalNote((v) => !v);
+        setActionError(null);
+        return;
+      }
+      if (action.type === 'change_status') {
+        setActionError(null);
+        try {
+          await conversationAction.mutateAsync({ type: 'status', status: action.status });
+        } catch (err: unknown) {
+          const msg = err instanceof Error ? err.message : String(err);
+          setActionError(`Could not update status: ${msg}`);
+          // Auto-clear after 6 s
+          setTimeout(() => setActionError(null), 6000);
+        }
+        return;
+      }
+    },
+    [conversationAction],
   );
 
   const handleEditSave = useCallback(
@@ -362,6 +405,14 @@ export function ChatView({
         </button>
       )}
 
+      {/* Action error toast */}
+      {actionError && (
+        <div className="absolute bottom-36 left-4 right-4 z-30 flex items-center gap-2 rounded-xl bg-destructive/10 border border-destructive/20 px-3.5 py-2.5 text-xs text-destructive shadow-sm">
+          <span className="flex-1">{actionError}</span>
+          <button onClick={() => setActionError(null)} className="shrink-0 opacity-60 hover:opacity-100">✕</button>
+        </div>
+      )}
+
       {/* Composer */}
       <MessageComposer
         conversationId={conversationId}
@@ -371,6 +422,11 @@ export function ChatView({
         initialValue={editingMessage?.body ?? ''}
         editMode={!!editingMessage}
         onCancelEdit={() => setEditingMessage(null)}
+        senderRole={currentSenderType === 'admin' ? 'admin' : currentSenderType === 'provider' ? 'provider' : 'customer'}
+        jobStatus={conversation.jobStatus}
+        onAction={currentSenderType !== 'customer' ? handleChatAction : undefined}
+        isInternalNote={isInternalNote && currentSenderType === 'admin'}
+        conversationType={conversationType}
       />
 
       {/* Report modal */}

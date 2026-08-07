@@ -12,8 +12,8 @@
  *  - Missing VAPID credentials do not crash startup — push is simply skipped.
  */
 import webpush from "web-push";
-import { db, notificationsTable, pushSubscriptionsTable, customerPushSubscriptionsTable, customerRequestsTable, jobConversationsTable, jobConversationParticipantsTable, directAssignmentsTable, providerProfilesTable, providerAccountsTable, adminAccountsTable } from "@workspace/db";
-import { eq, and, sql } from "drizzle-orm";
+import { db, notificationsTable, pushSubscriptionsTable, customerPushSubscriptionsTable, customerRequestsTable, jobConversationsTable, jobConversationParticipantsTable, directAssignmentsTable, providerProfilesTable, providerAccountsTable, adminAccountsTable, conversationMutesTable } from "@workspace/db";
+import { eq, and, sql, isNull, gt } from "drizzle-orm";
 import { generateId } from "./tokens";
 import { logger } from "./logger";
 import { activeChatViewers } from "./chatService";
@@ -373,9 +373,26 @@ async function _fireChatPush(
       : `${messageCount} new messages about ${jobRef}`;
   const body = "Tap to view";
 
+  // Pre-fetch active mutes for this conversation to skip muted participants
+  const now = new Date();
+  const mutes = await db
+    .select({ participantId: conversationMutesTable.participantId, mutedUntil: conversationMutesTable.mutedUntil })
+    .from(conversationMutesTable)
+    .where(
+      and(
+        eq(conversationMutesTable.conversationId, conversationId),
+        // muted_until IS NULL (indefinite) OR muted_until > now (still active)
+        sql`(${conversationMutesTable.mutedUntil} IS NULL OR ${conversationMutesTable.mutedUntil} > ${now.toISOString()})`,
+      ),
+    );
+  const mutedParticipantIds = new Set(mutes.map((m) => m.participantId));
+
   for (const participant of participants) {
     // Skip participants who currently have the conversation open
     if (activeChatViewers.has(`${conversationId}:${participant.id}`)) continue;
+
+    // Skip muted participants (they opted out of normal-level pushes)
+    if (mutedParticipantIds.has(participant.id)) continue;
 
     // Build per-participant CTA URL (specific to their role and job type)
     let url: string;

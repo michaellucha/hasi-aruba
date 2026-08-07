@@ -22,9 +22,13 @@ import {
   jobChatAdminAccessTable,
   customerRequestsTable,
   mediaUploadTokensTable,
+  conversationMutesTable,
+  jobsTable,
+  jobStatusHistoryTable,
+  requestStatusHistoryTable,
 } from "@workspace/db";
 import { ObjectNotFoundError } from "../lib/objectStorage";
-import { eq, and, lt, sql, desc, inArray } from "drizzle-orm";
+import { eq, and, lt, sql, desc, inArray, isNull } from "drizzle-orm";
 import { verifyToken, extractBearerToken } from "../lib/auth";
 import {
   registerSse,
@@ -35,6 +39,7 @@ import {
   markConversationReadOnly,
   addActiveViewer,
   removeActiveViewer,
+  publishJobEvent,
 } from "../lib/chatService";
 import { notifyChatMessage } from "../lib/notify";
 import { generateId } from "../lib/tokens";
@@ -1152,6 +1157,207 @@ router.post("/:jobId/conversations/admin-access", async (req: Request, res: Resp
   const serialized = messages.map((m) => serializeMessage(m, []));
 
   res.json({ conversation, messages: serialized });
+});
+
+// ── Conversation mute ─────────────────────────────────────────────────────────
+
+/**
+ * GET /api/jobs/:conversationId/mute-status
+ * Returns current mute state for the calling participant.
+ */
+router.get("/:jobId/mute-status", async (req: Request, res: Response) => {
+  const ctx = await authorizeConversation(req, res);
+  if (!ctx) return;
+
+  const [mute] = await db
+    .select()
+    .from(conversationMutesTable)
+    .where(eq(conversationMutesTable.participantId, ctx.participant.id))
+    .limit(1);
+
+  const now = new Date();
+  const isMuted = !!mute && (!mute.mutedUntil || mute.mutedUntil > now);
+  res.json({ muted: isMuted, mutedUntil: mute?.mutedUntil?.toISOString() ?? null });
+});
+
+/**
+ * POST /api/jobs/:conversationId/mute
+ * Body: { duration: '1h' | '8h' | 'indefinite' } to mute, or {} to unmute.
+ */
+router.post("/:jobId/mute", async (req: Request, res: Response) => {
+  const ctx = await authorizeConversation(req, res);
+  if (!ctx) return;
+
+  const { duration } = req.body as { duration?: '1h' | '8h' | 'indefinite' };
+
+  if (!duration) {
+    // Unmute: delete the mute row
+    await db
+      .delete(conversationMutesTable)
+      .where(eq(conversationMutesTable.participantId, ctx.participant.id));
+    res.json({ muted: false, mutedUntil: null });
+    return;
+  }
+
+  let mutedUntil: Date | null = null;
+  if (duration === '1h') mutedUntil = new Date(Date.now() + 60 * 60 * 1000);
+  else if (duration === '8h') mutedUntil = new Date(Date.now() + 8 * 60 * 60 * 1000);
+  // 'indefinite' → mutedUntil remains null
+
+  await db
+    .insert(conversationMutesTable)
+    .values({
+      id: generateId(),
+      conversationId: ctx.conversation.id,
+      participantId: ctx.participant.id,
+      mutedUntil,
+    })
+    .onConflictDoUpdate({
+      target: [conversationMutesTable.conversationId, conversationMutesTable.participantId],
+      set: { mutedUntil, createdAt: new Date() },
+    });
+
+  res.json({ muted: true, mutedUntil: mutedUntil?.toISOString() ?? null });
+});
+
+// ── Conversation actions ───────────────────────────────────────────────────────
+
+/**
+ * Statuses a provider can set from within the chat composer.
+ * Intentionally narrow: only in-transit quick updates.
+ * Completion, cancellation, and inspection flows each have dedicated endpoints
+ * with their own side-effects and must not be triggered from here.
+ */
+const PROVIDER_CHAT_STATUS_ALLOWLIST = new Set([
+  "on_my_way",
+  "arrived",
+  "work_started",
+]);
+
+/**
+ * Statuses an admin/staff can set from within the chat composer.
+ * Terminal states (completed, cancelled) and confirmation-requiring states
+ * (completion_pending) are excluded — they have dedicated workflows.
+ */
+const ADMIN_CHAT_STATUS_ALLOWLIST = new Set([
+  "under_review",
+  "options_available",
+  "provider_selected",
+  "inspection_scheduled",
+  "work_in_progress",
+  "issue_reported",
+]);
+
+/**
+ * POST /api/jobs/:conversationId/actions/status
+ * Provider or admin changes job/request status from within the chat.
+ * Body: { status: string }
+ *
+ * Only marketplace conversations (conv.requestId non-null) are supported.
+ * Direct-assignment conversations return 400 — they have a different status flow.
+ * Each role is limited to an explicit allowlist; arbitrary strings are rejected.
+ */
+router.post("/:jobId/actions/status", async (req: Request, res: Response) => {
+  const ctx = await authorizeConversation(req, res);
+  if (!ctx) return;
+
+  const { status } = req.body as { status: string };
+  if (!status || typeof status !== "string") {
+    res.status(400).json({ error: "status is required" });
+    return;
+  }
+
+  const conv = ctx.conversation;
+
+  // Direct-assignment conversations are not supported — they have a different lifecycle
+  if (!conv.requestId) {
+    res.status(400).json({
+      error: "Status changes via chat are only available for marketplace conversations. Direct assignment jobs have a separate status workflow.",
+    });
+    return;
+  }
+
+  // Provider: update their own job's status
+  if (ctx.caller.role === "provider" && ctx.caller.providerId) {
+    if (!PROVIDER_CHAT_STATUS_ALLOWLIST.has(status)) {
+      res.status(400).json({
+        error: `'${status}' cannot be set from chat. Allowed quick-status values: ${[...PROVIDER_CHAT_STATUS_ALLOWLIST].join(", ")}.`,
+      });
+      return;
+    }
+
+    const [job] = await db
+      .select({ id: jobsTable.id, status: jobsTable.status })
+      .from(jobsTable)
+      .where(
+        and(
+          eq(jobsTable.requestId, conv.requestId),
+          eq(jobsTable.providerId, ctx.caller.providerId),
+        ),
+      )
+      .limit(1);
+
+    if (!job) {
+      res.status(404).json({ error: "Job not found for this provider in this conversation." });
+      return;
+    }
+
+    await db.update(jobsTable).set({ status }).where(eq(jobsTable.id, job.id));
+    await db.insert(jobStatusHistoryTable).values({
+      id: generateId(),
+      jobId: job.id,
+      status,
+      changedBy: ctx.caller.providerId,
+    });
+
+    // Post system event to the provider-side conversation
+    publishJobEvent({
+      requestId: conv.requestId,
+      providerId: ctx.caller.providerId,
+      side: "provider",
+      eventKey: `status_chat:${job.id}:${status}:${Date.now()}`,
+      body: `Status updated: ${status.replace(/_/g, " ")}`,
+      notificationLevel: "silent",
+    }).catch(() => {});
+
+    res.json({ ok: true, status });
+    return;
+  }
+
+  // Admin / staff: update the customer request status
+  if (ctx.caller.role === "admin" || ctx.caller.role === "staff") {
+    if (!ADMIN_CHAT_STATUS_ALLOWLIST.has(status)) {
+      res.status(400).json({
+        error: `'${status}' cannot be set from chat. Allowed admin values: ${[...ADMIN_CHAT_STATUS_ALLOWLIST].join(", ")}.`,
+      });
+      return;
+    }
+
+    await db
+      .update(customerRequestsTable)
+      .set({ status })
+      .where(eq(customerRequestsTable.id, conv.requestId));
+
+    await db.insert(requestStatusHistoryTable).values({
+      id: generateId(),
+      requestId: conv.requestId,
+      status,
+      changedBy: ctx.caller.userId ?? "admin",
+    });
+
+    publishJobEvent({
+      requestId: conv.requestId,
+      side: "both",
+      eventKey: `admin_status_chat:${conv.requestId}:${status}:${Date.now()}`,
+      body: `Request status: ${status.replace(/_/g, " ")}`,
+      notificationLevel: "silent",
+    }).catch(() => {});
+
+    res.json({ ok: true, status });
+    return;
+  }
+
+  res.status(403).json({ error: "Action not permitted for your role in this conversation." });
 });
 
 export default router;

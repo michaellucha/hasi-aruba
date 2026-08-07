@@ -381,6 +381,7 @@ export default function ProviderJobDetailPage() {
             conversation={conversation}
             showBack
             onBack={() => setActiveTab('details')}
+            authHeaders={authHeaders}
           />
           <div className="flex-1 relative overflow-hidden">
             <ChatView
