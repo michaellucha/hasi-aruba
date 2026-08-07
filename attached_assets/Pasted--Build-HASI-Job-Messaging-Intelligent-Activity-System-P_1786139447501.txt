@@ -1,0 +1,1402 @@
+# Build HASI Job Messaging & Intelligent Activity System
+
+Please first inspect the existing HASI codebase, database schema, authentication/roles, HASI Direct workflow, HASI Public workflow, provider dashboards, customer/guest flow, admin dashboard, job/request statuses, notification system, and existing fee/payment logic.
+
+Do NOT rebuild or replace working HASI functionality unnecessarily.
+
+The goal is to build a production-ready, mobile-first messaging system deeply integrated into HASI jobs. It should feel as familiar and fast as WhatsApp, but be more intelligent because conversations are connected directly to HASI requests, job statuses, approvals, pricing, schedules, and activity.
+
+This system must be designed so the same architecture can later support a HASI mobile app/PWA without having to rebuild messaging from scratch.
+
+## 1. CORE CONCEPT
+
+Messaging is JOB-BASED.
+
+Every active conversation must belong to a specific HASI request/job.
+
+However, users should NOT need to open individual jobs to check messages.
+
+Create a central Messages/Inbox area that aggregates all conversations the logged-in user has permission to access.
+
+Therefore:
+
+ONE JOB → SEPARATE CONVERSATIONS → CENTRAL INBOX
+
+The job page and the Inbox must open the SAME conversation. Never create duplicate chats.
+
+## 2. CONVERSATION TYPES
+
+For HASI Direct:
+
+Once a provider is assigned/accepts the job, create/activate:
+
+Provider ↔ HASI conversation
+
+For HASI Public:
+
+Immediately after the customer/guest creates the request, create:
+
+Customer ↔ HASI conversation
+
+Once HASI selects/awards the job to a provider, also create/activate:
+
+Provider ↔ HASI conversation
+
+These are SEPARATE conversations connected to the SAME job.
+
+Do NOT make this a group chat between customer, provider and admin.
+
+The customer must never automatically see internal provider/admin discussions.
+
+The provider must never automatically see private customer/admin discussions.
+
+HASI admins sit in the middle and can access both conversations.
+
+Do not create provider chats merely because providers can see a Public request or submitted interest/offer. The operational Provider ↔ HASI chat should activate only when that provider is actually selected/assigned according to the existing HASI workflow.
+
+## 3. ADMIN MASTER INBOX
+
+Authorized HASI admins must be able to access ALL HASI conversations.
+
+Create a permanent Messages section in the admin navigation/sidebar.
+
+Display an unread badge, for example:
+
+Messages ④
+
+Admin Inbox should support:
+
+Search
+
+Unread
+
+Active jobs
+
+Completed jobs
+
+Customer conversations
+
+Provider conversations
+
+HASI Direct
+
+HASI Public
+
+Search should work using relevant available data such as:
+
+Job/request number
+
+Customer name
+
+Provider/business name
+
+Service/category
+
+Location
+
+The admin should be able to open any conversation and see its complete history.
+
+IMPORTANT:
+
+Chats belong to HASI/the job, NOT to an individual administrator.
+
+If Admin A was handling a conversation and Admin B later opens it, Admin B must see the complete conversation and be able to continue it.
+
+Internally record which admin sent each HASI message.
+
+For example:
+
+sent_by_admin_id
+sent_by_admin_name
+timestamp
+
+For customers/providers, normal admin messages can appear as:
+
+HASI Support
+
+unless the existing product design has a better appropriate identity.
+
+Admins should still internally be able to see:
+
+Sent by Michael
+Sent by Admin X
+
+etc.
+
+## 4. PROVIDER INBOX
+
+Providers need a central Messages section.
+
+A provider with 15 jobs should NOT need to manually enter every job to check communication.
+
+Inbox example:
+
+AC not cooling — Noord
+#HASI-1042 · HASI Direct
+HASI: "The additional labor was approved."
+2 min · 2 unread
+
+Shower drain blocked — Palm Beach
+#HASI-1038 · HASI Public
+Status changed → Scheduled
+25 min
+
+Outlet not working — Oranjestad
+#HASI-1029
+You: "I'll be there around 3 PM."
+Yesterday
+
+Sort conversations primarily by latest meaningful message/activity.
+
+Unread conversations should be visually obvious.
+
+Provide search/filtering where appropriate.
+
+A "Message HASI" button inside a job should open this exact same conversation.
+
+## 5. HASI PUBLIC CUSTOMER/GUEST INBOX
+
+HASI Public customers/guests should also have messaging.
+
+For customers with one request, accessing the conversation from the request should be extremely simple.
+
+For customers with multiple requests, provide a Messages inbox similar to:
+
+AC not cooling
+HASI: Your provider is on the way
+1 unread
+
+Plumbing repair
+You: Thank you!
+Yesterday
+
+Door lock replacement
+HASI: Service completed
+Aug 2
+
+Customer conversations are always:
+
+Customer ↔ HASI
+
+Do not expose internal provider/admin conversation content.
+
+The customer experience should remain simple. Customers should not need to understand HASI's internal provider/admin workflow.
+
+## 6. WHATSAPP-LIKE EXPERIENCE
+
+The actual conversation interface should feel modern, extremely clean and familiar.
+
+Implement, where technically appropriate:
+
+Real-time message delivery
+
+Message bubbles
+
+Timestamps
+
+Unread state
+
+Delivered/read state
+
+Typing indicator
+
+Automatic scrolling behavior
+
+Date separators
+
+Photo/image attachments
+
+Video/file attachments where appropriate
+
+Attachment preview
+
+Message input/composer
+
+Responsive mobile keyboard behavior
+
+Unread divider
+
+Load older messages efficiently
+
+Optimistic sending where safe
+
+Sending/error/retry state
+
+Do not copy WhatsApp branding or appearance exactly. Use HASI's existing design system and branding.
+
+The goal is familiarity, not imitation.
+
+## 7. MOBILE-FIRST DESIGN
+
+Build the messaging UI mobile-first.
+
+HASI is currently web-based, but we intend for HASI to be highly usable as an app/PWA/native application later.
+
+On mobile, opening a conversation should feel almost full-screen.
+
+Suggested conversation header:
+
+←
+AC not cooling
+#HASI-1042 · In Progress
+View Job
+
+Keep important job context accessible without taking excessive screen space.
+
+On desktop, use an efficient inbox/conversation layout if it fits the existing HASI dashboard.
+
+Do not create a desktop-only chat widget that will need to be rebuilt for mobile later.
+
+## 8. INTELLIGENT JOB ACTIVITY INSIDE CHAT
+
+This is one of the most important requirements.
+
+The chat is NOT only human messages.
+
+Important job activity should automatically appear in the conversation timeline as structured SYSTEM EVENTS.
+
+Example:
+
+Provider:
+I inspected the AC. The capacitor needs replacement.
+
+SYSTEM EVENT
+Status changed
+On Site → Waiting for Approval
+2:43 PM
+
+SYSTEM EVENT
+Labor updated
+AWG 150 → AWG 185
+Waiting for HASI approval
+
+HASI Admin:
+The new labor amount has been approved.
+
+SYSTEM EVENT
+Labor approved
+AWG 185
+Approved by HASI
+
+These system events must come from actual HASI data/actions.
+
+Do NOT duplicate business logic by manually maintaining separate "chat statuses."
+
+The job/request remains the source of truth.
+
+## 9. SYSTEM EVENT TYPES
+
+Review the existing HASI workflow and connect meaningful existing actions to messaging.
+
+Potential events include:
+
+Provider assigned
+
+Provider accepted
+
+Provider declined
+
+Appointment scheduled
+
+Appointment changed
+
+Provider on the way
+
+Provider arrived/on site
+
+Work started
+
+Status changed
+
+Estimate submitted
+
+Estimate changed
+
+Labor amount changed
+
+Additional work requested
+
+Approval requested
+
+Approval granted
+
+Approval rejected
+
+Job paused
+
+Job resumed
+
+Job completed
+
+Job cancelled
+
+Payment-related milestone
+
+Relevant HASI fee event where provider visibility is appropriate
+
+Customer added information
+
+Relevant attachment added
+
+Do NOT blindly implement events that don't exist in the current HASI workflow.
+
+First inspect the existing system and map these concepts to existing states/actions.
+
+## 10. VISIBILITY RULES FOR SYSTEM EVENTS
+
+Every system event must have an audience/visibility policy.
+
+Examples:
+
+admin_only
+
+provider_visible
+
+customer_visible
+
+provider_and_admin
+
+customer_and_admin
+
+all_relevant_parties
+
+Do NOT expose internal HASI information simply because an event exists.
+
+Especially protect:
+
+Internal notes
+
+Internal margins
+
+Internal calculations
+
+Admin-only decisions
+
+Private customer information
+
+Provider information the customer does not need
+
+Financial information that a particular role should not see
+
+Internal HASI fee information unless the current business rules explicitly allow that role to see it.
+
+Enforce visibility on the SERVER, not merely by hiding UI elements.
+
+## 11. CUSTOMER-FRIENDLY AUTOMATIC UPDATES
+
+Relevant provider/job activity should be able to generate customer-friendly system updates without exposing the internal Provider ↔ HASI conversation.
+
+Example:
+
+Provider changes actual job status to:
+
+On My Way
+
+Provider/Admin conversation receives:
+
+SYSTEM
+Status changed
+Assigned → On My Way
+Changed by Provider
+
+Customer/HASI conversation receives:
+
+Your provider is on the way
+Your service provider is heading to your location.
+
+Provider changes status:
+
+Arrived
+
+Customer receives:
+
+Your provider has arrived.
+
+Provider/HASI marks work completed:
+
+Customer receives:
+
+Service completed
+Your service provider has marked the work as completed.
+[View service details]
+
+Use customer-friendly language rather than exposing raw internal database status names.
+
+## 12. CHAT ACTIONS CONNECTED TO THE JOB
+
+Design the architecture so structured job actions can be initiated conveniently from the conversation.
+
+Where appropriate, add a + or action menu near the composer.
+
+Possible actions depending on role/permissions:
+
+Photo
+
+File
+
+Update labor
+
+Submit/update estimate
+
+Change status
+
+Schedule/update appointment
+
+Request approval
+
+Review approval
+
+Do NOT give users actions they are not authorized to perform.
+
+These actions must update the actual job/request.
+
+After successful completion, insert the corresponding system event into the conversation automatically.
+
+Example:
+
+Provider chooses:
+
+Change Status → On My Way
+
+Actual job status changes.
+
+Then the timeline automatically receives:
+
+Provider is on the way
+Status updated · 3:42 PM
+
+Never create a situation where the chat says one status and the job database says another.
+
+## 13. NOTIFICATION STRATEGY
+
+We want real-time messaging without notification spam.
+
+Create notification levels such as:
+
+SILENT
+
+NORMAL
+
+CRITICAL / ACTION REQUIRED
+
+NORMAL:
+
+Human-to-human message received.
+
+If recipient is not actively viewing that exact conversation, generate an in-app notification/unread indicator and use the existing notification infrastructure where appropriate.
+
+If browser/PWA push infrastructure already exists, integrate with it safely.
+
+Do not fake push notifications if infrastructure does not currently exist. Build the notification architecture so push/mobile notifications can be added cleanly later.
+
+SILENT:
+
+Routine system activity that should appear live in the conversation but should not create a disruptive notification.
+
+Example:
+
+Status changed from Accepted → In Progress.
+
+CRITICAL / ACTION REQUIRED:
+
+Important events requiring attention.
+
+Examples:
+
+Estimate awaiting approval
+
+Labor change awaiting approval
+
+Appointment changed significantly
+
+Job cancelled
+
+Important payment/approval action
+
+Critical job issue
+
+These may generate stronger notification treatment.
+
+## 14. PREVENT NOTIFICATION SPAM
+
+Do NOT generate a push notification for every system event.
+
+Rules:
+
+If the recipient is currently actively viewing the exact conversation, do not send an unnecessary external/push notification.
+
+Update the conversation in real time instead.
+
+Human messages normally create notifications when the recipient is away.
+
+Routine system events should usually be silent.
+
+Important actionable events can notify.
+
+Where possible, group multiple messages received within a very short period instead of generating excessive notifications.
+
+Example:
+
+Instead of 5 notifications:
+
+Michael: Hi
+Michael: I checked it
+Michael: The capacitor
+Michael: needs replacing
+Michael: Can I update labor?
+
+Prefer a grouped notification behavior where technically feasible.
+
+## 15. UNREAD COUNTS
+
+Unread counts must work reliably.
+
+Support:
+
+Unread messages per conversation
+
+Total unread messages for Messages navigation
+
+Admin unread state
+
+Provider unread state
+
+Customer unread state
+
+Reading a conversation should update the user's read position/state appropriately.
+
+Do not globally mark a conversation read for everyone just because one admin viewed it.
+
+Read state should be per user/participant where necessary.
+
+## 16. NOTIFICATION DEEP LINKS
+
+Notifications should take the user directly to the correct conversation.
+
+Example:
+
+HASI
+AC Repair #HASI-1042
+
+Michael sent you a message:
+"I inspected the unit and..."
+
+Tapping/opening it should navigate directly to that job conversation.
+
+Design routing/deep-link structure so it can later work with a mobile application as well.
+
+## 17. MUTING
+
+Allow appropriate users to mute normal notifications for a conversation.
+
+Muting should NOT necessarily suppress truly critical/action-required HASI events.
+
+Make this distinction clear in the architecture.
+
+## 18. ATTACHMENTS
+
+Support secure attachments.
+
+At minimum, where existing storage infrastructure allows:
+
+Images/photos
+
+Relevant documents/files
+
+Videos if technically reasonable within the existing infrastructure
+
+Validate:
+
+File type
+
+File size
+
+Authorization
+
+Ownership/access
+
+Never expose attachment URLs that bypass HASI authorization if that would create a privacy/security problem.
+
+Attachments should remain associated with the message/job.
+
+## 19. AUDITABILITY
+
+Messaging is also part of the permanent job history.
+
+Store:
+
+Message ID
+
+Conversation ID
+
+Job/request ID
+
+Sender user ID
+
+Sender role
+
+Message type
+
+Content
+
+Timestamp
+
+Edit state if editing is allowed
+
+Deletion state if deletion is allowed
+
+Attachment references
+
+Read information
+
+Relevant system-event metadata
+
+System events should be immutable.
+
+Do not allow users to edit/delete generated system events.
+
+For normal human messages, use conservative rules. If editing/deleting is implemented, preserve appropriate audit metadata for admins.
+
+## 20. INTERNAL ADMIN NOTES
+
+If HASI already has internal notes, preserve them.
+
+If adding internal notes inside the messaging interface makes sense, they must be VERY clearly distinguished from customer/provider-visible messages.
+
+Example:
+
+INTERNAL NOTE
+Only HASI admins can see this.
+
+Never allow an internal note to accidentally be delivered as a customer/provider message.
+
+Use server-side permission enforcement.
+
+## 21. DATABASE / ARCHITECTURE
+
+Do not create a fragile feature tied only to frontend state.
+
+Build proper persistent messaging architecture.
+
+A reasonable model may include concepts such as:
+
+conversations
+
+conversation_participants
+
+messages
+
+message_attachments
+
+message_reads / participant_last_read
+
+system_events or typed messages
+
+notification_preferences
+
+Do not blindly use these exact table names if the existing architecture suggests something better.
+
+Each conversation should reference the relevant job/request.
+
+Messages should support typed content such as:
+
+text
+
+attachment
+
+system_event
+
+action_card
+
+internal_note
+
+System events should store structured metadata rather than only pre-rendered text where possible.
+
+For example:
+
+event_type: status_changed
+
+from_status
+
+to_status
+
+actor_id
+
+actor_role
+
+job_id
+
+created_at
+
+visibility
+
+Then the UI can render appropriate role-specific/customer-friendly text.
+
+## 22. REAL-TIME ARCHITECTURE
+
+Inspect what the current HASI/Replit application already uses.
+
+Use the most appropriate reliable real-time approach supported by the existing stack.
+
+This may be WebSockets, Socket.IO, SSE, database realtime subscriptions, or another existing mechanism.
+
+Do not introduce a large unnecessary dependency if the existing architecture already supports real-time functionality.
+
+Real-time events should cover where appropriate:
+
+New message
+
+Message delivered/read
+
+Typing state
+
+New system event
+
+Unread count update
+
+Conversation list update
+
+Relevant job change
+
+Make reconnect behavior resilient.
+
+Do not lose messages when a real-time connection temporarily drops.
+
+Database persistence is authoritative; realtime delivery is an enhancement.
+
+## 23. AUTHORIZATION / SECURITY
+
+This is critical.
+
+Never trust conversation IDs from the client.
+
+Every conversation/message endpoint must verify that the authenticated user is authorized to access that conversation.
+
+Rules generally:
+
+Admin:
+Can access all conversations allowed by admin role.
+
+Provider:
+Can only access Provider ↔ HASI conversations for jobs assigned/awarded to that provider.
+
+Customer:
+Can only access Customer ↔ HASI conversations for their own HASI Public requests.
+
+Never rely only on frontend hiding.
+
+Validate authorization server-side for:
+
+Reading messages
+
+Sending messages
+
+Downloading/viewing attachments
+
+Marking read
+
+Performing chat actions
+
+Viewing system events
+
+Searching conversations
+
+Real-time channel subscription
+
+## 24. PRIVACY
+
+Never expose unnecessary personal contact information.
+
+The purpose of HASI messaging is partly to keep communication inside HASI.
+
+Providers should not need the administrator's personal WhatsApp number.
+
+Customers should not automatically receive provider private contact details.
+
+Admins should not accidentally expose private information through automated system events.
+
+Use existing HASI privacy/business rules.
+
+## 25. COMPLETED JOBS
+
+Completed jobs should retain their conversation/history.
+
+Do not delete the conversation when a job is completed.
+
+Move it naturally into completed/archive history.
+
+It should remain searchable and accessible according to permissions.
+
+If sending new messages on old/completed jobs should be restricted, determine the best behavior based on the existing HASI workflow and implement a clear state.
+
+## 26. EMPTY CHAT PREVENTION
+
+Do not flood inboxes with unnecessary empty conversations.
+
+HASI Direct:
+
+Activate Provider ↔ HASI conversation when provider assignment/acceptance reaches the appropriate point in the existing workflow.
+
+HASI Public:
+
+Customer ↔ HASI exists from request creation.
+
+Provider ↔ HASI activates only when the provider is actually selected/awarded/assigned.
+
+Providers merely viewing or bidding on a public request should NOT create operational chats.
+
+## 27. UI QUALITY
+
+This must feel like a core HASI product feature, not an admin template plugin.
+
+Use the existing HASI visual language.
+
+Priorities:
+
+Fast
+
+Clean
+
+Minimal
+
+Professional
+
+Touch friendly
+
+Excellent on mobile
+
+Clear unread indicators
+
+Clear message ownership
+
+Clear system events
+
+Clear action-required cards
+
+Clear job context
+
+Good loading states
+
+Good empty states
+
+Good error states
+
+Skeleton loading where appropriate
+
+Accessible tap targets
+
+Keyboard accessibility on desktop
+
+Responsive layout
+
+Do not overcrowd the conversation with giant cards for every minor status event.
+
+Routine activity should be compact.
+
+Action-required events may use more prominent cards.
+
+## 28. EXAMPLE PROVIDER CONVERSATION
+
+Header:
+
+AC not cooling
+#HASI-1042
+In Progress
+View Job
+
+Timeline:
+
+HASI
+Please inspect the outdoor unit as well.
+
+Provider
+I'm on site now.
+
+SYSTEM
+Provider arrived
+2:31 PM
+
+Provider
+The capacitor needs replacement.
+
+Provider
+[Photo]
+
+SYSTEM / ACTION
+Labor update requested
+
+Previous labor: AWG 150
+New labor: AWG 185
+
+Waiting for HASI approval
+
+HASI ADMIN
+Approved. You can continue.
+
+SYSTEM
+Labor update approved
+AWG 185
+
+Provider
+Perfect, continuing now.
+
+SYSTEM
+Work started
+2:49 PM
+
+## 29. EXAMPLE CUSTOMER CONVERSATION
+
+Header:
+
+AC not cooling
+#HASI-1042
+In Progress
+View Request
+
+Timeline:
+
+HASI
+Your service request has been received.
+
+Customer
+It also started making this noise this morning.
+
+Customer
+[Video]
+
+HASI
+Thank you. We've added this information to your request.
+
+SYSTEM
+Provider assigned
+
+SYSTEM
+Your provider is on the way.
+
+SYSTEM
+Your provider has arrived.
+
+SYSTEM
+Service in progress
+
+SYSTEM
+Service completed
+
+Your service has been marked as completed.
+
+[View service details]
+
+The customer does NOT see:
+
+Provider labor negotiations
+
+Internal HASI fees
+
+Admin notes
+
+Internal provider instructions
+
+Private provider conversation
+
+## 30. ADMIN EXPERIENCE
+
+Admin Messages should become the communication control center.
+
+Desktop may use:
+
+Conversation list | Active conversation
+
+The list should show:
+
+Avatar/icon
+
+Customer/provider name or job context
+
+Service
+
+Job number
+
+HASI Direct/Public indicator
+
+Latest message/activity preview
+
+Timestamp
+
+Unread count
+
+Action-required indicator where relevant
+
+The active conversation should show:
+
+Job header
+
+Participant identity
+
+Status
+
+Conversation
+
+Attachments
+
+Relevant job actions
+
+Link to full job
+
+Admins should be able to switch between:
+
+Customer conversation
+
+Provider conversation
+
+for the same HASI Public job without confusing them.
+
+Example:
+
+#HASI-1042
+
+[Customer Chat]
+[Provider Chat]
+
+Clearly label which audience the admin is currently messaging to prevent accidental messages to the wrong party.
+
+This is VERY important.
+
+## 31. ACCIDENTAL RECIPIENT PROTECTION
+
+Because admins can access multiple conversation types, make it visually unmistakable whether they are currently sending to:
+
+CUSTOMER
+
+or
+
+PROVIDER
+
+Do not make the two chats visually identical without audience context.
+
+Before sending sensitive structured actions, validate the audience.
+
+Never allow a provider-only event/message to accidentally appear in the customer conversation.
+
+## 32. JOB ACTIVITY INTEGRATION
+
+Do not manually duplicate every status update handler across the codebase.
+
+Where possible, create a centralized event/service layer so meaningful job events can publish appropriate conversation events.
+
+Conceptually:
+
+Job action occurs
+↓
+Job remains authoritative
+↓
+Messaging/event service determines:
+
+* Which conversation(s) receive an event?
+* What visibility applies?
+* What role-specific text should display?
+* Does it generate a notification?
+* What notification level?
+  ↓
+  Conversation updates in real time
+
+This should make future HASI features easier to connect to messaging.
+
+## 33. FUTURE MOBILE APP READINESS
+
+We are not asking you to build a native app right now.
+
+However, design APIs, routes, real-time events, notification metadata, attachment handling, and deep-link identifiers so a future HASI mobile application can use the same backend.
+
+Avoid browser-specific assumptions in core messaging business logic.
+
+## 34. PERFORMANCE
+
+The messaging system must remain usable when HASI has:
+
+Many providers
+
+Many customers
+
+Thousands of jobs
+
+Thousands of conversations
+
+Large message histories
+
+Use pagination/cursor loading for messages and inbox results where appropriate.
+
+Do not load every historical message when opening the Inbox.
+
+Index relevant database fields.
+
+Avoid unnecessary polling if real-time infrastructure is available.
+
+## 35. DO NOT BREAK EXISTING HASI
+
+Before implementation:
+
+Audit existing:
+
+Authentication
+
+Roles
+
+Jobs/requests
+
+HASI Direct
+
+HASI Public
+
+Provider assignment
+
+Provider offers/bids if applicable
+
+Statuses
+
+Labor/fee logic
+
+Notifications
+
+Admin permissions
+
+Customer accounts/guest access
+
+File storage
+
+Database migrations
+
+Existing activity/history system
+
+Reuse existing components/services where appropriate.
+
+Do NOT:
+
+Change fee calculations unnecessarily
+
+Change job workflow unnecessarily
+
+Change existing statuses merely to support chat
+
+Expose previously private information
+
+Remove existing job history
+
+Duplicate notification systems unnecessarily
+
+Break current provider/customer/admin dashboards
+
+## 36. IMPLEMENTATION APPROACH
+
+Please do this carefully in phases internally:
+
+1. Audit existing architecture.
+2. Map current roles and job workflows.
+3. Design conversation permissions.
+4. Design/migrate database schema.
+5. Build messaging backend/API.
+6. Implement real-time transport.
+7. Implement inbox.
+8. Implement conversation UI.
+9. Integrate job activity/system events.
+10. Integrate unread/read state.
+11. Integrate notification behavior.
+12. Add attachment support using existing infrastructure.
+13. Integrate job actions.
+14. Test authorization.
+15. Test HASI Direct.
+16. Test HASI Public customer flow.
+17. Test HASI Public provider flow.
+18. Test admin master inbox.
+19. Test mobile/responsive behavior.
+20. Test realtime reconnect/failure scenarios.
+
+Do not stop after only creating the UI.
+
+The feature is complete only when messages persist, permissions work, realtime behavior works, unread counts work, system events reflect actual job changes, and all three roles can use the correct conversations.
+
+## 37. TEST THESE SCENARIOS
+
+Scenario A — HASI Direct
+
+Admin assigns provider.
+
+Provider chat activates.
+
+Admin sends message.
+
+Provider receives it in real time.
+
+Provider sees unread indicator if not viewing conversation.
+
+Provider responds.
+
+Admin sees response.
+
+Provider changes relevant job status.
+
+System event appears.
+
+Job status and conversation remain synchronized.
+
+Scenario B — HASI Public Customer
+
+Customer submits request.
+
+Customer/HASI conversation exists.
+
+Customer sends additional photo/message.
+
+Admin receives it.
+
+Admin responds.
+
+Customer sees response.
+
+Scenario C — HASI Public Provider
+
+Multiple providers can see/respond to public opportunity according to current HASI logic.
+
+No operational chat is created for every provider.
+
+Admin selects provider.
+
+Provider/HASI chat activates.
+
+Selected provider can communicate with HASI.
+
+Other providers cannot access this conversation.
+
+Scenario D — Same Public Job
+
+Admin opens #HASI-1042.
+
+Admin can clearly switch between:
+
+Customer Chat
+
+Provider Chat
+
+Admin sends provider instruction.
+
+Customer cannot see it.
+
+Admin sends customer update.
+
+Provider does not receive it as a normal message.
+
+Scenario E — Intelligent Activity
+
+Provider changes status to On My Way.
+
+Actual job status changes.
+
+Provider/Admin timeline receives relevant system event.
+
+Customer conversation receives customer-friendly "Your provider is on the way" event.
+
+No unnecessary spam notification is created for routine internal activity.
+
+Scenario F — Labor Approval
+
+Provider submits labor update.
+
+Actual existing labor workflow is used.
+
+Provider/Admin chat displays action-required event.
+
+Admin receives appropriate notification.
+
+Admin approves.
+
+Actual job labor amount updates according to existing HASI rules.
+
+Approval event appears.
+
+Customer does not see internal labor/fee information unless existing HASI business rules explicitly require it.
+
+Scenario G — Security
+
+Provider attempts to manually request another provider's conversation ID.
+
+Access denied.
+
+Customer attempts another customer's conversation ID.
+
+Access denied.
+
+Unauthorized real-time subscription attempt.
+
+Access denied.
+
+Unauthorized attachment access.
+
+Access denied.
+
+Scenario H — Multiple Admins
+
+Admin A sends a message.
+
+Admin B later opens conversation.
+
+Admin B sees full history.
+
+Internal admin interface identifies which admin sent previous HASI messages.
+
+Customer/provider still sees the appropriate HASI identity.
+
+Scenario I — Mobile
+
+Test common phone widths.
+
+Inbox is easy to navigate.
+
+Conversation is comfortable with keyboard open.
+
+Composer remains usable.
+
+Attachments work.
+
+Back navigation works.
+
+View Job/View Request works.
+
+Unread badges work.
+
+No horizontal overflow.
+
+## 38. FINAL REQUIREMENT
+
+Treat this as a major HASI communication system, not a small chat widget.
+
+The desired experience is:
+
+"WhatsApp-like communication built directly into a service job, with HASI intelligence around it."
+
+Users should feel that messaging, job status, approvals, attachments and important activity belong together.
+
+Admins must have full operational visibility.
+
+Providers must have an organized job communication inbox.
+
+HASI Public customers must have a simple, reassuring communication experience.
+
+The architecture must be secure, scalable, mobile-first, and ready to support a future HASI app.
+
+Before making destructive or large architectural changes, inspect the current implementation and choose the least disruptive solution.
+
+After implementation, provide a concise report covering:
+
+* What was added
+* Database/schema changes
+* New routes/APIs
+* Real-time mechanism used
+* Notification behavior
+* Permission rules
+* System events integrated
+* UI locations added/changed
+* Mobile behavior
+* Tests performed
+* Any existing HASI functionality that could not safely be integrated yet
+* Any recommended next steps
+
+Do not claim something works unless it was actually implemented and tested.
