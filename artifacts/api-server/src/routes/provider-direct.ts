@@ -9,7 +9,7 @@ import { eq, desc, and, isNull, inArray, sql, or, ne, gte, lt, notInArray } from
 import { requireAuth, type AuthenticatedRequest } from "../lib/auth";
 import { generateId } from "../lib/tokens";
 import { notify, notifyAdmin } from "../lib/notify";
-import { openJobConversation, postSystemMessage } from "../lib/chatService";
+import { openJobConversation, postSystemMessage, publishJobEvent } from "../lib/chatService";
 import { logger } from "../lib/logger";
 import { sendEmail, sendEmailWithAttachments, directChangesRequestedEmail, directCompletionApprovedEmail, directCompletionRejectedEmail } from "../lib/email";
 import { ObjectStorageService } from "../lib/objectStorage";
@@ -354,11 +354,13 @@ router.post("/assignments/:id/accept", async (req, res) => {
       orgUserId: row.assignment.createdBy ?? undefined,
       organizationId: row.assignment.clientOrgId ?? undefined,
     });
-    postSystemMessage(
-      chatConversationId,
-      `direct_accepted:${assignmentId}:${pid}`,
-      `${row.assignment.assignmentNumber} — provider has accepted the assignment.`,
-    ).catch(() => {});
+    publishJobEvent({
+      directAssignmentId: assignmentId,
+      side: "provider",
+      eventKey: `direct_accepted:${assignmentId}:${pid}`,
+      body: `${row.assignment.assignmentNumber} — provider has accepted the assignment. Work will begin as scheduled.`,
+      notificationLevel: "normal",
+    }).catch(() => {});
   } catch (err) {
     logger.warn({ err }, "openJobConversation failed after direct assignment acceptance");
   }
@@ -482,6 +484,14 @@ router.post("/assignments/:id/start", async (req, res) => {
     title: "Hasi Direct — Work Started",
     body: `${row.assignment.assignmentNumber} — work started`,
     linkPath: `/admin/direct/assignments/${req.params.id}`,
+  }).catch(() => {});
+
+  publishJobEvent({
+    directAssignmentId: req.params.id,
+    side: "provider",
+    eventKey: `direct_started:${req.params.id}`,
+    body: `Work has started on ${row.assignment.assignmentNumber}.`,
+    notificationLevel: "silent",
   }).catch(() => {});
 
   res.json({ ok: true });
@@ -877,6 +887,14 @@ router.post("/assignments/:id/complete", async (req, res) => {
     title: "Hasi Direct — Completion Submitted",
     body: `${row.assignment.assignmentNumber} — completion submitted`,
     linkPath: `/admin/direct/assignments/${req.params.id}`,
+  }).catch(() => {});
+
+  publishJobEvent({
+    directAssignmentId: req.params.id,
+    side: "provider",
+    eventKey: `direct_completion_submitted:${req.params.id}:${now.getTime()}`,
+    body: `Completion submitted for ${row.assignment.assignmentNumber}. Awaiting HASI review.`,
+    notificationLevel: "silent",
   }).catch(() => {});
 
   res.json({ ok: true });

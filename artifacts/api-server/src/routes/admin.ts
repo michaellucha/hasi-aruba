@@ -9,6 +9,7 @@ import { calculatePricingBreakdown } from "../lib/pricing";
 import { AGREEMENT_VERSION } from "../lib/agreement";
 import { deactivateCustomerPushSubscriptions } from "../lib/notify";
 import { submitToIndexNow, providerProfileUrl } from "../lib/indexnow";
+import { publishJobEvent } from "../lib/chatService";
 
 const router = Router();
 router.use(requireAuth("admin", "staff"));
@@ -176,6 +177,28 @@ router.patch("/requests/:id/status", async (req, res) => {
         });
       }
     } catch { /* non-fatal — status update already committed */ }
+  }
+  // Post a system event to the customer conversation for meaningful status transitions
+  if (status !== oldStatus) {
+    const STATUS_CHAT_LABELS: Record<string, string> = {
+      under_review: "Your request is being reviewed by our team.",
+      providers_contacted: "We've reached out to qualified providers about your request.",
+      options_available: "Your provider options are now ready for you to review.",
+      work_in_progress: "Great news — your provider is now working on your request.",
+      looking_for_more_providers: "We're searching for additional providers for your request.",
+      cancelled: "Your request has been cancelled. Please contact us if you have any questions.",
+      issue_reported: "We've noted an issue with your request and our team will be in touch.",
+    };
+    const chatLabel = STATUS_CHAT_LABELS[status];
+    if (chatLabel) {
+      publishJobEvent({
+        requestId: request.id,
+        side: "customer",
+        eventKey: `admin_status:${request.id}:${status}`,
+        body: chatLabel,
+        notificationLevel: status === "cancelled" ? "normal" : "silent",
+      }).catch(() => {});
+    }
   }
   res.json({ status });
 });
@@ -654,6 +677,16 @@ router.post("/jobs/:id/confirm", async (req, res) => {
   await logAudit({ actor: actorEmail(req), actorRole: "admin", action: "manual_confirm_job", entityType: "job", entityId: job.id, description: `Manual completion: ${reason ?? "admin confirmed"}` });
   // Deactivate push subscriptions now that the request is completed (fire-and-forget)
   deactivateCustomerPushSubscriptions(job.requestId).catch(() => {});
+  // Post completion events to both conversations
+  publishJobEvent({
+    requestId: job.requestId,
+    providerId: job.providerId,
+    side: "both",
+    eventKey: `admin_confirmed:${job.id}`,
+    body: "Your job has been marked as complete. Thank you for using HASI!",
+    providerBody: "This job has been confirmed as complete by the HASI team. Thank you!",
+    notificationLevel: "normal",
+  }).catch(() => {});
 
   // Send review invitation (non-fatal — email failure does not affect the confirmed state)
   if (reviewToken) {

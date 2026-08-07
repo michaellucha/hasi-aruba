@@ -13,6 +13,7 @@ import { generateId } from "../lib/tokens";
 import { logAudit } from "../lib/audit";
 import { requireAuth } from "../lib/auth";
 import { notify } from "../lib/notify";
+import { publishJobEvent } from "../lib/chatService";
 import { sendEmail, directAssignmentInviteEmail, directChangesRequestedEmail, directCompletionApprovedEmail, directCompletionRejectedEmail, directAssignmentCancelledEmail } from "../lib/email";
 import type { Request } from "express";
 
@@ -599,6 +600,15 @@ router.patch("/assignments/:id", async (req, res) => {
         sendEmail({ to: email, subject: `Assignment cancelled — ${assignment.assignmentNumber}`, html }).catch(() => {});
       }
     }
+
+    // Post cancellation event to the direct conversation (fire-and-forget)
+    publishJobEvent({
+      directAssignmentId: assignmentId,
+      side: "provider",
+      eventKey: `direct_cancelled:${assignmentId}`,
+      body: `${assignment.assignmentNumber} has been cancelled by the HASI team.`,
+      notificationLevel: "normal",
+    }).catch(() => {});
 
     // Notify ALL locked-out invitees (newly and previously locked out), excluding the assigned provider
     const allLockedPids = new Set([
@@ -1411,6 +1421,13 @@ router.post("/assignments/:id/approve", async (req, res) => {
   }
 
   // ── Notify provider (best-effort, outside transaction) ───────────────────────
+  publishJobEvent({
+    directAssignmentId: assignmentId,
+    side: "provider",
+    eventKey: `direct_approved:${assignmentId}`,
+    body: `Completion for ${row.assignment.assignmentNumber} has been approved. Thank you for your work!`,
+    notificationLevel: "normal",
+  }).catch(() => {});
   if (row.assignment.assignedProviderId) {
     notify({
       recipientType: "provider",
@@ -1472,6 +1489,13 @@ router.post("/assignments/:id/request-changes", async (req, res) => {
     description: `Changes requested: "${notes.trim().slice(0, 120)}${notes.trim().length > 120 ? "…" : ""}"`,
   });
 
+  publishJobEvent({
+    directAssignmentId: req.params.id,
+    side: "provider",
+    eventKey: `direct_changes_requested:${req.params.id}:${now.getTime()}`,
+    body: `The HASI team has requested changes to the completion submission for ${row.assignment.assignmentNumber}. Please review and resubmit.`,
+    notificationLevel: "normal",
+  }).catch(() => {});
   if (row.assignment.assignedProviderId) {
     notify({
       recipientType: "provider",
@@ -1531,6 +1555,13 @@ router.post("/assignments/:id/reject", async (req, res) => {
     description: `Completion rejected: "${reason.trim().slice(0, 120)}${reason.trim().length > 120 ? "…" : ""}"`,
   });
 
+  publishJobEvent({
+    directAssignmentId: req.params.id,
+    side: "provider",
+    eventKey: `direct_rejected:${req.params.id}:${now.getTime()}`,
+    body: `The completion submission for ${row.assignment.assignmentNumber} has been rejected. Please review the feedback and resubmit.`,
+    notificationLevel: "normal",
+  }).catch(() => {});
   if (row.assignment.assignedProviderId) {
     notify({
       recipientType: "provider",

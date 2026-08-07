@@ -19,7 +19,7 @@ import { logger } from "../lib/logger";
 import { triggerGeneralRelease, inviteMoreProviders } from "../lib/autoRelease";
 import { autoPublishResponse } from "../lib/autoPublish";
 import { notify, notifyCustomersByRequest, deactivateCustomerPushSubscriptions } from "../lib/notify";
-import { openJobConversation, postSystemMessage, ensureCustomerConversation } from "../lib/chatService";
+import { openJobConversation, postSystemMessage, ensureCustomerConversation, publishJobEvent } from "../lib/chatService";
 
 const router = Router();
 
@@ -216,7 +216,15 @@ router.post("/", async (req, res) => {
   // Create the Customer↔HASI conversation thread immediately so customers can
   // communicate with HASI from the moment their request is submitted.
   // Fire-and-forget — non-fatal if it fails; ensureCustomerConversation never throws.
-  ensureCustomerConversation(requestId).catch(
+  ensureCustomerConversation(requestId).then(() =>
+    publishJobEvent({
+      requestId,
+      side: "customer",
+      eventKey: `request_received:${requestId}`,
+      body: "Your request has been received. We'll be in touch once we've matched you with qualified providers.",
+      notificationLevel: "normal",
+    }),
+  ).catch(
     (err) => logger.error({ err, requestId }, "ensureCustomerConversation fire-and-forget failed"),
   );
 
@@ -496,6 +504,16 @@ router.post("/status/:token/appointment/confirm", async (req, res) => {
     linkPath: `/provider/jobs/${job.id}`,
   }).catch(() => {});
 
+  // Post system event to provider conversation
+  publishJobEvent({
+    requestId: request.id,
+    providerId: job.providerId,
+    side: "provider",
+    eventKey: `appointment_confirmed:${job.id}`,
+    body: "The customer has confirmed the appointment.",
+    notificationLevel: "normal",
+  }).catch(() => {});
+
   // Email provider — look up account via profile.accountId
   const [provProfile] = await db.select({ accountId: providerProfilesTable.accountId }).from(providerProfilesTable).where(eq(providerProfilesTable.id, job.providerId)).limit(1);
   if (provProfile?.accountId) {
@@ -534,6 +552,16 @@ router.post("/status/:token/appointment/request-change", async (req, res) => {
     title: "Different time requested",
     body: `${request.fullName ?? "Customer"} would like a different time for ${request.requestNumber}`,
     linkPath: `/provider/jobs/${job.id}`,
+  }).catch(() => {});
+
+  // Post system event to provider conversation
+  publishJobEvent({
+    requestId: request.id,
+    providerId: job.providerId,
+    side: "provider",
+    eventKey: `appointment_change_requested:${job.id}:${Date.now()}`,
+    body: "The customer has requested a different appointment time.",
+    notificationLevel: "normal",
   }).catch(() => {});
 
   // Email provider — look up account via profile.accountId
@@ -829,6 +857,15 @@ router.post("/comparison/:token/select", async (req, res) => {
     let conversationId: string | null = null;
     try {
       conversationId = await openJobConversation({ jobType: "marketplace", requestId: request.id, providerId: onCallResp.providerId, conversationType: "marketplace", customerRequestId: request.id, providerUserId: onCallResp.providerId });
+      publishJobEvent({
+        requestId: request.id,
+        providerId: onCallResp.providerId,
+        side: "both",
+        eventKey: `provider_selected:${request.id}:${onCallResp.providerId}`,
+        body: `Good news! ${provider?.displayName ?? "Your provider"} has been selected for your request.`,
+        providerBody: `You've been selected for this on-call job. The customer's contact details are now available in the job brief.`,
+        notificationLevel: "normal",
+      }).catch(() => {});
     } catch (err) { logger.error({ err }, "openJobConversation failed after on-call selection"); }
     return res.json({ message: "Provider selected", jobId, confirmationToken, conversationId });
   }
@@ -988,11 +1025,15 @@ router.post("/comparison/:token/select", async (req, res) => {
       customerRequestId: request.id,
       providerUserId: response.providerId,
     });
-    postSystemMessage(
-      conversationId,
-      `provider_selected:${request.id}:${response.providerId}`,
-      `${provider?.displayName ?? "Your provider"} has been selected for your request.`,
-    ).catch(() => {});
+    publishJobEvent({
+      requestId: request.id,
+      providerId: response.providerId,
+      side: "both",
+      eventKey: `provider_selected:${request.id}:${response.providerId}`,
+      body: `Good news! ${provider?.displayName ?? "Your provider"} has been selected for your request.`,
+      providerBody: `You've been selected for this job. The customer's contact details are now available in the job brief.`,
+      notificationLevel: "normal",
+    }).catch(() => {});
   } catch (err) {
     logger.error({ err }, "openJobConversation failed after provider selection");
   }
@@ -1139,11 +1180,15 @@ router.post("/comparison/:token/select", async (req, res) => {
         customerRequestId: request.id,
         providerUserId: response.providerId,
       });
-      postSystemMessage(
-        inspectionConversationId,
-        `inspection_accepted:${request.id}:${response.providerId}`,
-        `${provider?.displayName ?? "Your provider"} has been scheduled for an inspection.`,
-      ).catch(() => {});
+      publishJobEvent({
+        requestId: request.id,
+        providerId: response.providerId,
+        side: "both",
+        eventKey: `inspection_accepted:${request.id}:${response.providerId}`,
+        body: `An inspection has been scheduled with ${provider?.displayName ?? "your provider"}. They'll be in touch to arrange a visit.`,
+        providerBody: `You've been booked for an inspection. The customer's contact details are now available in the job brief.`,
+        notificationLevel: "normal",
+      }).catch(() => {});
     } catch (err) {
       logger.error({ err }, "openJobConversation failed after inspection acceptance");
     }
@@ -1361,6 +1406,32 @@ router.post("/confirm/:token", async (req, res) => {
   if (alreadyProcessed) {
     res.json({ outcome: validOutcome, message: "Confirmation already recorded", alreadyProcessed: true });
     return;
+  }
+
+  // Post system event to both conversations reflecting the outcome
+  {
+    const eventSuffix = `confirm:${job.id}`;
+    const customerText =
+      validOutcome === "confirmed"
+        ? "You've confirmed the work is complete. Thank you! We'll send a review invitation shortly."
+        : validOutcome === "issue"
+        ? "You've reported an issue with the work. The HASI team will be in touch."
+        : "You've indicated the work isn't complete yet. We'll follow up with your provider.";
+    const providerText =
+      validOutcome === "confirmed"
+        ? "The customer has confirmed the work is complete. Job closed — thank you!"
+        : validOutcome === "issue"
+        ? "The customer reported an issue with the work. The HASI team is reviewing the situation."
+        : "The customer indicated the work isn't complete yet. Please follow up with them.";
+    publishJobEvent({
+      requestId: request.id,
+      providerId: job.providerId,
+      side: "both",
+      eventKey: eventSuffix,
+      body: customerText,
+      providerBody: providerText,
+      notificationLevel: "normal",
+    }).catch(() => {});
   }
 
   // Deactivate push subscriptions for terminal states (fire-and-forget)

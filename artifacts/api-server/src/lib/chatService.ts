@@ -284,6 +284,118 @@ export async function postSystemMessage(
   }
 }
 
+// ── Job event publisher ───────────────────────────────────────────────────────
+
+export interface PublishJobEventOpts {
+  /** HASI Public marketplace request ID */
+  requestId?: string | null;
+  /** HASI Direct assignment ID */
+  directAssignmentId?: string | null;
+  /**
+   * Which conversation(s) to write into:
+   *  'customer'  — customer↔HASI conversation only
+   *  'provider'  — provider↔HASI conversation(s) only
+   *  'both'      — both sides (uses body for customer, providerBody ?? body for provider)
+   */
+  side: "customer" | "provider" | "both";
+  /**
+   * For marketplace provider-side: target a specific provider conversation.
+   * Omit to target ALL active provider conversations for the request.
+   */
+  providerId?: string | null;
+  /** Deduplication / idempotency key — unique per event occurrence. */
+  eventKey: string;
+  /** Text shown in the customer-side conversation (or sole conversation for side='provider'). */
+  body: string;
+  /** Override text for the provider-side conversation when side='both'. Defaults to body. */
+  providerBody?: string;
+  /** Notification urgency — defaults to 'silent' for system events. */
+  notificationLevel?: "silent" | "normal" | "critical";
+}
+
+/**
+ * Look up the conversation(s) for a job and post a system event to each.
+ * Never throws — safe to call fire-and-forget.
+ *
+ * When side='both', the customer conversation gets eventKey+':c' and the
+ * provider conversation(s) get eventKey+':p' so they can coexist across
+ * different conversations without unique-key conflicts.
+ */
+export async function publishJobEvent(opts: PublishJobEventOpts): Promise<void> {
+  const {
+    requestId, directAssignmentId, side, providerId,
+    eventKey, body, providerBody,
+    notificationLevel = "silent",
+  } = opts;
+
+  try {
+    const tasks: Array<{ conversationId: string; key: string; text: string }> = [];
+
+    // ── Customer-side conversation ─────────────────────────────────────────
+    if ((side === "customer" || side === "both") && requestId) {
+      const [conv] = await db
+        .select({ id: jobConversationsTable.id })
+        .from(jobConversationsTable)
+        .where(and(
+          eq(jobConversationsTable.requestId, requestId),
+          eq(jobConversationsTable.conversationSide, "customer"),
+          sql`${jobConversationsTable.conversationStatus} <> 'cancelled'`,
+        ))
+        .limit(1);
+      if (conv) {
+        // Use ':c' suffix when posting to both sides so keys don't collide across conversations
+        tasks.push({ conversationId: conv.id, key: side === "both" ? `${eventKey}:c` : eventKey, text: body });
+      }
+    }
+
+    // ── Provider-side conversation(s) — marketplace or direct ─────────────
+    if (side === "provider" || side === "both") {
+      const provText = providerBody ?? body;
+      const provKeySuffix = side === "both" ? ":p" : "";
+
+      if (requestId) {
+        // Marketplace: find active provider-side conversation(s)
+        const whereConditions = [
+          eq(jobConversationsTable.requestId, requestId),
+          eq(jobConversationsTable.conversationSide, "provider"),
+          sql`${jobConversationsTable.conversationStatus} <> 'cancelled'`,
+        ] as Parameters<typeof and>;
+        if (providerId) whereConditions.push(eq(jobConversationsTable.providerId, providerId));
+
+        const convRows = await db
+          .select({ id: jobConversationsTable.id })
+          .from(jobConversationsTable)
+          .where(and(...whereConditions));
+
+        for (const conv of convRows) {
+          tasks.push({ conversationId: conv.id, key: `${eventKey}${provKeySuffix}`, text: provText });
+        }
+      } else if (directAssignmentId) {
+        // Direct: one conversation per assignment
+        const [conv] = await db
+          .select({ id: jobConversationsTable.id })
+          .from(jobConversationsTable)
+          .where(and(
+            eq(jobConversationsTable.directAssignmentId, directAssignmentId),
+            sql`${jobConversationsTable.conversationStatus} <> 'cancelled'`,
+          ))
+          .limit(1);
+        if (conv) {
+          tasks.push({ conversationId: conv.id, key: eventKey, text: provText });
+        }
+      }
+    }
+
+    await Promise.all(
+      tasks.map(({ conversationId, key, text }) =>
+        postSystemMessage(conversationId, key, text, notificationLevel),
+      ),
+    );
+  } catch (err) {
+    logger.error({ err, requestId, directAssignmentId, eventKey }, "publishJobEvent failed");
+  }
+}
+
 // ── Conversation status transitions ──────────────────────────────────────────
 
 export async function markConversationReadOnly(conversationId: string): Promise<void> {

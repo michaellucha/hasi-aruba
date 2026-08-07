@@ -11,6 +11,7 @@ import { sendEmail, completionConfirmationEmail, antiBypassQuestionEmail, inspec
 import { logAudit } from "../lib/audit";
 import { notify, notifyAdmin, notifyCustomersByRequest } from "../lib/notify";
 import { submitToIndexNow, providerProfileUrl } from "../lib/indexnow";
+import { publishJobEvent } from "../lib/chatService";
 
 const router = Router();
 
@@ -1224,6 +1225,15 @@ router.post("/jobs/:id/appointment/propose", async (req, res) => {
       body: `${provName}: ${dateStr} at ${timeStr}`,
     }).catch(() => {});
 
+    // Post system event to customer conversation
+    publishJobEvent({
+      requestId: request.id,
+      side: "customer",
+      eventKey: `appointment_proposed:${job.id}:${startDate.getTime()}`,
+      body: `${provName} has proposed a visit on ${dateStr} at ${timeStr}. Please confirm or request a different time.`,
+      notificationLevel: "normal",
+    }).catch(() => {});
+
     if (request.email) {
       const [settingsRow] = await db.select().from(platformSettingsTable).where(eq(platformSettingsTable.id, "singleton")).limit(1).catch(() => [null]);
       const publicUrl = (settingsRow as any)?.hasiPublicUrl ?? "https://hasiaruba.com";
@@ -1323,6 +1333,17 @@ router.post("/jobs/:id/complete", async (req, res) => {
     body: `${profile?.displayName ?? "Your provider"} has marked the job as complete. Please review and confirm.`,
   }).catch(() => {});
 
+  // Post system events to both conversations
+  publishJobEvent({
+    requestId: request.id,
+    providerId: pid,
+    side: "both",
+    eventKey: `completion_pending:${job.id}`,
+    body: `${profile?.displayName ?? "Your provider"} has marked the work as complete. Please check your email to confirm.`,
+    providerBody: "Your completion has been submitted. Waiting for customer confirmation.",
+    notificationLevel: "normal",
+  }).catch(() => {});
+
   res.json({ message: "Completion submitted, customer notified", confirmationToken });
 });
 
@@ -1368,6 +1389,15 @@ router.post("/jobs/:id/mark-inspection-complete", async (req, res) => {
     eventKey: `customer:${job.requestId}:inspection_completed`,
     title: "Inspection completed",
     body: "Your inspection is done. A final quote will be available shortly.",
+  }).catch(() => {});
+
+  // Post system event to customer conversation
+  publishJobEvent({
+    requestId: job.requestId,
+    side: "customer",
+    eventKey: `inspection_completed:${job.id}`,
+    body: `The inspection is complete. ${profile?.displayName ?? "Your provider"} will prepare a final quote shortly.`,
+    notificationLevel: "normal",
   }).catch(() => {});
 
   res.json({ message: "Inspection marked as completed" });
