@@ -5,7 +5,6 @@ import { useAuth } from '@/contexts/auth-context';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import { Checkbox } from '@/components/ui/checkbox';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import {
@@ -408,6 +407,7 @@ function InvoiceTypeCard({
 }: InvoiceTypeCardProps) {
   const [generating, setGenerating] = useState(false);
   const [genError, setGenError] = useState<string | null>(null);
+  const [showDateForm, setShowDateForm] = useState(false);
   const [previewOpen, setPreviewOpen] = useState(false);
   const [invoiceJobs, setInvoiceJobs] = useState<Array<{
     id: string;
@@ -418,6 +418,22 @@ function InvoiceTypeCard({
     billingPeriod?: string;
   }>>([]);
   const [loadingJobs, setLoadingJobs] = useState(false);
+
+  // Date range — defaults to the full billing period month
+  const [fromDate, setFromDate] = useState(() => `${period}-01`);
+  const [toDate, setToDate] = useState(() => {
+    const [y, m] = period.split('-').map(Number);
+    return new Date(y, m, 0).toISOString().slice(0, 10);
+  });
+
+  // Reset date range when the user switches the billing period filter
+  useEffect(() => {
+    const [y, m] = period.split('-').map(Number);
+    setFromDate(`${period}-01`);
+    setToDate(new Date(y, m, 0).toISOString().slice(0, 10));
+    setShowDateForm(false);
+    setGenError(null);
+  }, [period]);
 
   const ah = () => ({ Authorization: `Bearer ${token}` });
   const currency = eligibleJobs[0]?.approvedAmount !== undefined ? 'AWG'
@@ -444,7 +460,7 @@ function InvoiceTypeCard({
     : eligibleJobs.reduce((s, j) => s + j.approvedAmount, 0);
 
   async function handleGenerate() {
-    if (eligibleJobs.length === 0) return;
+    if (!fromDate || !toDate) return;
     setGenerating(true);
     setGenError(null);
     try {
@@ -452,8 +468,9 @@ function InvoiceTypeCard({
         method: 'POST',
         headers: { 'Content-Type': 'application/json', ...ah() },
         body: JSON.stringify({
-          clientOrgId: orgId || eligibleJobs[0].clientOrgId,
-          eligibleJobIds: eligibleJobs.map(j => j.id),
+          clientOrgId: orgId || eligibleJobs[0]?.clientOrgId,
+          fromDate,
+          toDate,
           billingPeriod: period,
           invoiceDate: new Date().toISOString().slice(0, 10),
           invoiceType,
@@ -464,6 +481,7 @@ function InvoiceTypeCard({
         setGenError((err as any).error ?? t('direct.invoice.createError'));
         return;
       }
+      setShowDateForm(false);
       onRefresh();
     } catch {
       setGenError(t('direct.invoice.createError'));
@@ -597,50 +615,93 @@ function InvoiceTypeCard({
             )}
           </div>
 
-          {genError && (
-            <div className="flex items-center gap-2 text-xs text-destructive p-2 rounded-lg bg-destructive/5 border border-destructive/20">
-              <AlertCircle className="h-3 w-3 shrink-0" />
-              {genError}
-            </div>
-          )}
-
           {/* Actions */}
-          <div className="flex flex-wrap gap-2">
-            {/* Preview */}
-            {(eligibleJobs.length > 0 || invoice) && (
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={openPreview}
-                disabled={loadingJobs}
-              >
-                <Eye className="h-3.5 w-3.5 mr-1.5" />
-                {t('direct.invoice.preview')}
-              </Button>
-            )}
+          <div className="space-y-3">
+            <div className="flex flex-wrap gap-2">
+              {/* Preview */}
+              {(eligibleJobs.length > 0 || invoice) && (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={openPreview}
+                  disabled={loadingJobs}
+                >
+                  <Eye className="h-3.5 w-3.5 mr-1.5" />
+                  {t('direct.invoice.preview')}
+                </Button>
+              )}
 
-            {/* Generate — only when no invoice yet */}
-            {!invoice && eligibleJobs.length > 0 && (
-              <Button
-                size="sm"
-                onClick={handleGenerate}
-                disabled={generating}
-              >
-                <Plus className="h-3.5 w-3.5 mr-1.5" />
-                {generating ? t('direct.invoice.generating') : t('direct.invoice.generateInvoice')}
-              </Button>
-            )}
+              {/* Generate — opens date range form */}
+              {!invoice && !showDateForm && (
+                <Button
+                  size="sm"
+                  onClick={() => setShowDateForm(true)}
+                >
+                  <Plus className="h-3.5 w-3.5 mr-1.5" />
+                  {t('direct.invoice.generateInvoice')}
+                </Button>
+              )}
 
-            {/* View detail — when invoice exists */}
-            {invoice && (
-              <Button
-                variant={isPostDraft ? 'outline' : 'default'}
-                size="sm"
-                onClick={() => onViewDetail(invoice.id)}
-              >
-                <ChevronRight className="h-3.5 w-3.5 mr-1.5" />
-                {t('direct.invoice.viewDetail')}
-              </Button>
+              {/* View detail — when invoice exists */}
+              {invoice && (
+                <Button
+                  variant={isPostDraft ? 'outline' : 'default'}
+                  size="sm"
+                  onClick={() => onViewDetail(invoice.id)}
+                >
+                  <ChevronRight className="h-3.5 w-3.5 mr-1.5" />
+                  {t('direct.invoice.viewDetail')}
+                </Button>
+              )}
+            </div>
+
+            {/* Inline date range form */}
+            {!invoice && showDateForm && (
+              <div className="space-y-3 p-3 rounded-lg border bg-muted/30">
+                <div className="grid grid-cols-2 gap-2">
+                  <div className="space-y-1">
+                    <Label className="text-xs">{t('direct.invoice.fromDate')}</Label>
+                    <Input
+                      type="date"
+                      value={fromDate}
+                      onChange={e => setFromDate(e.target.value)}
+                      className="h-8 text-xs"
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <Label className="text-xs">{t('direct.invoice.toDate')}</Label>
+                    <Input
+                      type="date"
+                      value={toDate}
+                      onChange={e => setToDate(e.target.value)}
+                      className="h-8 text-xs"
+                    />
+                  </div>
+                </div>
+                <p className="text-xs text-muted-foreground">{t('direct.invoice.dateRangeHint')}</p>
+                {genError && (
+                  <div className="flex items-center gap-2 text-xs text-destructive">
+                    <AlertCircle className="h-3 w-3 shrink-0" />
+                    {genError}
+                  </div>
+                )}
+                <div className="flex gap-2">
+                  <Button
+                    size="sm"
+                    onClick={handleGenerate}
+                    disabled={generating || !fromDate || !toDate}
+                  >
+                    {generating ? t('direct.invoice.generating') : t('direct.invoice.generateInvoice')}
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    onClick={() => { setShowDateForm(false); setGenError(null); }}
+                  >
+                    {t('direct.invoice.cancel')}
+                  </Button>
+                </div>
+              </div>
             )}
           </div>
 
@@ -916,32 +977,26 @@ function InvoiceBuilder({
   const { t } = useI18n();
   const { token } = useAuth();
 
-  const orgMap = new Map<string, { name: string; orgId: string; jobs: EligibleJob[] }>();
+  // Build org list from eligible jobs for the org picker
+  const orgMap = new Map<string, string>();
   for (const job of eligibleJobs) {
-    const key = job.clientOrgId;
-    if (!orgMap.has(key)) orgMap.set(key, { name: job.clientOrgName ?? key, orgId: key, jobs: [] });
-    orgMap.get(key)!.jobs.push(job);
+    if (!orgMap.has(job.clientOrgId)) orgMap.set(job.clientOrgId, job.clientOrgName ?? job.clientOrgId);
   }
-  const orgs = Array.from(orgMap.values());
+  const orgs = Array.from(orgMap.entries()).map(([id, name]) => ({ id, name }));
 
-  const [selectedOrgId, setSelectedOrgId] = useState<string>(orgs[0]?.orgId ?? '');
-  const [selectedJobIds, setSelectedJobIds] = useState<Set<string>>(new Set());
-  const [billingPeriod, setBillingPeriod] = useState('');
-  const [invoiceDate, setInvoiceDate] = useState(new Date().toISOString().slice(0, 10));
+  const today = new Date().toISOString().slice(0, 10);
+  const firstOfMonth = today.slice(0, 7) + '-01';
+
+  const [selectedOrgId, setSelectedOrgId] = useState<string>(orgs[0]?.id ?? '');
+  const [fromDate, setFromDate] = useState(firstOfMonth);
+  const [toDate, setToDate] = useState(today);
+  const [invoiceType, setInvoiceType] = useState<'general' | 'ac'>('general');
+  const [invoiceDate, setInvoiceDate] = useState(today);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const currentOrgJobs = orgMap.get(selectedOrgId)?.jobs ?? [];
-  const selectedJobs = currentOrgJobs.filter(j => selectedJobIds.has(j.id));
-  const subtotal = selectedJobs.reduce((s, j) => s + j.approvedAmount, 0);
-  const currency = 'AWG';
-
-  function toggleJob(id: string) {
-    setSelectedJobIds(prev => { const n = new Set(prev); if (n.has(id)) n.delete(id); else n.add(id); return n; });
-  }
-
   async function handleCreate() {
-    if (selectedJobIds.size === 0) return;
+    if (!selectedOrgId || !fromDate || !toDate) return;
     setSaving(true);
     setError(null);
     try {
@@ -950,8 +1005,9 @@ function InvoiceBuilder({
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
         body: JSON.stringify({
           clientOrgId: selectedOrgId,
-          eligibleJobIds: Array.from(selectedJobIds),
-          billingPeriod: billingPeriod || undefined,
+          fromDate,
+          toDate,
+          invoiceType,
           invoiceDate: invoiceDate || undefined,
         }),
       });
@@ -984,17 +1040,16 @@ function InvoiceBuilder({
           <CardContent className="flex flex-wrap gap-2">
             {orgs.map(org => (
               <button
-                key={org.orgId}
-                onClick={() => { setSelectedOrgId(org.orgId); setSelectedJobIds(new Set()); }}
+                key={org.id}
+                onClick={() => setSelectedOrgId(org.id)}
                 className={`flex items-center gap-2 px-3 py-2 rounded-lg border text-sm transition-colors ${
-                  selectedOrgId === org.orgId
+                  selectedOrgId === org.id
                     ? 'border-primary bg-primary/5 text-primary font-medium'
                     : 'border-border hover:border-primary/40'
                 }`}
               >
                 <Building2 className="h-4 w-4" />
                 {org.name}
-                <span className="ml-1 text-xs text-muted-foreground">({org.jobs.length})</span>
               </button>
             ))}
           </CardContent>
@@ -1002,38 +1057,19 @@ function InvoiceBuilder({
       )}
 
       <Card>
-        <CardHeader>
-          <div className="flex items-center justify-between">
-            <CardTitle className="text-base">{t('direct.invoice.selectJobs')}</CardTitle>
-            <div className="flex gap-2">
-              <button onClick={() => setSelectedJobIds(new Set(currentOrgJobs.map(j => j.id)))} className="text-xs text-primary hover:underline">{t('direct.invoice.selectAll')}</button>
-              <span className="text-xs text-muted-foreground">·</span>
-              <button onClick={() => setSelectedJobIds(new Set())} className="text-xs text-muted-foreground hover:underline">{t('direct.invoice.clearAll')}</button>
+        <CardHeader><CardTitle className="text-base">{t('direct.invoice.dateRange')}</CardTitle></CardHeader>
+        <CardContent className="space-y-4">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div className="space-y-1">
+              <Label htmlFor="fromDate">{t('direct.invoice.fromDate')}</Label>
+              <Input id="fromDate" type="date" value={fromDate} onChange={e => setFromDate(e.target.value)} />
+            </div>
+            <div className="space-y-1">
+              <Label htmlFor="toDate">{t('direct.invoice.toDate')}</Label>
+              <Input id="toDate" type="date" value={toDate} onChange={e => setToDate(e.target.value)} />
             </div>
           </div>
-        </CardHeader>
-        <CardContent>
-          {currentOrgJobs.length === 0 ? (
-            <p className="text-sm text-muted-foreground">{t('direct.invoice.noJobsForClient')}</p>
-          ) : (
-            <div className="space-y-2">
-              {currentOrgJobs.map(job => (
-                <label key={job.id} className="flex items-start gap-3 p-3 rounded-lg border hover:bg-muted/40 cursor-pointer transition-colors">
-                  <Checkbox checked={selectedJobIds.has(job.id)} onCheckedChange={() => toggleJob(job.id)} className="mt-0.5" />
-                  <div className="flex-1 min-w-0">
-                    <div className="flex items-center justify-between">
-                      <span className="font-medium text-sm">{job.propertyName ?? t('direct.invoice.unknownProperty')}</span>
-                      <span className="text-sm font-semibold ml-4">{formatAmount(job.approvedAmount, currency)}</span>
-                    </div>
-                    <p className="text-xs text-muted-foreground mt-0.5">
-                      {job.assignmentNumber ?? ''}
-                      {job.billingPeriod && <> · {job.billingPeriod}</>}
-                    </p>
-                  </div>
-                </label>
-              ))}
-            </div>
-          )}
+          <p className="text-sm text-muted-foreground">{t('direct.invoice.dateRangeHint')}</p>
         </CardContent>
       </Card>
 
@@ -1041,24 +1077,33 @@ function InvoiceBuilder({
         <CardHeader><CardTitle className="text-base">{t('direct.invoice.invoiceDetails')}</CardTitle></CardHeader>
         <CardContent className="grid grid-cols-1 sm:grid-cols-2 gap-4">
           <div className="space-y-1">
-            <Label htmlFor="billingPeriod">{t('direct.invoice.billingPeriod')}</Label>
-            <Input id="billingPeriod" placeholder="e.g. 2026-07" value={billingPeriod} onChange={e => setBillingPeriod(e.target.value)} />
+            <Label htmlFor="builderInvoiceType">{t('direct.invoice.invoiceType')}</Label>
+            <Select value={invoiceType} onValueChange={v => setInvoiceType(v as 'general' | 'ac')}>
+              <SelectTrigger id="builderInvoiceType">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="general">
+                  <span className="flex items-center gap-2">
+                    <Wrench className="h-3.5 w-3.5 text-orange-500" />
+                    {t('direct.invoice.typeGeneral')}
+                  </span>
+                </SelectItem>
+                <SelectItem value="ac">
+                  <span className="flex items-center gap-2">
+                    <Wind className="h-3.5 w-3.5 text-cyan-500" />
+                    {t('direct.invoice.typeAC')}
+                  </span>
+                </SelectItem>
+              </SelectContent>
+            </Select>
           </div>
           <div className="space-y-1">
-            <Label htmlFor="invoiceDate">{t('direct.invoice.invoiceDate')}</Label>
-            <Input id="invoiceDate" type="date" value={invoiceDate} onChange={e => setInvoiceDate(e.target.value)} />
+            <Label htmlFor="builderInvoiceDate">{t('direct.invoice.invoiceDate')}</Label>
+            <Input id="builderInvoiceDate" type="date" value={invoiceDate} onChange={e => setInvoiceDate(e.target.value)} />
           </div>
         </CardContent>
       </Card>
-
-      {selectedJobIds.size > 0 && (
-        <div className="flex items-center justify-between p-4 rounded-lg bg-muted/50 border">
-          <span className="text-sm text-muted-foreground">
-            {selectedJobIds.size} {selectedJobIds.size === 1 ? t('direct.invoice.job') : t('direct.invoice.jobs')} {t('direct.invoice.selected')}
-          </span>
-          <span className="font-semibold">{formatAmount(subtotal, currency)}</span>
-        </div>
-      )}
 
       {error && (
         <div className="flex items-center gap-2 text-sm text-destructive p-3 rounded-lg bg-destructive/5 border border-destructive/20">
@@ -1069,7 +1114,7 @@ function InvoiceBuilder({
 
       <div className="flex gap-3">
         <Button variant="outline" onClick={onCancel} disabled={saving}>{t('direct.invoice.cancel')}</Button>
-        <Button onClick={handleCreate} disabled={selectedJobIds.size === 0 || saving}>
+        <Button onClick={handleCreate} disabled={!selectedOrgId || !fromDate || !toDate || saving}>
           {saving ? t('direct.invoice.creating') : t('direct.invoice.createDraft')}
         </Button>
       </div>

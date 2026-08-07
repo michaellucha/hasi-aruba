@@ -5,7 +5,7 @@
  */
 import { Router } from "express";
 import { db, directAssignmentsTable, directAssignmentInvitesTable, directAssignmentAuditTable, directAssignmentMediaTable, directClientOrganizationsTable, providerProfilesTable, directEligibleJobsTable, directInvoicesTable, directInvoiceJobsTable, invoiceSequenceTable, providerInvoiceTemplatesTable, mediaUploadTokensTable, directLabourPriceRequestsTable, serviceCategoriesTable, directJobReceiptsTable } from "@workspace/db";
-import { eq, desc, and, isNull, inArray, sql, or, ne } from "drizzle-orm";
+import { eq, desc, and, isNull, inArray, sql, or, ne, gte, lt, notInArray } from "drizzle-orm";
 import { requireAuth, type AuthenticatedRequest } from "../lib/auth";
 import { generateId } from "../lib/tokens";
 import { notify, notifyAdmin } from "../lib/notify";
@@ -1169,69 +1169,117 @@ router.get("/invoices", async (req, res) => {
 });
 
 // POST /api/provider/direct/invoices  — create a draft invoice
+// Supports two modes:
+//   1. Date-range mode: pass fromDate + toDate (YYYY-MM-DD). The server auto-selects all
+//      eligible uninvoiced jobs in that window for the given clientOrgId + invoiceType.
+//   2. Explicit-IDs mode: pass eligibleJobIds (existing behaviour, kept for compatibility).
 router.post("/invoices", async (req, res) => {
   const pid = providerId(req as unknown as AuthenticatedRequest);
-  const { clientOrgId, billingPeriod, eligibleJobIds, language, invoiceDate, invoiceType } = req.body ?? {};
+  const { clientOrgId, billingPeriod, eligibleJobIds, fromDate, toDate, language, invoiceDate, invoiceType } = req.body ?? {};
 
-  if (!clientOrgId || !Array.isArray(eligibleJobIds) || eligibleJobIds.length === 0) {
-    res.status(400).json({ error: "clientOrgId and at least one eligibleJobId are required" });
+  if (!clientOrgId) {
+    res.status(400).json({ error: "clientOrgId is required" });
     return;
   }
 
   // Validate invoiceType
   const resolvedInvoiceType: string = invoiceType === "ac" ? "air_conditioning" : "general_maintenance";
+  const isAcInvoice = resolvedInvoiceType === "air_conditioning";
   if (invoiceType !== undefined && invoiceType !== "ac" && invoiceType !== "general") {
     res.status(400).json({ error: "invoiceType must be 'ac' or 'general'" });
     return;
   }
 
-  // Verify all eligible jobs belong to this provider + same client org + not yet invoiced
-  const jobs = await db
-    .select({
-      eligibleJob: directEligibleJobsTable,
-      categoryId: directAssignmentsTable.categoryId,
-    })
-    .from(directEligibleJobsTable)
-    .leftJoin(directAssignmentsTable, eq(directEligibleJobsTable.assignmentId, directAssignmentsTable.id))
-    .where(and(
-      inArray(directEligibleJobsTable.id, eligibleJobIds),
-      eq(directEligibleJobsTable.providerId, pid),
-      eq(directEligibleJobsTable.clientOrgId, clientOrgId),
-      isNull(directEligibleJobsTable.invoicedAt),
-    ));
+  let jobs: Array<{ eligibleJob: typeof directEligibleJobsTable.$inferSelect; categoryId: string | null }>;
 
-  if (jobs.length !== eligibleJobIds.length) {
-    res.status(400).json({ error: "One or more jobs are invalid, already invoiced, or belong to a different client" });
-    return;
-  }
+  if (fromDate && toDate) {
+    // ── Date-range mode ──────────────────────────────────────────────────────
+    // Auto-select all eligible uninvoiced jobs in the given date range that are not
+    // already claimed by an active (non-cancelled) invoice.
+    const from = new Date(fromDate + "T00:00:00.000Z");
+    const toExclusive = new Date(toDate + "T00:00:00.000Z");
+    toExclusive.setDate(toExclusive.getDate() + 1); // inclusive upper bound
 
-  // Validate that every job matches the declared invoice type
-  const isAcInvoice = resolvedInvoiceType === "air_conditioning";
-  const mismatchedJobs = jobs.filter(r => {
-    const isAcJob = r.categoryId === AC_CATEGORY_ID;
-    return isAcInvoice ? !isAcJob : isAcJob;
-  });
-  if (mismatchedJobs.length > 0) {
-    const expected = isAcInvoice ? "Air Conditioning & Refrigeration" : "General Maintenance";
-    res.status(400).json({
-      error: `All jobs in an ${isAcInvoice ? "Air Conditioning" : "General Maintenance"} invoice must be ${expected} jobs. ${mismatchedJobs.length} job(s) do not match.`,
+    // Find job IDs already claimed by any active invoice so we can exclude them
+    const ownedRows = await db
+      .select({ eligibleJobId: directInvoiceJobsTable.eligibleJobId })
+      .from(directInvoiceJobsTable)
+      .innerJoin(directInvoicesTable, eq(directInvoiceJobsTable.invoiceId, directInvoicesTable.id))
+      .where(ne(directInvoicesTable.status, "cancelled"));
+    const ownedIds = ownedRows.map(r => r.eligibleJobId);
+
+    const conditions: ReturnType<typeof eq>[] = [
+      eq(directEligibleJobsTable.providerId, pid) as any,
+      eq(directEligibleJobsTable.clientOrgId, clientOrgId) as any,
+      isNull(directEligibleJobsTable.invoicedAt) as any,
+      gte(directEligibleJobsTable.eligibleAt, from) as any,
+      lt(directEligibleJobsTable.eligibleAt, toExclusive) as any,
+      // Filter by invoice type so mixed-type jobs don't end up on one invoice
+      (isAcInvoice
+        ? eq(directAssignmentsTable.categoryId, AC_CATEGORY_ID)
+        : ne(directAssignmentsTable.categoryId, AC_CATEGORY_ID)) as any,
+      ...(ownedIds.length > 0 ? [notInArray(directEligibleJobsTable.id, ownedIds) as any] : []),
+    ];
+
+    jobs = await db
+      .select({ eligibleJob: directEligibleJobsTable, categoryId: directAssignmentsTable.categoryId })
+      .from(directEligibleJobsTable)
+      .leftJoin(directAssignmentsTable, eq(directEligibleJobsTable.assignmentId, directAssignmentsTable.id))
+      .where(and(...conditions));
+
+    if (jobs.length === 0) {
+      res.status(400).json({ error: "No eligible jobs found in this date range. Jobs may already be invoiced or none exist for this period." });
+      return;
+    }
+
+  } else if (Array.isArray(eligibleJobIds) && eligibleJobIds.length > 0) {
+    // ── Explicit job-IDs mode (existing behaviour) ───────────────────────────
+    jobs = await db
+      .select({ eligibleJob: directEligibleJobsTable, categoryId: directAssignmentsTable.categoryId })
+      .from(directEligibleJobsTable)
+      .leftJoin(directAssignmentsTable, eq(directEligibleJobsTable.assignmentId, directAssignmentsTable.id))
+      .where(and(
+        inArray(directEligibleJobsTable.id, eligibleJobIds),
+        eq(directEligibleJobsTable.providerId, pid),
+        eq(directEligibleJobsTable.clientOrgId, clientOrgId),
+        isNull(directEligibleJobsTable.invoicedAt),
+      ));
+
+    if (jobs.length !== eligibleJobIds.length) {
+      res.status(400).json({ error: "One or more jobs are invalid, already invoiced, or belong to a different client" });
+      return;
+    }
+
+    // Validate that every job matches the declared invoice type
+    const mismatchedJobs = jobs.filter(r => {
+      const isAcJob = r.categoryId === AC_CATEGORY_ID;
+      return isAcInvoice ? !isAcJob : isAcJob;
     });
-    return;
-  }
+    if (mismatchedJobs.length > 0) {
+      const expected = isAcInvoice ? "Air Conditioning & Refrigeration" : "General Maintenance";
+      res.status(400).json({
+        error: `All jobs in an ${isAcInvoice ? "Air Conditioning" : "General Maintenance"} invoice must be ${expected} jobs. ${mismatchedJobs.length} job(s) do not match.`,
+      });
+      return;
+    }
 
-  // Guard against duplicate active invoices: reject if any of the eligible jobs are already
-  // attached to a non-cancelled invoice (draft, finalizing, finalized, sent, paid, corrected).
-  const alreadyOwned = await db
-    .select({ eligibleJobId: directInvoiceJobsTable.eligibleJobId })
-    .from(directInvoiceJobsTable)
-    .innerJoin(directInvoicesTable, eq(directInvoiceJobsTable.invoiceId, directInvoicesTable.id))
-    .where(and(
-      inArray(directInvoiceJobsTable.eligibleJobId, jobs.map(r => r.eligibleJob.id)),
-      ne(directInvoicesTable.status, "cancelled"),
-    ))
-    .limit(1);
-  if (alreadyOwned.length > 0) {
-    res.status(409).json({ error: "One or more jobs are already included in an active invoice. Cancel that invoice before creating a new one." });
+    // Guard against duplicate active invoices
+    const alreadyOwned = await db
+      .select({ eligibleJobId: directInvoiceJobsTable.eligibleJobId })
+      .from(directInvoiceJobsTable)
+      .innerJoin(directInvoicesTable, eq(directInvoiceJobsTable.invoiceId, directInvoicesTable.id))
+      .where(and(
+        inArray(directInvoiceJobsTable.eligibleJobId, jobs.map(r => r.eligibleJob.id)),
+        ne(directInvoicesTable.status, "cancelled"),
+      ))
+      .limit(1);
+    if (alreadyOwned.length > 0) {
+      res.status(409).json({ error: "One or more jobs are already included in an active invoice. Cancel that invoice before creating a new one." });
+      return;
+    }
+
+  } else {
+    res.status(400).json({ error: "Either fromDate + toDate, or at least one eligibleJobId, is required" });
     return;
   }
 
@@ -1248,6 +1296,9 @@ router.post("/invoices", async (req, res) => {
   const totalAmount = subtotal + taxAmount;
 
   const eligibleIds = jobs.map(r => r.eligibleJob.id);
+
+  // Derive billing period: explicit value wins, then fromDate month, then null
+  const resolvedBillingPeriod = billingPeriod ?? (fromDate ? (fromDate as string).slice(0, 7) : null);
 
   // Create invoice + junction rows atomically.
   // Before inserting the new junction rows, the transaction deletes any stale rows from
@@ -1278,7 +1329,7 @@ router.post("/invoices", async (req, res) => {
         id: invoiceId,
         providerId: pid,
         clientOrgId,
-        billingPeriod: billingPeriod ?? null,
+        billingPeriod: resolvedBillingPeriod ?? null,
         invoiceDate: invoiceDate ?? null,
         status: "draft",
         language: language ?? "en",

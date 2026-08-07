@@ -336,6 +336,11 @@ const translations: Record<Language, Record<string, string>> = {
     'direct.invoice.cardLocked': 'Finalized — edit controls are hidden',
     'direct.invoice.correctionWarning': 'Removing a job from a draft invoice cannot be undone. Corrections to finalized invoices will create a new audit record.',
     'direct.invoice.viewDetail': 'View Detail',
+    'direct.invoice.dateRange': 'Date Range',
+    'direct.invoice.fromDate': 'From Date',
+    'direct.invoice.toDate': 'To Date',
+    'direct.invoice.dateRangeHint': 'All eligible jobs completed in this date range will be included automatically.',
+    'direct.invoice.invoiceType': 'Invoice Type',
 
     // Hasi Direct — provider portal
     'direct.title': 'Hasi Direct',
@@ -1431,6 +1436,11 @@ const translations: Record<Language, Record<string, string>> = {
     'direct.invoice.cardLocked': 'Finalizada — controles de edición ocultos',
     'direct.invoice.correctionWarning': 'Eliminar un trabajo del borrador no se puede deshacer. Las correcciones a facturas finalizadas crearán un nuevo registro de auditoría.',
     'direct.invoice.viewDetail': 'Ver detalle',
+    'direct.invoice.dateRange': 'Rango de Fechas',
+    'direct.invoice.fromDate': 'Fecha Inicio',
+    'direct.invoice.toDate': 'Fecha Fin',
+    'direct.invoice.dateRangeHint': 'Se incluirán automáticamente todos los trabajos elegibles completados en este rango de fechas.',
+    'direct.invoice.invoiceType': 'Tipo de Factura',
 
     // Hasi Direct — provider portal (ES)
     'direct.title': 'Hasi Direct',
