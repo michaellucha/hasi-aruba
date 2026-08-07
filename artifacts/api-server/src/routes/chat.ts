@@ -467,8 +467,11 @@ router.get("/:jobId/messages", async (req: Request, res: Response) => {
     }))),
   );
 
-  // Mark read: update participant's last_read_message_id if viewing latest page (no cursor)
-  if (markRead === "true" && !before && messages.length > 0 && ctx.participant.id !== "admin") {
+  // Mark read: update participant's last_read_message_id if viewing latest page (no cursor).
+  // Applies to all participant types including admin — the legacy `ctx.participant.id !== "admin"`
+  // sentinel is gone; every explicit participant row (customer, provider, org_user, admin)
+  // gets its read-state cleared when they load the latest page.
+  if (markRead === "true" && !before && messages.length > 0) {
     const lastMsg = messages[messages.length - 1];
     await db
       .update(jobConversationParticipantsTable)
@@ -767,12 +770,11 @@ router.post("/:jobId/messages/:messageId/read", async (req: Request, res: Respon
     return;
   }
 
-  if (ctx.participant.id !== "admin") {
-    await db
-      .update(jobConversationParticipantsTable)
-      .set({ lastReadMessageId: messageId, lastReadAt: new Date(), unreadCount: 0, unreadSince: null })
-      .where(eq(jobConversationParticipantsTable.id, ctx.participant.id));
-  }
+  // Update read-state unconditionally for all participant types (including admin).
+  await db
+    .update(jobConversationParticipantsTable)
+    .set({ lastReadMessageId: messageId, lastReadAt: new Date(), unreadCount: 0, unreadSince: null })
+    .where(eq(jobConversationParticipantsTable.id, ctx.participant.id));
 
   res.json({ ok: true });
 });

@@ -1,5 +1,5 @@
 import { Router } from "express";
-import { db, customerRequestsTable, providerAccountsTable, providerProfilesTable, providerServicesTable, providerAreasTable, requestProviderInvitesTable, providerResponsesTable, jobsTable, reviewsTable, monthlyStatementsTable, statementItemsTable, providerFeeEntriesTable, auditLogsTable, requestStatusHistoryTable, jobStatusHistoryTable, serviceCategoriesTable, arubaAreasTable, platformSettingsTable, requestMediaTable, requestOpportunityEventsTable, jobOriginRecordsTable, providerAgreementsTable, providerInvoiceTemplatesTable, jobConversationsTable, jobConversationParticipantsTable, jobMessagesTable, jobMessageAttachmentsTable, jobMessageReportsTable, jobChatAdminAccessTable, directAssignmentInvitesTable, customerAccountsTable, customerPropertiesTable } from "@workspace/db";
+import { db, customerRequestsTable, providerAccountsTable, providerProfilesTable, providerServicesTable, providerAreasTable, requestProviderInvitesTable, providerResponsesTable, jobsTable, reviewsTable, monthlyStatementsTable, statementItemsTable, providerFeeEntriesTable, auditLogsTable, requestStatusHistoryTable, jobStatusHistoryTable, serviceCategoriesTable, arubaAreasTable, platformSettingsTable, requestMediaTable, requestOpportunityEventsTable, jobOriginRecordsTable, providerAgreementsTable, providerInvoiceTemplatesTable, jobConversationsTable, jobConversationParticipantsTable, jobMessagesTable, jobMessageAttachmentsTable, jobMessageReportsTable, jobChatAdminAccessTable, directAssignmentInvitesTable, directAssignmentsTable, customerAccountsTable, customerPropertiesTable } from "@workspace/db";
 import { eq, and, desc, count, sum, sql, gte, lt, lte, like, or, inArray, isNull, isNotNull } from "drizzle-orm";
 import { requireAuth, type AuthenticatedRequest } from "../lib/auth";
 import { generateId, generateSecureToken } from "../lib/tokens";
@@ -953,6 +953,199 @@ router.get("/billing-summary", async (req, res) => {
   };
 
   res.json({ month, rows, totals });
+});
+
+// ── Admin Global Messaging Hub endpoints ─────────────────────────────────────
+
+/**
+ * GET /api/admin/conversations
+ * Global conversation list for the admin messaging hub.
+ * Returns all conversations ordered by latest message, with job metadata,
+ * latest message preview, and admin unread count.
+ *
+ * Privacy: message body/sender are ONLY returned when the requesting admin
+ * already has an active participant row for that conversation (i.e. has
+ * previously called POST /jobs/:id/conversations/access). This mirrors the
+ * same gate enforced by GET /jobs/:id/conversations.
+ *
+ * Query params:
+ *   search  — filter by job number or title (case-insensitive)
+ *   side    — 'customer' | 'provider' | 'all' (default 'all')
+ *   status  — 'active' | 'all' (default 'all')
+ *   limit   — page size (default 40, max 100)
+ *   cursor  — ISO timestamp; returns conversations with latest_at < cursor (for pagination)
+ */
+router.get("/conversations", async (req, res) => {
+  const { search, side, status, limit = "40", cursor } = req.query as {
+    search?: string;
+    side?: string;
+    status?: string;
+    limit?: string;
+    cursor?: string;
+  };
+
+  const adminId = (req as unknown as AuthenticatedRequest).auth.sub;
+  const limitNum = Math.min(100, Math.max(1, parseInt(limit)));
+
+  // Validate and normalise enum params to avoid injection via string interpolation
+  const sideFilter =
+    side === "customer" || side === "provider" ? side : "all";
+  const statusFilter = status === "active" ? "active" : "all";
+
+  // Build dynamic WHERE clause fragments using Drizzle sql`` (which binds values
+  // as parameters rather than interpolating them into the SQL string).
+  type SQLFragment = ReturnType<typeof sql>;
+  const fragments: SQLFragment[] = [];
+
+  if (sideFilter !== "all") {
+    fragments.push(sql`jc.conversation_side = ${sideFilter}`);
+  }
+  if (statusFilter === "active") {
+    fragments.push(sql`jc.conversation_status = ${"active"}`);
+  }
+  if (cursor) {
+    const cursorDate = new Date(cursor);
+    if (!isNaN(cursorDate.getTime())) {
+      fragments.push(sql`COALESCE(lm.msg_at, jc.created_at) < ${cursorDate}`);
+    }
+  }
+  if (search?.trim()) {
+    const term = `%${search.trim().toLowerCase()}%`;
+    fragments.push(sql`(
+      LOWER(cr.request_number)   LIKE ${term}
+      OR LOWER(cr.title)         LIKE ${term}
+      OR LOWER(da.assignment_number) LIKE ${term}
+      OR LOWER(da.title)         LIKE ${term}
+    )`);
+  }
+
+  const whereClause =
+    fragments.length > 0
+      ? sql`WHERE ${sql.join(fragments, sql` AND `)}`
+      : sql``;
+
+  // The full query uses a DISTINCT ON CTE for the latest message per conversation.
+  // Message body and sender are gated: returned only when this admin already has
+  // an active participant row (ap.id IS NOT NULL).
+  const rawResult = await db.execute(sql`
+    WITH latest_msg AS (
+      SELECT DISTINCT ON (conversation_id)
+        conversation_id,
+        body,
+        sender_type,
+        message_type,
+        created_at AS msg_at
+      FROM job_messages
+      ORDER BY conversation_id, created_at DESC
+    ),
+    admin_part AS (
+      SELECT id, conversation_id, unread_count
+      FROM job_conversation_participants
+      WHERE participant_type = 'admin'
+        AND user_id         = ${adminId}
+        AND removed_at IS NULL
+    )
+    SELECT
+      jc.id,
+      jc.job_type,
+      jc.conversation_side,
+      jc.conversation_status,
+      jc.request_id,
+      jc.direct_assignment_id,
+      jc.provider_id,
+      jc.created_at,
+      -- Message preview: body and sender only exposed when admin is a participant
+      CASE WHEN ap.id IS NOT NULL THEN lm.body         ELSE NULL END AS latest_body,
+      CASE WHEN ap.id IS NOT NULL THEN lm.sender_type  ELSE NULL END AS latest_sender_type,
+      CASE WHEN ap.id IS NOT NULL THEN lm.message_type ELSE NULL END AS latest_msg_type,
+      -- Timestamp is non-sensitive; always return it so the list can sort
+      lm.msg_at          AS latest_at,
+      ap.unread_count    AS admin_unread_count,
+      -- ap.id being non-null means this admin is an active participant
+      (ap.id IS NOT NULL) AS is_admin_participant,
+      cr.request_number,
+      cr.title           AS cr_title,
+      cr.status          AS cr_status,
+      cr.full_name       AS customer_name,
+      da.assignment_number,
+      da.title           AS da_title,
+      da.status          AS da_status,
+      pp.display_name    AS provider_name
+    FROM job_conversations jc
+    LEFT JOIN latest_msg lm      ON lm.conversation_id = jc.id
+    LEFT JOIN admin_part ap      ON ap.conversation_id  = jc.id
+    LEFT JOIN customer_requests  cr ON jc.request_id          = cr.id
+    LEFT JOIN direct_assignments da ON jc.direct_assignment_id = da.id
+    LEFT JOIN provider_profiles  pp ON jc.provider_id         = pp.id
+    ${whereClause}
+    ORDER BY COALESCE(lm.msg_at, jc.created_at) DESC
+    LIMIT ${limitNum}
+  `);
+
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const rows: any[] = Array.isArray(rawResult) ? rawResult : (rawResult as any).rows ?? [];
+
+  const conversations = rows.map((r) => ({
+    id: r.id as string,
+    jobType: r.job_type as string,
+    conversationSide: r.conversation_side as string,
+    conversationStatus: r.conversation_status as string,
+    requestId: r.request_id as string | null,
+    directAssignmentId: r.direct_assignment_id as string | null,
+    providerId: r.provider_id as string | null,
+    createdAt: r.created_at as string,
+    // latest_body is NULL when the admin has not yet been granted access
+    latestMessage: r.latest_at
+      ? {
+          body: r.latest_body as string | null,        // null = not yet accessed
+          senderType: r.latest_sender_type as string | null,
+          messageType: r.latest_msg_type as string | null,
+          createdAt: r.latest_at as string,
+        }
+      : null,
+    adminUnreadCount: r.admin_unread_count != null ? Number(r.admin_unread_count) : 0,
+    isAdminParticipant: r.is_admin_participant === true || r.is_admin_participant === "true" || r.is_admin_participant === 1,
+    // Marketplace job metadata
+    requestNumber: r.request_number as string | null,
+    jobTitle: (r.cr_title ?? r.da_title) as string | null,
+    jobStatus: (r.cr_status ?? r.da_status) as string | null,
+    customerName: r.customer_name as string | null,
+    // Direct assignment metadata
+    assignmentNumber: r.assignment_number as string | null,
+    // Provider
+    providerName: r.provider_name as string | null,
+  }));
+
+  const hasMore = conversations.length === limitNum;
+  const nextCursor =
+    hasMore && conversations.length > 0
+      ? (conversations[conversations.length - 1].latestMessage?.createdAt ??
+         conversations[conversations.length - 1].createdAt)
+      : null;
+
+  res.json({ conversations, hasMore, nextCursor });
+});
+
+/**
+ * GET /api/admin/conversations/unread-count
+ * Total unread message count across all conversations for this admin.
+ * Used by the sidebar badge.
+ */
+router.get("/conversations/unread-count", async (req, res) => {
+  const adminId = (req as unknown as AuthenticatedRequest).auth.sub;
+
+  const [row] = await db
+    .select({ total: sql<number>`COALESCE(SUM(unread_count), 0)::int` })
+    .from(jobConversationParticipantsTable)
+    .where(
+      and(
+        eq(jobConversationParticipantsTable.participantType, "admin"),
+        eq(jobConversationParticipantsTable.userId, adminId),
+        sql`${jobConversationParticipantsTable.removedAt} IS NULL`,
+      ),
+    );
+
+  res.json({ unreadCount: row?.total ?? 0 });
 });
 
 // ── Admin Chat / Conversation endpoints ──────────────────────────────────────

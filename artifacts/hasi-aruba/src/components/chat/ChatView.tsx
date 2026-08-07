@@ -30,7 +30,7 @@ interface ChatViewProps {
   /** Conversation metadata for display (built by parent from local context) */
   conversation: Conversation;
   /** Determines sent (self) vs received (other) bubble direction */
-  currentSenderType: 'customer' | 'provider';
+  currentSenderType: 'customer' | 'provider' | 'admin';
   /** Customer status token — used for guest SSE auth (?guestToken=) */
   guestToken?: string;
   /** Provider / admin auth headers — used for fetch-based SSE and API calls */

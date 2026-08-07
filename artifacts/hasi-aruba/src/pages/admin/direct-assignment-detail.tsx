@@ -13,10 +13,14 @@ import {
   ArrowLeft, Building2, CalendarDays, User, AlertCircle, Clock,
   CheckCircle2, AlertTriangle, XCircle, ImageIcon, FileText, Star,
   X, UserPlus, Download, Pencil, Lock, ImagePlus, Loader2, Plus, Trash2,
+  MessageCircle,
 } from 'lucide-react';
 import { useToast } from '@/hooks/use-toast';
 import { useAuth } from '@/contexts/auth-context';
 import { useEffect, useState, useCallback, useRef } from 'react';
+import { useAssignmentConversation } from '@/lib/chat-hooks';
+import { ChatHeader, ChatView } from '@/components/chat';
+import type { Conversation } from '@/components/chat/types';
 
 interface Invite {
   id: string; providerId: string; status: string; invitedAt: string; respondedAt: string | null;
@@ -177,8 +181,28 @@ export default function AdminDirectAssignmentDetailPage() {
   const { toast } = useToast();
   const { token } = useAuth();
   const ah = () => ({ Authorization: `Bearer ${token}` });
+  const authHeaders = token ? { Authorization: `Bearer ${token}` } : undefined;
   const [data, setData] = useState<Detail | null>(null);
   const [loading, setLoading] = useState(true);
+
+  // Messages tab
+  const [activeTab, setActiveTab] = useState<'details' | 'messages'>('details');
+  const { data: conversationDiscovery } = useAssignmentConversation(params.id, authHeaders);
+
+  const conversation: Conversation | null = (conversationDiscovery && data)
+    ? {
+        id: conversationDiscovery.conversationId,
+        conversationStatus: conversationDiscovery.conversationStatus,
+        jobTitle: data.title ?? null,
+        jobNumber: data.assignmentNumber ?? null,
+        jobStatus: data.status ?? null,
+        otherParticipant: {
+          name: data.clientOrg?.name ?? 'Organization',
+          role: 'customer' as const,
+        },
+        unreadCount: 0,
+      }
+    : null;
 
   // Edit panel
   const [editStatus, setEditStatus] = useState('');
@@ -794,6 +818,29 @@ export default function AdminDirectAssignmentDetailPage() {
 
   const currency = data?.clientOrg?.defaultCurrency ?? 'AWG';
 
+  // Full-screen messages view
+  if (activeTab === 'messages' && conversation) {
+    return (
+      <AdminLayout>
+        <div className="flex flex-col -mx-4 sm:-mx-6 lg:-mx-8" style={{ height: 'calc(100vh - 56px)' }}>
+          <ChatHeader
+            conversation={conversation}
+            showBack
+            onBack={() => setActiveTab('details')}
+          />
+          <div className="flex-1 relative overflow-hidden">
+            <ChatView
+              conversationId={conversationDiscovery!.conversationId}
+              conversation={conversation}
+              currentSenderType="admin"
+              authHeaders={authHeaders}
+            />
+          </div>
+        </div>
+      </AdminLayout>
+    );
+  }
+
   return (
     <AdminLayout>
       <div className="max-w-4xl">
@@ -815,6 +862,33 @@ export default function AdminDirectAssignmentDetailPage() {
 
         {!loading && data && (
           <div className="space-y-5">
+
+            {/* ── Tab navigation (when conversation exists) ── */}
+            {conversation && (
+              <div className="flex gap-0 border rounded-xl overflow-hidden bg-muted/40">
+                <button
+                  onClick={() => setActiveTab('details')}
+                  className={`flex-1 py-2.5 text-sm font-medium transition-colors ${
+                    activeTab === 'details'
+                      ? 'bg-background text-foreground shadow-sm'
+                      : 'text-muted-foreground hover:text-foreground'
+                  }`}
+                >
+                  Details
+                </button>
+                <button
+                  onClick={() => setActiveTab('messages')}
+                  className={`flex-1 py-2.5 text-sm font-medium flex items-center justify-center gap-1.5 transition-colors ${
+                    activeTab === 'messages'
+                      ? 'bg-background text-foreground shadow-sm'
+                      : 'text-muted-foreground hover:text-foreground'
+                  }`}
+                >
+                  <MessageCircle className="h-3.5 w-3.5" />
+                  Messages
+                </button>
+              </div>
+            )}
 
             {/* ── Header ── */}
             <Card>

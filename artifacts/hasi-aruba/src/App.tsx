@@ -76,6 +76,7 @@ import AdminDirectInvoiceDetailPage from '@/pages/admin/direct-invoice-detail';
 import AdminDirectWhatsAppQueuePage from '@/pages/admin/direct-whatsapp-queue';
 import AdminReportedMessagesPage from '@/pages/admin/reported-messages';
 import AdminJobChatPage from '@/pages/admin/job-chat';
+import AdminMessagesPage from '@/pages/admin/messages';
 
 import MyRequestsPage from '@/pages/my-requests';
 import FindRequestPage from '@/pages/find-request';
@@ -325,6 +326,11 @@ function Router() {
       <Route path="/admin/reported-messages">
         <ProtectedRoute requiredRole="admin" redirectTo="/admin/login">
           <AdminReportedMessagesPage />
+        </ProtectedRoute>
+      </Route>
+      <Route path="/admin/messages">
+        <ProtectedRoute requiredRole="admin" redirectTo="/admin/login">
+          <AdminMessagesPage />
         </ProtectedRoute>
       </Route>
       <Route path="/admin/conversations/:jobId">

@@ -1,4 +1,4 @@
-import { ReactNode } from 'react';
+import { ReactNode, useEffect, useState } from 'react';
 import { Link, useLocation } from 'wouter';
 import { useI18n } from '@/contexts/i18n-context';
 import { useAuth } from '@/contexts/auth-context';
@@ -11,6 +11,7 @@ import {
   Star,
   Receipt,
   MessageSquare,
+  Inbox,
   FileSearch,
   Settings,
   DollarSign,
@@ -28,6 +29,30 @@ import { PushOnboardingBanner } from '@/components/push-onboarding-banner';
 import { usePushNotifications } from '@/hooks/use-push-notifications';
 import { Sheet, SheetContent, SheetTrigger } from '@/components/ui/sheet';
 
+const API = import.meta.env.BASE_URL.replace(/\/$/, '');
+
+/** Polls /api/admin/conversations/unread-count every 30s and returns the total. */
+function useAdminUnreadCount(token: string | null) {
+  const [count, setCount] = useState(0);
+  useEffect(() => {
+    if (!token) return;
+    const headers = { Authorization: `Bearer ${token}` };
+    const poll = async () => {
+      try {
+        const res = await fetch(`${API}/api/admin/conversations/unread-count`, { headers });
+        if (res.ok) {
+          const j = await res.json() as { unreadCount: number };
+          setCount(j.unreadCount ?? 0);
+        }
+      } catch { /* silent */ }
+    };
+    void poll();
+    const id = setInterval(poll, 30_000);
+    return () => clearInterval(id);
+  }, [token]);
+  return count;
+}
+
 interface AdminLayoutProps {
   children: ReactNode;
 }
@@ -35,10 +60,13 @@ interface AdminLayoutProps {
 export function AdminLayout({ children }: AdminLayoutProps) {
   const [location] = useLocation();
   const { t } = useI18n();
-  const { logout } = useAuth();
+  const { logout, token } = useAuth();
 
   // Single shared push state — all bells and the banner stay in sync
   const push = usePushNotifications();
+
+  // Unread message count for the Messages nav badge
+  const unreadCount = useAdminUnreadCount(token);
 
   const navGroups = [
     {
@@ -56,6 +84,7 @@ export function AdminLayout({ children }: AdminLayoutProps) {
     {
       label: 'Communications',
       items: [
+        { name: 'Messages',                   href: '/admin/messages',             icon: Inbox,        badge: unreadCount || undefined },
         { name: t('admin.whatsapp'),          href: '/admin/whatsapp-queue',       icon: MessageSquare },
         { name: t('admin.emails'),            href: '/admin/email-outbox',         icon: Mail          },
         { name: t('admin.reportedMessages'),  href: '/admin/reported-messages',    icon: Flag          },
@@ -117,6 +146,7 @@ export function AdminLayout({ children }: AdminLayoutProps) {
               {group.items.map((item) => {
                 const Icon = item.icon;
                 const active = isActive(item.href);
+                const badge = (item as { badge?: number }).badge;
                 return (
                   <Link key={item.href} href={item.href}>
                     <button
@@ -128,9 +158,13 @@ export function AdminLayout({ children }: AdminLayoutProps) {
                     >
                       <Icon className={`h-4 w-4 shrink-0 ${active ? 'text-sidebar-primary' : ''}`} />
                       <span className="truncate">{item.name}</span>
-                      {active && (
+                      {badge != null && badge > 0 ? (
+                        <span className="ml-auto flex h-4 min-w-4 px-1 items-center justify-center rounded-full bg-primary text-[10px] font-bold text-primary-foreground shrink-0">
+                          {badge > 99 ? '99+' : badge}
+                        </span>
+                      ) : active ? (
                         <span className="ml-auto h-1.5 w-1.5 rounded-full bg-sidebar-primary shrink-0" />
-                      )}
+                      ) : null}
                     </button>
                   </Link>
                 );
