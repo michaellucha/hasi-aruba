@@ -273,6 +273,10 @@ export interface ServiceRequestInput {
   /** Optional: ID of the provider whose direct booking link the customer used. Server validates the provider is active before recording. */
   preferredProviderId?: string;
   agreeToTerms: boolean;
+  /** Number of air conditioning units. Required when categoryId is the AC category (cat-003). Must be a positive integer ≥ 1. */
+  numAcUnits?: number;
+  /** Optional brand/model info for AC jobs (e.g. "LG 12000 BTU"). */
+  acDetails?: string;
 }
 
 export interface ServiceRequestSubmitResponse {

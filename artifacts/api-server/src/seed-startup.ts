@@ -1339,4 +1339,11 @@ export async function runSeed(): Promise<void> {
   await db.execute(sql`ALTER TABLE jobs ADD COLUMN IF NOT EXISTS appointment_notes text`);
   await db.execute(sql`ALTER TABLE jobs ADD COLUMN IF NOT EXISTS appointment_reminder_sent_at timestamptz`);
   logger.info("Schema migration applied: appointment scheduling columns");
+
+  // Migration: AC-specific fields on customer_requests and direct_assignments
+  await db.execute(sql`ALTER TABLE customer_requests ADD COLUMN IF NOT EXISTS num_ac_units integer`);
+  await db.execute(sql`ALTER TABLE customer_requests ADD COLUMN IF NOT EXISTS ac_details text`);
+  await db.execute(sql`ALTER TABLE direct_assignments ADD COLUMN IF NOT EXISTS num_ac_units integer`);
+  await db.execute(sql`ALTER TABLE direct_assignments ADD COLUMN IF NOT EXISTS ac_details text`);
+  logger.info("Schema migration applied: AC-specific columns on customer_requests and direct_assignments");
 }

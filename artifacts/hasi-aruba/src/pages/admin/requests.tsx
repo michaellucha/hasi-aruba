@@ -85,6 +85,8 @@ interface RequestSummary {
   hasAccess: boolean;
   inspectionAccepted: boolean;
   preferredLanguage: string | null;
+  numAcUnits: number | null;
+  acDetails: string | null;
   createdAt: string;
 }
 
@@ -1128,6 +1130,12 @@ function RequestDetailPanel({
                   <FieldRow label="Preferred Date" value={d.preferredDate ? `${d.preferredDate}${d.isFlexibleDate ? ' (flexible)' : ''}` : 'Flexible'} />
                   <FieldRow label="Inspection Accepted" value={d.inspectionAccepted} />
                   <FieldRow label="Has Site Access" value={d.hasAccess} />
+                  {d.numAcUnits != null && (
+                    <FieldRow label="AC Units" value={String(d.numAcUnits)} />
+                  )}
+                  {d.acDetails && (
+                    <FieldRow label="AC Brand/Model" value={d.acDetails} />
+                  )}
                 </div>
                 <div>
                   <SectionLabel>Description</SectionLabel>

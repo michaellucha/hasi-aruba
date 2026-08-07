@@ -95,6 +95,11 @@ export const directAssignmentsTable = pgTable("direct_assignments", {
   originalLabourPrice: real("original_labour_price"),  // frozen at first price-change approval
   approvedLabourPrice: real("approved_labour_price"),  // updated on each approved price change
 
+  /** AC-specific: number of air conditioning units involved (set when categoryId === 'cat-003') */
+  numAcUnits: integer("num_ac_units"),
+  /** AC-specific: brand/model info (optional, set when categoryId === 'cat-003') */
+  acDetails: text("ac_details"),
+
   // Audit
   createdBy: text("created_by").notNull(), // admin email
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),

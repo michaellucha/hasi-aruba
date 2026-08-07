@@ -90,6 +90,7 @@ export default function AdminDirectPage() {
   const [assignments, setAssignments] = useState<AssignmentSummary[]>([]);
   const [clientOrgs, setClientOrgs] = useState<ClientOrg[]>([]);
   const [approvedProviders, setApprovedProviders] = useState<Provider[]>([]);
+  const [categories, setCategories] = useState<{ id: string; name: string }[]>([]);
   const [directWaPending, setDirectWaPending] = useState(0);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
@@ -104,6 +105,9 @@ export default function AdminDirectPage() {
     requestedCompletionDate: '', appointmentDatetime: '',
     mapLink: '', locationNote: '', adminNotes: '', providerIds: [] as string[],
     sendToAll: false,
+    categoryId: '',
+    numAcUnits: '',
+    acDetails: '',
   });
   const [saving, setSaving] = useState(false);
 
@@ -132,10 +136,12 @@ export default function AdminDirectPage() {
       fetch('/api/admin/direct/providers?approved=true', { headers: authHeaders }).then(r => r.json()),
       getHasiAssistSettings().catch(() => null),
       fetch('/api/admin/direct/whatsapp-queue', { headers: authHeaders }).then(r => r.ok ? r.json() : []).catch(() => []),
-    ]).then(([a, o, p, settings, waQueue]) => {
+      fetch('/api/categories', { headers: authHeaders }).then(r => r.ok ? r.json() : []).catch(() => []),
+    ]).then(([a, o, p, settings, waQueue, cats]) => {
       setAssignments(Array.isArray(a) ? a : []);
       setClientOrgs(Array.isArray(o) ? o : []);
       setApprovedProviders(Array.isArray(p) ? p : []);
+      setCategories(Array.isArray(cats) ? cats : []);
       setDirectWaPending(Array.isArray(waQueue) ? waQueue.length : 0);
       if (settings) {
         setAssistEnabled(!!(settings.assistEnabled && settings.assistJobEnabled));
@@ -163,6 +169,7 @@ export default function AdminDirectPage() {
       description: '', priority: 'normal', labourPrice: '',
       requestedCompletionDate: '', appointmentDatetime: '',
       mapLink: '', locationNote: '', adminNotes: '', providerIds: [], sendToAll: false,
+      categoryId: '', numAcUnits: '', acDetails: '',
     });
     resetAssist();
     setShowCreateDialog(false);
@@ -322,6 +329,17 @@ export default function AdminDirectPage() {
       });
       return;
     }
+    if (form.categoryId === 'cat-003') {
+      const n = Number(form.numAcUnits);
+      if (!form.numAcUnits || !Number.isInteger(n) || n < 1) {
+        toast({
+          title: 'Number of AC units required',
+          description: 'Enter the number of air conditioning units (must be a whole number of 1 or more) for this assignment.',
+          variant: 'destructive',
+        });
+        return;
+      }
+    }
     if (form.mapLink && !isValidUrl(form.mapLink)) {
       toast({
         title: 'Invalid Map Link',
@@ -340,6 +358,9 @@ export default function AdminDirectPage() {
           labourPrice: form.labourPrice ? parseFloat(form.labourPrice) : null,
           providerIds: form.sendToAll ? [] : form.providerIds,
           sendToAll: form.sendToAll,
+          categoryId: form.categoryId || null,
+          numAcUnits: form.categoryId === 'cat-003' && form.numAcUnits ? Number(form.numAcUnits) : null,
+          acDetails: form.categoryId === 'cat-003' && form.acDetails ? form.acDetails : null,
         }),
       });
       if (!res.ok) throw new Error(await res.text());
@@ -690,6 +711,47 @@ export default function AdminDirectPage() {
                   </p>
                 )}
               </div>
+
+              {/* Category — drives AC fields */}
+              <div>
+                <Label>Category</Label>
+                <select
+                  className="mt-1 w-full h-9 rounded-md border border-input bg-background px-3 py-2 text-sm focus:outline-none focus:ring-1 focus:ring-ring"
+                  value={form.categoryId}
+                  onChange={e => setForm(f => ({ ...f, categoryId: e.target.value, numAcUnits: '', acDetails: '' }))}
+                >
+                  <option value="">— Select category —</option>
+                  {categories.map((c: { id: string; name: string }) => (
+                    <option key={c.id} value={c.id}>{c.name}</option>
+                  ))}
+                </select>
+              </div>
+
+              {/* AC-specific fields */}
+              {form.categoryId === 'cat-003' && (
+                <>
+                  <div>
+                    <Label>Number of AC units <span className="text-destructive">*</span></Label>
+                    <Input
+                      className="mt-1"
+                      type="number"
+                      min={1}
+                      placeholder="1"
+                      value={form.numAcUnits}
+                      onChange={e => setForm(f => ({ ...f, numAcUnits: e.target.value }))}
+                    />
+                  </div>
+                  <div>
+                    <Label>AC Brand / model <span className="text-muted-foreground font-normal">(optional)</span></Label>
+                    <Input
+                      className="mt-1"
+                      placeholder="e.g. LG, Midea, Carrier"
+                      value={form.acDetails}
+                      onChange={e => setForm(f => ({ ...f, acDetails: e.target.value }))}
+                    />
+                  </div>
+                </>
+              )}
 
               <div>
                 <Label>Requested Completion Date</Label>

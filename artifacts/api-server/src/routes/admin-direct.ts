@@ -177,6 +177,8 @@ router.post("/assignments", async (req, res) => {
     appointmentDatetime, mapLink, locationNote, adminNotes, mediaJson,
     providerIds, // array of provider IDs to invite
     sendToAll,   // broadcast to all approved Hasi Direct providers
+    numAcUnits,  // AC-specific: number of units
+    acDetails,   // AC-specific: brand/model info
   } = req.body as Record<string, any>;
 
   // Validate optional URL field
@@ -192,6 +194,14 @@ router.post("/assignments", async (req, res) => {
   if (!clientOrgId || !propertyName || !title || !description) {
     res.status(400).json({ error: "clientOrgId, propertyName, title, and description are required" });
     return;
+  }
+
+  // AC-specific validation: numAcUnits is required and must be a positive integer
+  if (categoryId === "cat-003") {
+    if (typeof numAcUnits !== "number" || !Number.isInteger(numAcUnits) || numAcUnits < 1) {
+      res.status(400).json({ error: "numAcUnits is required for Air Conditioning & Refrigeration assignments and must be a positive integer" });
+      return;
+    }
   }
 
   // sendToAll forces private_opportunity type and invites every approved provider
@@ -236,6 +246,8 @@ router.post("/assignments", async (req, res) => {
     mediaJson: typeof mediaJson === "string" ? mediaJson : (Array.isArray(mediaJson) ? JSON.stringify(mediaJson) : "[]"),
     assignedProviderId,
     createdBy: actorEmail(req),
+    numAcUnits: categoryId === "cat-003" && typeof numAcUnits === "number" && numAcUnits > 0 ? numAcUnits : null,
+    acDetails: categoryId === "cat-003" && typeof acDetails === "string" && acDetails.trim() ? acDetails.trim() : null,
   }).returning();
 
   // Insert invite rows
@@ -462,7 +474,20 @@ router.patch("/assignments/:id", async (req, res) => {
     }
   }
 
-  const METADATA_FIELDS = ["propertyName","title","description","categoryId","areaId","priority","labourPrice","requestedCompletionDate","appointmentDatetime","mapLink","locationNote","adminNotes","mediaJson","assignedProviderId"];
+  // If the PATCH is changing categoryId to cat-003, or if categoryId is already cat-003 and numAcUnits is being set,
+  // validate that numAcUnits is a positive integer.
+  const patchCategoryId = req.body.categoryId ?? current.categoryId;
+  if (patchCategoryId === "cat-003" && req.body.numAcUnits !== undefined) {
+    if (typeof req.body.numAcUnits !== "number" || !Number.isInteger(req.body.numAcUnits) || req.body.numAcUnits < 1) {
+      res.status(400).json({ error: "numAcUnits must be a positive integer for Air Conditioning & Refrigeration assignments" }); return;
+    }
+  }
+  if (patchCategoryId === "cat-003" && req.body.categoryId === "cat-003" && req.body.numAcUnits === undefined && !current.numAcUnits) {
+    // categoryId just changed to cat-003 but no numAcUnits provided and none stored — reject
+    res.status(400).json({ error: "numAcUnits is required when setting categoryId to Air Conditioning & Refrigeration" }); return;
+  }
+
+  const METADATA_FIELDS = ["propertyName","title","description","categoryId","areaId","priority","labourPrice","requestedCompletionDate","appointmentDatetime","mapLink","locationNote","adminNotes","mediaJson","assignedProviderId","numAcUnits","acDetails"];
   // Validate optional URL field when provided in PATCH
   if (req.body.mapLink !== undefined && req.body.mapLink && String(req.body.mapLink).trim()) {
     try { new URL(String(req.body.mapLink).trim()); } catch {

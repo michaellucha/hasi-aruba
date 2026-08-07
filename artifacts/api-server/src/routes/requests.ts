@@ -74,11 +74,22 @@ router.post("/", async (req, res) => {
     mapLinkOncall?: string;
     preferredHourlyRateAwg?: number;
     maxAuthorizedAmountAwg?: number;
+    // AC-specific fields (populated when categoryId === 'cat-003')
+    numAcUnits?: number;
+    acDetails?: string;
   };
 
   if (!body.fullName || !body.email || !body.whatsapp || !body.categoryId || !body.areaId || !body.title || !body.description) {
     res.status(400).json({ error: "Missing required fields" });
     return;
+  }
+
+  // AC-specific validation: numAcUnits is required and must be a positive integer
+  if (body.categoryId === "cat-003") {
+    if (typeof body.numAcUnits !== "number" || !Number.isInteger(body.numAcUnits) || body.numAcUnits < 1) {
+      res.status(400).json({ error: "numAcUnits is required for Air Conditioning & Refrigeration requests and must be a positive integer" });
+      return;
+    }
   }
 
   const requestId = generateId();
@@ -120,6 +131,9 @@ router.post("/", async (req, res) => {
     mapLinkOncall: body.timingType === "on_call" ? (body.mapLinkOncall ?? null) : null,
     preferredHourlyRateAwg: body.timingType === "on_call" && typeof body.preferredHourlyRateAwg === "number" ? body.preferredHourlyRateAwg : null,
     maxAuthorizedAmountAwg: body.timingType === "on_call" && typeof body.maxAuthorizedAmountAwg === "number" ? body.maxAuthorizedAmountAwg : null,
+    // AC-specific fields
+    numAcUnits: body.categoryId === "cat-003" && typeof body.numAcUnits === "number" && body.numAcUnits > 0 ? body.numAcUnits : null,
+    acDetails: body.categoryId === "cat-003" && typeof body.acDetails === "string" && body.acDetails.trim() ? body.acDetails.trim() : null,
   });
 
   await db.insert(requestStatusHistoryTable).values({

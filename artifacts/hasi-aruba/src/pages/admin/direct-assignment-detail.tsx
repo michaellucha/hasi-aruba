@@ -38,6 +38,7 @@ interface Detail {
   id: string; assignmentNumber: string; assignmentType: string; status: string;
   propertyName: string; title: string; description: string;
   categoryId: string | null; areaId: string | null;
+  numAcUnits: number | null; acDetails: string | null;
   priority: string | null; labourPrice: number | null;
   assignedProviderId: string | null;
   requestedCompletionDate: string | null; appointmentDatetime: string | null;
@@ -222,6 +223,7 @@ export default function AdminDirectAssignmentDetailPage() {
     description: string; priority: string;
     requestedCompletionDate: string; appointmentDatetime: string;
     mapLink: string; locationNote: string; adminNotes: string;
+    numAcUnits: string; acDetails: string;
   }
   const [editPanel, setEditPanel] = useState(false);
   const [editForm, setEditForm] = useState<EditForm>({
@@ -229,6 +231,7 @@ export default function AdminDirectAssignmentDetailPage() {
     labourPrice: '', assignedProviderId: '',
     description: '', priority: '', requestedCompletionDate: '', appointmentDatetime: '',
     mapLink: '', locationNote: '', adminNotes: '',
+    numAcUnits: '', acDetails: '',
   });
   const [editSaving, setEditSaving] = useState(false);
   const [editCategories, setEditCategories] = useState<{ id: string; name: string }[]>([]);
@@ -249,6 +252,8 @@ export default function AdminDirectAssignmentDetailPage() {
       mapLink: d.mapLink ?? '',
       locationNote: d.locationNote ?? '',
       adminNotes: d.adminNotes ?? '',
+      numAcUnits: d.numAcUnits != null ? String(d.numAcUnits) : '',
+      acDetails: d.acDetails ?? '',
     });
     setEditPanel(true);
     // Lazily load categories and areas for selects
@@ -267,6 +272,13 @@ export default function AdminDirectAssignmentDetailPage() {
   };
 
   const handleEditSave = async () => {
+    if (editForm.categoryId === 'cat-003') {
+      const n = Number(editForm.numAcUnits);
+      if (!editForm.numAcUnits || !Number.isInteger(n) || n < 1) {
+        toast({ title: 'Number of AC units required', description: 'Enter the number of AC units (must be a whole number of 1 or more).', variant: 'destructive' });
+        return;
+      }
+    }
     setEditSaving(true);
     const isDraftOrInvited = ['draft', 'invited'].includes(data?.status ?? '');
     try {
@@ -282,6 +294,8 @@ export default function AdminDirectAssignmentDetailPage() {
         mapLink: editForm.mapLink.trim() || null,
         locationNote: editForm.locationNote.trim() || null,
         adminNotes: editForm.adminNotes.trim() || null,
+        numAcUnits: editForm.categoryId === 'cat-003' && editForm.numAcUnits ? Number(editForm.numAcUnits) : null,
+        acDetails: editForm.categoryId === 'cat-003' && editForm.acDetails.trim() ? editForm.acDetails.trim() : null,
       };
       if (isDraftOrInvited) {
         // Send null explicitly when cleared so the server can clear an existing price
@@ -560,6 +574,12 @@ export default function AdminDirectAssignmentDetailPage() {
                     <span className="font-medium text-foreground">Labour Price:</span> {currency} {data.labourPrice.toFixed(2)}
                   </div>
                 )}
+                {data.numAcUnits != null && (
+                  <div className="text-muted-foreground">
+                    <span className="font-medium text-foreground">AC Units:</span> {data.numAcUnits}
+                    {data.acDetails && <span className="ml-2 text-xs">({data.acDetails})</span>}
+                  </div>
+                )}
                 {data.priority && (
                   <div className="text-muted-foreground">
                     <span className="font-medium text-foreground">Priority:</span> {data.priority}
@@ -628,7 +648,7 @@ export default function AdminDirectAssignmentDetailPage() {
                     <div className="space-y-1">
                       <Label className="text-xs font-medium">Category</Label>
                       <Select value={editForm.categoryId || '_none'}
-                        onValueChange={v => setEditForm(f => ({ ...f, categoryId: v === '_none' ? '' : v }))}>
+                        onValueChange={v => setEditForm(f => ({ ...f, categoryId: v === '_none' ? '' : v, numAcUnits: '', acDetails: '' }))}>
                         <SelectTrigger className="text-sm h-9">
                           <SelectValue placeholder="Select category" />
                         </SelectTrigger>
@@ -656,6 +676,33 @@ export default function AdminDirectAssignmentDetailPage() {
                       </Select>
                     </div>
                   </div>
+
+                  {/* AC-specific fields */}
+                  {editForm.categoryId === 'cat-003' && (
+                    <div className="grid grid-cols-2 gap-3 rounded-xl border border-blue-200 bg-blue-50/40 p-3">
+                      <div className="col-span-2 text-xs font-semibold text-blue-800">❄️ AC details</div>
+                      <div className="space-y-1">
+                        <Label className="text-xs font-medium">AC units <span className="text-red-500">*</span></Label>
+                        <Input
+                          type="number"
+                          min="1"
+                          className="text-sm h-9"
+                          value={editForm.numAcUnits}
+                          onChange={e => setEditForm(f => ({ ...f, numAcUnits: e.target.value }))}
+                          placeholder="1"
+                        />
+                      </div>
+                      <div className="space-y-1">
+                        <Label className="text-xs font-medium">Brand / model <span className="text-muted-foreground font-normal">(optional)</span></Label>
+                        <Input
+                          className="text-sm h-9"
+                          value={editForm.acDetails}
+                          onChange={e => setEditForm(f => ({ ...f, acDetails: e.target.value }))}
+                          placeholder="e.g. LG, Midea"
+                        />
+                      </div>
+                    </div>
+                  )}
 
                   {/* Labour price — editable for draft/invited, locked for active */}
                   {['draft', 'invited'].includes(data.status) ? (

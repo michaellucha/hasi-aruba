@@ -115,6 +115,8 @@ const translations: Record<Language, Record<string, string>> = {
     'request.step2.label': 'Step 2 of 2',
     'request.description.helper': 'The more detail you share, the more accurate your quotes will be.',
     'request.whatsapp.helper': "We'll send you a WhatsApp message when your quotes are ready.",
+    'request.ac.numUnits': 'Number of AC units',
+    'request.ac.brand': 'Brand / model',
 
     // Status page
     'status.requestLabel': 'Request',
@@ -1208,6 +1210,8 @@ const translations: Record<Language, Record<string, string>> = {
     'request.step2.label': 'Paso 2 de 2',
     'request.description.helper': 'Cuanto más detalle des, más precisas serán las cotizaciones que recibirás.',
     'request.whatsapp.helper': 'Te enviaremos un mensaje de WhatsApp cuando tus cotizaciones estén listas.',
+    'request.ac.numUnits': 'Número de unidades de AC',
+    'request.ac.brand': 'Marca / modelo',
 
     // Status page (ES)
     'status.requestLabel': 'Solicitud',

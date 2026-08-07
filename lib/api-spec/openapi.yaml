@@ -1918,6 +1918,13 @@ components:
             type: string
         agreeToTerms:
           type: boolean
+        numAcUnits:
+          type: number
+          description: Number of air conditioning units. Required when categoryId is the Air Conditioning & Refrigeration category (cat-003). Must be a positive integer.
+          minimum: 1
+        acDetails:
+          type: string
+          description: Optional brand/model information for AC jobs (e.g. "LG 12000 BTU").
 
     ServiceRequestSubmitResponse:
       type: object

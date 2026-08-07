@@ -40,6 +40,20 @@ const requestSchema = z.object({
   mapLinkOncall: z.string().optional(),
   preferredHourlyRateAwg: z.string().optional(),
   maxAuthorizedAmountAwg: z.string().optional(),
+  // AC-specific fields (shown when categoryId === 'cat-003')
+  numAcUnits: z.string().optional(),
+  acDetails: z.string().optional(),
+}).superRefine((data, ctx) => {
+  if (data.categoryId === 'cat-003') {
+    const n = Number(data.numAcUnits ?? '');
+    if (!data.numAcUnits || !Number.isInteger(n) || n < 1) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: 'Number of AC units is required and must be a whole number of at least 1',
+        path: ['numAcUnits'],
+      });
+    }
+  }
 });
 
 type RequestFormData = z.infer<typeof requestSchema>;
@@ -210,7 +224,13 @@ export default function RequestPage() {
   const selectedCategory = categories?.find((c) => c.id === selectedCategoryId);
 
   // Step 1 fields that must be valid before advancing
-  const step1Fields: Array<keyof RequestFormData> = ['categoryId', 'areaId', 'description'];
+  const AC_CATEGORY_ID = 'cat-003';
+  const isAcCategory = selectedCategoryId === AC_CATEGORY_ID;
+
+  const step1Fields: Array<keyof RequestFormData> = [
+    'categoryId', 'areaId', 'description',
+    ...(isAcCategory ? ['numAcUnits' as const] : []),
+  ];
 
   const handleNext = async () => {
     const valid = await form.trigger(step1Fields);
@@ -243,6 +263,11 @@ export default function RequestPage() {
           uploadTokenIds,
           // Pass through preferred provider if customer arrived via a provider's share link
           ...(preferredProviderId ? { preferredProviderId } : {}),
+          // AC-specific fields
+          ...(isAcCategory ? {
+            numAcUnits: data.numAcUnits ? Number(data.numAcUnits) : undefined,
+            acDetails: data.acDetails || undefined,
+          } : {}),
           // On-call fields
           timingType,
           ...(timingType === 'on_call' ? {
@@ -445,6 +470,45 @@ export default function RequestPage() {
                         </FormItem>
                       )}
                     />
+
+                    {/* AC-specific fields */}
+                    {isAcCategory && (
+                      <div className="space-y-4 rounded-xl border border-blue-200 bg-blue-50/50 p-4">
+                        <p className="text-sm font-semibold text-blue-800">
+                          {lang === 'es' ? '❄️ Detalles del aire acondicionado' : '❄️ Air conditioning details'}
+                        </p>
+                        <div className="space-y-3">
+                          <div className="space-y-1.5">
+                            <label className="text-sm font-medium">
+                              {t('request.ac.numUnits')} <span className="text-destructive">*</span>
+                            </label>
+                            <input
+                              type="number"
+                              min="1"
+                              value={form.watch('numAcUnits') ?? ''}
+                              onChange={e => form.setValue('numAcUnits', e.target.value, { shouldValidate: true })}
+                              placeholder="1"
+                              className="flex h-10 w-full max-w-[120px] rounded-md border border-input bg-background px-3 py-2 text-sm placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+                            />
+                            {form.formState.errors.numAcUnits && (
+                              <p className="text-xs text-destructive">{form.formState.errors.numAcUnits.message}</p>
+                            )}
+                          </div>
+                          <div className="space-y-1.5">
+                            <label className="text-sm font-medium">
+                              {t('request.ac.brand')} <span className="text-muted-foreground text-xs">({lang === 'es' ? 'opcional' : 'optional'})</span>
+                            </label>
+                            <input
+                              type="text"
+                              value={form.watch('acDetails') ?? ''}
+                              onChange={e => form.setValue('acDetails', e.target.value)}
+                              placeholder={lang === 'es' ? 'Ej. LG, Midea, Carrier' : 'e.g. LG, Midea, Carrier'}
+                              className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+                            />
+                          </div>
+                        </div>
+                      </div>
+                    )}
 
                     {/* Area */}
                     <FormField

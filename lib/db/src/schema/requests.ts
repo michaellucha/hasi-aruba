@@ -82,6 +82,10 @@ import { pgTable, text, boolean, timestamp, real, integer } from "drizzle-orm/pg
     customerId: text("customer_id"),
     /** Optional: property ID — set when the customer selected a saved property during submission */
     propertyId: text("property_id"),
+    /** AC-specific: number of air conditioning units involved (set when categoryId === 'cat-003') */
+    numAcUnits: integer("num_ac_units"),
+    /** AC-specific: brand/model info (optional, set when categoryId === 'cat-003') */
+    acDetails: text("ac_details"),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow().$onUpdate(() => new Date()),
     });
