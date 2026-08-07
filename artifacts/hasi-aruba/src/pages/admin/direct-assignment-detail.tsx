@@ -11,11 +11,11 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import {
   ArrowLeft, Building2, CalendarDays, User, AlertCircle, Clock,
   CheckCircle2, AlertTriangle, XCircle, ImageIcon, FileText, Star,
-  X, UserPlus, Download, Pencil, Lock,
+  X, UserPlus, Download, Pencil, Lock, ImagePlus, Loader2, Plus, Trash2,
 } from 'lucide-react';
 import { useToast } from '@/hooks/use-toast';
 import { useAuth } from '@/contexts/auth-context';
-import { useEffect, useState, useCallback } from 'react';
+import { useEffect, useState, useCallback, useRef } from 'react';
 
 interface Invite {
   id: string; providerId: string; status: string; invitedAt: string; respondedAt: string | null;
@@ -31,6 +31,31 @@ interface PriceChangeRequest {
   reason: string;
   extraWorkDescription: string;
   adminNotes: string | null;
+  createdAt: string;
+}
+
+interface AdminUploadedPhoto {
+  id: string;
+  previewUrl: string;   // local blob URL for newly uploaded; empty string for pre-existing
+  objectPath: string;   // storage path sent to the API
+  uploading: boolean;
+  isExisting?: boolean; // true for photos pre-populated from existing completionImagesJson
+  error?: string;
+}
+
+interface BreakdownItem { label: string; amount: number; }
+
+interface AdminReceipt {
+  id: string;
+  assignmentId: string;
+  invoiceId: string | null;
+  supplier: string | null;
+  receiptDate: string | null;
+  amountLocal: number | null;
+  currency: string | null;
+  description: string | null;
+  storageKey: string;
+  mimeType: string;
   createdAt: string;
 }
 
@@ -187,6 +212,38 @@ export default function AdminDirectAssignmentDetailPage() {
   const [priceChangeAction, setPriceChangeAction] = useState<'approve' | 'reject' | 'clarify' | null>(null);
   const [priceChangeAdminNotes, setPriceChangeAdminNotes] = useState('');
   const [priceChangeBusy, setPriceChangeBusy] = useState(false);
+
+  // Admin progress note
+  const [showAdminProgressForm, setShowAdminProgressForm] = useState(false);
+  const [adminProgressText, setAdminProgressText] = useState('');
+  const [adminProgressBusy, setAdminProgressBusy] = useState(false);
+
+  // Admin completion form
+  const [showAdminCompletionForm, setShowAdminCompletionForm] = useState(false);
+  const [adminCompletionAmount, setAdminCompletionAmount] = useState('');
+  const [adminCompletionDate, setAdminCompletionDate] = useState('');
+  const [adminCompletionDesc, setAdminCompletionDesc] = useState('');
+  const [adminCompletionPhotos, setAdminCompletionPhotos] = useState<AdminUploadedPhoto[]>([]);
+  const [adminCompletionBreakdown, setAdminCompletionBreakdown] = useState<BreakdownItem[]>([]);
+  const [adminCompletionBusy, setAdminCompletionBusy] = useState(false);
+  const adminPhotoInputRef = useRef<HTMLInputElement>(null);
+
+  // Admin receipts
+  const [adminReceipts, setAdminReceipts] = useState<AdminReceipt[]>([]);
+  const [adminReceiptsLocked, setAdminReceiptsLocked] = useState(false);
+  const [adminReceiptUploading, setAdminReceiptUploading] = useState(false);
+  const [adminReceiptUploadForm, setAdminReceiptUploadForm] = useState<{
+    tokenId: string;
+    localPreviewUrl: string | null;
+    mimeType: string;
+    fileName: string;
+    supplier: string;
+    receiptDate: string;
+    amountLocal: string;
+    currency: string;
+    description: string;
+  } | null>(null);
+  const adminReceiptFileInputRef = useRef<HTMLInputElement>(null);
 
   const handlePriceChangeAction = async (action: 'approve' | 'reject' | 'clarify') => {
     if (!data?.activePriceChangeRequest) return;
@@ -370,6 +427,12 @@ export default function AdminDirectAssignmentDetailPage() {
       .catch(() => {});
   }, [params.id, token]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  useEffect(() => {
+    if (data && SHOW_RECEIPTS_STATUSES.includes(data.status)) {
+      loadAdminReceipts(data.id);
+    }
+  }, [data?.id, data?.status]); // eslint-disable-line react-hooks/exhaustive-deps
+
   const INVITE_ALLOWED_STATES = ['draft', 'invited'];
 
   const handleAddProvider = async () => {
@@ -432,6 +495,208 @@ export default function AdminDirectAssignmentDetailPage() {
       toast({ title: 'Error', description: e instanceof Error ? e.message : 'Failed', variant: 'destructive' });
     } finally {
       setRatingSaving(false);
+    }
+  };
+
+  // ── Admin progress note ──────────────────────────────────────────────────────
+  const handleAdminProgressSubmit = async () => {
+    if (!adminProgressText.trim()) return;
+    setAdminProgressBusy(true);
+    try {
+      const res = await fetch(`/api/admin/direct/assignments/${params.id}/progress`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...ah() },
+        body: JSON.stringify({ text: adminProgressText.trim() }),
+      });
+      if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error ?? 'Failed');
+      setAdminProgressText('');
+      setShowAdminProgressForm(false);
+      load();
+      toast({ title: 'Progress note added' });
+    } catch (e: unknown) {
+      toast({ title: 'Error', description: e instanceof Error ? e.message : 'Failed', variant: 'destructive' });
+    } finally {
+      setAdminProgressBusy(false);
+    }
+  };
+
+  // ── Admin photo upload helpers ───────────────────────────────────────────────
+  const uploadCompletionPhoto = async (file: File): Promise<string> => {
+    const metaRes = await fetch('/api/storage/uploads/request-url', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: file.name, size: file.size, contentType: file.type || 'image/jpeg' }),
+    });
+    if (!metaRes.ok) throw new Error((await metaRes.json().catch(() => ({}))).error ?? 'Failed to get upload URL');
+    const { uploadURL, objectPath } = await metaRes.json() as { uploadURL: string; objectPath: string };
+    const putRes = await fetch(uploadURL, { method: 'PUT', headers: { 'Content-Type': file.type || 'image/jpeg' }, body: file });
+    if (!putRes.ok) throw new Error('Upload failed');
+    return objectPath;
+  };
+
+  const handleAdminPhotoFiles = async (files: FileList) => {
+    const toProcess = Array.from(files).slice(0, 10 - adminCompletionPhotos.length);
+    if (toProcess.length === 0) return;
+    const pending: AdminUploadedPhoto[] = toProcess.map(f => ({
+      id: Math.random().toString(36).slice(2),
+      previewUrl: URL.createObjectURL(f),
+      objectPath: '',
+      uploading: true,
+    }));
+    let current = [...adminCompletionPhotos, ...pending];
+    setAdminCompletionPhotos(current);
+    for (let i = 0; i < toProcess.length; i++) {
+      const ph = pending[i];
+      try {
+        const objectPath = await uploadCompletionPhoto(toProcess[i]);
+        current = current.map(p => p.id === ph.id ? { ...p, uploading: false, objectPath } : p);
+      } catch {
+        current = current.map(p => p.id === ph.id ? { ...p, uploading: false, error: 'Upload failed' } : p);
+      }
+      setAdminCompletionPhotos([...current]);
+    }
+  };
+
+  // ── Admin completion submit ──────────────────────────────────────────────────
+  const handleAdminCompletionSubmit = async () => {
+    const validPhotos = adminCompletionPhotos.filter(p => p.objectPath && !p.uploading).map(p => p.objectPath);
+    if (!adminCompletionAmount || !adminCompletionDate || !adminCompletionDesc.trim()) {
+      toast({ title: 'Please fill in all required fields', variant: 'destructive' }); return;
+    }
+    if (validPhotos.length === 0) {
+      toast({ title: 'At least one completion photo is required', variant: 'destructive' }); return;
+    }
+    setAdminCompletionBusy(true);
+    try {
+      const res = await fetch(`/api/admin/direct/assignments/${params.id}/complete`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...ah() },
+        body: JSON.stringify({
+          finalAmount: parseFloat(adminCompletionAmount),
+          completionDate: adminCompletionDate,
+          description: adminCompletionDesc.trim(),
+          imageUrls: validPhotos,
+          breakdown: adminCompletionBreakdown.filter(b => b.label.trim() && b.amount > 0),
+        }),
+      });
+      if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error ?? 'Failed');
+      setShowAdminCompletionForm(false);
+      setAdminCompletionAmount('');
+      setAdminCompletionDate('');
+      setAdminCompletionDesc('');
+      setAdminCompletionPhotos([]);
+      setAdminCompletionBreakdown([]);
+      load();
+      toast({ title: 'Completion submitted for review' });
+    } catch (e: unknown) {
+      toast({ title: 'Error', description: e instanceof Error ? e.message : 'Submission failed', variant: 'destructive' });
+    } finally {
+      setAdminCompletionBusy(false);
+    }
+  };
+
+  // ── Admin receipts ───────────────────────────────────────────────────────────
+  const SHOW_RECEIPTS_STATUSES = ['accepted', 'in_progress', 'changes_requested', 'completion_rejected', 'provider_marked_complete', 'admin_approved', 'ready_for_invoice', 'invoiced'];
+
+  const loadAdminReceipts = useCallback(async (assignmentId: string) => {
+    try {
+      const res = await fetch(`/api/admin/direct/jobs/${assignmentId}/receipts`, { headers: ah() });
+      if (res.ok) {
+        const d = await res.json();
+        setAdminReceipts(d.receipts ?? []);
+        setAdminReceiptsLocked(d.locked ?? false);
+      }
+    } catch { /* non-fatal */ }
+  }, [token]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const handleAdminReceiptFileSelect = async (file: File) => {
+    setAdminReceiptUploading(true);
+    try {
+      const metaRes = await fetch('/api/admin/direct/receipts/upload-url', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...ah() },
+        body: JSON.stringify({ name: file.name, size: file.size, contentType: file.type || 'application/octet-stream' }),
+      });
+      if (!metaRes.ok) {
+        const err = await metaRes.json().catch(() => ({})) as { error?: string };
+        toast({ title: 'Upload failed', description: err.error ?? 'Failed to get upload URL', variant: 'destructive' });
+        return;
+      }
+      const { uploadURL, uploadTokenId } = await metaRes.json() as { uploadURL: string; uploadTokenId: string };
+      const putRes = await fetch(uploadURL, { method: 'PUT', headers: { 'Content-Type': file.type }, body: file });
+      if (!putRes.ok) { toast({ title: 'Upload failed', variant: 'destructive' }); return; }
+      setAdminReceiptUploadForm({
+        tokenId: uploadTokenId,
+        localPreviewUrl: file.type.startsWith('image/') ? URL.createObjectURL(file) : null,
+        mimeType: file.type,
+        fileName: file.name,
+        supplier: '',
+        receiptDate: '',
+        amountLocal: '',
+        currency: 'AWG',
+        description: '',
+      });
+    } catch {
+      toast({ title: 'Upload failed', variant: 'destructive' });
+    } finally {
+      setAdminReceiptUploading(false);
+    }
+  };
+
+  const handleAdminReceiptSubmit = async () => {
+    if (!adminReceiptUploadForm || !data) return;
+    setAdminReceiptUploading(true);
+    try {
+      const res = await fetch(`/api/admin/direct/jobs/${data.id}/receipts`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...ah() },
+        body: JSON.stringify({
+          uploadTokenId: adminReceiptUploadForm.tokenId,
+          supplier: adminReceiptUploadForm.supplier.trim() || undefined,
+          receiptDate: adminReceiptUploadForm.receiptDate.trim() || undefined,
+          amountLocal: adminReceiptUploadForm.amountLocal ? parseFloat(adminReceiptUploadForm.amountLocal) : undefined,
+          currency: adminReceiptUploadForm.currency.trim() || undefined,
+          description: adminReceiptUploadForm.description.trim() || undefined,
+        }),
+      });
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({})) as { error?: string };
+        toast({ title: 'Failed to save receipt', description: err.error ?? 'Unknown error', variant: 'destructive' });
+        return;
+      }
+      setAdminReceiptUploadForm(null);
+      await loadAdminReceipts(data.id);
+      toast({ title: 'Receipt added' });
+    } catch {
+      toast({ title: 'Failed to save receipt', variant: 'destructive' });
+    } finally {
+      setAdminReceiptUploading(false);
+    }
+  };
+
+  const handleAdminReceiptDelete = async (receiptId: string) => {
+    if (!data) return;
+    try {
+      const res = await fetch(`/api/admin/direct/receipts/${receiptId}`, { method: 'DELETE', headers: ah() });
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({})) as { error?: string };
+        toast({ title: 'Cannot delete receipt', description: err.error ?? 'Unknown error', variant: 'destructive' });
+        return;
+      }
+      await loadAdminReceipts(data.id);
+    } catch {
+      toast({ title: 'Failed to delete receipt', variant: 'destructive' });
+    }
+  };
+
+  const handleAdminReceiptView = async (receiptId: string) => {
+    try {
+      const res = await fetch(`/api/admin/direct/receipts/${receiptId}/download-url`, { headers: ah() });
+      if (!res.ok) { toast({ title: 'Failed to get download link', variant: 'destructive' }); return; }
+      const { url } = await res.json() as { url: string };
+      window.open(url, '_blank', 'noopener,noreferrer');
+    } catch {
+      toast({ title: 'Failed to open receipt', variant: 'destructive' });
     }
   };
 
@@ -1452,6 +1717,186 @@ export default function AdminDirectAssignmentDetailPage() {
               </Card>
             )}
 
+            {/* ── Admin completion submission ── */}
+            {['in_progress', 'changes_requested', 'completion_rejected', 'provider_marked_complete'].includes(data.status) && (
+              <Card className="border-blue-200 bg-blue-50/30">
+                <CardHeader className="pb-2">
+                  <div className="flex items-center justify-between">
+                    <CardTitle className="text-sm flex items-center gap-2">
+                      <CheckCircle2 className="h-4 w-4 text-blue-600" />
+                      Submit / Edit Completion
+                    </CardTitle>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      className="h-7 text-xs gap-1"
+                      onClick={() => {
+                        if (!showAdminCompletionForm) {
+                          // Pre-fill from existing completion data
+                          setAdminCompletionAmount(data.completionFinalAmount ? String(data.completionFinalAmount) : '');
+                          setAdminCompletionDate(data.completionDate ?? '');
+                          setAdminCompletionDesc(data.completionDescription ?? '');
+                          // Pre-populate existing photos so they are preserved on submit
+                          let existingPhotos: AdminUploadedPhoto[] = [];
+                          try {
+                            const paths: string[] = JSON.parse(data.completionImagesJson ?? '[]');
+                            existingPhotos = paths.map((p, i) => ({
+                              id: `existing-${i}`,
+                              previewUrl: '',
+                              objectPath: p,
+                              uploading: false,
+                              isExisting: true,
+                            }));
+                          } catch { /* ignore */ }
+                          setAdminCompletionPhotos(existingPhotos);
+                          try { setAdminCompletionBreakdown(JSON.parse(data.completionBreakdownJson ?? '[]')); } catch { setAdminCompletionBreakdown([]); }
+                        }
+                        setShowAdminCompletionForm(v => !v);
+                      }}
+                    >
+                      <Pencil className="h-3 w-3" />
+                      {showAdminCompletionForm ? 'Cancel' : (data.completionFinalAmount ? 'Edit Completion' : 'Submit Completion')}
+                    </Button>
+                  </div>
+                </CardHeader>
+                {showAdminCompletionForm && (
+                  <CardContent className="space-y-3 pt-0">
+                    <div className="grid grid-cols-2 gap-3">
+                      <div className="space-y-1">
+                        <Label className="text-xs">Labour Amount (AWG) *</Label>
+                        <Input
+                          type="number"
+                          value={adminCompletionAmount}
+                          onChange={e => setAdminCompletionAmount(e.target.value)}
+                          placeholder="0.00"
+                          className="text-sm"
+                        />
+                      </div>
+                      <div className="space-y-1">
+                        <Label className="text-xs">Completion Date *</Label>
+                        <Input
+                          type="date"
+                          value={adminCompletionDate}
+                          onChange={e => setAdminCompletionDate(e.target.value)}
+                          className="text-sm"
+                        />
+                      </div>
+                    </div>
+                    <div className="space-y-1">
+                      <Label className="text-xs">Description of work done *</Label>
+                      <Textarea
+                        value={adminCompletionDesc}
+                        onChange={e => setAdminCompletionDesc(e.target.value)}
+                        rows={3}
+                        className="text-sm"
+                        placeholder="Describe what was completed…"
+                      />
+                    </div>
+
+                    {/* Completion photos */}
+                    <div className="space-y-1">
+                      <Label className="text-xs">Completion Photos * (at least 1)</Label>
+                      <div className="flex flex-wrap gap-2">
+                        {adminCompletionPhotos.map((ph, i) => (
+                          <div key={ph.id} className="relative h-20 w-20">
+                            {ph.isExisting ? (
+                              /* Existing storage photo — show an icon placeholder */
+                              <div className="h-20 w-20 rounded border bg-muted flex flex-col items-center justify-center text-muted-foreground gap-1">
+                                <ImageIcon className="h-6 w-6" />
+                                <span className="text-[10px]">Photo {i + 1}</span>
+                              </div>
+                            ) : (
+                              <img src={ph.previewUrl} alt="" className="h-20 w-20 object-cover rounded border" />
+                            )}
+                            {ph.uploading && (
+                              <div className="absolute inset-0 bg-black/40 flex items-center justify-center rounded">
+                                <Loader2 className="h-5 w-5 text-white animate-spin" />
+                              </div>
+                            )}
+                            {!ph.uploading && (
+                              <button
+                                onClick={() => setAdminCompletionPhotos(adminCompletionPhotos.filter((_, j) => j !== i))}
+                                className="absolute -top-1 -right-1 bg-destructive text-white rounded-full h-5 w-5 flex items-center justify-center"
+                              >
+                                <X className="h-3 w-3" />
+                              </button>
+                            )}
+                            {ph.error && <p className="absolute bottom-0 left-0 right-0 text-xs text-red-600 bg-white/80 text-center rounded-b">{ph.error}</p>}
+                          </div>
+                        ))}
+                        {adminCompletionPhotos.length < 10 && (
+                          <button
+                            type="button"
+                            onClick={() => adminPhotoInputRef.current?.click()}
+                            className="h-20 w-20 rounded border-2 border-dashed border-muted-foreground/30 flex flex-col items-center justify-center text-muted-foreground hover:border-primary/50 hover:text-primary transition-colors"
+                          >
+                            <ImagePlus className="h-6 w-6 mb-1" />
+                            <span className="text-xs">Add</span>
+                          </button>
+                        )}
+                      </div>
+                      <input
+                        ref={adminPhotoInputRef}
+                        type="file"
+                        accept="image/*"
+                        multiple
+                        className="hidden"
+                        onChange={e => { if (e.target.files) { handleAdminPhotoFiles(e.target.files); e.target.value = ''; } }}
+                      />
+                    </div>
+
+                    {/* Breakdown line items */}
+                    <div className="space-y-1">
+                      <div className="flex items-center justify-between">
+                        <Label className="text-xs">Materials / Breakdown (optional)</Label>
+                        <Button size="sm" variant="ghost" className="h-6 text-xs gap-1 px-2" onClick={() => setAdminCompletionBreakdown([...adminCompletionBreakdown, { label: '', amount: 0 }])}>
+                          <Plus className="h-3 w-3" /> Add line
+                        </Button>
+                      </div>
+                      {adminCompletionBreakdown.map((item, i) => (
+                        <div key={i} className="flex gap-2 items-center">
+                          <Input
+                            className="text-xs h-8 flex-1"
+                            placeholder="Description"
+                            value={item.label}
+                            onChange={e => {
+                              const updated = [...adminCompletionBreakdown];
+                              updated[i] = { ...updated[i], label: e.target.value };
+                              setAdminCompletionBreakdown(updated);
+                            }}
+                          />
+                          <Input
+                            type="number"
+                            className="text-xs h-8 w-24"
+                            placeholder="Amount"
+                            value={item.amount || ''}
+                            onChange={e => {
+                              const updated = [...adminCompletionBreakdown];
+                              updated[i] = { ...updated[i], amount: parseFloat(e.target.value) || 0 };
+                              setAdminCompletionBreakdown(updated);
+                            }}
+                          />
+                          <Button size="sm" variant="ghost" className="h-8 w-8 p-0 text-muted-foreground" onClick={() => setAdminCompletionBreakdown(adminCompletionBreakdown.filter((_, j) => j !== i))}>
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </Button>
+                        </div>
+                      ))}
+                    </div>
+
+                    <Button
+                      size="sm"
+                      className="w-full"
+                      disabled={adminCompletionBusy || adminCompletionPhotos.some(p => p.uploading)}
+                      onClick={handleAdminCompletionSubmit}
+                    >
+                      {adminCompletionBusy ? <Loader2 className="h-4 w-4 animate-spin mr-2" /> : null}
+                      {adminCompletionBusy ? 'Submitting…' : 'Submit Completion'}
+                    </Button>
+                  </CardContent>
+                )}
+              </Card>
+            )}
+
             {/* ── Admin edit ── */}
             <Card>
               <CardHeader className="pb-2">
@@ -1579,6 +2024,154 @@ export default function AdminDirectAssignmentDetailPage() {
                       <p className="text-xs text-muted-foreground mt-1.5">{new Date(note.createdAt).toLocaleString()}</p>
                     </div>
                   ))}
+                </CardContent>
+              </Card>
+            )}
+
+            {/* ── Admin progress note ── */}
+            {['in_progress', 'changes_requested', 'provider_marked_complete'].includes(data.status) && (
+              <Card>
+                <CardHeader className="pb-2">
+                  <div className="flex items-center justify-between">
+                    <CardTitle className="text-sm">Add Progress Note</CardTitle>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      className="h-7 text-xs gap-1"
+                      onClick={() => { setShowAdminProgressForm(v => !v); setAdminProgressText(''); }}
+                    >
+                      <Plus className="h-3 w-3" />
+                      {showAdminProgressForm ? 'Cancel' : 'Add Note'}
+                    </Button>
+                  </div>
+                </CardHeader>
+                {showAdminProgressForm && (
+                  <CardContent className="pt-0 space-y-2">
+                    <Textarea
+                      value={adminProgressText}
+                      onChange={e => setAdminProgressText(e.target.value)}
+                      rows={3}
+                      className="text-sm"
+                      placeholder="Describe progress made on this assignment…"
+                    />
+                    <div className="flex gap-2 justify-end">
+                      <Button size="sm" variant="ghost" onClick={() => { setShowAdminProgressForm(false); setAdminProgressText(''); }}>Cancel</Button>
+                      <Button
+                        size="sm"
+                        disabled={!adminProgressText.trim() || adminProgressBusy}
+                        onClick={handleAdminProgressSubmit}
+                      >
+                        {adminProgressBusy ? <Loader2 className="h-3.5 w-3.5 animate-spin mr-1" /> : null}
+                        {adminProgressBusy ? 'Saving…' : 'Add Note'}
+                      </Button>
+                    </div>
+                  </CardContent>
+                )}
+              </Card>
+            )}
+
+            {/* ── Admin Receipt Management ── */}
+            {SHOW_RECEIPTS_STATUSES.includes(data.status) && (
+              <Card>
+                <CardHeader className="pb-2">
+                  <CardTitle className="text-sm flex items-center gap-2">
+                    <FileText className="h-4 w-4" />
+                    Receipts
+                    {adminReceiptsLocked && <Lock className="h-3 w-3 text-muted-foreground ml-1" />}
+                  </CardTitle>
+                </CardHeader>
+                <CardContent className="space-y-3">
+                  {adminReceipts.length === 0 && (
+                    <p className="text-sm text-muted-foreground">No receipts uploaded yet.</p>
+                  )}
+                  {adminReceipts.map(r => (
+                    <div key={r.id} className="flex items-start justify-between border rounded-lg p-3 text-sm gap-3">
+                      <div className="flex-1 min-w-0 space-y-0.5">
+                        <p className="font-medium truncate">{r.supplier ?? r.mimeType.startsWith('image/') ? (r.supplier ?? 'Receipt image') : (r.supplier ?? 'Receipt PDF')}</p>
+                        {r.receiptDate && <p className="text-xs text-muted-foreground">{r.receiptDate}</p>}
+                        {r.amountLocal != null && (
+                          <p className="text-xs font-medium">{r.currency ?? 'AWG'} {Number(r.amountLocal).toFixed(2)}</p>
+                        )}
+                        {r.description && <p className="text-xs text-muted-foreground line-clamp-2">{r.description}</p>}
+                      </div>
+                      <div className="flex items-center gap-1 shrink-0">
+                        <Button size="sm" variant="ghost" className="h-7 w-7 p-0" title="View receipt" onClick={() => handleAdminReceiptView(r.id)}>
+                          <Download className="h-3.5 w-3.5" />
+                        </Button>
+                        {!adminReceiptsLocked && !r.invoiceId && (
+                          <Button size="sm" variant="ghost" className="h-7 w-7 p-0 text-destructive hover:text-destructive" title="Delete receipt" onClick={() => handleAdminReceiptDelete(r.id)}>
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </Button>
+                        )}
+                      </div>
+                    </div>
+                  ))}
+
+                  {/* Upload form */}
+                  {!adminReceiptsLocked && !adminReceiptUploadForm && (
+                    <>
+                      <input
+                        ref={adminReceiptFileInputRef}
+                        type="file"
+                        accept="image/*,application/pdf"
+                        className="hidden"
+                        onChange={e => { if (e.target.files?.[0]) { handleAdminReceiptFileSelect(e.target.files[0]); e.target.value = ''; } }}
+                      />
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        className="w-full gap-2"
+                        disabled={adminReceiptUploading}
+                        onClick={() => adminReceiptFileInputRef.current?.click()}
+                      >
+                        {adminReceiptUploading ? <Loader2 className="h-4 w-4 animate-spin" /> : <ImagePlus className="h-4 w-4" />}
+                        {adminReceiptUploading ? 'Uploading…' : 'Upload Receipt'}
+                      </Button>
+                    </>
+                  )}
+
+                  {/* Receipt metadata form after file upload */}
+                  {adminReceiptUploadForm && (
+                    <div className="border rounded-lg p-3 space-y-3 bg-muted/20">
+                      {adminReceiptUploadForm.localPreviewUrl && (
+                        <img src={adminReceiptUploadForm.localPreviewUrl} alt="Receipt preview" className="h-28 w-full object-contain rounded border bg-white" />
+                      )}
+                      {!adminReceiptUploadForm.localPreviewUrl && (
+                        <div className="h-12 flex items-center gap-2 text-sm text-muted-foreground">
+                          <FileText className="h-5 w-5" /> {adminReceiptUploadForm.fileName}
+                        </div>
+                      )}
+                      <div className="grid grid-cols-2 gap-2">
+                        <div className="space-y-1">
+                          <Label className="text-xs">Supplier</Label>
+                          <Input className="h-8 text-xs" value={adminReceiptUploadForm.supplier} onChange={e => setAdminReceiptUploadForm(f => f ? { ...f, supplier: e.target.value } : f)} placeholder="e.g. ACE Hardware" />
+                        </div>
+                        <div className="space-y-1">
+                          <Label className="text-xs">Date</Label>
+                          <Input type="date" className="h-8 text-xs" value={adminReceiptUploadForm.receiptDate} onChange={e => setAdminReceiptUploadForm(f => f ? { ...f, receiptDate: e.target.value } : f)} />
+                        </div>
+                        <div className="space-y-1">
+                          <Label className="text-xs">Amount</Label>
+                          <Input type="number" className="h-8 text-xs" value={adminReceiptUploadForm.amountLocal} onChange={e => setAdminReceiptUploadForm(f => f ? { ...f, amountLocal: e.target.value } : f)} placeholder="0.00" />
+                        </div>
+                        <div className="space-y-1">
+                          <Label className="text-xs">Currency</Label>
+                          <Input className="h-8 text-xs" value={adminReceiptUploadForm.currency} onChange={e => setAdminReceiptUploadForm(f => f ? { ...f, currency: e.target.value } : f)} placeholder="AWG" />
+                        </div>
+                      </div>
+                      <div className="space-y-1">
+                        <Label className="text-xs">Description (optional)</Label>
+                        <Input className="h-8 text-xs" value={adminReceiptUploadForm.description} onChange={e => setAdminReceiptUploadForm(f => f ? { ...f, description: e.target.value } : f)} placeholder="What was purchased?" />
+                      </div>
+                      <div className="flex gap-2">
+                        <Button size="sm" className="flex-1" disabled={adminReceiptUploading} onClick={handleAdminReceiptSubmit}>
+                          {adminReceiptUploading ? <Loader2 className="h-3.5 w-3.5 animate-spin mr-1" /> : null}
+                          {adminReceiptUploading ? 'Saving…' : 'Save Receipt'}
+                        </Button>
+                        <Button size="sm" variant="ghost" onClick={() => setAdminReceiptUploadForm(null)}>Cancel</Button>
+                      </div>
+                    </div>
+                  )}
                 </CardContent>
               </Card>
             )}

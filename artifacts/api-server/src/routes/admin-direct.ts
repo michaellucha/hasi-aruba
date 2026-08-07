@@ -3,7 +3,7 @@
  * Mounted at /api/admin/direct (inside the admin router which already guards admin/staff)
  */
 import { Router } from "express";
-import { db, directClientOrganizationsTable, directAssignmentsTable, directAssignmentInvitesTable, directAssignmentAuditTable, directAssignmentSequenceTable, directAssignmentMediaTable, providerProfilesTable, providerAccountsTable, providerFeeEntriesTable, pricingTiersTable, platformSettingsTable, directEligibleJobsTable, directInvoicesTable, directInvoiceJobsTable, providerInvoiceTemplatesTable, reviewsTable, directLabourPriceRequestsTable, directJobReceiptsTable } from "@workspace/db";
+import { db, directClientOrganizationsTable, directAssignmentsTable, directAssignmentInvitesTable, directAssignmentAuditTable, directAssignmentSequenceTable, directAssignmentMediaTable, providerProfilesTable, providerAccountsTable, providerFeeEntriesTable, pricingTiersTable, platformSettingsTable, directEligibleJobsTable, directInvoicesTable, directInvoiceJobsTable, providerInvoiceTemplatesTable, reviewsTable, directLabourPriceRequestsTable, directJobReceiptsTable, mediaUploadTokensTable } from "@workspace/db";
 import { eq, desc, and, inArray, not, sql, isNull, count, avg, sum } from "drizzle-orm";
 import { ObjectStorageService } from "../lib/objectStorage";
 import { generateProofOfWorkPdf } from "../lib/directInvoicePdf";
@@ -1637,8 +1637,9 @@ router.get("/invoices/:id", async (req, res) => {
 });
 
 // GET /api/admin/direct/assignments/:assignmentId/receipts
+// Returns { receipts, locked } — locked indicates the job is past the editable stage.
 router.get("/assignments/:assignmentId/receipts", async (req, res) => {
-  const [assignment] = await db.select({ id: directAssignmentsTable.id })
+  const [assignment] = await db.select({ id: directAssignmentsTable.id, status: directAssignmentsTable.status })
     .from(directAssignmentsTable)
     .where(eq(directAssignmentsTable.id, req.params.assignmentId))
     .limit(1);
@@ -1647,7 +1648,8 @@ router.get("/assignments/:assignmentId/receipts", async (req, res) => {
     .from(directJobReceiptsTable)
     .where(eq(directJobReceiptsTable.assignmentId, req.params.assignmentId))
     .orderBy(directJobReceiptsTable.createdAt);
-  res.json(receipts);
+  const locked = ADMIN_RECEIPT_LOCKED_STATUSES.includes(assignment.status);
+  res.json({ receipts, locked });
 });
 
 // GET /api/admin/direct/receipts/:id/download-url
@@ -2088,5 +2090,331 @@ router.patch("/whatsapp-queue/:id/mark-sent", async (req, res) => {
   if (!updated) { res.status(404).json({ error: "Not found" }); return; }
   res.json({ ok: true, whatsappSentAt: updated.whatsappSentAt });
 });
+
+// ─── Admin editing capabilities (progress notes, completion, receipts) ─────────
+// These mirror the equivalent provider routes but are accessible to admins on any
+// assignment they manage (no provider-specific ownership check required).
+
+const adminObjectStorageService = new ObjectStorageService();
+
+const ADMIN_RECEIPT_ALLOWED_MIME_TYPES = new Set([
+  "image/jpeg", "image/jpg", "image/png", "image/webp", "image/gif", "image/heic", "image/heif",
+  "application/pdf",
+]);
+const ADMIN_RECEIPT_LOCKED_STATUSES = ["admin_approved", "ready_for_invoice", "invoiced"];
+const ADMIN_RECEIPT_MAX_BYTES = 10 * 1024 * 1024; // 10 MB
+
+// POST /api/admin/direct/assignments/:id/progress
+// Add a progress note on an in-progress / changes-requested / under-review assignment.
+router.post("/assignments/:id/progress", async (req, res) => {
+  const assignmentId = req.params.id;
+  const [current] = await db.select({ status: directAssignmentsTable.status })
+    .from(directAssignmentsTable)
+    .where(eq(directAssignmentsTable.id, assignmentId)).limit(1);
+  if (!current) { res.status(404).json({ error: "Not found" }); return; }
+
+  const PROGRESS_ALLOWED = ["in_progress", "changes_requested", "provider_marked_complete"];
+  if (!PROGRESS_ALLOWED.includes(current.status)) {
+    res.status(409).json({ error: "Progress notes can only be added when the assignment is in_progress, changes_requested, or provider_marked_complete" }); return;
+  }
+
+  const { text, imageUrls } = req.body as { text?: string; imageUrls?: string[] };
+  if (!text?.trim()) { res.status(400).json({ error: "Progress note text is required" }); return; }
+
+  const actor = actorEmail(req);
+  let savedNote: { id: string; text: string; imagesJson: string[]; createdAt: string } | null = null;
+
+  try {
+    await db.transaction(async (tx) => {
+      const [locked] = await tx.select({ progressNotesJson: directAssignmentsTable.progressNotesJson })
+        .from(directAssignmentsTable)
+        .where(and(
+          eq(directAssignmentsTable.id, assignmentId),
+          inArray(directAssignmentsTable.status, PROGRESS_ALLOWED),
+        ))
+        .for("update")
+        .limit(1);
+
+      if (!locked) throw Object.assign(new Error("STATUS_CHANGED"), { httpStatus: 409 });
+
+      let notes: Array<{ id: string; text: string; imagesJson: string[]; createdAt: string }> = [];
+      try { notes = JSON.parse(locked.progressNotesJson ?? "[]"); } catch { notes = []; }
+
+      savedNote = { id: generateId(), text: text!.trim(), imagesJson: imageUrls ?? [], createdAt: new Date().toISOString() };
+      notes.push(savedNote);
+
+      await tx.update(directAssignmentsTable)
+        .set({ progressNotesJson: JSON.stringify(notes) })
+        .where(eq(directAssignmentsTable.id, assignmentId));
+
+      await tx.insert(directAssignmentAuditTable).values({
+        id: generateId(), assignmentId, actor, actorRole: "admin",
+        action: "progress_note",
+        description: `Admin added progress note: "${text!.trim().slice(0, 80)}${text!.trim().length > 80 ? "…" : ""}"`,
+      });
+
+      if (imageUrls && imageUrls.length > 0) {
+        await tx.insert(directAssignmentMediaTable).values(
+          imageUrls.map(url => ({ id: generateId(), assignmentId, url, mediaType: 'photo' as const }))
+        ).onConflictDoNothing();
+      }
+    });
+  } catch (e: unknown) {
+    const err = e as { httpStatus?: number };
+    if (err.httpStatus === 409) { res.status(409).json({ error: "Assignment status has changed" }); return; }
+    throw e;
+  }
+
+  res.json({ ok: true, note: savedNote });
+});
+
+// POST /api/admin/direct/assignments/:id/complete
+// Admin submits or edits completion details. Advances status to provider_marked_complete
+// so the existing approval flow can proceed normally.
+router.post("/assignments/:id/complete", async (req, res) => {
+  const assignmentId = req.params.id;
+
+  const COMPLETE_ALLOWED = ["in_progress", "changes_requested", "completion_rejected", "provider_marked_complete"];
+
+  const { finalAmount, completionDate, description, imageUrls, breakdown, receiptUrl } =
+    req.body as {
+      finalAmount?: number;
+      completionDate?: string;
+      description?: string;
+      imageUrls?: string[];
+      breakdown?: Array<{ label: string; amount: number }>;
+      receiptUrl?: string;
+    };
+
+  const parsedFinalAmount = Number(finalAmount);
+  if (!Number.isFinite(parsedFinalAmount) || parsedFinalAmount <= 0) {
+    res.status(400).json({ error: "A valid positive final amount is required" }); return;
+  }
+  if (!completionDate) {
+    res.status(400).json({ error: "Completion date is required" }); return;
+  }
+  if (!description?.trim()) {
+    res.status(400).json({ error: "A description of the work done is required" }); return;
+  }
+  if (!imageUrls || imageUrls.length === 0) {
+    res.status(400).json({ error: "At least one completion photo is required" }); return;
+  }
+
+  const normalizedReceiptUrl = receiptUrl?.trim()
+    ? adminObjectStorageService.normalizeObjectEntityPath(receiptUrl.trim())
+    : null;
+
+  const actor = actorEmail(req);
+  const now = new Date();
+
+  try {
+    await db.transaction(async (tx) => {
+      const [locked] = await tx.select({ status: directAssignmentsTable.status })
+        .from(directAssignmentsTable)
+        .where(eq(directAssignmentsTable.id, assignmentId))
+        .for("update")
+        .limit(1);
+
+      if (!locked) throw Object.assign(new Error("NOT_FOUND"), { httpStatus: 404 });
+      if (!COMPLETE_ALLOWED.includes(locked.status)) {
+        throw Object.assign(new Error("STATUS_CONFLICT"), { httpStatus: 409 });
+      }
+
+      await tx.update(directAssignmentsTable)
+        .set({
+          status: "provider_marked_complete",
+          completionFinalAmount: parsedFinalAmount,
+          completionDate,
+          completionDescription: description.trim(),
+          completionImagesJson: JSON.stringify(imageUrls),
+          completionBreakdownJson: JSON.stringify(breakdown ?? []),
+          completionReceiptUrl: normalizedReceiptUrl,
+          completionSubmittedAt: now,
+          changesRequestedNotes: null,
+          changesRequestedAt: null,
+          rejectionNotes: null,
+          rejectionAt: null,
+        })
+        .where(and(
+          eq(directAssignmentsTable.id, assignmentId),
+          inArray(directAssignmentsTable.status, COMPLETE_ALLOWED),
+        ));
+
+      const mediaRows: { id: string; assignmentId: string; url: string; mediaType: 'photo' | 'document' }[] = [
+        ...imageUrls.map(url => ({ id: generateId(), assignmentId, url, mediaType: 'photo' as const })),
+        ...(normalizedReceiptUrl ? [{ id: generateId(), assignmentId, url: normalizedReceiptUrl, mediaType: 'photo' as const }] : []),
+      ];
+      if (mediaRows.length > 0) {
+        await tx.insert(directAssignmentMediaTable).values(mediaRows).onConflictDoNothing();
+      }
+
+      await tx.insert(directAssignmentAuditTable).values({
+        id: generateId(), assignmentId, actor, actorRole: "admin",
+        action: "admin_submit_completion",
+        description: `Admin submitted completion. Amount: ${parsedFinalAmount}. Photos: ${imageUrls.length}${normalizedReceiptUrl ? ". Receipt: yes" : ""}`,
+      });
+    });
+  } catch (e: unknown) {
+    const err = e as { httpStatus?: number };
+    if (err.httpStatus === 404) { res.status(404).json({ error: "Assignment not found" }); return; }
+    if (err.httpStatus === 409) { res.status(409).json({ error: "Assignment is not in a state that allows completion submission" }); return; }
+    throw e;
+  }
+
+  res.json({ ok: true });
+});
+
+// POST /api/admin/direct/receipts/upload-url
+// Returns a presigned PUT URL + token for a receipt file (image or PDF).
+router.post("/receipts/upload-url", async (req, res) => {
+  const { name, size, contentType } = req.body as { name?: string; size?: number; contentType?: string };
+  if (!name || !size || !contentType) {
+    res.status(400).json({ error: "name, size, and contentType are required" }); return;
+  }
+  const mimeBase = (contentType as string).split(";")[0].trim().toLowerCase();
+  if (!ADMIN_RECEIPT_ALLOWED_MIME_TYPES.has(mimeBase)) {
+    res.status(400).json({ error: "Receipt must be an image (JPEG, PNG, WebP, GIF, HEIC) or PDF" }); return;
+  }
+  if (size > ADMIN_RECEIPT_MAX_BYTES) {
+    res.status(400).json({ error: "Receipt file must be 10 MB or smaller" }); return;
+  }
+  const uploadURL = await adminObjectStorageService.getObjectEntityUploadURL();
+  const objectPath = adminObjectStorageService.normalizeObjectEntityPath(uploadURL);
+  const tokenId = generateId();
+  const expiresAt = new Date(Date.now() + 2 * 60 * 60 * 1000);
+  await db.insert(mediaUploadTokensTable).values({
+    id: tokenId, objectPath, contentType: mimeBase, sizeBytes: size, expiresAt,
+  });
+  res.json({ uploadURL, objectPath, uploadTokenId: tokenId });
+});
+
+// POST /api/admin/direct/jobs/:assignmentId/receipts
+router.post("/jobs/:assignmentId/receipts", async (req, res) => {
+  const [assignment] = await db.select({ status: directAssignmentsTable.status })
+    .from(directAssignmentsTable)
+    .where(eq(directAssignmentsTable.id, req.params.assignmentId)).limit(1);
+  if (!assignment) { res.status(404).json({ error: "Assignment not found" }); return; }
+  if (ADMIN_RECEIPT_LOCKED_STATUSES.includes(assignment.status)) {
+    res.status(409).json({ error: "Receipts cannot be added after the job is approved or invoiced" }); return;
+  }
+
+  const { uploadTokenId, supplier, receiptDate, amountLocal, currency, description } =
+    req.body as { uploadTokenId?: string; supplier?: string; receiptDate?: string; amountLocal?: number; currency?: string; description?: string; };
+  if (!uploadTokenId?.trim()) { res.status(400).json({ error: "uploadTokenId is required" }); return; }
+
+  const [tokenRow] = await db.select()
+    .from(mediaUploadTokensTable)
+    .where(and(
+      eq(mediaUploadTokensTable.id, uploadTokenId.trim()),
+      sql`${mediaUploadTokensTable.usedAt} IS NULL`,
+      sql`${mediaUploadTokensTable.expiresAt} > NOW()`,
+    ))
+    .limit(1);
+  if (!tokenRow) { res.status(400).json({ error: "Invalid or expired upload token" }); return; }
+
+  const { ObjectNotFoundError } = await import("../lib/objectStorage");
+  try {
+    const meta = await adminObjectStorageService.getObjectEntityMetadata(tokenRow.objectPath);
+    const actualMime = meta.contentType.split(";")[0].trim().toLowerCase();
+    if (!ADMIN_RECEIPT_ALLOWED_MIME_TYPES.has(actualMime)) {
+      res.status(400).json({ error: "Receipt must be an image or PDF" }); return;
+    }
+    if (meta.size > ADMIN_RECEIPT_MAX_BYTES) {
+      res.status(400).json({ error: "Receipt file must be 10 MB or smaller" }); return;
+    }
+  } catch (e) {
+    if (e instanceof ObjectNotFoundError) {
+      res.status(400).json({ error: "Receipt file not found in storage — please re-upload" }); return;
+    }
+    throw e;
+  }
+
+  const supplierClean = supplier?.trim() ?? null;
+  const receiptDateClean = receiptDate?.trim() ?? null;
+  const currencyClean = currency?.trim() ?? null;
+  const descriptionClean = description?.trim() ?? null;
+
+  if (supplierClean && supplierClean.length > 255) { res.status(400).json({ error: "Supplier name must be 255 characters or fewer" }); return; }
+  if (currencyClean && currencyClean.length > 10) { res.status(400).json({ error: "Currency code must be 10 characters or fewer" }); return; }
+  if (descriptionClean && descriptionClean.length > 1000) { res.status(400).json({ error: "Description must be 1000 characters or fewer" }); return; }
+  if (receiptDateClean && !/^\d{4}-\d{2}-\d{2}$/.test(receiptDateClean)) { res.status(400).json({ error: "receiptDate must be in YYYY-MM-DD format" }); return; }
+
+  let amountLocalClean: number | null = null;
+  if (amountLocal != null) {
+    const parsed = Number(amountLocal);
+    if (!Number.isFinite(parsed) || parsed < 0) { res.status(400).json({ error: "amountLocal must be a finite non-negative number" }); return; }
+    amountLocalClean = parsed;
+  }
+
+  const receiptId = generateId();
+  const now = new Date();
+  let receipt;
+  try {
+    [receipt] = await db.transaction(async tx => {
+      const claimed = await tx.update(mediaUploadTokensTable)
+        .set({ usedAt: now })
+        .where(and(
+          eq(mediaUploadTokensTable.id, uploadTokenId.trim()),
+          sql`${mediaUploadTokensTable.usedAt} IS NULL`,
+        ))
+        .returning({ id: mediaUploadTokensTable.id });
+      if (claimed.length === 0) throw Object.assign(new Error("TOKEN_ALREADY_USED"), { httpStatus: 400 });
+      return tx.insert(directJobReceiptsTable).values({
+        id: receiptId,
+        assignmentId: req.params.assignmentId,
+        storageKey: tokenRow.objectPath,
+        mimeType: tokenRow.contentType,
+        supplier: supplierClean,
+        receiptDate: receiptDateClean,
+        amountLocal: amountLocalClean,
+        currency: currencyClean,
+        description: descriptionClean,
+      }).returning();
+    });
+  } catch (e: unknown) {
+    const err = e as { httpStatus?: number };
+    if (err.httpStatus === 400) { res.status(400).json({ error: "Upload token was already used" }); return; }
+    throw e;
+  }
+  res.status(201).json(receipt);
+});
+
+// GET /api/admin/direct/jobs/:assignmentId/receipts
+router.get("/jobs/:assignmentId/receipts", async (req, res) => {
+  const [assignment] = await db.select({ status: directAssignmentsTable.status })
+    .from(directAssignmentsTable)
+    .where(eq(directAssignmentsTable.id, req.params.assignmentId)).limit(1);
+  if (!assignment) { res.status(404).json({ error: "Assignment not found" }); return; }
+  const receipts = await db.select()
+    .from(directJobReceiptsTable)
+    .where(eq(directJobReceiptsTable.assignmentId, req.params.assignmentId))
+    .orderBy(directJobReceiptsTable.createdAt);
+  const locked = ADMIN_RECEIPT_LOCKED_STATUSES.includes(assignment.status);
+  res.json({ receipts, locked });
+});
+
+// DELETE /api/admin/direct/receipts/:id
+router.delete("/receipts/:id", async (req, res) => {
+  const [receipt] = await db.select()
+    .from(directJobReceiptsTable)
+    .where(eq(directJobReceiptsTable.id, req.params.id))
+    .limit(1);
+  if (!receipt) { res.status(404).json({ error: "Receipt not found" }); return; }
+  if (receipt.invoiceId) {
+    res.status(409).json({ error: "Receipt cannot be deleted after the invoice is finalized" }); return;
+  }
+  const [assignment] = await db.select({ status: directAssignmentsTable.status })
+    .from(directAssignmentsTable)
+    .where(eq(directAssignmentsTable.id, receipt.assignmentId)).limit(1);
+  if (ADMIN_RECEIPT_LOCKED_STATUSES.includes(assignment?.status ?? "")) {
+    res.status(409).json({ error: "Receipt cannot be deleted after the job is approved or invoiced" }); return;
+  }
+  await db.delete(directJobReceiptsTable).where(eq(directJobReceiptsTable.id, req.params.id));
+  res.json({ ok: true });
+});
+
+// Note: GET /receipts/:id/download-url is handled by the earlier route registered above
+// (around the invoice PDF routes). It uses the same adminObjectStorage singleton and
+// is already accessible to all admin receipt IDs without a separate registration here.
 
 export default router;
