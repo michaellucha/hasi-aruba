@@ -3,9 +3,13 @@ import { useLocation } from 'wouter';
 import { AdminLayout } from '@/components/admin-layout';
 import { Card } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '@/components/ui/dialog';
 import { useAuth } from '@/contexts/auth-context';
 import {
-  Loader2, Receipt, ChevronRight, Building2, User, Thermometer, Wrench,
+  Loader2, Receipt, ChevronRight, Building2, User, Thermometer, Wrench, Plus, AlertCircle,
 } from 'lucide-react';
 
 // ─── Types ────────────────────────────────────────────────────────────────────
@@ -32,6 +36,11 @@ interface AdminDirectInvoice {
 interface Provider {
   id: string;
   displayName: string;
+}
+
+interface ClientOrg {
+  id: string;
+  name: string;
 }
 
 // ─── Constants ────────────────────────────────────────────────────────────────
@@ -91,6 +100,190 @@ function InvoiceTypeBadge({ invoiceType }: { invoiceType: string }) {
   );
 }
 
+// ─── Generate Invoice Modal ───────────────────────────────────────────────────
+
+function GenerateInvoiceModal({
+  open,
+  onClose,
+  providers,
+  token,
+  onCreated,
+}: {
+  open: boolean;
+  onClose: () => void;
+  providers: Provider[];
+  token: string | null;
+  onCreated: (invoiceId: string) => void;
+}) {
+  const today = new Date().toISOString().slice(0, 10);
+  const firstOfMonth = today.slice(0, 7) + '-01';
+
+  const [selectedProviderId, setSelectedProviderId] = useState('');
+  const [clientOrgs, setClientOrgs] = useState<ClientOrg[]>([]);
+  const [selectedOrgId, setSelectedOrgId] = useState('');
+  const [invoiceType, setInvoiceType] = useState<'general' | 'ac'>('general');
+  const [fromDate, setFromDate] = useState(firstOfMonth);
+  const [toDate, setToDate] = useState(today);
+  const [invoiceDate, setInvoiceDate] = useState(today);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  // Reset form when opened
+  useEffect(() => {
+    if (open) {
+      setSelectedProviderId('');
+      setClientOrgs([]);
+      setSelectedOrgId('');
+      setInvoiceType('general');
+      setFromDate(firstOfMonth);
+      setToDate(today);
+      setInvoiceDate(today);
+      setError(null);
+    }
+  }, [open]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Load client orgs once (all orgs — admin picks freely)
+  useEffect(() => {
+    if (!open) return;
+    fetch('/api/admin/direct/client-orgs', { headers: { Authorization: `Bearer ${token}` } })
+      .then(r => r.ok ? r.json() : [])
+      .then((orgs: ClientOrg[]) => setClientOrgs(Array.isArray(orgs) ? orgs : []))
+      .catch(() => {});
+  }, [open, token]);
+
+  const handleSubmit = async () => {
+    if (!selectedProviderId || !selectedOrgId || !fromDate || !toDate) return;
+    setSaving(true);
+    setError(null);
+    try {
+      const res = await fetch('/api/admin/direct/invoices', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify({
+          providerId: selectedProviderId,
+          clientOrgId: selectedOrgId,
+          fromDate,
+          toDate,
+          invoiceType,
+          invoiceDate: invoiceDate || undefined,
+        }),
+      });
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        setError((data as { error?: string }).error ?? 'Failed to create invoice');
+        return;
+      }
+      const inv = await res.json() as { id: string };
+      onCreated(inv.id);
+    } catch {
+      setError('Network error — please try again');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const canSubmit = !!selectedProviderId && !!selectedOrgId && !!fromDate && !!toDate && !saving;
+
+  return (
+    <Dialog open={open} onOpenChange={v => { if (!v) onClose(); }}>
+      <DialogContent className="max-w-md">
+        <DialogHeader>
+          <DialogTitle>Generate Invoice</DialogTitle>
+        </DialogHeader>
+
+        <div className="space-y-4 py-2">
+          {/* Provider */}
+          <div className="space-y-1.5">
+            <Label>Provider</Label>
+            <Select value={selectedProviderId} onValueChange={setSelectedProviderId}>
+              <SelectTrigger>
+                <SelectValue placeholder="Select a provider…" />
+              </SelectTrigger>
+              <SelectContent>
+                {providers.map(p => (
+                  <SelectItem key={p.id} value={p.id}>{p.displayName}</SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
+
+          {/* Client org */}
+          <div className="space-y-1.5">
+            <Label>Client Organisation</Label>
+            <Select value={selectedOrgId} onValueChange={setSelectedOrgId}>
+              <SelectTrigger>
+                <SelectValue placeholder="Select a client org…" />
+              </SelectTrigger>
+              <SelectContent>
+                {clientOrgs.map(o => (
+                  <SelectItem key={o.id} value={o.id}>{o.name}</SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
+
+          {/* Invoice type */}
+          <div className="space-y-1.5">
+            <Label>Invoice Type</Label>
+            <Select value={invoiceType} onValueChange={v => setInvoiceType(v as 'general' | 'ac')}>
+              <SelectTrigger>
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="general">
+                  <span className="flex items-center gap-2">
+                    <Wrench className="h-3.5 w-3.5 text-orange-500" />
+                    General Maintenance
+                  </span>
+                </SelectItem>
+                <SelectItem value="ac">
+                  <span className="flex items-center gap-2">
+                    <Thermometer className="h-3.5 w-3.5 text-sky-500" />
+                    Air Conditioning
+                  </span>
+                </SelectItem>
+              </SelectContent>
+            </Select>
+          </div>
+
+          {/* Date range */}
+          <div className="grid grid-cols-2 gap-3">
+            <div className="space-y-1.5">
+              <Label htmlFor="gen-from">From date</Label>
+              <Input id="gen-from" type="date" value={fromDate} onChange={e => setFromDate(e.target.value)} />
+            </div>
+            <div className="space-y-1.5">
+              <Label htmlFor="gen-to">To date</Label>
+              <Input id="gen-to" type="date" value={toDate} onChange={e => setToDate(e.target.value)} />
+            </div>
+          </div>
+
+          {/* Invoice date */}
+          <div className="space-y-1.5">
+            <Label htmlFor="gen-inv-date">Invoice date</Label>
+            <Input id="gen-inv-date" type="date" value={invoiceDate} onChange={e => setInvoiceDate(e.target.value)} />
+          </div>
+
+          {error && (
+            <div className="flex items-start gap-2 text-sm text-destructive rounded-lg bg-destructive/5 border border-destructive/20 p-3">
+              <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" />
+              {error}
+            </div>
+          )}
+        </div>
+
+        <DialogFooter>
+          <Button variant="outline" onClick={onClose} disabled={saving}>Cancel</Button>
+          <Button onClick={handleSubmit} disabled={!canSubmit}>
+            {saving && <Loader2 className="h-4 w-4 mr-1.5 animate-spin" />}
+            Generate Invoice
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
 // ─── Page ─────────────────────────────────────────────────────────────────────
 
 export default function AdminDirectInvoicesPage() {
@@ -103,6 +296,7 @@ export default function AdminDirectInvoicesPage() {
 
   const [statusFilter, setStatusFilter] = useState('');
   const [providerFilter, setProviderFilter] = useState('');
+  const [showGenerate, setShowGenerate] = useState(false);
 
   const fetchInvoices = useCallback(async () => {
     setLoading(true);
@@ -147,7 +341,23 @@ export default function AdminDirectInvoicesPage() {
               {(statusFilter || providerFilter) ? ' matching filters' : ' total'}
             </p>
           </div>
+          <Button onClick={() => setShowGenerate(true)} className="gap-2">
+            <Plus className="h-4 w-4" />
+            Generate Invoice
+          </Button>
         </div>
+
+        <GenerateInvoiceModal
+          open={showGenerate}
+          onClose={() => setShowGenerate(false)}
+          providers={providers}
+          token={token}
+          onCreated={(invoiceId) => {
+            setShowGenerate(false);
+            fetchInvoices();
+            navigate(`/admin/direct/invoices/${invoiceId}`);
+          }}
+        />
 
         {/* Filters row */}
         <div className="flex flex-wrap items-center gap-3">

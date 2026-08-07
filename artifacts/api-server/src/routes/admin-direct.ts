@@ -4,7 +4,7 @@
  */
 import { Router } from "express";
 import { db, directClientOrganizationsTable, directAssignmentsTable, directAssignmentInvitesTable, directAssignmentAuditTable, directAssignmentSequenceTable, directAssignmentMediaTable, providerProfilesTable, providerAccountsTable, providerFeeEntriesTable, pricingTiersTable, platformSettingsTable, directEligibleJobsTable, directInvoicesTable, directInvoiceJobsTable, providerInvoiceTemplatesTable, reviewsTable, directLabourPriceRequestsTable, directJobReceiptsTable, mediaUploadTokensTable, serviceCategoriesTable } from "@workspace/db";
-import { eq, desc, and, inArray, not, sql, isNull, count, avg, sum } from "drizzle-orm";
+import { eq, desc, and, inArray, not, sql, isNull, count, avg, sum, ne, gte, lt, notInArray } from "drizzle-orm";
 import { ObjectStorageService } from "../lib/objectStorage";
 import { generateProofOfWorkPdf, generateInvoicePdf, generateWorkReportPdf } from "../lib/directInvoicePdf";
 import sharp from "sharp";
@@ -1584,6 +1584,8 @@ router.get("/providers", async (req, res) => {
 
 const adminObjectStorage = new ObjectStorageService();
 
+const AC_CATEGORY_ID = "cat-003";
+
 // GET /api/admin/direct/invoices  — list all finalized direct invoices
 router.get("/invoices", async (req, res) => {
   const rows = await db.select({
@@ -1601,6 +1603,129 @@ router.get("/invoices", async (req, res) => {
     providerName: r.providerName,
     clientOrgName: r.orgName,
   })));
+});
+
+// POST /api/admin/direct/invoices  — admin creates a draft invoice on behalf of a provider
+// Accepts: providerId, clientOrgId, fromDate, toDate (YYYY-MM-DD), invoiceType ('ac'|'general'),
+//          and optional invoiceDate, billingPeriod, language.
+router.post("/invoices", async (req, res) => {
+  const { providerId, clientOrgId, fromDate, toDate, invoiceType, invoiceDate, billingPeriod, language } = req.body ?? {};
+
+  if (!providerId) { res.status(400).json({ error: "providerId is required" }); return; }
+  if (!clientOrgId) { res.status(400).json({ error: "clientOrgId is required" }); return; }
+  if (!fromDate || !toDate) { res.status(400).json({ error: "fromDate and toDate are required" }); return; }
+
+  const resolvedInvoiceType: string = invoiceType === "ac" ? "air_conditioning" : "general_maintenance";
+  const isAcInvoice = resolvedInvoiceType === "air_conditioning";
+  if (invoiceType !== undefined && invoiceType !== "ac" && invoiceType !== "general") {
+    res.status(400).json({ error: "invoiceType must be 'ac' or 'general'" }); return;
+  }
+
+  // Verify provider exists and has Direct approval
+  const [provider] = await db.select({ id: providerProfilesTable.id, hasDirectApproved: providerProfilesTable.hasDirectApproved })
+    .from(providerProfilesTable).where(eq(providerProfilesTable.id, providerId)).limit(1);
+  if (!provider) { res.status(404).json({ error: "Provider not found" }); return; }
+  if (!provider.hasDirectApproved) { res.status(400).json({ error: "Provider does not have Hasi Direct access" }); return; }
+
+  const from = new Date(fromDate + "T00:00:00.000Z");
+  const toExclusive = new Date(toDate + "T00:00:00.000Z");
+  toExclusive.setDate(toExclusive.getDate() + 1);
+
+  // Find job IDs already claimed by any active invoice
+  const ownedRows = await db
+    .select({ eligibleJobId: directInvoiceJobsTable.eligibleJobId })
+    .from(directInvoiceJobsTable)
+    .innerJoin(directInvoicesTable, eq(directInvoiceJobsTable.invoiceId, directInvoicesTable.id))
+    .where(ne(directInvoicesTable.status, "cancelled"));
+  const ownedIds = ownedRows.map(r => r.eligibleJobId);
+
+  const conditions: ReturnType<typeof eq>[] = [
+    eq(directEligibleJobsTable.providerId, providerId) as any,
+    eq(directEligibleJobsTable.clientOrgId, clientOrgId) as any,
+    isNull(directEligibleJobsTable.invoicedAt) as any,
+    gte(directEligibleJobsTable.eligibleAt, from) as any,
+    lt(directEligibleJobsTable.eligibleAt, toExclusive) as any,
+    (isAcInvoice
+      ? eq(directAssignmentsTable.categoryId, AC_CATEGORY_ID)
+      : ne(directAssignmentsTable.categoryId, AC_CATEGORY_ID)) as any,
+    ...(ownedIds.length > 0 ? [notInArray(directEligibleJobsTable.id, ownedIds) as any] : []),
+  ];
+
+  const jobs = await db
+    .select({ eligibleJob: directEligibleJobsTable, categoryId: directAssignmentsTable.categoryId })
+    .from(directEligibleJobsTable)
+    .leftJoin(directAssignmentsTable, eq(directEligibleJobsTable.assignmentId, directAssignmentsTable.id))
+    .where(and(...conditions));
+
+  if (jobs.length === 0) {
+    res.status(400).json({ error: "No eligible jobs found in this date range. Jobs may already be invoiced or none exist for this period." });
+    return;
+  }
+
+  const [template] = await db.select().from(providerInvoiceTemplatesTable)
+    .where(eq(providerInvoiceTemplatesTable.providerId, providerId)).limit(1);
+  const currency = template?.defaultCurrency ?? "AWG";
+
+  const subtotal = jobs.reduce((s, r) => s + (r.eligibleJob.approvedAmount ?? 0), 0);
+  const taxAmount = 0;
+  const totalAmount = subtotal + taxAmount;
+  const eligibleIds = jobs.map(r => r.eligibleJob.id);
+  const resolvedBillingPeriod = billingPeriod ?? (fromDate ? (fromDate as string).slice(0, 7) : null);
+
+  let invoice: typeof directInvoicesTable.$inferSelect;
+  try {
+    const invoiceId = generateId();
+    const result = await db.transaction(async (tx) => {
+      // Release eligible jobs from cancelled invoice junction rows before claiming
+      const cancelledJunctionIds = await tx
+        .select({ id: directInvoiceJobsTable.id })
+        .from(directInvoiceJobsTable)
+        .innerJoin(directInvoicesTable, eq(directInvoiceJobsTable.invoiceId, directInvoicesTable.id))
+        .where(and(
+          inArray(directInvoiceJobsTable.eligibleJobId, eligibleIds),
+          eq(directInvoicesTable.status, "cancelled"),
+        ));
+      if (cancelledJunctionIds.length > 0) {
+        await tx.delete(directInvoiceJobsTable)
+          .where(inArray(directInvoiceJobsTable.id, cancelledJunctionIds.map(r => r.id)));
+      }
+      const [inv] = await tx.insert(directInvoicesTable).values({
+        id: invoiceId,
+        providerId,
+        clientOrgId,
+        billingPeriod: resolvedBillingPeriod ?? null,
+        invoiceDate: invoiceDate ?? null,
+        status: "draft",
+        language: language ?? "en",
+        subtotal,
+        taxAmount,
+        totalAmount,
+        currency,
+        invoiceType: resolvedInvoiceType,
+      }).returning();
+      await tx.insert(directInvoiceJobsTable).values(
+        jobs.map(r => ({
+          id: generateId(),
+          invoiceId,
+          eligibleJobId: r.eligibleJob.id,
+          assignmentId: r.eligibleJob.assignmentId,
+          approvedAmount: r.eligibleJob.approvedAmount,
+        }))
+      );
+      return inv;
+    });
+    invoice = result;
+  } catch (err: any) {
+    const pgCode = err?.code ?? err?.cause?.code ?? err?.cause?.cause?.code;
+    const pgConstraint = err?.constraint ?? err?.cause?.constraint ?? (err?.message ?? "");
+    if (pgCode === "23505" && String(pgConstraint).includes("eligible_job_id")) {
+      res.status(409).json({ error: "One or more jobs are already included in another invoice" }); return;
+    }
+    throw err;
+  }
+
+  await logAudit({ actor: actorEmail(req), actorRole: "admin", action: "create_direct_invoice", entityType: "direct_invoice", entityId: invoice.id, description: `Admin created draft invoice for provider ${providerId}, org ${clientOrgId}, period ${resolvedBillingPeriod ?? fromDate}–${toDate}` });
+  res.status(201).json(invoice);
 });
 
 // GET /api/admin/direct/invoices/:id  — invoice detail with jobs + receipts per job
