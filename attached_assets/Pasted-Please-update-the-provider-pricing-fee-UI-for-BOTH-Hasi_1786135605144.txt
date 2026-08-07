@@ -1,0 +1,76 @@
+Please update the provider pricing/fee UI for BOTH **Hasi Normal** and **Hasi Direct** jobs so the fee is always transparent and shown in a clean, professional way.
+
+### Goal
+
+Providers should clearly see:
+
+1. Labor amount
+2. Hasi service fee
+3. Exact amount they will receive
+
+This should be visible before they confirm/submit the price, and remain visible afterward.
+
+### Hasi Normal
+
+When the provider enters the labor amount:
+
+**Labor amount**
+AWG 250.00
+
+**Hasi service fee**
+AWG 25.00
+
+**You receive**
+AWG 225.00
+
+The Hasi fee and “You receive” amount should calculate automatically while the provider enters the labor amount.
+
+After the provider submits/confirms the quote, the labor amount becomes locked and should display a small lock icon or subtle “Locked” state.
+
+Example after submission:
+
+**Labor amount**
+AWG 250.00 🔒
+
+Hasi service fee · AWG 25.00
+**You receive · AWG 225.00**
+
+### Hasi Direct
+
+Use the SAME visual fee breakdown.
+
+If the labor amount for a Hasi Direct job was already set by Hasi/the system, show it as locked from the beginning.
+
+Example:
+
+**Labor amount**
+AWG 250.00 🔒
+
+Hasi service fee · AWG 25.00
+**You receive · AWG 225.00**
+
+The provider should immediately understand what the job pays them before accepting it.
+
+### Design
+
+Keep this compact and premium-looking.
+
+* “You receive” should be the most visually important amount.
+* Labor amount should remain easy to understand.
+* Hasi service fee should be visible but secondary.
+* Do not make the fee look like a warning/error.
+* Use the existing Hasi design system, spacing, cards, typography, and colors.
+* Mobile-first.
+* Avoid adding a large new card if the existing pricing section can be improved instead.
+* Locked values should not look disabled/unreadable; use a subtle lock indicator.
+* Fee values are system-calculated and cannot be manually edited.
+
+### Important
+
+The provider must NEVER discover the Hasi fee only after accepting/submitting the job. It must be transparent beforehand for both Hasi Normal and Hasi Direct.
+
+Please reuse the existing fee calculation/business logic rather than creating duplicate fee rules. This task is mainly about making the existing fee calculation clearly visible in the provider workflow.
+
+Do not change the actual Hasi fee percentage/rules in this task unless the current implementation is inconsistent between Hasi Normal and Hasi Direct. If you find an inconsistency, report it first rather than guessing a new fee rule.
+
+Please first inspect the current provider quote/pricing flow for both Hasi Normal and Hasi Direct, then implement this consistently without disturbing the customer-side pricing flow.
