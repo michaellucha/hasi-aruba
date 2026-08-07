@@ -66,6 +66,7 @@ interface UploadedPhoto {
   uploadTokenId: string;
   uploading: boolean;
   error?: string;
+  mimeType?: string; // used to detect video blob URLs for preview
 }
 
 function PhotoUpload({
@@ -98,7 +99,7 @@ function PhotoUpload({
   };
 
   const handleFiles = async (files: FileList) => {
-    const remaining = 5 - photos.length;
+    const remaining = 10 - photos.length;
     const toProcess = Array.from(files).slice(0, remaining);
     if (toProcess.length === 0) return;
 
@@ -108,6 +109,7 @@ function PhotoUpload({
       objectPath: '',
       uploadTokenId: '',
       uploading: true,
+      mimeType: file.type,
     }));
 
     const updated = [...photos, ...newPhotos];
@@ -142,7 +144,11 @@ function PhotoUpload({
       <div className="grid grid-cols-3 sm:grid-cols-5 gap-2">
         {photos.map((photo) => (
           <div key={photo.id} className="relative aspect-square rounded-xl overflow-hidden bg-muted border-2">
-            <img src={photo.previewUrl} alt="" className="w-full h-full object-cover" />
+            {photo.mimeType?.startsWith('video/') ? (
+              <video src={photo.previewUrl} className="w-full h-full object-cover" muted playsInline />
+            ) : (
+              <img src={photo.previewUrl} alt="" className="w-full h-full object-cover" />
+            )}
             {photo.uploading && (
               <div className="absolute inset-0 bg-black/50 flex items-center justify-center">
                 <Loader2 className="h-5 w-5 text-white animate-spin" />
@@ -165,7 +171,7 @@ function PhotoUpload({
           </div>
         ))}
 
-        {photos.length < 5 && (
+        {photos.length < 10 && (
           <button
             type="button"
             onClick={() => inputRef.current?.click()}
@@ -177,11 +183,11 @@ function PhotoUpload({
         )}
       </div>
 
-      {/* accept="image/*" without capture lets mobile users choose camera or gallery */}
+      {/* accept="image/*" without capture lets mobile users choose camera or gallery; video types added for video uploads */}
       <input
         ref={inputRef}
         type="file"
-        accept="image/*"
+        accept="image/*,video/mp4,video/quicktime,video/webm,video/x-m4v"
         multiple
         className="hidden"
         onChange={(e) => e.target.files && handleFiles(e.target.files)}

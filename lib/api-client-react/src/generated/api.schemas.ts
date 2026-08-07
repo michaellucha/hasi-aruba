@@ -66,6 +66,8 @@ export type ProviderProfileWorkPhotosItem = {
   url: string;
   /** @nullable */
   caption?: string | null;
+  /** 'photo' | 'video' — persisted from GCS content type at upload time */
+  mediaType?: string;
 };
 
 export interface ProviderProfile {

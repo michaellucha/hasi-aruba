@@ -17,7 +17,11 @@ const ALLOWED_IMAGE_TYPES = new Set([
   'image/jpeg', 'image/jpg', 'image/png',
   'image/webp', 'image/gif', 'image/heic', 'image/heif',
 ]);
-const MAX_FILE_SIZE_BYTES = 10 * 1024 * 1024; // 10 MB
+const ALLOWED_VIDEO_TYPES = new Set([
+  'video/mp4', 'video/quicktime', 'video/webm', 'video/x-m4v',
+]);
+const ALLOWED_MEDIA_TYPES = new Set([...ALLOWED_IMAGE_TYPES, ...ALLOWED_VIDEO_TYPES]);
+const MAX_FILE_SIZE_BYTES = 100 * 1024 * 1024; // 100 MB (raised for video support)
 
 /**
  * POST /storage/uploads/request-url
@@ -42,10 +46,10 @@ router.post('/storage/uploads/request-url', async (req: Request, res: Response) 
     return;
   }
 
-  // Enforce image-only uploads
+  // Enforce image/video uploads only
   const mimeBase = contentType.split(';')[0].trim().toLowerCase();
-  if (!ALLOWED_IMAGE_TYPES.has(mimeBase)) {
-    res.status(400).json({ error: 'Only image files are accepted (JPEG, PNG, WebP, GIF, HEIC)' });
+  if (!ALLOWED_MEDIA_TYPES.has(mimeBase)) {
+    res.status(400).json({ error: 'Only image or video files are accepted (JPEG, PNG, WebP, GIF, HEIC, MP4, MOV, WebM)' });
     return;
   }
 

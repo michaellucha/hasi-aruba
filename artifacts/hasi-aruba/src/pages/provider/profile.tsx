@@ -12,6 +12,7 @@ import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
 import { VerificationBadges } from '@/components/verification-badges';
 import { AuthImage } from '@/components/auth-image';
+import { MediaItem } from '@/components/media-item';
 import { useToast } from '@/hooks/use-toast';
 import type { Category, Area } from '@workspace/api-client-react';
 
@@ -708,9 +709,10 @@ export default function ProviderProfilePage() {
             <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 mb-4">
               {workPhotos.map((photo) => (
                 <div key={photo.id} className="relative group aspect-square rounded-lg overflow-hidden border bg-muted">
-                  <AuthImage
+                  <MediaItem
                     src={photo.url.replace(/^\/objects\//, '')}
                     alt={photo.caption ?? 'Work photo'}
+                    mimeType={(photo as typeof photo & { mediaType?: string }).mediaType === 'video' ? 'video/mp4' : undefined}
                     className="w-full h-full object-cover"
                     fallback={
                       <div className="w-full h-full flex items-center justify-center text-muted-foreground text-xs p-2 text-center">
@@ -754,7 +756,7 @@ export default function ProviderProfilePage() {
             <input
               ref={fileInputRef}
               type="file"
-              accept="image/jpeg,image/png,image/webp"
+              accept="image/jpeg,image/png,image/webp,video/mp4,video/quicktime,video/webm,video/x-m4v"
               className="hidden"
               onChange={(e) => {
                 const file = e.target.files?.[0];

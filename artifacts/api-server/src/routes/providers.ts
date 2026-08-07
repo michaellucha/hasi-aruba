@@ -34,7 +34,7 @@ async function getProviderPublic(providerId: string) {
       .where(eq(providerAreasTable.providerId, providerId)),
     db.select({ avg: avg(reviewsTable.overallRating), count: count() })
       .from(reviewsTable).where(and(eq(reviewsTable.providerId, providerId), eq(reviewsTable.isHidden, false))),
-    db.select({ id: providerWorkPhotosTable.id, url: providerWorkPhotosTable.url, caption: providerWorkPhotosTable.caption })
+    db.select({ id: providerWorkPhotosTable.id, url: providerWorkPhotosTable.url, caption: providerWorkPhotosTable.caption, mediaType: providerWorkPhotosTable.mediaType })
       .from(providerWorkPhotosTable)
       .where(eq(providerWorkPhotosTable.providerId, providerId))
       .orderBy(providerWorkPhotosTable.createdAt),
@@ -70,6 +70,7 @@ async function getProviderPublic(providerId: string) {
       id: p.id,
       url: `/api/providers/${providerId}/photos/${p.id}`,
       caption: p.caption,
+      mediaType: p.mediaType ?? 'photo',
     })),
     inspectionPolicy: profile.inspectionPolicy,
     quotesFromPhotos: profile.quotesFromPhotos,

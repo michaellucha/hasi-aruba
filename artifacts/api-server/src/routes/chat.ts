@@ -44,8 +44,8 @@ import { ObjectStorageService } from "../lib/objectStorage";
 const router = Router();
 const objectStorageService = new ObjectStorageService();
 
-const ALLOWED_CHAT_IMAGE_TYPES = new Set(["image/jpeg", "image/jpg", "image/png", "image/webp"]);
-const MAX_CHAT_FILE_SIZE = 10 * 1024 * 1024; // 10 MB
+const ALLOWED_CHAT_IMAGE_TYPES = new Set(["image/jpeg", "image/jpg", "image/png", "image/webp", "video/mp4", "video/quicktime", "video/webm", "video/x-m4v"]);
+const MAX_CHAT_FILE_SIZE = 100 * 1024 * 1024; // 100 MB (raised for video support)
 
 // ── Auth / Authorization helper ───────────────────────────────────────────────
 
@@ -920,7 +920,7 @@ router.post("/:jobId/messages/attachments/upload-url", async (req: Request, res:
 
   const mimeBase = contentType.split(";")[0].trim().toLowerCase();
   if (!ALLOWED_CHAT_IMAGE_TYPES.has(mimeBase)) {
-    res.status(400).json({ error: "Only image/jpeg, image/png, image/webp are accepted for chat attachments" });
+    res.status(400).json({ error: "Only image (JPEG, PNG, WebP) and video (MP4, MOV, WebM) files are accepted for chat attachments" });
     return;
   }
 

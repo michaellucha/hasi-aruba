@@ -117,6 +117,7 @@ export function MessageBubble({
                 <PhotoAttachmentPreview
                   key={att.id}
                   storageKey={att.storageKey}
+                  mimeType={att.mediaType}
                   guestToken={guestToken}
                   authHeaders={authHeaders}
                   expandable

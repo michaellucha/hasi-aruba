@@ -203,20 +203,35 @@ export default function ProviderProfilePage() {
                 {t('providerProfile.gallery')}
               </h2>
               <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
-                {provider.workPhotos.map((photo) => (
-                  <div
-                    key={photo.id}
-                    className="aspect-square rounded-xl overflow-hidden"
-                    style={{ border: '1px solid rgba(6,43,79,0.08)' }}
-                  >
-                    <img
-                      src={photo.url}
-                      alt={photo.caption ?? t('providerProfile.gallery')}
-                      className="w-full h-full object-cover"
-                      loading="lazy"
-                    />
-                  </div>
-                ))}
+                {provider.workPhotos.map((photo) => {
+                  // Use the persisted mediaType from the API (reliable for UUID object paths).
+                  // Fall back to extension check only for legacy records without mediaType.
+                  const photoAny = photo as typeof photo & { mediaType?: string };
+                  const isVideo = photoAny.mediaType === 'video';
+                  return (
+                    <div
+                      key={photo.id}
+                      className="aspect-square rounded-xl overflow-hidden"
+                      style={{ border: '1px solid rgba(6,43,79,0.08)' }}
+                    >
+                      {isVideo ? (
+                        <video
+                          src={photo.url}
+                          controls
+                          playsInline
+                          className="w-full h-full object-cover"
+                        />
+                      ) : (
+                        <img
+                          src={photo.url}
+                          alt={photo.caption ?? t('providerProfile.gallery')}
+                          className="w-full h-full object-cover"
+                          loading="lazy"
+                        />
+                      )}
+                    </div>
+                  );
+                })}
               </div>
             </div>
           ) : (

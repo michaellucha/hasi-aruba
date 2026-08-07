@@ -1,6 +1,7 @@
 import { useLocation, useParams } from 'wouter';
 import { AdminLayout } from '@/components/admin-layout';
 import { AuthImage } from '@/components/auth-image';
+import { MediaItem } from '@/components/media-item';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -41,6 +42,8 @@ interface AdminUploadedPhoto {
   uploading: boolean;
   isExisting?: boolean; // true for photos pre-populated from existing completionImagesJson
   error?: string;
+  mimeType?: string;    // MIME type of the file; used to detect video blob URLs
+  uploadTokenId?: string; // server-issued token ID; present only for newly uploaded photos
 }
 
 interface BreakdownItem { label: string; amount: number; }
@@ -521,17 +524,17 @@ export default function AdminDirectAssignmentDetailPage() {
   };
 
   // ── Admin photo upload helpers ───────────────────────────────────────────────
-  const uploadCompletionPhoto = async (file: File): Promise<string> => {
+  const uploadCompletionPhoto = async (file: File): Promise<{ objectPath: string; uploadTokenId: string }> => {
     const metaRes = await fetch('/api/storage/uploads/request-url', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ name: file.name, size: file.size, contentType: file.type || 'image/jpeg' }),
     });
     if (!metaRes.ok) throw new Error((await metaRes.json().catch(() => ({}))).error ?? 'Failed to get upload URL');
-    const { uploadURL, objectPath } = await metaRes.json() as { uploadURL: string; objectPath: string };
+    const { uploadURL, objectPath, uploadTokenId } = await metaRes.json() as { uploadURL: string; objectPath: string; uploadTokenId: string };
     const putRes = await fetch(uploadURL, { method: 'PUT', headers: { 'Content-Type': file.type || 'image/jpeg' }, body: file });
     if (!putRes.ok) throw new Error('Upload failed');
-    return objectPath;
+    return { objectPath, uploadTokenId };
   };
 
   const handleAdminPhotoFiles = async (files: FileList) => {
@@ -542,14 +545,15 @@ export default function AdminDirectAssignmentDetailPage() {
       previewUrl: URL.createObjectURL(f),
       objectPath: '',
       uploading: true,
+      mimeType: f.type,
     }));
     let current = [...adminCompletionPhotos, ...pending];
     setAdminCompletionPhotos(current);
     for (let i = 0; i < toProcess.length; i++) {
       const ph = pending[i];
       try {
-        const objectPath = await uploadCompletionPhoto(toProcess[i]);
-        current = current.map(p => p.id === ph.id ? { ...p, uploading: false, objectPath } : p);
+        const { objectPath, uploadTokenId } = await uploadCompletionPhoto(toProcess[i]);
+        current = current.map(p => p.id === ph.id ? { ...p, uploading: false, objectPath, uploadTokenId } : p);
       } catch {
         current = current.map(p => p.id === ph.id ? { ...p, uploading: false, error: 'Upload failed' } : p);
       }
@@ -576,6 +580,9 @@ export default function AdminDirectAssignmentDetailPage() {
           completionDate: adminCompletionDate,
           description: adminCompletionDesc.trim(),
           imageUrls: validPhotos,
+          imageUploadTokenIds: adminCompletionPhotos
+            .filter(p => p.uploadTokenId && p.objectPath && !p.uploading)
+            .map(p => p.uploadTokenId!),
           breakdown: adminCompletionBreakdown.filter(b => b.label.trim() && b.amount > 0),
         }),
       });
@@ -762,14 +769,26 @@ export default function AdminDirectAssignmentDetailPage() {
   };
 
   let media: Array<{ url: string; mediaType: string }> = [];
-  let progressNotes: Array<{ id: string; text: string; imagesJson: string[]; createdAt: string }> = [];
-  let completionImages: string[] = [];
+  type ProgressNoteMedia = { url: string; mediaType: string } | string;
+  let progressNotes: Array<{ id: string; text: string; imagesJson: ProgressNoteMedia[]; createdAt: string }> = [];
+  // completionImagesJson may be string[] (legacy) or {url,mediaType}[] (new format)
+  let completionImages: Array<{ url: string; mediaType: string }> = [];
   let completionBreakdown: Array<{ label: string; amount: number }> = [];
 
   if (data) {
     try { media = JSON.parse(data.mediaJson); } catch { /**/ }
     try { progressNotes = JSON.parse(data.progressNotesJson ?? '[]'); } catch { /**/ }
-    try { completionImages = JSON.parse(data.completionImagesJson ?? '[]'); } catch { /**/ }
+    try {
+      const raw: unknown[] = JSON.parse(data.completionImagesJson ?? '[]');
+      completionImages = raw.flatMap(entry => {
+        if (typeof entry === 'string') return [{ url: entry, mediaType: 'photo' }];
+        if (entry && typeof (entry as Record<string, unknown>).url === 'string') {
+          const e = entry as Record<string, unknown>;
+          return [{ url: e.url as string, mediaType: (e.mediaType as string | undefined) ?? 'photo' }];
+        }
+        return [];
+      });
+    } catch { /**/ }
     try { completionBreakdown = JSON.parse(data.completionBreakdownJson ?? '[]'); } catch { /**/ }
   }
 
@@ -1357,13 +1376,14 @@ export default function AdminDirectAssignmentDetailPage() {
                           Completion Photos ({completionImages.length}):
                         </p>
                         <div className="grid grid-cols-3 gap-2">
-                          {completionImages.map((url, i) => (
-                            <AuthImage
+                          {completionImages.map((item, i) => (
+                            <MediaItem
                               key={i}
-                              src={url.replace(/^\/objects\//, '')}
+                              src={item.url.replace(/^\/objects\//, '')}
+                              mimeType={item.mediaType === 'video' ? 'video/mp4' : undefined}
                               alt=""
                               className="w-full aspect-square object-cover rounded border hover:opacity-90"
-                              fallback={<div className="w-full aspect-square rounded border bg-muted flex items-center justify-center text-xs text-muted-foreground">Photo</div>}
+                              fallback={<div className="w-full aspect-square rounded border bg-muted flex items-center justify-center text-xs text-muted-foreground">Media</div>}
                             />
                           ))}
                         </div>
@@ -1739,14 +1759,15 @@ export default function AdminDirectAssignmentDetailPage() {
                           // Pre-populate existing photos so they are preserved on submit
                           let existingPhotos: AdminUploadedPhoto[] = [];
                           try {
-                            const paths: string[] = JSON.parse(data.completionImagesJson ?? '[]');
-                            existingPhotos = paths.map((p, i) => ({
-                              id: `existing-${i}`,
-                              previewUrl: '',
-                              objectPath: p,
-                              uploading: false,
-                              isExisting: true,
-                            }));
+                            const raw: unknown[] = JSON.parse(data.completionImagesJson ?? '[]');
+                            existingPhotos = raw.flatMap((entry, i) => {
+                              const path = typeof entry === 'string' ? entry
+                                : entry && typeof (entry as Record<string, unknown>).url === 'string'
+                                  ? (entry as Record<string, unknown>).url as string
+                                  : null;
+                              if (!path) return [];
+                              return [{ id: `existing-${i}`, previewUrl: '', objectPath: path, uploading: false, isExisting: true }];
+                            });
                           } catch { /* ignore */ }
                           setAdminCompletionPhotos(existingPhotos);
                           try { setAdminCompletionBreakdown(JSON.parse(data.completionBreakdownJson ?? '[]')); } catch { setAdminCompletionBreakdown([]); }
@@ -1803,8 +1824,10 @@ export default function AdminDirectAssignmentDetailPage() {
                               /* Existing storage photo — show an icon placeholder */
                               <div className="h-20 w-20 rounded border bg-muted flex flex-col items-center justify-center text-muted-foreground gap-1">
                                 <ImageIcon className="h-6 w-6" />
-                                <span className="text-[10px]">Photo {i + 1}</span>
+                                <span className="text-[10px]">Media {i + 1}</span>
                               </div>
+                            ) : ph.mimeType?.startsWith('video/') ? (
+                              <video src={ph.previewUrl} className="h-20 w-20 object-cover rounded border" muted playsInline />
                             ) : (
                               <img src={ph.previewUrl} alt="" className="h-20 w-20 object-cover rounded border" />
                             )}
@@ -1838,7 +1861,7 @@ export default function AdminDirectAssignmentDetailPage() {
                       <input
                         ref={adminPhotoInputRef}
                         type="file"
-                        accept="image/*"
+                        accept="image/*,video/mp4,video/quicktime,video/webm,video/x-m4v"
                         multiple
                         className="hidden"
                         onChange={e => { if (e.target.files) { handleAdminPhotoFiles(e.target.files); e.target.value = ''; } }}
@@ -1981,14 +2004,15 @@ export default function AdminDirectAssignmentDetailPage() {
                 <CardContent>
                   <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
                     {media.map((m, i) => (
-                      m.mediaType === 'photo'
+                      m.mediaType === 'photo' || m.mediaType === 'video'
                         ? (
-                          <AuthImage
+                          <MediaItem
                             key={i}
                             src={m.url.replace(/^\/objects\//, '')}
                             alt=""
                             className="w-full aspect-square object-cover rounded-lg border"
-                            fallback={<div className="w-full aspect-square rounded-lg border bg-muted flex items-center justify-center text-xs text-muted-foreground">Photo</div>}
+                            mimeType={m.mediaType === 'video' ? 'video/mp4' : undefined}
+                            fallback={<div className="w-full aspect-square rounded-lg border bg-muted flex items-center justify-center text-xs text-muted-foreground">Media</div>}
                           />
                         )
                         : (
@@ -2010,15 +2034,20 @@ export default function AdminDirectAssignmentDetailPage() {
                       <p className="whitespace-pre-wrap">{note.text}</p>
                       {note.imagesJson?.length > 0 && (
                         <div className="mt-2 flex gap-2 flex-wrap">
-                          {note.imagesJson.map((url, i) => (
-                            <AuthImage
-                              key={i}
-                              src={url.replace(/^\/objects\//, '')}
-                              alt=""
-                              className="h-20 w-20 object-cover rounded border"
-                              fallback={<div className="h-20 w-20 rounded border bg-muted flex items-center justify-center text-xs text-muted-foreground">Photo</div>}
-                            />
-                          ))}
+                          {note.imagesJson.map((entry, i) => {
+                              const url = typeof entry === 'string' ? entry : entry.url;
+                              const mt = typeof entry === 'string' ? undefined : (entry as { mediaType?: string }).mediaType;
+                              return (
+                                <MediaItem
+                                  key={i}
+                                  src={url.replace(/^\/objects\//, '')}
+                                  mimeType={mt === 'video' ? 'video/mp4' : undefined}
+                                  alt=""
+                                  className="h-20 w-20 object-cover rounded border"
+                                  fallback={<div className="h-20 w-20 rounded border bg-muted flex items-center justify-center text-xs text-muted-foreground">Media</div>}
+                                />
+                              );
+                            })}
                         </div>
                       )}
                       <p className="text-xs text-muted-foreground mt-1.5">{new Date(note.createdAt).toLocaleString()}</p>

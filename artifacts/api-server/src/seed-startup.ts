@@ -41,6 +41,8 @@ async function runSchemaMigrations(): Promise<void> {
   // runSeed() so the caller knows migrations are incomplete and can skip the job.
   await db.execute(sql`ALTER TABLE platform_settings ADD COLUMN IF NOT EXISTS preferred_provider_early_access_minutes integer NOT NULL DEFAULT 30`);
   await db.execute(sql`ALTER TABLE provider_profiles ADD COLUMN IF NOT EXISTS serves_all_aruba boolean NOT NULL DEFAULT false`);
+  // Migration: video support for provider work photos
+  await db.execute(sql`ALTER TABLE provider_work_photos ADD COLUMN IF NOT EXISTS media_type text NOT NULL DEFAULT 'photo'`);
   await db.execute(sql`ALTER TABLE customer_requests ADD COLUMN IF NOT EXISTS early_access_expires_at timestamptz`);
   await db.execute(sql`ALTER TABLE customer_requests ADD COLUMN IF NOT EXISTS auto_release_paused boolean NOT NULL DEFAULT false`);
   await db.execute(sql`ALTER TABLE customer_requests ADD COLUMN IF NOT EXISTS early_access_released boolean NOT NULL DEFAULT false`);

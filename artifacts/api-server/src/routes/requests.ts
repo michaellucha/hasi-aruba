@@ -9,8 +9,9 @@ const objectStorageService = new ObjectStorageService();
 const ALLOWED_IMAGE_CONTENT_TYPES = new Set([
   'image/jpeg', 'image/jpg', 'image/png',
   'image/webp', 'image/gif', 'image/heic', 'image/heif',
+  'video/mp4', 'video/quicktime', 'video/webm', 'video/x-m4v',
 ]);
-const MAX_FILE_SIZE_BYTES = 10 * 1024 * 1024;
+const MAX_FILE_SIZE_BYTES = 100 * 1024 * 1024; // raised for video support
 import { generateId, generateSecureToken, formatRequestNumber } from "../lib/tokens";
 import { logAudit } from "../lib/audit";
 import { sendEmail, customerRequestConfirmation, completionConfirmationEmail, reviewInvitationEmail, providerSelectedEmail, customerSelectionConfirmationEmail, preferredProviderOpportunityEmail, providerInviteEmail, inspectionScheduledEmail, antiBypassQuestionEmail, inspectionCompletedEmail, providerDeclinedByCustomerEmail, appointmentConfirmedEmail, appointmentChangeRequestedEmail } from "../lib/email";
@@ -143,9 +144,9 @@ router.post("/", async (req, res) => {
 
   // Save uploaded photos — validate each upload token was server-issued, unexpired, and unused
   if (body.uploadTokenIds && body.uploadTokenIds.length > 0) {
-    const tokenIds = body.uploadTokenIds.slice(0, 5); // hard cap: 5 photos
+    const tokenIds = body.uploadTokenIds.slice(0, 10); // hard cap: 10 media files
     const now = new Date();
-    const claimedPaths: string[] = [];
+    const claimedMedia: { url: string; mediaType: string }[] = [];
     for (const tokenId of tokenIds) {
       // Fetch the token to get objectPath before attempting claim
       const [token] = await db.select()
@@ -182,16 +183,19 @@ router.post("/", async (req, res) => {
         .returning({ objectPath: mediaUploadTokensTable.objectPath });
 
       if (claimed.length > 0) {
-        claimedPaths.push(claimed[0].objectPath);
+        claimedMedia.push({
+          url: claimed[0].objectPath,
+          mediaType: actualContentType.startsWith('video/') ? 'video' : 'photo',
+        });
       }
     }
-    if (claimedPaths.length > 0) {
+    if (claimedMedia.length > 0) {
       await db.insert(requestMediaTable).values(
-        claimedPaths.map((url) => ({
+        claimedMedia.map(({ url, mediaType }) => ({
           id: generateId(),
           requestId,
           url,
-          mediaType: "photo",
+          mediaType,
         }))
       );
     }

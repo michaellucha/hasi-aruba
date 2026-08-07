@@ -20,6 +20,8 @@ interface PhotoAttachmentPreviewProps {
   className?: string;
   /** When true, opens a fullscreen modal on tap */
   expandable?: boolean;
+  /** MIME type — required to detect video for local blob URLs that have no extension */
+  mimeType?: string;
 }
 
 /** Fetches a chat attachment image with JWT or guest-token auth. */
@@ -87,6 +89,15 @@ function useChatImageBlob(
   return { blobUrl, error };
 }
 
+const _CHAT_VIDEO_EXTS = new Set(['mp4', 'mov', 'webm', 'm4v', 'qt']);
+
+function isVideoAttachment(storageKey: string | undefined, localUrl: string | undefined, mimeType: string | undefined): boolean {
+  if (mimeType?.startsWith('video/')) return true;
+  const src = storageKey ?? localUrl ?? '';
+  const ext = src.split('?')[0].split('.').pop()?.toLowerCase() ?? '';
+  return _CHAT_VIDEO_EXTS.has(ext);
+}
+
 export function PhotoAttachmentPreview({
   storageKey,
   localUrl,
@@ -97,6 +108,7 @@ export function PhotoAttachmentPreview({
   onRemove,
   className = '',
   expandable = true,
+  mimeType,
 }: PhotoAttachmentPreviewProps) {
   const { token: jwtToken } = useAuth();
   const [open, setOpen] = useState(false);
@@ -109,8 +121,9 @@ export function PhotoAttachmentPreview({
     jwtToken,
   );
 
-  // The visible image source: prefer local blob for upload preview, then fetched blob
+  // The visible source: prefer local blob for upload preview, then fetched blob
   const displaySrc = localUrl ?? blobUrl;
+  const isVideo = isVideoAttachment(storageKey, localUrl, mimeType);
 
   return (
     <>
@@ -131,18 +144,28 @@ export function PhotoAttachmentPreview({
             )}
           </div>
         ) : displaySrc ? (
-          <button
-            type="button"
-            onClick={() => expandable && setOpen(true)}
-            className={expandable ? 'cursor-zoom-in' : 'cursor-default'}
-            style={{ maxWidth: 220, maxHeight: 220, display: 'block' }}
-          >
-            <img
+          isVideo ? (
+            <video
               src={displaySrc}
-              alt="Photo attachment"
-              className="block w-full h-auto object-cover"
+              controls
+              playsInline
+              className="block w-full h-auto"
+              style={{ maxWidth: 220, maxHeight: 220 }}
             />
-          </button>
+          ) : (
+            <button
+              type="button"
+              onClick={() => expandable && setOpen(true)}
+              className={expandable ? 'cursor-zoom-in' : 'cursor-default'}
+              style={{ maxWidth: 220, maxHeight: 220, display: 'block' }}
+            >
+              <img
+                src={displaySrc}
+                alt="Photo attachment"
+                className="block w-full h-auto object-cover"
+              />
+            </button>
+          )
         ) : error ? (
           <div className="flex items-center justify-center w-full h-32 gap-1 text-muted-foreground/40">
             <ImageIcon className="h-5 w-5" />
@@ -164,8 +187,8 @@ export function PhotoAttachmentPreview({
         )}
       </div>
 
-      {/* Fullscreen modal */}
-      {open && displaySrc && (
+      {/* Fullscreen modal — images only; videos are inline */}
+      {open && displaySrc && !isVideo && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/90 p-4"
           onClick={() => setOpen(false)}

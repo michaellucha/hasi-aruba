@@ -2,6 +2,7 @@ import { useEffect, useState, useRef, useCallback } from 'react';
 import { useLocation, useParams } from 'wouter';
 import { ProviderLayout } from '@/components/provider-layout';
 import { AuthImage } from '@/components/auth-image';
+import { MediaItem, isVideoPath } from '@/components/media-item';
 import { useI18n } from '@/contexts/i18n-context';
 import { useAuth } from '@/contexts/auth-context';
 import { useAutoPushPermission } from '@/hooks/use-auto-push-permission';
@@ -22,10 +23,11 @@ import { useAssignmentConversation } from '@/lib/chat-hooks';
 import { ChatHeader, ChatView } from '@/components/chat';
 import type { Conversation } from '@/components/chat/types';
 
+type ProgressNoteMedia = { url: string; mediaType: string } | string;
 interface ProgressNote {
   id: string;
   text: string;
-  imagesJson: string[];
+  imagesJson: ProgressNoteMedia[];
   createdAt: string;
 }
 
@@ -38,6 +40,7 @@ interface UploadedPhoto {
   uploading: boolean;
   error?: string;
   uploadTokenId?: string; // server-issued token ID; present only for newly uploaded photos
+  mimeType?: string;      // MIME type of the file; used to detect video blob URLs
 }
 
 interface PriceChangeRequest {
@@ -144,7 +147,7 @@ function CompletionPhotoGrid({
 }) {
   const inputRef = useRef<HTMLInputElement>(null);
 
-  const uploadFile = async (file: File): Promise<string> => {
+  const uploadFile = async (file: File): Promise<{ objectPath: string; uploadTokenId: string }> => {
     const metaRes = await fetch('/api/storage/uploads/request-url', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -154,14 +157,14 @@ function CompletionPhotoGrid({
       const err = await metaRes.json().catch(() => ({}));
       throw new Error((err as { error?: string }).error ?? 'Failed to get upload URL');
     }
-    const { uploadURL, objectPath } = await metaRes.json() as { uploadURL: string; objectPath: string };
+    const { uploadURL, objectPath, uploadTokenId } = await metaRes.json() as { uploadURL: string; objectPath: string; uploadTokenId: string };
     const putRes = await fetch(uploadURL, {
       method: 'PUT',
       headers: { 'Content-Type': file.type || 'image/jpeg' },
       body: file,
     });
     if (!putRes.ok) throw new Error('Upload failed');
-    return objectPath;
+    return { objectPath, uploadTokenId };
   };
 
   const handleFiles = async (files: FileList) => {
@@ -173,6 +176,7 @@ function CompletionPhotoGrid({
       previewUrl: URL.createObjectURL(file),
       objectPath: '',
       uploading: true,
+      mimeType: file.type,
     }));
 
     let current = [...photos, ...pending];
@@ -181,8 +185,8 @@ function CompletionPhotoGrid({
     for (let i = 0; i < toProcess.length; i++) {
       const ph = pending[i];
       try {
-        const objectPath = await uploadFile(toProcess[i]);
-        current = current.map(p => p.id === ph.id ? { ...p, uploading: false, objectPath } : p);
+        const { objectPath, uploadTokenId } = await uploadFile(toProcess[i]);
+        current = current.map(p => p.id === ph.id ? { ...p, uploading: false, objectPath, uploadTokenId } : p);
       } catch {
         current = current.map(p => p.id === ph.id ? { ...p, uploading: false, error: 'Upload failed — tap to retry' } : p);
       }
@@ -206,12 +210,21 @@ function CompletionPhotoGrid({
       <div className="grid grid-cols-3 gap-2">
         {photos.map((photo, idx) => (
           <div key={photo.id} className="relative aspect-square rounded-xl overflow-hidden bg-muted border-2 border-muted">
-            <img
-              src={photo.previewUrl}
-              alt=""
-              className="w-full h-full object-cover"
-              onError={e => { (e.target as HTMLImageElement).style.display = 'none'; }}
-            />
+            {photo.mimeType?.startsWith('video/') ? (
+              <video
+                src={photo.previewUrl}
+                className="w-full h-full object-cover"
+                muted
+                playsInline
+              />
+            ) : (
+              <img
+                src={photo.previewUrl}
+                alt=""
+                className="w-full h-full object-cover"
+                onError={e => { (e.target as HTMLImageElement).style.display = 'none'; }}
+              />
+            )}
             {photo.uploading && (
               <div className="absolute inset-0 bg-black/50 flex items-center justify-center">
                 <Loader2 className="h-5 w-5 text-white animate-spin" />
@@ -246,23 +259,23 @@ function CompletionPhotoGrid({
             className="aspect-square rounded-xl border-2 border-dashed border-muted-foreground/30 hover:border-secondary/50 hover:bg-muted/50 active:scale-95 flex flex-col items-center justify-center gap-1.5 transition-all touch-manipulation"
           >
             <ImagePlus className="h-6 w-6 text-muted-foreground" />
-            <span className="text-xs font-medium text-muted-foreground">Add Photo</span>
+            <span className="text-xs font-medium text-muted-foreground">Add Media</span>
           </button>
         )}
       </div>
 
-      {/* accept="image/*" opens camera or gallery on mobile */}
+      {/* accept="image/*" opens camera or gallery on mobile; video types added for video uploads */}
       <input
         ref={inputRef}
         type="file"
-        accept="image/*"
+        accept="image/*,video/mp4,video/quicktime,video/webm,video/x-m4v"
         multiple
         className="hidden"
         onChange={e => { if (e.target.files) { handleFiles(e.target.files); e.target.value = ''; } }}
       />
 
       <p className="text-xs text-muted-foreground">
-        Tap a tile to open your camera or photo library. At least 1 photo required.
+        Tap a tile to open your camera, photo library, or video library. At least 1 photo or video required.
       </p>
     </div>
   );
@@ -441,8 +454,13 @@ export default function ProviderDirectDetailPage() {
           if (d.completionDate) setCompletionDate(d.completionDate);
           if (d.completionDescription) setCompletionDesc(d.completionDescription);
           try {
-            const imgs: string[] = JSON.parse(d.completionImagesJson);
-            if (imgs.length > 0) setPhotos(imgs.map(path => ({
+            const raw: unknown[] = JSON.parse(d.completionImagesJson);
+            const paths = raw.flatMap(entry => {
+              if (typeof entry === 'string') return [entry];
+              if (entry && typeof (entry as Record<string, unknown>).url === 'string') return [(entry as Record<string, unknown>).url as string];
+              return [];
+            });
+            if (paths.length > 0) setPhotos(paths.map(path => ({
               id: Math.random().toString(36).slice(2),
               previewUrl: path,
               objectPath: path,
@@ -659,6 +677,11 @@ export default function ProviderDirectDetailPage() {
           completionDate,
           description: completionDesc.trim(),
           imageUrls: validPhotos,
+          // For newly uploaded completion photos: send their server-issued token IDs so the
+          // server can validate ownership and claim them atomically.
+          imageUploadTokenIds: photos
+            .filter(p => p.uploadTokenId && p.objectPath && !p.uploading)
+            .map(p => p.uploadTokenId!),
           breakdown: breakdown.filter(b => b.label.trim() && b.amount > 0),
           // New upload: send the server-issued token so the API can validate ownership.
           // Retained existing receipt (resubmission): send the URL; the API verifies it is
@@ -1084,8 +1107,8 @@ export default function ProviderDirectDetailPage() {
                 <CardContent>
                   <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
                     {media.map((m, i) => (
-                      m.mediaType === 'photo'
-                        ? <AuthImage key={i} src={m.url.replace(/^\/objects\//, '')} alt="" className="w-full aspect-square object-cover rounded-lg border" fallback={<div className="w-full aspect-square rounded-lg border bg-muted flex items-center justify-center text-xs text-muted-foreground">Photo</div>} />
+                      m.mediaType === 'photo' || m.mediaType === 'video'
+                        ? <MediaItem key={i} src={m.url.replace(/^\/objects\//, '')} alt="" className="w-full aspect-square object-cover rounded-lg border" mimeType={m.mediaType === 'video' ? 'video/mp4' : undefined} fallback={<div className="w-full aspect-square rounded-lg border bg-muted flex items-center justify-center text-xs text-muted-foreground">Media</div>} />
                         : (
                           <a key={i} href={m.url} target="_blank" rel="noreferrer"
                             className="flex items-center gap-2 text-xs text-secondary underline p-3 border rounded-lg hover:bg-muted">
@@ -1150,9 +1173,13 @@ export default function ProviderDirectDetailPage() {
                           <p className="whitespace-pre-wrap">{note.text}</p>
                           {note.imagesJson?.length > 0 && (
                             <div className="mt-2 flex gap-2 flex-wrap">
-                              {note.imagesJson.map((url, i) => (
-                                <AuthImage key={i} src={url.replace(/^\/objects\//, '')} alt="" className="h-20 w-20 object-cover rounded border" fallback={<div className="h-20 w-20 rounded border bg-muted" />} />
-                              ))}
+                              {note.imagesJson.map((entry, i) => {
+                              const url = typeof entry === 'string' ? entry : entry.url;
+                              const mt = typeof entry === 'string' ? undefined : entry.mediaType;
+                              return (
+                                <MediaItem key={i} src={url.replace(/^\/objects\//, '')} mimeType={mt === 'video' ? 'video/mp4' : undefined} alt="" className="h-20 w-20 object-cover rounded border" fallback={<div className="h-20 w-20 rounded border bg-muted" />} />
+                              );
+                            })}
                             </div>
                           )}
                           <p className="text-xs text-muted-foreground mt-1.5">{new Date(note.createdAt).toLocaleString()}</p>
@@ -1506,19 +1533,30 @@ export default function ProviderDirectDetailPage() {
                     </div>
                   )}
                   {(() => {
-                    let imgs: string[] = [];
-                    try { imgs = JSON.parse(data.completionImagesJson); } catch { /**/ }
-                    return imgs.length > 0 && (
+                    let items: Array<{ url: string; mediaType: string }> = [];
+                    try {
+                      const raw: unknown[] = JSON.parse(data.completionImagesJson);
+                      items = raw.flatMap(entry => {
+                        if (typeof entry === 'string') return [{ url: entry, mediaType: 'photo' }];
+                        if (entry && typeof (entry as Record<string, unknown>).url === 'string') {
+                          const e = entry as Record<string, unknown>;
+                          return [{ url: e.url as string, mediaType: (e.mediaType as string | undefined) ?? 'photo' }];
+                        }
+                        return [];
+                      });
+                    } catch { /**/ }
+                    return items.length > 0 && (
                       <div>
                         <p className="text-muted-foreground mb-2">{t('direct.completionPhotos')}:</p>
                         <div className="grid grid-cols-3 gap-2">
-                          {imgs.map((u, i) => (
-                            <AuthImage
+                          {items.map((item, i) => (
+                            <MediaItem
                               key={i}
-                              src={u.replace(/^\/objects\//, '')}
+                              src={item.url.replace(/^\/objects\//, '')}
+                              mimeType={item.mediaType === 'video' ? 'video/mp4' : undefined}
                               alt=""
                               className="w-full aspect-square object-cover rounded border"
-                              fallback={<div className="w-full aspect-square rounded border bg-muted flex items-center justify-center text-xs text-muted-foreground">Photo</div>}
+                              fallback={<div className="w-full aspect-square rounded border bg-muted flex items-center justify-center text-xs text-muted-foreground">Media</div>}
                             />
                           ))}
                         </div>

@@ -83,6 +83,7 @@ export const providerWorkPhotosTable = pgTable("provider_work_photos", {
   providerId: text("provider_id").notNull().references(() => providerProfilesTable.id),
   url: text("url").notNull(),
   caption: text("caption"),
+  mediaType: text("media_type").notNull().default("photo"), // 'photo' | 'video'
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 });
 

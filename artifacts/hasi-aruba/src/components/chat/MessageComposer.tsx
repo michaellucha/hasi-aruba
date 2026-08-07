@@ -12,6 +12,7 @@ interface PendingPhoto {
   uploading: boolean;
   progress?: number;
   error?: string;
+  mimeType?: string;
 }
 
 interface MessageComposerProps {
@@ -90,7 +91,7 @@ export function MessageComposer({
       e.target.value = '';
 
       const localUrl = URL.createObjectURL(file);
-      setPhoto({ localUrl, uploadTokenId: null, uploading: true, progress: 0 });
+      setPhoto({ localUrl, uploadTokenId: null, uploading: true, progress: 0, mimeType: file.type });
 
       try {
         // Step 1: Get presigned upload URL from the chat attachment endpoint
@@ -179,6 +180,7 @@ export function MessageComposer({
         <div className="px-4 pt-2">
           <PhotoAttachmentPreview
             localUrl={photo.localUrl}
+            mimeType={photo.mimeType}
             uploading={photo.uploading}
             progress={photo.progress}
             onRemove={() => setPhoto(null)}
@@ -206,7 +208,7 @@ export function MessageComposer({
         <input
           ref={fileRef}
           type="file"
-          accept="image/jpeg,image/png,image/webp"
+          accept="image/jpeg,image/png,image/webp,video/mp4,video/quicktime,video/webm,video/x-m4v"
           className="hidden"
           onChange={handleFileChange}
         />

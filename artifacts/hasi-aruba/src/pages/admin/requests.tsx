@@ -26,7 +26,7 @@ import { useToast } from '@/hooks/use-toast';
 import {
   Loader2, FileText, ChevronRight, AlertCircle,
   Clock, CheckCircle2, Image as ImageIcon, X, Star,
-  Send, Users, MessageSquare, Settings2, FileCheck,
+  Send, Users, MessageSquare, Settings2, FileCheck, Play,
 } from 'lucide-react';
 
 // ─── Types ────────────────────────────────────────────────────────────────────
@@ -195,16 +195,24 @@ function timeAgo(dateStr: string): string {
   return `${days}d ago`;
 }
 
-// ─── Authenticated image components ────────────────────────────────────────
+// ─── Authenticated image/video components ──────────────────────────────────
+
+const _VIDEO_EXTS_REQ = new Set(['mp4', 'mov', 'webm', 'm4v', 'qt']);
+function _isVideoPath(p: string): boolean {
+  const ext = p.split('?')[0].split('.').pop()?.toLowerCase() ?? '';
+  return _VIDEO_EXTS_REQ.has(ext);
+}
 
 function AuthenticatedImage({
   objectPath,
   token,
   className,
+  mediaType,
 }: {
   objectPath: string;
   token: string;
   className?: string;
+  mediaType?: string;
 }) {
   const [blobUrl, setBlobUrl] = useState<string | null>(null);
   const [error, setError] = useState(false);
@@ -227,7 +235,7 @@ function AuthenticatedImage({
 
   if (error) return (
     <div className="flex items-center justify-center h-64 text-white">
-      <AlertCircle className="h-8 w-8 mr-2" /> Failed to load image
+      <AlertCircle className="h-8 w-8 mr-2" /> Failed to load media
     </div>
   );
   if (!blobUrl) return (
@@ -235,14 +243,20 @@ function AuthenticatedImage({
       <Loader2 className="h-8 w-8 animate-spin text-white" />
     </div>
   );
+  // Use persisted mediaType first (reliable for UUID paths); fall back to extension check for legacy
+  if (mediaType === 'video' || _isVideoPath(objectPath)) {
+    return <video src={blobUrl} controls playsInline className={className} />;
+  }
   return <img src={blobUrl} alt="Request photo" className={className} />;
 }
 
 function AuthenticatedThumbnail({
-  objectPath, token, onClick,
-}: { objectPath: string; token: string; onClick: () => void }) {
+  objectPath, token, onClick, mediaType,
+}: { objectPath: string; token: string; onClick: () => void; mediaType?: string }) {
   const [blobUrl, setBlobUrl] = useState<string | null>(null);
   const [error, setError] = useState(false);
+  // Use persisted mediaType first; fall back to extension for legacy data
+  const isVideo = mediaType === 'video' || _isVideoPath(objectPath);
 
   useEffect(() => {
     let revoked = false;
@@ -270,6 +284,15 @@ function AuthenticatedThumbnail({
       ) : !blobUrl ? (
         <div className="w-full h-full flex items-center justify-center">
           <Loader2 className="h-4 w-4 animate-spin text-muted-foreground" />
+        </div>
+      ) : isVideo ? (
+        <div className="relative w-full h-full">
+          <video src={blobUrl} className="w-full h-full object-cover" muted playsInline />
+          <div className="absolute inset-0 flex items-center justify-center bg-black/20">
+            <div className="bg-black/60 rounded-full p-1.5">
+              <Play className="h-4 w-4 text-white fill-white" />
+            </div>
+          </div>
         </div>
       ) : (
         <img src={blobUrl} alt="Request photo" className="w-full h-full object-cover" />
@@ -1046,7 +1069,7 @@ function RequestDetailPanel({
   onClose: () => void;
   onRefresh: () => void;
 }) {
-  const [lightboxUrl, setLightboxUrl] = useState<string | null>(null);
+  const [lightboxUrl, setLightboxUrl] = useState<{ url: string; mediaType: string } | null>(null);
   const [loading, setLoading] = useState(false);
   const [liveDetail, setLiveDetail] = useState<RequestDetail | null>(detail);
 
@@ -1157,7 +1180,8 @@ function RequestDetailPanel({
                           key={item.url}
                           objectPath={item.url}
                           token={token}
-                          onClick={() => setLightboxUrl(item.url)}
+                          mediaType={item.mediaType}
+                          onClick={() => setLightboxUrl({ url: item.url, mediaType: item.mediaType })}
                         />
                       ))}
                     </div>
@@ -1266,8 +1290,9 @@ function RequestDetailPanel({
               <X className="h-5 w-5" />
             </button>
             <AuthenticatedImage
-              objectPath={lightboxUrl}
+              objectPath={lightboxUrl.url}
               token={token}
+              mediaType={lightboxUrl.mediaType}
               className="max-h-[85vh] w-full object-contain"
             />
           </DialogContent>

@@ -506,6 +506,19 @@ router.post("/assignments/:id/progress", async (req, res) => {
   const assignmentId = req.params.id;
   let savedNote: { id: string; text: string; imagesJson: string[]; createdAt: string } | null = null;
 
+  // Look up actual MIME types from upload tokens by objectPath (pre-transaction read)
+  const progressMimeByPath = new Map<string, string>();
+  if (imageUrls && imageUrls.length > 0) {
+    const tokenRecords = await db.select({
+      objectPath: mediaUploadTokensTable.objectPath,
+      contentType: mediaUploadTokensTable.contentType,
+    }).from(mediaUploadTokensTable)
+      .where(inArray(mediaUploadTokensTable.objectPath, imageUrls));
+    for (const t of tokenRecords) progressMimeByPath.set(t.objectPath, t.contentType);
+  }
+  const progressInferMediaType = (url: string): 'photo' | 'video' | 'document' =>
+    (progressMimeByPath.get(url) ?? '').startsWith('video/') ? 'video' : 'photo';
+
   try {
     await db.transaction(async (tx) => {
       // Re-read inside transaction with FOR UPDATE row lock to serialize concurrent note appends
@@ -525,7 +538,11 @@ router.post("/assignments/:id/progress", async (req, res) => {
       let notes: Array<{ id: string; text: string; imagesJson: string[]; createdAt: string }> = [];
       try { notes = JSON.parse(current.progressNotesJson ?? "[]"); } catch { notes = []; }
 
-      savedNote = { id: generateId(), text: text!.trim(), imagesJson: imageUrls ?? [], createdAt: new Date().toISOString() };
+      savedNote = {
+        id: generateId(), text: text!.trim(),
+        imagesJson: (imageUrls ?? []).map(url => ({ url, mediaType: progressInferMediaType(url) })) as unknown as string[],
+        createdAt: new Date().toISOString(),
+      };
       notes.push(savedNote);
 
       await tx.update(directAssignmentsTable)
@@ -541,10 +558,10 @@ router.post("/assignments/:id/progress", async (req, res) => {
         action: "progress_note", description: `Progress note added: "${text!.trim().slice(0, 80)}${text!.trim().length > 80 ? "…" : ""}"`,
       });
 
-      // Register any attached photos so the storage auth route can serve them
+      // Register any attached media so the storage auth route can serve them (use actual MIME type)
       if (imageUrls && imageUrls.length > 0) {
         await tx.insert(directAssignmentMediaTable).values(
-          imageUrls.map(url => ({ id: generateId(), assignmentId, url, mediaType: 'photo' as const }))
+          imageUrls.map(url => ({ id: generateId(), assignmentId, url, mediaType: progressInferMediaType(url) }))
         ).onConflictDoNothing();
       }
     });
@@ -570,12 +587,13 @@ router.post("/assignments/:id/complete", async (req, res) => {
     res.status(403).json({ error: "You are not the assigned provider for this assignment" }); return;
   }
 
-  const { finalAmount, completionDate, description, imageUrls, breakdown, receiptUploadTokenId, receiptUrl } =
+  const { finalAmount, completionDate, description, imageUrls, imageUploadTokenIds, breakdown, receiptUploadTokenId, receiptUrl } =
     req.body as {
       finalAmount?: number;
       completionDate?: string;
       description?: string;
       imageUrls?: string[];
+      imageUploadTokenIds?: string[]; // server-issued token IDs for newly uploaded completion media
       breakdown?: Array<{ label: string; amount: number }>;
       receiptUploadTokenId?: string; // server-issued token for a newly uploaded receipt
       receiptUrl?: string;           // only accepted when retaining an already-registered receipt on resubmission
@@ -669,6 +687,76 @@ router.post("/assignments/:id/complete", async (req, res) => {
     normalizedReceiptUrl = normalized;
   }
 
+  // ── Completion image token validation ────────────────────────────────────────
+  // Two accepted paths for each image URL (mirrors the receipt pattern):
+  //  1. New upload: provider supplies a server-issued uploadTokenId.
+  //     We validate the token (exists, unclaimed, unexpired) and verify its objectPath
+  //     matches the submitted URL — preventing any arbitrary path from being claimed.
+  //     Tokens are atomically claimed inside the transaction.
+  //  2. Resubmission retaining an already-registered image: provider re-sends the stored
+  //     URL; we verify it is already in directAssignmentMediaTable for this assignment.
+  const validatedImageTokens: Array<{ id: string; objectPath: string; contentType: string }> = [];
+  if (imageUploadTokenIds && imageUploadTokenIds.length > 0) {
+    const tokenRows = await db.select({
+      id: mediaUploadTokensTable.id,
+      objectPath: mediaUploadTokensTable.objectPath,
+      contentType: mediaUploadTokensTable.contentType,
+    }).from(mediaUploadTokensTable)
+      .where(and(
+        inArray(mediaUploadTokensTable.id, imageUploadTokenIds),
+        sql`${mediaUploadTokensTable.usedAt} IS NULL`,
+        sql`${mediaUploadTokensTable.expiresAt} > NOW()`,
+      ));
+    if (tokenRows.length !== imageUploadTokenIds.length) {
+      res.status(400).json({ error: "One or more image upload tokens are invalid or expired" }); return;
+    }
+    for (const t of tokenRows) {
+      if (!imageUrls.includes(t.objectPath)) {
+        res.status(400).json({ error: "Image upload token does not match a submitted image URL" }); return;
+      }
+      validatedImageTokens.push(t);
+    }
+  }
+
+  // For imageUrls without a token (resubmission retained images): verify they belong to this assignment.
+  const tokenPaths = new Set(validatedImageTokens.map(t => t.objectPath));
+  const untokenedUrls = imageUrls.filter(url => !tokenPaths.has(url));
+  if (untokenedUrls.length > 0) {
+    const existingMedia = await db.select({ url: directAssignmentMediaTable.url })
+      .from(directAssignmentMediaTable)
+      .where(and(
+        inArray(directAssignmentMediaTable.url, untokenedUrls),
+        eq(directAssignmentMediaTable.assignmentId, req.params.id),
+      ));
+    const existingPaths = new Set(existingMedia.map(m => m.url));
+    for (const url of untokenedUrls) {
+      if (!existingPaths.has(url)) {
+        res.status(400).json({ error: "Image URLs must be uploaded through the secure upload flow" }); return;
+      }
+    }
+  }
+
+  // Build MIME map from token records (already loaded above) + any additional token lookups.
+  const completionMimeByPath = new Map<string, string>();
+  for (const t of validatedImageTokens) completionMimeByPath.set(t.objectPath, t.contentType);
+  // Also pull MIME for imageUrls that came in without tokens (pre-registered) + receipt path.
+  {
+    const unresolved = [
+      ...untokenedUrls,
+      ...(normalizedReceiptUrl && !completionMimeByPath.has(normalizedReceiptUrl) ? [normalizedReceiptUrl] : []),
+    ];
+    if (unresolved.length > 0) {
+      const extra = await db.select({
+        objectPath: mediaUploadTokensTable.objectPath,
+        contentType: mediaUploadTokensTable.contentType,
+      }).from(mediaUploadTokensTable)
+        .where(inArray(mediaUploadTokensTable.objectPath, unresolved));
+      for (const t of extra) completionMimeByPath.set(t.objectPath, t.contentType);
+    }
+  }
+  const completionInferMediaType = (url: string): 'photo' | 'video' | 'document' =>
+    (completionMimeByPath.get(url) ?? '').startsWith('video/') ? 'video' : 'photo';
+
   // Wrap token-claim + assignment update + media registration in a single transaction.
   // If the assignment update returns 0 rows (concurrent status change → 409), we throw
   // inside the transaction so the token claim rolls back and the provider can retry.
@@ -709,13 +797,28 @@ router.post("/assignments/:id/complete", async (req, res) => {
         }
       }
 
+      // Atomically claim all image upload tokens. The IS NULL guard prevents double-use.
+      if (validatedImageTokens.length > 0) {
+        const imageTokenIds = validatedImageTokens.map(t => t.id);
+        const imageClaimed = await tx.update(mediaUploadTokensTable)
+          .set({ usedAt: now })
+          .where(and(
+            inArray(mediaUploadTokensTable.id, imageTokenIds),
+            sql`${mediaUploadTokensTable.usedAt} IS NULL`,
+          ))
+          .returning({ id: mediaUploadTokensTable.id });
+        if (imageClaimed.length !== imageTokenIds.length) {
+          throw Object.assign(new Error("IMAGE_TOKEN_CONFLICT"), { imageTokenConflict: true });
+        }
+      }
+
       const updated = await tx.update(directAssignmentsTable)
         .set({
           status: "provider_marked_complete",
           completionFinalAmount: parsedFinalAmount,
           completionDate,
           completionDescription: description.trim(),
-          completionImagesJson: JSON.stringify(imageUrls),
+          completionImagesJson: JSON.stringify(imageUrls.map(url => ({ url, mediaType: completionInferMediaType(url) }))),
           completionBreakdownJson: JSON.stringify(breakdown ?? []),
           completionReceiptUrl: normalizedReceiptUrl,
           completionSubmittedAt: now,
@@ -736,10 +839,10 @@ router.post("/assignments/:id/complete", async (req, res) => {
         throw Object.assign(new Error("ASSIGNMENT_STATUS_CONFLICT"), { statusConflict: true });
       }
 
-      // Register completion photos + receipt so the storage auth route can serve them.
-      const mediaRows: { id: string; assignmentId: string; url: string; mediaType: 'photo' | 'document' }[] = [
-        ...imageUrls.map(url => ({ id: generateId(), assignmentId: req.params.id, url, mediaType: 'photo' as const })),
-        ...(normalizedReceiptUrl ? [{ id: generateId(), assignmentId: req.params.id, url: normalizedReceiptUrl, mediaType: 'photo' as const }] : []),
+      // Register completion media + receipt with correct mediaType (derived from upload token MIME)
+      const mediaRows: { id: string; assignmentId: string; url: string; mediaType: 'photo' | 'video' | 'document' }[] = [
+        ...imageUrls.map(url => ({ id: generateId(), assignmentId: req.params.id, url, mediaType: completionInferMediaType(url) })),
+        ...(normalizedReceiptUrl ? [{ id: generateId(), assignmentId: req.params.id, url: normalizedReceiptUrl, mediaType: completionInferMediaType(normalizedReceiptUrl) }] : []),
       ];
       if (mediaRows.length > 0) {
         await tx.insert(directAssignmentMediaTable).values(mediaRows).onConflictDoNothing();
@@ -753,6 +856,9 @@ router.post("/assignments/:id/complete", async (req, res) => {
     }
     if (err instanceof Error && (err as { receiptTokenAlreadyUsed?: boolean }).receiptTokenAlreadyUsed) {
       res.status(400).json({ error: "Receipt upload token was already used" }); return;
+    }
+    if (err instanceof Error && (err as { imageTokenConflict?: boolean }).imageTokenConflict) {
+      res.status(400).json({ error: "One or more image upload tokens were already used — please re-upload" }); return;
     }
     throw err;
   }
@@ -1562,15 +1668,28 @@ router.post("/invoices/:id/finalize", async (req, res) => {
         try { return JSON.parse(r.completionBreakdownJson ?? "[]"); } catch { return []; }
       })();
 
-      // Before photos: from the assignment brief mediaJson (photos only)
+      // Before photos: from the assignment brief mediaJson (photos only; exclude documents and videos)
       const beforeUrls = extractUrls(r.mediaJson).filter(u => !u.includes("document"));
-      // Progress photos: image arrays from each progress note
-      const progressNotes: Array<{ imagesJson?: string[] }> = (() => {
+      // Progress photos: exclude videos using persisted mediaType; fall back to include legacy string entries
+      const progressNotes: Array<{ imagesJson?: Array<{ url: string; mediaType?: string } | string> }> = (() => {
         try { return JSON.parse(r.progressNotesJson ?? "[]"); } catch { return []; }
       })();
-      const progressUrls: string[] = progressNotes.flatMap(n => n.imagesJson ?? []);
-      // Completion photos
-      const completionUrls = extractUrls(r.completionImagesJson);
+      const progressUrls: string[] = progressNotes.flatMap(n => (n.imagesJson ?? []).flatMap(entry => {
+        if (typeof entry === 'string') return [entry]; // legacy — treat as photo
+        if (entry.mediaType === 'video') return []; // exclude videos by persisted type
+        return [entry.url];
+      }));
+      // Completion photos: exclude videos using persisted mediaType
+      const completionRaw: unknown[] = (() => { try { return JSON.parse(r.completionImagesJson ?? "[]"); } catch { return []; } })();
+      const completionUrls: string[] = completionRaw.flatMap(entry => {
+        if (typeof entry === 'string') return [entry]; // legacy — treat as photo
+        if (entry && typeof (entry as Record<string, unknown>).url === 'string') {
+          const e = entry as Record<string, unknown>;
+          if (e.mediaType === 'video') return [];
+          return [e.url as string];
+        }
+        return [];
+      });
 
       const [beforePhotoBuffers, progressPhotoBuffers, completionPhotoBuffers] = await Promise.all([
         fetchPhotoBuffers(beforeUrls, 4),
@@ -1973,11 +2092,24 @@ router.post("/invoices/:id/regenerate-pdf", async (req, res) => {
         try { return JSON.parse(r.completionBreakdownJson ?? "[]"); } catch { return []; }
       })();
       const beforeUrls = regenExtractUrls(r.mediaJson).filter(u => !u.includes("document"));
-      const progressNotes: Array<{ imagesJson?: string[] }> = (() => {
+      const progressNotesRegen: Array<{ imagesJson?: Array<{ url: string; mediaType?: string } | string> }> = (() => {
         try { return JSON.parse(r.progressNotesJson ?? "[]"); } catch { return []; }
       })();
-      const progressUrls: string[] = progressNotes.flatMap(n => n.imagesJson ?? []);
-      const completionUrls = regenExtractUrls(r.completionImagesJson);
+      const progressUrls: string[] = progressNotesRegen.flatMap(n => (n.imagesJson ?? []).flatMap(entry => {
+        if (typeof entry === 'string') return [entry];
+        if (entry.mediaType === 'video') return [];
+        return [entry.url];
+      }));
+      const completionRawRegen: unknown[] = (() => { try { return JSON.parse(r.completionImagesJson ?? "[]"); } catch { return []; } })();
+      const completionUrls: string[] = completionRawRegen.flatMap(entry => {
+        if (typeof entry === 'string') return [entry];
+        if (entry && typeof (entry as Record<string, unknown>).url === 'string') {
+          const e = entry as Record<string, unknown>;
+          if (e.mediaType === 'video') return [];
+          return [e.url as string];
+        }
+        return [];
+      });
 
       const [beforePhotoBuffers, progressPhotoBuffers, completionPhotoBuffers] = await Promise.all([
         regenFetchPhotoBuffers(beforeUrls, 4),

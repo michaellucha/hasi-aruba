@@ -191,13 +191,13 @@ router.post("/me/upload-url", async (req, res) => {
   if (!name || !size || !contentType) {
     res.status(400).json({ error: "name, size, and contentType are required" }); return;
   }
-  const ALLOWED_IMAGE_TYPES = new Set(["image/jpeg", "image/jpg", "image/png", "image/webp", "image/gif", "image/heic", "image/heif"]);
+  const ALLOWED_MEDIA_TYPES_PROVIDER = new Set(["image/jpeg", "image/jpg", "image/png", "image/webp", "image/gif", "image/heic", "image/heif", "video/mp4", "video/quicktime", "video/webm", "video/x-m4v"]);
   const mimeBase = contentType.split(";")[0].trim().toLowerCase();
-  if (!ALLOWED_IMAGE_TYPES.has(mimeBase)) {
-    res.status(400).json({ error: "Only image files are accepted (JPEG, PNG, WebP, GIF, HEIC)" }); return;
+  if (!ALLOWED_MEDIA_TYPES_PROVIDER.has(mimeBase)) {
+    res.status(400).json({ error: "Only image or video files are accepted (JPEG, PNG, WebP, GIF, HEIC, MP4, MOV, WebM)" }); return;
   }
-  if (!Number.isFinite(size) || size <= 0 || size > 10 * 1024 * 1024) {
-    res.status(400).json({ error: "File size must be between 1 byte and 10 MB" }); return;
+  if (!Number.isFinite(size) || size <= 0 || size > 100 * 1024 * 1024) {
+    res.status(400).json({ error: "File size must be between 1 byte and 100 MB" }); return;
   }
   const uploadURL = await storageSvc.getObjectEntityUploadURL();
   const objectPath = storageSvc.normalizeObjectEntityPath(uploadURL);
@@ -236,8 +236,8 @@ router.post("/me/work-photos", async (req, res) => {
   // on the real stored bytes, not just client-declared values.
   const { ObjectStorageService, ObjectNotFoundError } = await import("../lib/objectStorage");
   const storageSvc = new ObjectStorageService();
-  const ALLOWED_IMAGE_TYPES = new Set(["image/jpeg", "image/jpg", "image/png", "image/webp", "image/gif", "image/heic", "image/heif"]);
-  const MAX_FILE_SIZE = 10 * 1024 * 1024;
+  const ALLOWED_IMAGE_TYPES = new Set(["image/jpeg", "image/jpg", "image/png", "image/webp", "image/gif", "image/heic", "image/heif", "video/mp4", "video/quicktime", "video/webm", "video/x-m4v"]);
+  const MAX_FILE_SIZE = 100 * 1024 * 1024;
 
   let actualContentType: string;
   let actualSize: number;
@@ -252,10 +252,10 @@ router.post("/me/work-photos", async (req, res) => {
     throw e;
   }
   if (!ALLOWED_IMAGE_TYPES.has(actualContentType)) {
-    res.status(400).json({ error: "Stored file is not an allowed image type" }); return;
+    res.status(400).json({ error: "Stored file is not an allowed image or video type" }); return;
   }
   if (actualSize > MAX_FILE_SIZE) {
-    res.status(400).json({ error: "Stored file exceeds the 10 MB limit" }); return;
+    res.status(400).json({ error: "Stored file exceeds the 100 MB limit" }); return;
   }
 
   // Atomically claim the token using SQL conditions (prevents concurrent replay)
@@ -272,8 +272,11 @@ router.post("/me/work-photos", async (req, res) => {
     res.status(400).json({ error: "Upload token is invalid, expired, already used, or path mismatch" }); return;
   }
 
+  // Derive mediaType from the verified GCS content type (not from client claim or URL extension)
+  const inferredMediaType = actualContentType.startsWith('video/') ? 'video' : 'photo';
+
   const [photo] = await db.insert(providerWorkPhotosTable)
-    .values({ id: generateId(), providerId: pid, url, caption: caption ?? null })
+    .values({ id: generateId(), providerId: pid, url, caption: caption ?? null, mediaType: inferredMediaType })
     .returning();
   res.json(photo);
 });
