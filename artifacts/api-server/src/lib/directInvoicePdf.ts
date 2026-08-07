@@ -355,19 +355,25 @@ export async function generateInvoicePdf(data: InvoicePdfData): Promise<Buffer> 
 
     const cellY = currentY + ROW_PAD;
 
+    // Vertically centre the single-value columns (ref, property, date, labour,
+    // materials, total) within the full row height.  The description column
+    // stays top-aligned so its wrapped text flows naturally downward.
+    const SINGLE_LINE_H = 9; // approx px height of one text line at 7.5pt
+    const vCenterY = currentY + Math.round((rowH - SINGLE_LINE_H) / 2);
+
     // Ref
     doc.font(FONT_BOLD).fontSize(7).fillColor(COLORS.accent)
-      .text(item.assignmentNumber, colX.ref + 2, cellY, { width: colW.ref });
+      .text(item.assignmentNumber, colX.ref + 2, vCenterY, { width: colW.ref });
 
     // Property
     doc.font(FONT_REGULAR).fontSize(7).fillColor(COLORS.black)
-      .text(item.propertyName, colX.property, cellY, { width: colW.property });
+      .text(item.propertyName, colX.property, vCenterY, { width: colW.property });
 
     // Date
     doc.font(FONT_REGULAR).fontSize(7).fillColor(COLORS.darkGray)
-      .text(item.serviceDate, colX.date, cellY, { width: colW.date });
+      .text(item.serviceDate, colX.date, vCenterY, { width: colW.date });
 
-    // Service category label + description
+    // Service category label + description (top-aligned)
     let descCellY = cellY;
     if (item.serviceCategory) {
       doc.font(FONT_BOLD).fontSize(6.5).fillColor(COLORS.medGray)
@@ -394,17 +400,17 @@ export async function generateInvoicePdf(data: InvoicePdfData): Promise<Buffer> 
       }
     }
 
-    // Labour (right-aligned)
+    // Labour (right-aligned, vertically centred)
     doc.font(FONT_REGULAR).fontSize(7.5).fillColor(COLORS.darkGray)
-      .text(formatAmount(item.labourAmount, data.currency), colX.labour, cellY, { width: colW.labour, align: "right" });
+      .text(formatAmount(item.labourAmount, data.currency), colX.labour, vCenterY, { width: colW.labour, align: "right" });
 
-    // Materials (right-aligned)
+    // Materials (right-aligned, vertically centred)
     doc.font(FONT_REGULAR).fontSize(7.5).fillColor(COLORS.darkGray)
-      .text(formatAmount(item.materialsAmount, data.currency), colX.materials, cellY, { width: colW.materials, align: "right" });
+      .text(formatAmount(item.materialsAmount, data.currency), colX.materials, vCenterY, { width: colW.materials, align: "right" });
 
-    // Total (bold, right-aligned)
+    // Total (bold, right-aligned, vertically centred)
     doc.font(FONT_BOLD).fontSize(7.5).fillColor(COLORS.black)
-      .text(formatAmount(item.amount, data.currency), colX.total, cellY, { width: colW.total, align: "right" });
+      .text(formatAmount(item.amount, data.currency), colX.total, vCenterY, { width: colW.total, align: "right" });
 
     currentY += rowH;
     rowColorIdx++;
