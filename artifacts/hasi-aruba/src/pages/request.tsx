@@ -11,6 +11,7 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
 import { Form, FormControl, FormField, FormItem, FormLabel, FormMessage, FormDescription } from '@/components/ui/form';
 import { Input } from '@/components/ui/input';
+import { PhoneInput } from '@/components/ui/phone-input';
 import { Textarea } from '@/components/ui/textarea';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Checkbox } from '@/components/ui/checkbox';
@@ -24,7 +25,7 @@ const requestSchema = z.object({
   preferredLanguage: z.string().default('en'),
   // title is auto-generated before submit — not shown to the user
   fullName: z.string().min(1, 'First name is required'),
-  whatsapp: z.string().min(7, 'WhatsApp number is required'),
+  whatsapp: z.string().min(8, 'WhatsApp number is required'),
   email: z.string().email('Please enter a valid email address'),
   categoryId: z.string().min(1, 'Please select a service'),
   areaId: z.string().min(1, 'Please select an area'),
@@ -620,12 +621,9 @@ export default function RequestPage() {
                             <label className="text-sm font-medium">
                               {lang === 'es' ? 'Teléfono de contacto' : 'Contact phone'}  <span className="text-muted-foreground text-xs">({lang === 'es' ? 'opcional' : 'optional'})</span>
                             </label>
-                            <input
-                              type="tel"
+                            <PhoneInput
                               value={form.watch('contactNumberOncall') ?? ''}
-                              onChange={(e) => form.setValue('contactNumberOncall', e.target.value)}
-                              placeholder="+297 5XX XXXX"
-                              className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+                              onChange={(v) => form.setValue('contactNumberOncall', v)}
                             />
                           </div>
                           <div className="space-y-1.5">
@@ -730,12 +728,10 @@ export default function RequestPage() {
                         <FormItem>
                           <FormLabel>{t('request.whatsapp')}</FormLabel>
                           <FormControl>
-                            <Input
-                              {...field}
-                              placeholder="+297 5XX XXXX"
-                              type="tel"
-                              autoComplete="tel"
-                              inputMode="tel"
+                            <PhoneInput
+                              value={field.value}
+                              onChange={field.onChange}
+                              onBlur={field.onBlur}
                               className="h-12 text-base"
                             />
                           </FormControl>
