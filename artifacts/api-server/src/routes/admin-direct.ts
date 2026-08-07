@@ -3,10 +3,10 @@
  * Mounted at /api/admin/direct (inside the admin router which already guards admin/staff)
  */
 import { Router } from "express";
-import { db, directClientOrganizationsTable, directAssignmentsTable, directAssignmentInvitesTable, directAssignmentAuditTable, directAssignmentSequenceTable, directAssignmentMediaTable, providerProfilesTable, providerAccountsTable, providerFeeEntriesTable, pricingTiersTable, platformSettingsTable, directEligibleJobsTable, directInvoicesTable, directInvoiceJobsTable, providerInvoiceTemplatesTable, reviewsTable, directLabourPriceRequestsTable, directJobReceiptsTable, mediaUploadTokensTable } from "@workspace/db";
+import { db, directClientOrganizationsTable, directAssignmentsTable, directAssignmentInvitesTable, directAssignmentAuditTable, directAssignmentSequenceTable, directAssignmentMediaTable, providerProfilesTable, providerAccountsTable, providerFeeEntriesTable, pricingTiersTable, platformSettingsTable, directEligibleJobsTable, directInvoicesTable, directInvoiceJobsTable, providerInvoiceTemplatesTable, reviewsTable, directLabourPriceRequestsTable, directJobReceiptsTable, mediaUploadTokensTable, serviceCategoriesTable } from "@workspace/db";
 import { eq, desc, and, inArray, not, sql, isNull, count, avg, sum } from "drizzle-orm";
 import { ObjectStorageService } from "../lib/objectStorage";
-import { generateProofOfWorkPdf } from "../lib/directInvoicePdf";
+import { generateProofOfWorkPdf, generateInvoicePdf, generateWorkReportPdf } from "../lib/directInvoicePdf";
 import sharp from "sharp";
 import { calculateDirectBreakdown } from "../lib/pricing";
 import { generateId } from "../lib/tokens";
@@ -1679,6 +1679,28 @@ router.get("/receipts/:id/download-url", async (req, res) => {
   }
 });
 
+// Helper: load job snapshot for an invoice (mirrors provider-side getInvoiceJobs)
+async function getAdminInvoiceJobs(invoiceId: string) {
+  return db.select({
+    job: directInvoiceJobsTable,
+    assignmentNumber: directAssignmentsTable.assignmentNumber,
+    propertyName: directAssignmentsTable.propertyName,
+    completionDate: directAssignmentsTable.completionDate,
+    completionDescription: directAssignmentsTable.completionDescription,
+    completionImagesJson: directAssignmentsTable.completionImagesJson,
+    completionBreakdownJson: directAssignmentsTable.completionBreakdownJson,
+    completionReceiptUrl: directAssignmentsTable.completionReceiptUrl,
+    mediaJson: directAssignmentsTable.mediaJson,
+    progressNotesJson: directAssignmentsTable.progressNotesJson,
+    categoryName: serviceCategoriesTable.name,
+  })
+    .from(directInvoiceJobsTable)
+    .leftJoin(directAssignmentsTable, eq(directInvoiceJobsTable.assignmentId, directAssignmentsTable.id))
+    .leftJoin(serviceCategoriesTable, eq(directAssignmentsTable.categoryId, serviceCategoriesTable.id))
+    .where(eq(directInvoiceJobsTable.invoiceId, invoiceId))
+    .orderBy(directInvoiceJobsTable.createdAt);
+}
+
 // GET /api/admin/direct/invoices/:id/pdf/invoice  — streams invoice PDF bytes
 router.get("/invoices/:id/pdf/invoice", async (req, res) => {
   const [inv] = await db.select().from(directInvoicesTable)
@@ -1717,6 +1739,311 @@ router.get("/invoices/:id/pdf/proof", async (req, res) => {
   } catch {
     res.status(500).json({ error: "Failed to download proof of work PDF" });
   }
+});
+
+// POST /api/admin/direct/invoices/:id/regenerate-pdf
+// Rebuilds both the invoice PDF and proof-of-work PDF using the provider's current template.
+// Allowed for: finalized, downloaded, provider_marked_sent, paid.
+// Does NOT change amounts, line items, invoice number, or status.
+router.post("/invoices/:id/regenerate-pdf", async (req, res) => {
+  const [inv] = await db.select().from(directInvoicesTable)
+    .where(eq(directInvoicesTable.id, req.params.id)).limit(1);
+  if (!inv) { res.status(404).json({ error: "Invoice not found" }); return; }
+
+  const ALLOWED_STATUSES = ["finalized", "downloaded", "provider_marked_sent", "paid"];
+  if (!ALLOWED_STATUSES.includes(inv.status)) {
+    res.status(400).json({ error: `Cannot regenerate PDF for an invoice with status '${inv.status}'` });
+    return;
+  }
+
+  // Load provider template and validate completeness
+  const [template] = await db.select().from(providerInvoiceTemplatesTable)
+    .where(eq(providerInvoiceTemplatesTable.providerId, inv.providerId)).limit(1);
+  if (!template || (!template.kvkNumber && !template.persoonsnummer)) {
+    res.status(422).json({ error: "Invoice template is incomplete — provider must add KVK number or Persoonsnummer before regenerating." });
+    return;
+  }
+  if (!template.bankAccountNumber || !template.accountHolderName) {
+    res.status(422).json({ error: "Invoice template is missing bank account details." });
+    return;
+  }
+
+  const [org] = await db.select().from(directClientOrganizationsTable)
+    .where(eq(directClientOrganizationsTable.id, inv.clientOrgId)).limit(1);
+  if (!org) { res.status(422).json({ error: "Client organization not found" }); return; }
+
+  const [profile] = await db.select({
+    displayName: providerProfilesTable.displayName,
+    companyName: providerProfilesTable.companyName,
+    legalFirstName: providerProfilesTable.legalFirstName,
+    legalLastName: providerProfilesTable.legalLastName,
+  }).from(providerProfilesTable).where(eq(providerProfilesTable.id, inv.providerId)).limit(1);
+
+  const jobSnapshot = await getAdminInvoiceJobs(inv.id);
+  if (jobSnapshot.length === 0) {
+    res.status(422).json({ error: "Invoice has no jobs" });
+    return;
+  }
+
+  const invoiceNumber = inv.invoiceNumber ?? "";
+  const invoiceDate = inv.invoiceDate ?? new Date().toISOString().slice(0, 10);
+
+  const kvkDisplay = template.kvkNumber
+    ? `KVK: ${template.kvkNumber}`
+    : template.persoonsnummer
+      ? `Persoonsnummer: ${template.persoonsnummer}`
+      : undefined;
+
+  // Build line items
+  const lineItems = jobSnapshot.map(r => {
+    const breakdownMaterials: { label: string; amount: number }[] = (() => {
+      try { return JSON.parse(r.completionBreakdownJson ?? "[]"); } catch { return []; }
+    })();
+    const materialsAmount = breakdownMaterials.reduce((s, m) => s + (m.amount ?? 0), 0);
+    const labourAmount = Math.max(0, r.job.approvedAmount - materialsAmount);
+    return {
+      assignmentNumber: r.assignmentNumber ?? "",
+      propertyName: r.propertyName ?? "",
+      serviceDate: r.completionDate ?? invoiceDate,
+      serviceCategory: r.categoryName ?? undefined,
+      description: r.completionDescription ?? "",
+      labourAmount,
+      materialsAmount,
+      amount: r.job.approvedAmount,
+      materials: breakdownMaterials.length > 0 ? breakdownMaterials : undefined,
+    };
+  });
+  const regenLabourSubtotal = lineItems.reduce((s, l) => s + l.labourAmount, 0);
+  const regenMaterialsSubtotal = lineItems.reduce((s, l) => s + l.materialsAmount, 0);
+
+  // Generate PDFs
+  let invoicePdfBuffer: Buffer;
+  let proofPdfBuffer: Buffer;
+  try {
+    async function adminRegenFetchPhotoBuffers(urls: string[], maxPhotos = 6): Promise<{ buffer: Buffer; mimeType: string }[]> {
+      const buffers: { buffer: Buffer; mimeType: string }[] = [];
+      for (const rawUrl of urls.slice(0, maxPhotos)) {
+        const normalizedUrl = adminObjectStorage.normalizeObjectEntityPath(rawUrl);
+        if (!normalizedUrl.startsWith("/objects/")) continue;
+        try {
+          const file = await adminObjectStorage.getObjectEntityFile(normalizedUrl);
+          const [downloaded] = await file.download();
+          const jpegBuffer = await sharp(downloaded as unknown as Buffer).jpeg({ quality: 85 }).toBuffer();
+          buffers.push({ buffer: jpegBuffer, mimeType: "image/jpeg" });
+        } catch { /* skip */ }
+      }
+      return buffers;
+    }
+    function adminRegenExtractUrls(jsonStr: string | null | undefined): string[] {
+      const parsed: unknown[] = (() => { try { return JSON.parse(jsonStr ?? "[]"); } catch { return []; } })();
+      return parsed.flatMap(entry => {
+        if (typeof entry === "string") return [entry];
+        if (entry && typeof (entry as Record<string, unknown>).url === "string")
+          return [(entry as Record<string, unknown>).url as string];
+        return [];
+      });
+    }
+
+    const proofJobs = await Promise.all(jobSnapshot.map(async r => {
+      const breakdownRaw: { label: string; amount: number }[] = (() => {
+        try { return JSON.parse(r.completionBreakdownJson ?? "[]"); } catch { return []; }
+      })();
+      const beforeUrls = adminRegenExtractUrls(r.mediaJson).filter(u => !u.includes("document"));
+      const progressNotesRegen: Array<{ imagesJson?: Array<{ url: string; mediaType?: string } | string> }> = (() => {
+        try { return JSON.parse(r.progressNotesJson ?? "[]"); } catch { return []; }
+      })();
+      const progressUrls: string[] = progressNotesRegen.flatMap(n => (n.imagesJson ?? []).flatMap(entry => {
+        if (typeof entry === "string") return [entry];
+        if (entry.mediaType === "video") return [];
+        return [entry.url];
+      }));
+      const completionRawRegen: unknown[] = (() => { try { return JSON.parse(r.completionImagesJson ?? "[]"); } catch { return []; } })();
+      const completionUrls: string[] = completionRawRegen.flatMap(entry => {
+        if (typeof entry === "string") return [entry];
+        if (entry && typeof (entry as Record<string, unknown>).url === "string") {
+          const e = entry as Record<string, unknown>;
+          if (e.mediaType === "video") return [];
+          return [e.url as string];
+        }
+        return [];
+      });
+
+      const [beforePhotoBuffers, progressPhotoBuffers, completionPhotoBuffers] = await Promise.all([
+        adminRegenFetchPhotoBuffers(beforeUrls, 4),
+        adminRegenFetchPhotoBuffers(progressUrls, 6),
+        adminRegenFetchPhotoBuffers(completionUrls, 6),
+      ]);
+
+      let receiptPhotoBuffer: { buffer: Buffer; mimeType: string } | undefined;
+      const receiptUrl = r.completionReceiptUrl;
+      if (receiptUrl) {
+        const normalizedReceiptUrl = adminObjectStorage.normalizeObjectEntityPath(receiptUrl);
+        if (normalizedReceiptUrl.startsWith("/objects/")) {
+          try {
+            const file = await adminObjectStorage.getObjectEntityFile(normalizedReceiptUrl);
+            const [downloaded] = await file.download();
+            receiptPhotoBuffer = { buffer: await sharp(downloaded as unknown as Buffer).jpeg({ quality: 85 }).toBuffer(), mimeType: "image/jpeg" };
+          } catch { /* skip */ }
+        }
+      }
+
+      const dbReceipts = await db.select()
+        .from(directJobReceiptsTable)
+        .where(eq(directJobReceiptsTable.assignmentId, r.job.assignmentId))
+        .orderBy(directJobReceiptsTable.createdAt);
+
+      const jobReceiptBuffers: { buffer: Buffer; mimeType: string; filename: string }[] = [];
+      for (const receipt of dbReceipts) {
+        if (receipt.mimeType.startsWith("image/")) {
+          const norm = adminObjectStorage.normalizeObjectEntityPath(receipt.storageKey);
+          if (norm.startsWith("/objects/")) {
+            try {
+              const file = await adminObjectStorage.getObjectEntityFile(norm);
+              const [downloaded] = await file.download();
+              const jpegBuffer = await sharp(downloaded as unknown as Buffer).jpeg({ quality: 85 }).toBuffer();
+              jobReceiptBuffers.push({ buffer: jpegBuffer, mimeType: "image/jpeg", filename: receipt.supplier ? `${receipt.supplier} receipt` : `Receipt ${jobReceiptBuffers.length + 1}` });
+            } catch { /* skip */ }
+          }
+        } else {
+          const fname = receipt.supplier ? `${receipt.supplier} (PDF)` : `Receipt ${jobReceiptBuffers.length + 1} (PDF)`;
+          jobReceiptBuffers.push({ buffer: Buffer.alloc(0), mimeType: "application/pdf", filename: fname });
+        }
+      }
+
+      return {
+        assignmentNumber: r.assignmentNumber ?? "",
+        propertyName: r.propertyName ?? "",
+        serviceDate: r.completionDate ?? invoiceDate,
+        serviceCategory: r.categoryName ?? undefined,
+        description: r.completionDescription ?? "",
+        breakdownItems: breakdownRaw,
+        beforePhotoBuffers,
+        progressPhotoBuffers,
+        completionPhotoBuffers,
+        receiptPhotoBuffer,
+        jobReceiptBuffers: jobReceiptBuffers.length > 0 ? jobReceiptBuffers : undefined,
+      };
+    }));
+
+    let logoBuffer: Buffer | undefined;
+    const rawLogoUrl = (template as unknown as { logoUrl?: string | null }).logoUrl;
+    if (rawLogoUrl) {
+      try {
+        const logoFile = await adminObjectStorage.getObjectEntityFile(rawLogoUrl);
+        const [downloaded] = await logoFile.download();
+        logoBuffer = await sharp(downloaded as unknown as Buffer)
+          .flatten({ background: { r: 255, g: 255, b: 255 } })
+          .jpeg({ quality: 90 })
+          .toBuffer();
+      } catch { /* non-fatal */ }
+    }
+
+    const regenCompanyName = inv.snapshotCompanyName || profile?.companyName || profile?.displayName || "Provider";
+    const regenLegalFirst = inv.snapshotLegalFirstName || profile?.legalFirstName || "";
+    const regenLegalLast = inv.snapshotLegalLastName || profile?.legalLastName || "";
+    const regenContactPerson = regenLegalFirst
+      ? [regenLegalFirst, regenLegalLast].filter(Boolean).join(" ")
+      : undefined;
+
+    const proofJobsWithProvider = proofJobs.map(pj => ({
+      ...pj,
+      providerCompanyName: regenCompanyName,
+      providerLegalName: regenContactPerson,
+    }));
+
+    [invoicePdfBuffer, proofPdfBuffer] = await Promise.all([
+      generateInvoicePdf({
+        invoiceType: inv.invoiceType,
+        companyName: regenCompanyName,
+        contactPerson: regenContactPerson,
+        kvkOrPersoonsnummer: kvkDisplay,
+        businessAddress: template.businessAddress ?? undefined,
+        invoiceEmail: template.invoiceEmail ?? undefined,
+        invoicePhone: template.invoicePhone ?? undefined,
+        accountHolderName: template.accountHolderName ?? undefined,
+        bankName: template.bankName ?? undefined,
+        bankAccountNumber: template.bankAccountNumber ?? undefined,
+        paymentInstructions: template.paymentInstructions ?? undefined,
+        invoiceNotes: template.invoiceNotes ?? undefined,
+        invoiceColor: (template as unknown as { invoiceColor?: string }).invoiceColor ?? "#1a56db",
+        logoBuffer,
+        invoiceNumber,
+        invoiceDate,
+        billingPeriod: inv.billingPeriod ?? undefined,
+        currency: inv.currency,
+        language: inv.language,
+        clientOrgName: org.name,
+        clientOrgAddress: org.billingAddress ?? undefined,
+        clientFinanceEmail: org.financeEmail,
+        lineItems,
+        labourSubtotal: regenLabourSubtotal,
+        materialsSubtotal: regenMaterialsSubtotal,
+        subtotal: inv.subtotal,
+        taxAmount: 0,
+        taxDescription: undefined,
+        totalAmount: inv.subtotal,
+      }),
+      generateWorkReportPdf({
+        invoiceType: inv.invoiceType,
+        providerCompanyName: regenCompanyName,
+        providerLegalName: regenContactPerson,
+        clientOrgName: org.name,
+        invoiceNumber,
+        invoiceDate,
+        currency: inv.currency,
+        jobs: proofJobsWithProvider,
+      }),
+    ]);
+  } catch (err) {
+    console.error("Admin direct invoice: PDF regeneration failed", err);
+    res.status(500).json({ error: "Failed to regenerate invoice PDFs. Please try again." });
+    return;
+  }
+
+  // Upload new PDFs
+  let invoicePdfKey: string;
+  let proofPdfKey: string;
+  try {
+    const uuid1 = generateId();
+    const uuid2 = generateId();
+    [invoicePdfKey, proofPdfKey] = await Promise.all([
+      adminObjectStorage.saveBufferAsPrivateObject(
+        invoicePdfBuffer, `direct-invoices/${inv.id}/${uuid1}-invoice.pdf`, "application/pdf"
+      ),
+      adminObjectStorage.saveBufferAsPrivateObject(
+        proofPdfBuffer, `direct-invoices/${inv.id}/${uuid2}-proof.pdf`, "application/pdf"
+      ),
+    ]);
+  } catch (err) {
+    console.error("Admin direct invoice: PDF upload failed during regeneration", err);
+    res.status(500).json({ error: "Failed to store regenerated PDFs. Please try again." });
+    return;
+  }
+
+  // Conditionally update — guard against concurrent status change
+  const REGEN_ALLOWED = ["finalized", "downloaded", "provider_marked_sent", "paid"];
+  const [updated] = await db.update(directInvoicesTable)
+    .set({ pdfStorageKey: invoicePdfKey, proofOfWorkPdfStorageKey: proofPdfKey })
+    .where(and(
+      eq(directInvoicesTable.id, inv.id),
+      inArray(directInvoicesTable.status, REGEN_ALLOWED),
+    ))
+    .returning();
+
+  if (!updated) {
+    try {
+      const [f1, f2] = await Promise.all([
+        adminObjectStorage.getObjectEntityFile(invoicePdfKey).catch(() => null),
+        adminObjectStorage.getObjectEntityFile(proofPdfKey).catch(() => null),
+      ]);
+      await Promise.all([f1?.delete().catch(() => null), f2?.delete().catch(() => null)]);
+    } catch { /* best-effort */ }
+    res.status(409).json({ error: "Invoice status changed while PDFs were being regenerated. Please refresh and try again." });
+    return;
+  }
+
+  await logAudit({ actor: actorEmail(req), actorRole: "admin", action: "regenerate_invoice_pdf", entityType: "direct_invoice", entityId: inv.id, description: `Regenerated PDFs for invoice ${inv.invoiceNumber ?? inv.id}` });
+  res.json({ ok: true });
 });
 
 // POST /api/admin/direct/invoices/:id/mark-paid

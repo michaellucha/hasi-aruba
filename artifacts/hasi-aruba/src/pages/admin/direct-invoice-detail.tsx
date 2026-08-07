@@ -5,7 +5,7 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import {
   ArrowLeft, Building2, User, Download, Loader2,
-  Receipt, AlertCircle, CheckCircle, FileText, Thermometer, Wrench, ExternalLink,
+  Receipt, AlertCircle, CheckCircle, FileText, Thermometer, Wrench, ExternalLink, RefreshCw,
 } from 'lucide-react';
 import { useAuth } from '@/contexts/auth-context';
 import { useToast } from '@/hooks/use-toast';
@@ -111,6 +111,53 @@ function InvoiceTypeBadge({ invoiceType }: { invoiceType: string }) {
         : <Wrench className="h-3 w-3 shrink-0" />}
       {isAc ? 'Air Conditioning' : 'General Maintenance'}
     </span>
+  );
+}
+
+// ─── Regenerate PDFs button ───────────────────────────────────────────────────
+
+function RegeneratePdfsButton({ invoiceId, onDone }: { invoiceId: string; onDone: () => void }) {
+  const { token } = useAuth();
+  const { toast } = useToast();
+  const [busy, setBusy] = useState(false);
+  const [success, setSuccess] = useState(false);
+
+  const handleClick = async () => {
+    if (busy) return;
+    setBusy(true);
+    setSuccess(false);
+    try {
+      const res = await fetch(`/api/admin/direct/invoices/${invoiceId}/regenerate-pdf`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        throw new Error((data as { error?: string }).error ?? 'Regeneration failed');
+      }
+      setSuccess(true);
+      onDone();
+      setTimeout(() => setSuccess(false), 3000);
+    } catch (err) {
+      toast({
+        title: 'Regeneration failed',
+        description: err instanceof Error ? err.message : 'Could not regenerate PDFs.',
+        variant: 'destructive',
+      });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Button variant="outline" onClick={handleClick} disabled={busy} className="gap-2">
+      {busy
+        ? <Loader2 className="h-4 w-4 animate-spin" />
+        : success
+          ? <CheckCircle className="h-4 w-4 text-green-600" />
+          : <RefreshCw className="h-4 w-4" />}
+      {success ? 'PDFs Regenerated' : 'Regenerate PDFs'}
+    </Button>
   );
 }
 
@@ -414,6 +461,9 @@ export default function AdminDirectInvoiceDetailPage() {
                   endpoint={`/api/admin/direct/invoices/${data.id}/pdf/proof`}
                   icon={FileText}
                 />
+              )}
+              {hasPdf && !['draft', 'finalizing', 'cancelled'].includes(data.status) && (
+                <RegeneratePdfsButton invoiceId={data.id} onDone={load} />
               )}
               {canMarkPaid && (
                 <MarkPaidButton invoiceId={data.id} onPaid={load} />
