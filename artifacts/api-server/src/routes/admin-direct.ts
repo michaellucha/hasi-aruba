@@ -1679,31 +1679,43 @@ router.get("/receipts/:id/download-url", async (req, res) => {
   }
 });
 
-// GET /api/admin/direct/invoices/:id/pdf/invoice  — signed URL for invoice PDF
+// GET /api/admin/direct/invoices/:id/pdf/invoice  — streams invoice PDF bytes
 router.get("/invoices/:id/pdf/invoice", async (req, res) => {
   const [inv] = await db.select().from(directInvoicesTable)
     .where(eq(directInvoicesTable.id, req.params.id)).limit(1);
   if (!inv) { res.status(404).json({ error: "Invoice not found" }); return; }
   if (!inv.pdfStorageKey) { res.status(404).json({ error: "PDF not available" }); return; }
   try {
-    const url = await adminObjectStorage.getSignedDownloadURL(inv.pdfStorageKey, 600);
-    res.json({ url });
+    const file = await adminObjectStorage.getObjectEntityFile(inv.pdfStorageKey);
+    const [buffer] = await file.download();
+    const invoiceNum = inv.invoiceNumber ?? req.params.id;
+    const today = new Date().toISOString().slice(0, 10);
+    const filename = `invoice-${invoiceNum}-${today}.pdf`;
+    res.setHeader("Content-Type", "application/pdf");
+    res.setHeader("Content-Disposition", `attachment; filename="${filename}"`);
+    res.send(buffer);
   } catch {
-    res.status(500).json({ error: "Failed to generate download URL" });
+    res.status(500).json({ error: "Failed to download invoice PDF" });
   }
 });
 
-// GET /api/admin/direct/invoices/:id/pdf/proof  — signed URL for proof PDF
+// GET /api/admin/direct/invoices/:id/pdf/proof  — streams proof-of-work PDF bytes
 router.get("/invoices/:id/pdf/proof", async (req, res) => {
   const [inv] = await db.select().from(directInvoicesTable)
     .where(eq(directInvoicesTable.id, req.params.id)).limit(1);
   if (!inv) { res.status(404).json({ error: "Invoice not found" }); return; }
   if (!inv.proofOfWorkPdfStorageKey) { res.status(404).json({ error: "PDF not available" }); return; }
   try {
-    const url = await adminObjectStorage.getSignedDownloadURL(inv.proofOfWorkPdfStorageKey, 600);
-    res.json({ url });
+    const file = await adminObjectStorage.getObjectEntityFile(inv.proofOfWorkPdfStorageKey);
+    const [buffer] = await file.download();
+    const invoiceNum = inv.invoiceNumber ?? req.params.id;
+    const today = new Date().toISOString().slice(0, 10);
+    const filename = `proof-${invoiceNum}-${today}.pdf`;
+    res.setHeader("Content-Type", "application/pdf");
+    res.setHeader("Content-Disposition", `attachment; filename="${filename}"`);
+    res.send(buffer);
   } catch {
-    res.status(500).json({ error: "Failed to generate download URL" });
+    res.status(500).json({ error: "Failed to download proof of work PDF" });
   }
 });
 

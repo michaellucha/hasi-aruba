@@ -136,15 +136,21 @@ function PdfDownloadButton({
       const res = await fetch(endpoint, {
         headers: { Authorization: `Bearer ${token}` },
       });
-      if (!res.ok) throw new Error('Failed to get download URL');
-      const { url } = await res.json();
+      if (!res.ok) throw new Error('Download failed');
+      const blob = await res.blob();
+      const blobUrl = URL.createObjectURL(blob);
       const a = document.createElement('a');
-      a.href = url;
-      a.target = '_blank';
-      a.rel = 'noopener noreferrer';
+      a.href = blobUrl;
+      // Use the filename from Content-Disposition if available
+      const cd = res.headers.get('Content-Disposition') ?? '';
+      const match = cd.match(/filename="([^"]+)"/);
+      a.download = match ? match[1] : 'document.pdf';
+      document.body.appendChild(a);
       a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(blobUrl);
     } catch {
-      toast({ title: 'Download failed', description: 'Could not generate the download link.', variant: 'destructive' });
+      toast({ title: 'Download failed', description: 'Could not download the PDF.', variant: 'destructive' });
     } finally {
       setBusy(false);
     }

@@ -1946,7 +1946,7 @@ router.post("/invoices/:id/finalize", async (req, res) => {
   res.json({ ...finalized, clientFinanceEmail: org.financeEmail });
 });
 
-// GET /api/provider/direct/invoices/:id/pdf/invoice  — signed URL to download invoice PDF
+// GET /api/provider/direct/invoices/:id/pdf/invoice  — streams invoice PDF bytes
 // Also tracks first download: transitions status finalized→downloaded
 router.get("/invoices/:id/pdf/invoice", async (req, res) => {
   const pid = providerId(req as unknown as AuthenticatedRequest);
@@ -1954,31 +1954,43 @@ router.get("/invoices/:id/pdf/invoice", async (req, res) => {
   if (!inv) { res.status(404).json({ error: "Invoice not found" }); return; }
   if (!inv.pdfStorageKey) { res.status(404).json({ error: "Invoice PDF not yet generated" }); return; }
   try {
-    const url = await objectStorageService.getSignedDownloadURL(inv.pdfStorageKey, 300);
-    // Track first download: finalized → downloaded (idempotent — only when status is exactly 'finalized')
+    // Track first download before streaming (best-effort; never block the download)
     if (inv.status === "finalized") {
       await db.update(directInvoicesTable)
         .set({ status: "downloaded", downloadedAt: new Date() })
         .where(and(eq(directInvoicesTable.id, inv.id), eq(directInvoicesTable.status, "finalized")))
-        .catch(() => null); // best-effort; never block the download
+        .catch(() => null);
     }
-    res.json({ url });
+    const file = await objectStorageService.getObjectEntityFile(inv.pdfStorageKey);
+    const [buffer] = await file.download();
+    const invoiceNum = inv.invoiceNumber ?? req.params.id;
+    const today = new Date().toISOString().slice(0, 10);
+    const filename = `invoice-${invoiceNum}-${today}.pdf`;
+    res.setHeader("Content-Type", "application/pdf");
+    res.setHeader("Content-Disposition", `attachment; filename="${filename}"`);
+    res.send(buffer);
   } catch {
-    res.status(500).json({ error: "Failed to generate download URL" });
+    res.status(500).json({ error: "Failed to download invoice PDF" });
   }
 });
 
-// GET /api/provider/direct/invoices/:id/pdf/proof  — signed URL to download proof PDF
+// GET /api/provider/direct/invoices/:id/pdf/proof  — streams proof-of-work PDF bytes
 router.get("/invoices/:id/pdf/proof", async (req, res) => {
   const pid = providerId(req as unknown as AuthenticatedRequest);
   const inv = await getProviderInvoice(req.params.id, pid);
   if (!inv) { res.status(404).json({ error: "Invoice not found" }); return; }
   if (!inv.proofOfWorkPdfStorageKey) { res.status(404).json({ error: "Proof of work PDF not yet generated" }); return; }
   try {
-    const url = await objectStorageService.getSignedDownloadURL(inv.proofOfWorkPdfStorageKey, 300);
-    res.json({ url });
+    const file = await objectStorageService.getObjectEntityFile(inv.proofOfWorkPdfStorageKey);
+    const [buffer] = await file.download();
+    const invoiceNum = inv.invoiceNumber ?? req.params.id;
+    const today = new Date().toISOString().slice(0, 10);
+    const filename = `proof-${invoiceNum}-${today}.pdf`;
+    res.setHeader("Content-Type", "application/pdf");
+    res.setHeader("Content-Disposition", `attachment; filename="${filename}"`);
+    res.send(buffer);
   } catch {
-    res.status(500).json({ error: "Failed to generate download URL" });
+    res.status(500).json({ error: "Failed to download proof of work PDF" });
   }
 });
 

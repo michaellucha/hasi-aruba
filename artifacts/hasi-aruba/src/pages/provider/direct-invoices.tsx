@@ -1175,8 +1175,19 @@ function InvoiceDetail({
     setter(true);
     try {
       const res = await fetch(`/api/provider/direct/invoices/${invoiceId}/pdf/${type}`, { headers: ah() });
-      const { url } = await res.json();
-      window.open(url, '_blank');
+      if (!res.ok) throw new Error('Download failed');
+      const blob = await res.blob();
+      const blobUrl = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = blobUrl;
+      // Use the filename from Content-Disposition if available, otherwise fall back
+      const cd = res.headers.get('Content-Disposition') ?? '';
+      const match = cd.match(/filename="([^"]+)"/);
+      a.download = match ? match[1] : `${type}-${invoiceId}.pdf`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(blobUrl);
       if (type === 'invoice' && inv?.status === 'finalized') {
         const refreshed = await fetch(`/api/provider/direct/invoices/${invoiceId}`, { headers: ah() });
         if (refreshed.ok) setInv(await refreshed.json());
