@@ -1209,7 +1209,7 @@ export const SubmitRequestBody = zod.object({
   "isFlexibleDate": zod.boolean().optional(),
   "isUrgent": zod.boolean().optional(),
   "hasAccess": zod.boolean().optional(),
-  "inspectionAccepted": zod.boolean().optional(),
+  "inspectionAccepted": zod.boolean(),
   "budgetAwg": zod.number().nullish(),
   "uploadTokenIds": zod.array(zod.string()).optional().describe('Server-issued upload token IDs from POST \/api\/storage\/uploads\/request-url. Each token is validated, claimed atomically, and linked as a media row.'),
   "agreeToTerms": zod.boolean()

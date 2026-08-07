@@ -267,7 +267,7 @@ export interface ServiceRequestInput {
   isFlexibleDate?: boolean;
   isUrgent?: boolean;
   hasAccess?: boolean;
-  inspectionAccepted?: boolean;
+  inspectionAccepted: boolean;
   /** @nullable */
   budgetAwg?: number | null;
   /** Server-issued upload token IDs from POST /api/storage/uploads/request-url. Each token is validated, claimed atomically, and linked as a media row. */

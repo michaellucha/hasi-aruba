@@ -117,6 +117,10 @@ const translations: Record<Language, Record<string, string>> = {
     'request.whatsapp.helper': "We'll send you a WhatsApp message when your quotes are ready.",
     'request.ac.numUnits': 'Number of AC units',
     'request.ac.brand': 'Brand / model',
+    'request.inspection': 'Inspection visit',
+    'request.inspection.hint': 'Some providers need to see the job in person before they can quote. Are you open to that?',
+    'request.inspection.yes': 'Yes, I\'m open to it',
+    'request.inspection.no': 'No, quote from description only',
 
     // Status page
     'status.requestLabel': 'Request',
@@ -1217,6 +1221,10 @@ const translations: Record<Language, Record<string, string>> = {
     'request.whatsapp.helper': 'Te enviaremos un mensaje de WhatsApp cuando tus cotizaciones estén listas.',
     'request.ac.numUnits': 'Número de unidades de AC',
     'request.ac.brand': 'Marca / modelo',
+    'request.inspection': 'Visita de inspección',
+    'request.inspection.hint': 'Algunos proveedores necesitan ver el trabajo en persona antes de cotizar. ¿Estás dispuesto?',
+    'request.inspection.yes': 'Sí, estoy de acuerdo',
+    'request.inspection.no': 'No, cotizar solo desde la descripción',
 
     // Status page (ES)
     'status.requestLabel': 'Solicitud',

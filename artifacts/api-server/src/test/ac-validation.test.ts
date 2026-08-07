@@ -44,6 +44,7 @@ const basePublicRequest = {
   description: "Need AC service for testing purposes",
   agreeToTerms: true,
   timingType: "standard",
+  inspectionAccepted: true,
 };
 
 const baseAdminAssignment = {
@@ -172,6 +173,76 @@ describe("POST /api/requests — AC category validation", () => {
         .limit(1);
       if (row) createdRequestIds.push(row.id);
     }
+  });
+});
+
+// ── Public request: inspectionAccepted validation ─────────────────────────────
+
+describe("POST /api/requests — inspectionAccepted validation", () => {
+  const base = {
+    fullName: "Inspection Tester",
+    whatsapp: "+2975551111",
+    email: `insp-test-${uid()}@example.invalid`,
+    categoryId: "cat-001",
+    areaId: "area-001",
+    title: "Plumbing inspection test",
+    description: "Testing inspection preference validation",
+    agreeToTerms: true,
+    timingType: "standard",
+  };
+
+  it("rejects when inspectionAccepted is omitted → 400", async () => {
+    const res = await request(app)
+      .post("/api/requests")
+      .send({ ...base, email: `insp-missing-${uid()}@example.invalid` });
+    expect(res.status).toBe(400);
+    expect(res.body.error).toMatch(/inspectionAccepted/i);
+  });
+
+  it("rejects when inspectionAccepted is a string → 400", async () => {
+    const res = await request(app)
+      .post("/api/requests")
+      .send({ ...base, email: `insp-str-${uid()}@example.invalid`, inspectionAccepted: "yes" });
+    expect(res.status).toBe(400);
+    expect(res.body.error).toMatch(/inspectionAccepted/i);
+  });
+
+  it("rejects when inspectionAccepted is null → 400", async () => {
+    const res = await request(app)
+      .post("/api/requests")
+      .send({ ...base, email: `insp-null-${uid()}@example.invalid`, inspectionAccepted: null });
+    expect(res.status).toBe(400);
+    expect(res.body.error).toMatch(/inspectionAccepted/i);
+  });
+
+  it("accepts inspectionAccepted = true → 201 and stores true", async () => {
+    const email = `insp-true-${uid()}@example.invalid`;
+    const res = await request(app)
+      .post("/api/requests")
+      .send({ ...base, email, inspectionAccepted: true });
+    expect(res.status).toBe(201);
+    const [row] = await db
+      .select({ id: customerRequestsTable.id, inspectionAccepted: customerRequestsTable.inspectionAccepted })
+      .from(customerRequestsTable)
+      .where(eq(customerRequestsTable.requestNumber, res.body.requestNumber))
+      .limit(1);
+    expect(row?.inspectionAccepted).toBe(true);
+    if (row) createdRequestIds.push(row.id);
+  });
+
+  it("accepts inspectionAccepted = false → 201 and stores false", async () => {
+    const email = `insp-false-${uid()}@example.invalid`;
+    const res = await request(app)
+      .post("/api/requests")
+      .send({ ...base, email, inspectionAccepted: false });
+    expect(res.status).toBe(201);
+    const [row] = await db
+      .select({ id: customerRequestsTable.id, inspectionAccepted: customerRequestsTable.inspectionAccepted })
+      .from(customerRequestsTable)
+      .where(eq(customerRequestsTable.requestNumber, res.body.requestNumber))
+      .limit(1);
+    expect(row?.inspectionAccepted).toBe(false);
+    if (row) createdRequestIds.push(row.id);
   });
 });
 

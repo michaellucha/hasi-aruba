@@ -63,7 +63,7 @@ router.post("/", async (req, res) => {
     categoryId: string; areaId: string; subcategoryId?: string;
     title: string; description: string;
     preferredDate?: string; isFlexibleDate?: boolean; isUrgent?: boolean;
-    hasAccess?: boolean; inspectionAccepted?: boolean;
+    hasAccess?: boolean; inspectionAccepted: boolean;
     budgetAwg?: number; preferredLanguage?: string; address?: string;
     uploadTokenIds?: string[]; // server-issued tokens from POST /api/storage/uploads/request-url
     preferredProviderId?: string; // set when customer arrives via a provider's direct booking link
@@ -82,6 +82,11 @@ router.post("/", async (req, res) => {
 
   if (!body.fullName || !body.email || !body.whatsapp || !body.categoryId || !body.areaId || !body.title || !body.description) {
     res.status(400).json({ error: "Missing required fields" });
+    return;
+  }
+
+  if (typeof body.inspectionAccepted !== "boolean") {
+    res.status(400).json({ error: "inspectionAccepted is required and must be a boolean" });
     return;
   }
 
@@ -118,7 +123,7 @@ router.post("/", async (req, res) => {
     isFlexibleDate: body.isFlexibleDate ?? false,
     isUrgent: body.isUrgent ?? false,
     hasAccess: body.hasAccess ?? true,
-    inspectionAccepted: body.inspectionAccepted ?? false,
+    inspectionAccepted: body.inspectionAccepted,
     budgetAwg: body.budgetAwg,
     preferredProviderId: body.preferredProviderId ?? null,
     status: "received",

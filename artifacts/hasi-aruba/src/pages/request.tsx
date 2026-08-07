@@ -44,6 +44,8 @@ const requestSchema = z.object({
   // AC-specific fields (shown when categoryId === 'cat-003')
   numAcUnits: z.string().optional(),
   acDetails: z.string().optional(),
+  // Inspection preference — customer must explicitly choose; no default so providers see a real answer
+  inspectionAccepted: z.boolean({ required_error: 'Please choose an inspection preference' }),
 }).superRefine((data, ctx) => {
   if (data.categoryId === 'cat-003') {
     const n = Number(data.numAcUnits ?? '');
@@ -224,6 +226,7 @@ export default function RequestPage() {
     defaultValues: {
       preferredLanguage: lang,
       agreeToTerms: false,
+      // inspectionAccepted intentionally has no default — customer must choose explicitly
     },
   });
 
@@ -235,7 +238,7 @@ export default function RequestPage() {
   const isAcCategory = selectedCategoryId === AC_CATEGORY_ID;
 
   const step1Fields: Array<keyof RequestFormData> = [
-    'categoryId', 'areaId', 'description',
+    'categoryId', 'areaId', 'description', 'inspectionAccepted',
     ...(isAcCategory ? ['numAcUnits' as const] : []),
   ];
 
@@ -265,7 +268,7 @@ export default function RequestPage() {
           isFlexibleDate: false,
           isUrgent: false,
           hasAccess: false,
-          inspectionAccepted: false,
+          inspectionAccepted: data.inspectionAccepted,
           budgetAwg: data.budgetAwg ? Number(data.budgetAwg) : undefined,
           uploadTokenIds,
           // Pass through preferred provider if customer arrived via a provider's share link
@@ -565,6 +568,39 @@ export default function RequestPage() {
                         </FormItem>
                       )}
                     />
+
+                    {/* ── Inspection preference ── */}
+                    <div className="space-y-2">
+                      <p className="text-sm font-medium">{t('request.inspection')}</p>
+                      <p className="text-xs text-muted-foreground">{t('request.inspection.hint')}</p>
+                      <div className="grid grid-cols-2 gap-2">
+                        {([true, false] as const).map((val) => {
+                          const current = form.watch('inspectionAccepted');
+                          const selected = current === val;
+                          return (
+                            <button
+                              key={String(val)}
+                              type="button"
+                              onClick={() => form.setValue('inspectionAccepted', val, { shouldValidate: true })}
+                              className={`flex flex-col items-start gap-1 rounded-xl border p-3 text-left transition-all ${
+                                selected
+                                  ? 'border-primary bg-primary/5 ring-1 ring-primary'
+                                  : 'border-border hover:border-primary/40'
+                              }`}
+                            >
+                              <span className="text-sm font-semibold">
+                                {val
+                                  ? '✓ ' + t('request.inspection.yes')
+                                  : '✗ ' + t('request.inspection.no')}
+                              </span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                      {form.formState.errors.inspectionAccepted && (
+                        <p className="text-xs text-destructive">{form.formState.errors.inspectionAccepted.message}</p>
+                      )}
+                    </div>
 
                     {/* ── Timing type ── */}
                     <div className="space-y-2">

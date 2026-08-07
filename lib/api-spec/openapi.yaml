@@ -1876,7 +1876,7 @@ components:
     # ─── SERVICE REQUEST ──────────────────────────────────────────
     ServiceRequestInput:
       type: object
-      required: [fullName, whatsapp, email, categoryId, areaId, title, description, agreeToTerms]
+      required: [fullName, whatsapp, email, categoryId, areaId, title, description, agreeToTerms, inspectionAccepted]
       properties:
         preferredLanguage:
           type: string
