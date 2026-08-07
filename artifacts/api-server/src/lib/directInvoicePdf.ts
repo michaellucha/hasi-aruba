@@ -314,7 +314,6 @@ export async function generateInvoicePdf(data: InvoicePdfData): Promise<Buffer> 
   };
 
   const ROW_PAD = 8;
-  const CAT_LINE_H = 11;
   const MAT_LINE_H = 12;
 
   const drawTableHeader = (y: number) => {
@@ -336,8 +335,12 @@ export async function generateInvoicePdf(data: InvoicePdfData): Promise<Buffer> 
   let rowColorIdx = 0;
 
   data.lineItems.forEach((item) => {
+    // Measure category height at the same font/size used to render it so multi-line
+    // category names are fully accounted for in rowH and the descCellY offset.
+    const catH = item.serviceCategory
+      ? doc.font(FONT_BOLD).fontSize(6.5).heightOfString(item.serviceCategory.toUpperCase(), { width: colW.description })
+      : 0;
     doc.font(FONT_REGULAR).fontSize(8);
-    const catH = item.serviceCategory ? CAT_LINE_H : 0;
     const descH = doc.heightOfString(item.description || " ", { width: colW.description });
     const matCount = item.materials?.length ?? 0;
     const matSectionH = matCount > 0 ? (6 + matCount * MAT_LINE_H) : 0;
@@ -378,7 +381,7 @@ export async function generateInvoicePdf(data: InvoicePdfData): Promise<Buffer> 
     if (item.serviceCategory) {
       doc.font(FONT_BOLD).fontSize(6.5).fillColor(COLORS.medGray)
         .text(item.serviceCategory.toUpperCase(), colX.description, descCellY, { width: colW.description });
-      descCellY += CAT_LINE_H;
+      descCellY += catH;
     }
     doc.font(FONT_REGULAR).fontSize(7.5).fillColor(COLORS.darkGray)
       .text(item.description, colX.description, descCellY, { width: colW.description });

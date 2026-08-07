@@ -258,6 +258,46 @@ describe("generateInvoicePdf — mixed short and long items in one invoice", () 
   });
 });
 
+describe("generateInvoicePdf — long service category name does not overlap description", () => {
+  const LONG_CAT_ITEM: InvoiceLineItem = {
+    assignmentNumber: "DA-0010",
+    propertyName: "Palm Beach Estate",
+    serviceDate: "2024-02-01",
+    serviceCategory: "General Handyman & Maintenance",
+    description: "Replaced broken door handle and patched wall above entrance.",
+    labourAmount: 120,
+    materialsAmount: 30,
+    amount: 150,
+  };
+
+  it("generates a non-empty PDF buffer with a long category name", async () => {
+    const pdf = await generateInvoicePdf(buildInvoice([LONG_CAT_ITEM]));
+    expect(Buffer.isBuffer(pdf)).toBe(true);
+    expect(pdf.length).toBeGreaterThan(1000);
+  });
+
+  it("description text is present and amounts are not duplicated when category wraps", async () => {
+    const pdf = await generateInvoicePdf(buildInvoice([LONG_CAT_ITEM]));
+    const text = normalizeText(await extractText(pdf));
+
+    // Both the category and the description must appear
+    expect(text).toContain("GENERAL HANDYMAN");
+    expect(text).toContain("Replaced broken door handle");
+
+    // Amounts: line item + subtotal row = 2 each
+    expect(countOccurrences(text, "AWG 120.00")).toBe(2); // labour
+    expect(countOccurrences(text, "AWG 30.00")).toBe(2);  // materials
+    expect(countOccurrences(text, "AWG 150.00")).toBe(2); // total
+  });
+
+  it("table header labels appear exactly once", async () => {
+    const pdf = await generateInvoicePdf(buildInvoice([LONG_CAT_ITEM]));
+    const text = await extractText(pdf);
+    expect(countOccurrences(text, "LABOUR")).toBe(1);
+    expect(countOccurrences(text, "MATERIALS")).toBe(1);
+  });
+});
+
 describe("generateInvoicePdf — description text does not bleed into amount columns", () => {
   it("amount strings are not mixed into the description text in the raw text stream", async () => {
     // Layout regression guard: if amounts were incorrectly rendered at the
