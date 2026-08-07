@@ -19,6 +19,8 @@ import {
   Loader2, ImagePlus, X as XIcon, MessageCircle, ExternalLink,
 } from 'lucide-react';
 import { HasiAssistPanel } from '@/components/hasi-assist/HasiAssistPanel';
+import { FeeBreakdown, fetchFeePreview } from '@/components/fee-breakdown';
+import type { FeePreviewData } from '@/components/fee-breakdown';
 import { useAssignmentConversation } from '@/lib/chat-hooks';
 import { ChatHeader, ChatView } from '@/components/chat';
 import type { Conversation } from '@/components/chat/types';
@@ -416,6 +418,10 @@ export default function ProviderDirectDetailPage() {
   const [problemMsg, setProblemMsg] = useState('');
   const [msgBusy, setMsgBusy] = useState(false);
 
+  // Fee preview (shown in the header before accept)
+  const [feePreview, setFeePreview] = useState<FeePreviewData | null>(null);
+  const [feePreviewLoading, setFeePreviewLoading] = useState(false);
+
   // Labour price change request form
   const [showPriceChangeForm, setShowPriceChangeForm] = useState(false);
   const [priceChangeAdditional, setPriceChangeAdditional] = useState('');
@@ -441,6 +447,20 @@ export default function ProviderDirectDetailPage() {
   const receiptFileInputRef = useRef<HTMLInputElement>(null);
 
   const authHeader = () => ({ Authorization: `Bearer ${token}` });
+
+  // Fetch fee preview whenever the labour price is known.
+  useEffect(() => {
+    if (!data) return;
+    const labourAmount = data.approvedLabourPrice ?? data.labourPrice;
+    if (!labourAmount || labourAmount <= 0) return;
+    const controller = new AbortController();
+    setFeePreviewLoading(true);
+    fetchFeePreview(labourAmount, 'direct', controller.signal, token)
+      .then(d => { if (d) setFeePreview(d); })
+      .catch(() => {})
+      .finally(() => setFeePreviewLoading(false));
+    return () => controller.abort();
+  }, [data?.id, data?.labourPrice, data?.approvedLabourPrice, token]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const load = () => {
     setLoading(true);
@@ -911,6 +931,18 @@ export default function ProviderDirectDetailPage() {
                     <span className="font-medium text-foreground">AWG {data.labourPrice.toFixed(2)}</span>
                     {' '}<span className="text-xs">{t('direct.labourPrice')}</span>
                   </div>
+                )}
+                {/* Fee breakdown — locked, shown before the accept button */}
+                {(data.labourPrice != null || data.approvedLabourPrice != null) && (
+                  <FeeBreakdown
+                    laborAmount={feePreview?.laborAmount ?? null}
+                    hasiFee={feePreview?.hasiFee ?? null}
+                    providerReceives={feePreview?.providerReceives ?? null}
+                    locked
+                    loading={feePreviewLoading && !feePreview}
+                    foundingDiscount={feePreview?.foundingDiscount}
+                    isFoundingProvider={feePreview?.isFoundingProvider}
+                  />
                 )}
               </CardContent>
             </Card>

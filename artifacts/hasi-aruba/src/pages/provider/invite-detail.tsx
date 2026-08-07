@@ -15,6 +15,42 @@ import {
   DollarSign, Edit2, Eye, FileText, Loader2, Lock, MapPin, Plus, Trash2, X, ImageIcon,
 } from 'lucide-react';
 import { HasiAssistPanel } from '@/components/hasi-assist/HasiAssistPanel';
+import { FeeBreakdown, fetchFeePreview } from '@/components/fee-breakdown';
+import type { FeePreviewData } from '@/components/fee-breakdown';
+
+// ─── Live fee breakdown strip (debounced, used inside QuoteForm) ───────────────
+
+function LiveFeeBreakdown({ grandTotal }: { grandTotal: number }) {
+  const { token } = useAuth();
+  const [preview, setPreview] = useState<FeePreviewData | null>(null);
+  const [loading, setLoading] = useState(false);
+
+  useEffect(() => {
+    if (grandTotal <= 0) { setPreview(null); return; }
+    const controller = new AbortController();
+    const timer = setTimeout(() => {
+      setLoading(true);
+      fetchFeePreview(grandTotal, 'normal', controller.signal, token)
+        .then(d => { if (d) setPreview(d); else setPreview(null); })
+        .catch(() => {})
+        .finally(() => setLoading(false));
+    }, 400);
+    return () => { clearTimeout(timer); controller.abort(); };
+  }, [grandTotal, token]);
+
+  if (grandTotal <= 0) return null;
+  return (
+    <FeeBreakdown
+      laborAmount={preview?.laborAmount ?? null}
+      hasiFee={preview?.hasiFee ?? null}
+      providerReceives={preview?.providerReceives ?? null}
+      locked={false}
+      loading={loading && !preview}
+      foundingDiscount={preview?.foundingDiscount}
+      isFoundingProvider={preview?.isFoundingProvider}
+    />
+  );
+}
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -178,6 +214,7 @@ function parseLineItemsFromJson(json: string | null | undefined): LineItem[] {
 
 function QuoteReadOnly({ quote, locked }: { quote: ExistingQuote; locked?: boolean }) {
   const { t } = useI18n();
+  const { token } = useAuth();
   const lineItems = React.useMemo(() => {
     try {
       const items = JSON.parse(quote.lineItemsJson ?? '[]');
@@ -185,6 +222,20 @@ function QuoteReadOnly({ quote, locked }: { quote: ExistingQuote; locked?: boole
     } catch { return []; }
   }, [quote.lineItemsJson]);
   const grandTotal = lineItems.reduce((s, li) => s + (li.amountAwg ?? 0), 0);
+
+  const [feePreview, setFeePreview] = useState<FeePreviewData | null>(null);
+  const [feeLoading, setFeeLoading] = useState(false);
+
+  useEffect(() => {
+    const total = quote.totalClientPrice ?? grandTotal;
+    if (total <= 0) return;
+    const controller = new AbortController();
+    setFeeLoading(true);
+    fetchFeePreview(total, 'normal', controller.signal, token)
+      .then(d => { if (d) setFeePreview(d); })
+      .finally(() => setFeeLoading(false));
+    return () => controller.abort();
+  }, [quote.totalClientPrice, grandTotal, token]);
 
   return (
     <Card className={locked ? 'border-muted' : 'border-secondary/30'}>
@@ -214,6 +265,15 @@ function QuoteReadOnly({ quote, locked }: { quote: ExistingQuote; locked?: boole
               <span>Total</span>
               <span>AWG {grandTotal.toFixed(2)}</span>
             </div>
+            <FeeBreakdown
+              laborAmount={feePreview?.laborAmount ?? null}
+              hasiFee={feePreview?.hasiFee ?? null}
+              providerReceives={feePreview?.providerReceives ?? null}
+              locked
+              loading={feeLoading}
+              foundingDiscount={feePreview?.foundingDiscount}
+              isFoundingProvider={feePreview?.isFoundingProvider}
+            />
           </div>
         )}
         <div className="grid grid-cols-2 gap-3 text-sm text-muted-foreground">
@@ -426,6 +486,8 @@ function QuoteForm({
         {grandTotal <= 0 && lineItems.some(li => li.unitPrice !== '') && (
           <p className="mt-1 text-xs text-destructive">{t('invite.field.totalNegativeWarning')}</p>
         )}
+        {/* Live fee breakdown — updates as the provider types */}
+        <LiveFeeBreakdown grandTotal={grandTotal} />
       </div>
 
       {/* Scope */}

@@ -232,6 +232,13 @@ const translations: Record<Language, Record<string, string>> = {
     'provider.direct': 'Hasi Direct',
     'provider.directInvoices': 'Direct Invoices',
 
+    // Provider fee breakdown
+    'provider.fee.label': 'Fee Breakdown',
+    'provider.fee.laborAmount': 'Labour amount',
+    'provider.fee.hasiFee': 'Hasi service fee',
+    'provider.fee.youReceive': 'You receive',
+    'provider.fee.locked': 'Locked — finalized at submission',
+
     // Hasi Direct — direct invoice builder
     'direct.invoice.title': 'Hasi Direct Invoices',
     'direct.invoice.subtitle': 'Create and download invoices for your direct client jobs',
@@ -1335,6 +1342,13 @@ const translations: Record<Language, Record<string, string>> = {
     'provider.profile': 'Perfil',
     'provider.direct': 'Hasi Direct',
     'provider.directInvoices': 'Facturas Directas',
+
+    // Provider fee breakdown (ES)
+    'provider.fee.label': 'Desglose de tarifa',
+    'provider.fee.laborAmount': 'Monto de mano de obra',
+    'provider.fee.hasiFee': 'Tarifa de servicio Hasi',
+    'provider.fee.youReceive': 'Tú recibes',
+    'provider.fee.locked': 'Bloqueado — finalizado al enviar',
 
     // Hasi Direct — direct invoice builder (ES)
     'direct.invoice.title': 'Facturas Hasi Direct',

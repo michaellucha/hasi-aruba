@@ -4,7 +4,7 @@ import { AGREEMENT_VERSION } from "../lib/agreement";
 import { eq, and, desc, sql, avg, count, sum, isNull, gt, or } from "drizzle-orm";
 import { requireAuth, type AuthenticatedRequest } from "../lib/auth";
 import { generateId, generateSecureToken } from "../lib/tokens";
-import { calculatePricingBreakdown } from "../lib/pricing";
+import { calculatePricingBreakdown, calculateDirectBreakdown } from "../lib/pricing";
 import { autoPublishResponse } from "../lib/autoPublish";
 import { triggerGeneralRelease } from "../lib/autoRelease";
 import { sendEmail, completionConfirmationEmail, antiBypassQuestionEmail, inspectionCompletedEmail, onCallProviderFirstResponseEmail, onCallProviderAdditionalResponseEmail, adminOnCallResponseEmail, appointmentProposedEmail } from "../lib/email";
@@ -66,6 +66,62 @@ router.get("/dashboard/overview", async (req, res) => {
     nextStatementDate,
     newInvites: newInvitesRow[0]?.cnt ?? 0,
     unreadChatMessages: Number(unreadChatRow[0]?.total ?? 0),
+  });
+});
+
+// GET /api/provider/fee-preview?amount=XXX&type=normal|direct
+// Returns a fee breakdown preview without any DB side effects.
+router.get("/fee-preview", async (req, res) => {
+  const pid = providerId(req);
+  const amount = parseFloat(String(req.query.amount ?? ""));
+  const type = String(req.query.type ?? "normal");
+
+  if (!isFinite(amount) || amount <= 0) {
+    res.status(400).json({ error: "amount must be a positive number" });
+    return;
+  }
+  if (type !== "normal" && type !== "direct") {
+    res.status(400).json({ error: "type must be 'normal' or 'direct'" });
+    return;
+  }
+
+  // Load the provider's founding context (same as in quote submission).
+  const [prov] = await db
+    .select({ isFoundingProvider: providerProfilesTable.isFoundingProvider, foundingJobsUsed: providerProfilesTable.foundingJobsUsed })
+    .from(providerProfilesTable)
+    .where(eq(providerProfilesTable.id, pid))
+    .limit(1);
+
+  // Load platform settings to get founding-provider config (same as quote submission).
+  const [settings] = await db.select().from(platformSettingsTable).where(eq(platformSettingsTable.id, "singleton")).limit(1).catch(() => [null]);
+  const foundingEnabled = (settings as any)?.foundingProviderEnabled ?? true;
+  const foundingFreeJobs = (settings as any)?.foundingProviderFreeJobs ?? 2;
+
+  const foundingCtx = {
+    isFoundingProvider: prov?.isFoundingProvider ?? false,
+    foundingJobsUsed: prov?.foundingJobsUsed ?? 0,
+    foundingJobsAllowed: foundingFreeJobs,
+    foundingProviderEnabled: foundingEnabled,
+  };
+
+  let breakdown;
+  if (type === "direct") {
+    breakdown = calculateDirectBreakdown(amount, foundingCtx);
+  } else {
+    // Normal: load DB-configured tiers and fee cap (mirrors quote submission logic).
+    const [settings] = await db.select().from(platformSettingsTable).where(eq(platformSettingsTable.id, "singleton")).limit(1).catch(() => [null]);
+    const configuredTiers = await db.select().from(pricingTiersTable).catch(() => [] as typeof pricingTiersTable.$inferSelect[]);
+    const useTiers = configuredTiers.length > 0 ? (configuredTiers as import("../lib/pricing").PricingTierConfig[]) : undefined;
+    const feeCap = (settings as any)?.feeCap2500 ?? 500;
+    breakdown = calculatePricingBreakdown(amount, useTiers, feeCap, foundingCtx);
+  }
+
+  res.json({
+    laborAmount: breakdown.clientPrice,
+    hasiFee: breakdown.hasiFee,
+    providerReceives: breakdown.providerEarnings,
+    foundingDiscount: breakdown.foundingDiscount,
+    isFoundingProvider: breakdown.isFoundingProvider,
   });
 });
 

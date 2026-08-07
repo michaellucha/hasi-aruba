@@ -1138,3 +1138,18 @@ export interface HasiAssistError {
   message?: string;
 }
 
+export type GetProviderFeePreviewParams = {
+  /** The client price (normal) or labour amount (direct) in AWG */
+  amount: number;
+  /** Fee structure to apply */
+  type: 'normal' | 'direct';
+};
+
+export interface FeePreviewResponse {
+  laborAmount: number;
+  hasiFee: number;
+  providerReceives: number;
+  foundingDiscount?: number;
+  isFoundingProvider?: boolean;
+}
+

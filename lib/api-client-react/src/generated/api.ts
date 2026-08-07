@@ -107,7 +107,9 @@ import type {
   HasiAssistTranslateInput,
   HasiAssistTranslateResult,
   HasiAssistRecordApprovalInput,
-  HasiAssistSanitizePreview
+  HasiAssistSanitizePreview,
+  GetProviderFeePreviewParams,
+  FeePreviewResponse
 } from './api.schemas';
 
 import { customFetch } from '../custom-fetch';
@@ -1340,6 +1342,57 @@ export function useGetProviderDashboardOverview<TData = Awaited<ReturnType<typeo
 
 
 
+
+export const getGetProviderFeePreviewUrl = (params: GetProviderFeePreviewParams) => {
+  const normalizedParams = new URLSearchParams();
+  Object.entries(params).forEach(([key, value]) => {
+    if (value !== undefined && value !== null) {
+      normalizedParams.append(key, String(value));
+    }
+  });
+  const stringifiedParams = normalizedParams.toString();
+  return stringifiedParams.length > 0 ? `/api/provider/fee-preview?${stringifiedParams}` : `/api/provider/fee-preview`;
+};
+
+/**
+ * @summary Preview the Hasi fee and provider net earnings for a given amount
+ */
+export const getProviderFeePreview = async (params: GetProviderFeePreviewParams, options?: Parameters<typeof customFetch>[1]): Promise<FeePreviewResponse> => {
+  return customFetch<FeePreviewResponse>(getGetProviderFeePreviewUrl(params), {
+    ...options,
+    method: 'GET',
+  });
+};
+
+export const getGetProviderFeePreviewQueryKey = (params: GetProviderFeePreviewParams) => {
+  return [`/api/provider/fee-preview`, params] as const;
+};
+
+export const getGetProviderFeePreviewQueryOptions = <TData = Awaited<ReturnType<typeof getProviderFeePreview>>, TError = ErrorType<unknown>>(
+  params: GetProviderFeePreviewParams,
+  options?: { query?: UseQueryOptions<Awaited<ReturnType<typeof getProviderFeePreview>>, TError, TData>; request?: SecondParameter<typeof customFetch> }
+) => {
+  const { query: queryOptions, request: requestOptions } = options ?? {};
+  const queryKey = queryOptions?.queryKey ?? getGetProviderFeePreviewQueryKey(params);
+  const queryFn: QueryFunction<Awaited<ReturnType<typeof getProviderFeePreview>>> = ({ signal }) =>
+    getProviderFeePreview(params, { signal, ...requestOptions });
+  return { queryKey, queryFn, ...queryOptions } as UseQueryOptions<Awaited<ReturnType<typeof getProviderFeePreview>>, TError, TData> & { queryKey: QueryKey };
+};
+
+export type GetProviderFeePreviewQueryResult = NonNullable<Awaited<ReturnType<typeof getProviderFeePreview>>>;
+export type GetProviderFeePreviewQueryError = ErrorType<unknown>;
+
+/**
+ * @summary Preview the Hasi fee and provider net earnings for a given amount
+ */
+export function useGetProviderFeePreview<TData = Awaited<ReturnType<typeof getProviderFeePreview>>, TError = ErrorType<unknown>>(
+  params: GetProviderFeePreviewParams,
+  options?: { query?: UseQueryOptions<Awaited<ReturnType<typeof getProviderFeePreview>>, TError, TData>; request?: SecondParameter<typeof customFetch> }
+): UseQueryResult<TData, TError> & { queryKey: QueryKey } {
+  const queryOptions = getGetProviderFeePreviewQueryOptions(params, options);
+  const query = useQuery(queryOptions) as UseQueryResult<TData, TError> & { queryKey: QueryKey };
+  return withQueryKey(query, queryOptions.queryKey);
+}
 
 export const getListProviderInvitesUrl = () => {
 

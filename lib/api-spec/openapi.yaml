@@ -335,6 +335,39 @@ paths:
               schema:
                 $ref: "#/components/schemas/ProviderOverview"
 
+  /provider/fee-preview:
+    get:
+      operationId: getProviderFeePreview
+      tags: [providers]
+      summary: Preview the Hasi fee and provider net earnings for a given amount
+      parameters:
+        - name: amount
+          in: query
+          required: true
+          schema:
+            type: number
+          description: The client price (normal) or labour amount (direct) in AWG
+        - name: type
+          in: query
+          required: true
+          schema:
+            type: string
+            enum: [normal, direct]
+          description: Fee structure to apply
+      responses:
+        "200":
+          description: Fee breakdown
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/FeePreviewResponse"
+        "400":
+          description: Invalid parameters
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
   /provider/invites:
     get:
       operationId: listProviderInvites
@@ -1480,6 +1513,26 @@ components:
           type: string
       required:
         - error
+
+    FeePreviewResponse:
+      type: object
+      required: [laborAmount, hasiFee, providerReceives]
+      properties:
+        laborAmount:
+          type: number
+          description: The fee base amount (client price for Normal, labour amount for Direct)
+        hasiFee:
+          type: number
+          description: Hasi platform fee (before any founding-provider discount)
+        providerReceives:
+          type: number
+          description: Net amount the provider receives (laborAmount minus hasiFee, after any discount)
+        foundingDiscount:
+          type: number
+          description: Founding-provider fee waiver amount (0 if not applicable)
+        isFoundingProvider:
+          type: boolean
+          description: Whether the provider's founding-provider status is active
 
     # ─── CATEGORIES ──────────────────────────────────────────────
     Category:
