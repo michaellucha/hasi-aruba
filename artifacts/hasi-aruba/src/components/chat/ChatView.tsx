@@ -267,13 +267,14 @@ export function ChatView({
 
   // ── Send / Edit / Remove / Report ──────────────────────────────────────────
   const handleSend = useCallback(
-    async (body: string, uploadTokenId?: string, messageType?: string) => {
+    async (body: string, uploadTokenId?: string, messageType?: string, durationSeconds?: number) => {
       const clientMessageId = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
       await sendMessage.mutateAsync({
         body,
         clientMessageId,
         uploadTokenIds: uploadTokenId ? [uploadTokenId] : undefined,
         messageType,
+        durationSeconds,
       });
       // Reset internal note mode after sending a note
       if (messageType === 'internal_note') setIsInternalNote(false);

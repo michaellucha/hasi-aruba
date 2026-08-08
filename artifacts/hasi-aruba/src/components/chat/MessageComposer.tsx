@@ -6,6 +6,7 @@ import { PhotoAttachmentPreview } from './PhotoAttachmentPreview';
 import { requestAttachmentUploadUrl } from '@/lib/chat-hooks';
 import type { ChatAction } from './ChatActionMenu';
 import { ChatActionMenu } from './ChatActionMenu';
+import { VoiceRecorder, MicButton } from './VoiceRecorder';
 
 const MAX_LENGTH = 2000;
 
@@ -27,7 +28,7 @@ interface MessageComposerProps {
    * Called on send (text message) or save (edit).
    * uploadTokenId is provided when a photo was successfully uploaded.
    */
-  onSend: (body: string, uploadTokenId?: string, messageType?: string) => void;
+  onSend: (body: string, uploadTokenId?: string, messageType?: string, durationSeconds?: number) => void;
   onImproveWithAssist?: (draft: string, onApprove: (text: string) => void) => void;
   disabled?: boolean;
   /** Initial value — set when editing an existing message */
@@ -70,6 +71,10 @@ export function MessageComposer({
   const [text, setText] = useState(initialValue);
   const [sending, setSending] = useState(false);
   const [photo, setPhoto] = useState<PendingPhoto | null>(null);
+  const [isRecording, setIsRecording] = useState(false);
+  const [recordingPointerId, setRecordingPointerId] = useState<number>(0);
+  const [recordingStartX, setRecordingStartX] = useState(0);
+  const [recordingStartY, setRecordingStartY] = useState(0);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const fileRef = useRef<HTMLInputElement>(null);
   const composerRef = useRef<HTMLDivElement>(null);
@@ -153,10 +158,50 @@ export function MessageComposer({
     [handleSend],
   );
 
+  const handleMicPointerDown = useCallback((e: React.PointerEvent<HTMLButtonElement>) => {
+    setRecordingPointerId(e.pointerId);
+    setRecordingStartX(e.clientX);
+    setRecordingStartY(e.clientY);
+    setIsRecording(true);
+  }, []);
+
+  const handleVoiceSend = useCallback(
+    async (blob: Blob, mimeType: string, durationSeconds: number) => {
+      setIsRecording(false);
+      if (blob.size === 0) return;
+      setSending(true);
+      try {
+        const ext = mimeType.includes('ogg') ? 'ogg' : mimeType.includes('mp4') ? 'm4a' : 'webm';
+        const file = new File([blob], `voice.${ext}`, { type: mimeType });
+        const result = await requestAttachmentUploadUrl(conversationId, file, authHeaders);
+        if (!result) throw new Error('Failed to get upload URL');
+
+        await fetch(result.uploadURL, {
+          method: 'PUT',
+          headers: { 'Content-Type': mimeType },
+          body: blob,
+        });
+
+        await onSend('', result.uploadTokenId, 'voice', durationSeconds);
+      } catch (e) {
+        toast({
+          title: 'Failed to send voice message',
+          description: e instanceof Error ? e.message : 'Please try again.',
+          variant: 'destructive',
+        });
+      } finally {
+        setSending(false);
+      }
+    },
+    [conversationId, authHeaders, onSend, toast],
+  );
+
   const canSend =
     (text.trim().length > 0 || (photo && !photo.uploading && photo.uploadTokenId)) &&
     !sending &&
     !disabled;
+
+  const showMic = !editMode && text.trim().length === 0 && !photo && !sending;
 
   const showActionMenu =
     !editMode && (senderRole === 'provider' || senderRole === 'admin') && !!onAction;
@@ -216,8 +261,19 @@ export function MessageComposer({
         </div>
       )}
 
+      {/* Voice recorder overlay — replaces input row while recording */}
+      {isRecording && (
+        <VoiceRecorder
+          onSend={handleVoiceSend}
+          onCancel={() => setIsRecording(false)}
+          startPointerId={recordingPointerId}
+          startX={recordingStartX}
+          startY={recordingStartY}
+        />
+      )}
+
       {/* Input row */}
-      <div className="flex items-end gap-2 px-3 py-2">
+      <div className={`flex items-end gap-2 px-3 py-2 ${isRecording ? 'hidden' : ''}`}>
         {/* Action menu OR attach-photo button */}
         {!editMode && (
           showActionMenu ? (
@@ -299,20 +355,24 @@ export function MessageComposer({
           </button>
         )}
 
-        {/* Send / Save button */}
-        <button
-          type="button"
-          onClick={handleSend}
-          disabled={!canSend}
-          className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full transition-colors disabled:opacity-40 ${
-            isInternalNote
-              ? 'bg-amber-500 text-white hover:bg-amber-600'
-              : 'bg-secondary text-secondary-foreground hover:bg-secondary/90'
-          }`}
-          aria-label={editMode ? t('chat.saveEdit') : t('chat.send')}
-        >
-          {sending ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />}
-        </button>
+        {/* Send / Save / Mic button */}
+        {showMic && !isInternalNote ? (
+          <MicButton onPointerDown={handleMicPointerDown} disabled={disabled} />
+        ) : (
+          <button
+            type="button"
+            onClick={handleSend}
+            disabled={!canSend}
+            className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full transition-colors disabled:opacity-40 ${
+              isInternalNote
+                ? 'bg-amber-500 text-white hover:bg-amber-600'
+                : 'bg-secondary text-secondary-foreground hover:bg-secondary/90'
+            }`}
+            aria-label={editMode ? t('chat.saveEdit') : t('chat.send')}
+          >
+            {sending ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />}
+          </button>
+        )}
       </div>
     </div>
   );

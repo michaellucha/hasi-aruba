@@ -122,6 +122,8 @@ export const jobMessageAttachmentsTable = pgTable("job_message_attachments", {
   fileSize: integer("file_size"),
   width: integer("width"),
   height: integer("height"),
+  /** Duration in seconds — set for audio/voice attachments */
+  durationSeconds: integer("duration_seconds"),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 });
 

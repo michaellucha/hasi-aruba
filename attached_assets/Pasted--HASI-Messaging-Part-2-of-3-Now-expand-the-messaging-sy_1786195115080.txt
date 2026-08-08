@@ -1,0 +1,219 @@
+# HASI Messaging — Part 2 of 3
+
+Now expand the messaging system with intelligent job activity and secure property access. First inspect what was completed in Part 1 and reuse it. Do not rebuild the messaging system or break existing HASI Direct/Public workflows.
+
+## 1. Intelligent Job Activity
+
+The chat should understand the actual HASI job.
+
+Important real job actions should automatically appear as clean system events inside the conversation, such as:
+
+* Provider assigned
+* Appointment scheduled/changed
+* On My Way
+* Arrived
+* Work started
+* Status changed
+* Estimate/labor updated
+* Approval requested
+* Approved/rejected
+* Job completed/cancelled
+
+The actual HASI job remains the source of truth. Do NOT create separate fake chat statuses.
+
+If a provider changes a real job status, automatically insert the corresponding activity into the chat.
+
+For HASI Public, appropriate provider activity should also create safe customer-friendly updates.
+
+Example:
+
+Provider changes status → On My Way
+
+Provider/HASI chat:
+**Status changed — On My Way**
+
+Customer/HASI chat:
+**Your provider is on the way.**
+
+Never expose internal provider/admin information to the customer.
+
+## 2. Actions From Chat
+
+Add a clean + / actions menu where appropriate.
+
+Depending on role and existing permissions, it may include:
+
+* Photo/file
+* Change status
+* Update labor/estimate
+* Schedule
+* Request/review approval
+* Share Property Access
+
+Actions must modify the ACTUAL job/workflow first and then create the corresponding chat event.
+
+## 3. Secure Lucha Property Directory
+
+Create a protected property directory for Lucha-managed properties.
+
+Property records should support:
+
+* Property name
+* Address
+* Google Maps/location link
+* Access instructions
+* Smart-lock/keybox/alarm/access codes
+* Extra notes
+
+Separate normal property information from sensitive access credentials in the backend.
+
+Only authorized HASI admins should be able to manage/view the complete protected property records.
+
+Providers must NOT be able to browse the Lucha property directory or retrieve access credentials directly.
+
+Jobs should be able to reference a property record.
+
+When appropriate, allow an admin to select the Lucha property while creating/editing/assigning a job so the job is already linked to the correct property.
+
+## 4. Secure Property Access Card
+
+Inside the Provider ↔ HASI job chat, authorized admins can choose:
+
+**+ → Share Property Access**
+
+The admin selects/confirms the property and chooses which information to share.
+
+Send it as a polished structured card, NOT an ordinary text message.
+
+Example:
+
+**Property Access**
+Villa Example
+
+Address:
+[property address]
+
+**View Map**
+
+Access:
+[authorized access information]
+
+Valid until:
+[expiration]
+
+The Google Maps action should open the property's stored map location.
+
+## 5. Expiring Access
+
+Before sending sensitive property access information, the admin MUST choose an expiration.
+
+Provide convenient options such as:
+
+* 1 hour
+* 4 hours
+* 8 hours
+* End of day
+* Custom
+
+Also allow an authorized admin to manually revoke it immediately.
+
+After expiration/revocation, the provider must no longer be able to retrieve the protected access information.
+
+The existing chat card should change to something like:
+
+**Property access expired**
+This access information is no longer available.
+Contact HASI if access is still required.
+
+Do NOT merely hide the code with frontend CSS. Expiration/revocation must be enforced server-side.
+
+Do NOT permanently copy sensitive codes into ordinary message text or system-event text.
+
+## 6. Security Requirements
+
+Property access credentials are highly sensitive.
+
+Implement:
+
+* Server-side authorization every time protected access data is requested
+* Only the provider assigned to that specific job can access a shared card
+* Expiration checked server-side
+* Immediate admin revocation
+* No access-code content in push/browser notification previews
+* No credentials in URLs/query strings
+* No credentials exposed through client logs
+* No credentials unnecessarily returned in Inbox/conversation-list APIs
+* Do not expose credentials to other providers or customers
+* Completed/reassigned/cancelled jobs should invalidate access when appropriate
+
+If a job is reassigned, the previous provider must lose access.
+
+## 7. Audit Trail
+
+Record security events such as:
+
+* Which admin shared access
+* Which job/property it was for
+* Which provider received access
+* When it was shared
+* Expiration time
+* When it was viewed/retrieved
+* When it expired
+* Whether it was manually revoked
+* Which admin revoked it
+
+Admins should be able to inspect this history.
+
+Do NOT expose sensitive credentials themselves in ordinary audit logs.
+
+## 8. Lucha Source Data
+
+We already maintain a Lucha property spreadsheet containing property names, addresses, Google Maps locations, access codes/instructions and notes.
+
+Do NOT make provider chats directly depend on fetching this spreadsheet every time.
+
+Build the protected HASI property directory/import structure first so this data can be securely imported and maintained inside HASI.
+
+Do not hardcode property credentials into frontend source code.
+
+## 9. Notifications
+
+Continue the Part 1 notification strategy.
+
+Human messages → normal notification.
+
+Routine job activity → usually silent.
+
+Approval/action required → stronger notification.
+
+Secure Property Access shared → notify the assigned provider that property access information is available, but NEVER include the actual access code in the notification preview.
+
+Example:
+
+**HASI**
+Property access information is available for your assigned job.
+
+Opening the notification should take the provider to the correct conversation.
+
+## 10. Test Before Finishing
+
+Verify:
+
+1. Job activity appears automatically in the correct chat.
+2. Customer receives only safe customer-facing updates.
+3. Chat actions modify the actual job.
+4. Admin can create/link/select a Lucha property.
+5. Provider cannot browse protected properties.
+6. Admin can securely share property access.
+7. Only the assigned provider can retrieve it.
+8. Expiration actually blocks server-side retrieval.
+9. Manual revocation works.
+10. Reassignment removes the previous provider's access.
+11. Codes never appear in notification previews.
+12. Codes are not exposed through unauthorized APIs.
+13. Audit events work without logging the secret itself.
+14. Existing messaging and HASI functionality remain working.
+
+Do not build Part 3 yet.
+
+When finished, report exactly what was implemented, how credentials are protected, how expiration/revocation works, database changes, job events connected, and tests performed.

@@ -51,7 +51,11 @@ import { ObjectStorageService } from "../lib/objectStorage";
 const router = Router();
 const objectStorageService = new ObjectStorageService();
 
-const ALLOWED_CHAT_IMAGE_TYPES = new Set(["image/jpeg", "image/jpg", "image/png", "image/webp", "video/mp4", "video/quicktime", "video/webm", "video/x-m4v"]);
+const ALLOWED_CHAT_IMAGE_TYPES = new Set([
+  "image/jpeg", "image/jpg", "image/png", "image/webp",
+  "video/mp4", "video/quicktime", "video/webm", "video/x-m4v",
+  "audio/webm", "audio/ogg", "audio/mp4", "audio/mpeg", "audio/aac",
+]);
 const MAX_CHAT_FILE_SIZE = 100 * 1024 * 1024; // 100 MB (raised for video support)
 
 // ── Auth / Authorization helper ───────────────────────────────────────────────
@@ -601,6 +605,7 @@ router.get("/:jobId/messages", async (req: Request, res: Response) => {
       mediaType: a.mediaType,
       originalFileName: a.originalFileName,
       fileSize: a.fileSize,
+      durationSeconds: a.durationSeconds ?? null,
     }))),
   );
 
@@ -656,12 +661,14 @@ router.post("/:jobId/messages", async (req: Request, res: Response) => {
   }
 
   const conversationId = ctx.conversation.id;
-  const { body, messageType, clientMessageId, uploadTokenIds } = req.body as {
+  const { body, messageType, clientMessageId, uploadTokenIds, durationSeconds } = req.body as {
     body?: string;
     messageType?: string;
     clientMessageId?: string;
     /** Server-issued token IDs from POST /messages/attachments/upload-url */
     uploadTokenIds?: string[];
+    /** Duration in seconds — provided for voice messages */
+    durationSeconds?: number;
   };
 
   if (!body && (!uploadTokenIds || uploadTokenIds.length === 0)) {
@@ -771,7 +778,7 @@ router.post("/:jobId/messages", async (req: Request, res: Response) => {
   // Validate, claim, and persist attachments from server-issued upload tokens.
   // Each token ID must: exist, not be expired, not already be claimed, and the
   // uploaded GCS object must exist with an allowed MIME type and within size limits.
-  const savedAttachments: Array<{ id: string; storageKey: string; mediaType: string; originalFileName: string | null; fileSize: number | null }> = [];
+  const savedAttachments: Array<{ id: string; storageKey: string; mediaType: string; originalFileName: string | null; fileSize: number | null; durationSeconds?: number | null }> = [];
   if (uploadTokenIds && uploadTokenIds.length > 0) {
     const now = new Date();
     for (const tokenId of uploadTokenIds.slice(0, 5)) {
@@ -816,6 +823,9 @@ router.post("/:jobId/messages", async (req: Request, res: Response) => {
 
       const objectPath = claimed[0].objectPath;
       const attId = generateId();
+      const attDurationSeconds = actualContentType.startsWith("audio/") && typeof durationSeconds === "number" && durationSeconds > 0
+        ? Math.round(durationSeconds)
+        : null;
       await db.insert(jobMessageAttachmentsTable).values({
         id: attId,
         messageId: savedMsg.id,
@@ -824,8 +834,9 @@ router.post("/:jobId/messages", async (req: Request, res: Response) => {
         originalFileName: null,
         safeFileName: null,
         fileSize: actualSize,
+        durationSeconds: attDurationSeconds,
       });
-      savedAttachments.push({ id: attId, storageKey: objectPath, mediaType: actualContentType, originalFileName: null, fileSize: actualSize });
+      savedAttachments.push({ id: attId, storageKey: objectPath, mediaType: actualContentType, originalFileName: null, fileSize: actualSize, durationSeconds: attDurationSeconds });
     }
   }
 
@@ -1180,7 +1191,7 @@ router.post("/:jobId/messages/attachments/upload-url", async (req: Request, res:
 
   const mimeBase = contentType.split(";")[0].trim().toLowerCase();
   if (!ALLOWED_CHAT_IMAGE_TYPES.has(mimeBase)) {
-    res.status(400).json({ error: "Only image (JPEG, PNG, WebP) and video (MP4, MOV, WebM) files are accepted for chat attachments" });
+    res.status(400).json({ error: "Only image (JPEG, PNG, WebP), video (MP4, MOV, WebM), and audio (WebM, OGG, MP4, MP3) files are accepted for chat attachments" });
     return;
   }
 

@@ -8,6 +8,8 @@ export interface ChatMessageAttachment {
   mediaType: string;
   originalFileName: string | null;
   fileSize: number | null;
+  /** Duration in seconds — present for voice/audio attachments */
+  durationSeconds?: number | null;
 }
 
 export interface ChatMessage {

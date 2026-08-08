@@ -3,6 +3,7 @@ import { Check, CheckCheck, Clock, AlertCircle, RotateCcw, Pencil, Trash2, Flag,
 import { format } from 'date-fns';
 import { useI18n } from '@/contexts/i18n-context';
 import { PhotoAttachmentPreview } from './PhotoAttachmentPreview';
+import { VoiceMessageBubble } from './VoiceMessageBubble';
 import type { ChatMessage } from './types';
 
 // ── Avatar ────────────────────────────────────────────────────────────────────
@@ -171,14 +172,32 @@ export function MessageBubble({
           onContextMenu={handleContextMenu}
         >
           <div
-            className={`px-3.5 py-2 text-sm leading-relaxed shadow-sm ${
+            className={`shadow-sm ${
               isInternalNote
-                ? 'bg-amber-50 border border-amber-200 rounded-2xl rounded-br-sm italic text-amber-900'
-                : 'bg-teal-600 text-white rounded-2xl rounded-br-sm'
-            }`}
+                ? 'px-3.5 py-2 bg-amber-50 border border-amber-200 rounded-2xl rounded-br-sm italic text-amber-900'
+                : message.messageType === 'voice'
+                ? 'px-2 py-1.5 bg-teal-600 text-white rounded-2xl rounded-br-sm'
+                : 'px-3.5 py-2 bg-teal-600 text-white rounded-2xl rounded-br-sm'
+            } text-sm leading-relaxed`}
           >
-            {/* Attachments */}
-            {message.attachments.length > 0 && (
+            {/* Voice message */}
+            {message.messageType === 'voice' && message.attachments.length > 0 && (
+              <>
+                {message.attachments.map((att) => (
+                  <VoiceMessageBubble
+                    key={att.id}
+                    storageKey={att.storageKey}
+                    attachmentId={att.id}
+                    durationSeconds={att.durationSeconds}
+                    isSelf
+                    guestToken={guestToken}
+                    authHeaders={authHeaders}
+                  />
+                ))}
+              </>
+            )}
+            {/* Regular attachments */}
+            {message.messageType !== 'voice' && message.attachments.length > 0 && (
               <div className="mb-2 space-y-1">
                 {message.attachments.map((att) => (
                   <PhotoAttachmentPreview
@@ -294,9 +313,25 @@ export function MessageBubble({
           onPointerCancel={handlePointerCancel}
           onContextMenu={handleContextMenu}
         >
-          <div className="bg-white rounded-2xl rounded-bl-sm px-3.5 py-2 text-sm leading-relaxed shadow-sm border border-black/[0.06] text-gray-800">
-            {/* Attachments */}
-            {message.attachments.length > 0 && (
+          <div className={`bg-white rounded-2xl rounded-bl-sm text-sm leading-relaxed shadow-sm border border-black/[0.06] text-gray-800 ${message.messageType === 'voice' ? 'px-2 py-1.5' : 'px-3.5 py-2'}`}>
+            {/* Voice message */}
+            {message.messageType === 'voice' && message.attachments.length > 0 && (
+              <>
+                {message.attachments.map((att) => (
+                  <VoiceMessageBubble
+                    key={att.id}
+                    storageKey={att.storageKey}
+                    attachmentId={att.id}
+                    durationSeconds={att.durationSeconds}
+                    isSelf={false}
+                    guestToken={guestToken}
+                    authHeaders={authHeaders}
+                  />
+                ))}
+              </>
+            )}
+            {/* Regular attachments */}
+            {message.messageType !== 'voice' && message.attachments.length > 0 && (
               <div className="mb-2 space-y-1">
                 {message.attachments.map((att) => (
                   <PhotoAttachmentPreview

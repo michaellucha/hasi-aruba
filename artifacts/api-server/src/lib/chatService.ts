@@ -421,7 +421,7 @@ export async function markConversationCancelled(conversationId: string): Promise
 
 export function serializeMessage(
   msg: { id: string; conversationId: string; senderType: string; senderUserId: string | null; senderGuestAccessId: string | null; clientMessageId: string | null; messageType: string; body: string | null; editedAt: Date | null; removedAt: Date | null; createdAt: Date; notificationLevel?: string | null },
-  attachments: Array<{ id: string; storageKey: string; mediaType: string; originalFileName: string | null; fileSize: number | null }>,
+  attachments: Array<{ id: string; storageKey: string; mediaType: string; originalFileName: string | null; fileSize: number | null; durationSeconds?: number | null }>,
 ) {
   return {
     id: msg.id,

@@ -130,6 +130,8 @@ export function useSendMessage(
       clientMessageId?: string;
       uploadTokenIds?: string[];
       messageType?: string;
+      /** Duration in seconds — provided for voice messages */
+      durationSeconds?: number;
     }) => {
       if (!conversationId) throw new Error('No conversation');
       return apiFetch<ChatMessage>(

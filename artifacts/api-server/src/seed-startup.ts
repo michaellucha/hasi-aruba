@@ -1398,4 +1398,11 @@ export async function runSeed(): Promise<void> {
     ON conversation_mutes(conversation_id, participant_id)
   `);
   logger.info("Schema migration applied: conversation_side, notification_level, conversation_mutes");
+
+  // Migration: voice message support — duration_seconds on job_message_attachments
+  await db.execute(sql`
+    ALTER TABLE job_message_attachments
+    ADD COLUMN IF NOT EXISTS duration_seconds integer
+  `);
+  logger.info("Schema migration applied: duration_seconds on job_message_attachments");
 }
