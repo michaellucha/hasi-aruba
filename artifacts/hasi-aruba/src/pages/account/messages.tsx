@@ -360,7 +360,7 @@ export default function AccountMessagesPage() {
   // ── Layout ────────────────────────────────────────────────────────────────
 
   // Inbox fills the space between header and footer; the two inner panels scroll independently
-  const inboxHeight = 'calc(100vh - 64px - 64px)'; // header ~64px, footer ~64px
+  const inboxHeight = 'calc(100dvh - 64px - 64px)'; // header ~64px, footer ~64px
 
   return (
     <div className="min-h-screen flex flex-col bg-background">

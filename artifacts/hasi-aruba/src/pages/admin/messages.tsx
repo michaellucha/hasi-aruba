@@ -259,7 +259,7 @@ export default function AdminMessagesPage() {
 
   return (
     <AdminLayout>
-      <div className="flex -m-4 sm:-m-6 lg:-m-8" style={{ height: 'calc(100vh - 56px)' }}>
+      <div className="flex -m-4 sm:-m-6 lg:-m-8" style={{ height: 'calc(100dvh - 56px)' }}>
 
         {/* ── Left panel: conversation list ── */}
         <div className="w-full lg:w-80 xl:w-96 flex flex-col border-r bg-background shrink-0">

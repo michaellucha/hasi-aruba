@@ -268,7 +268,7 @@ export default function AdminJobChatPage() {
       {/* Full-height container — matches messages hub pattern */}
       <div
         className="flex flex-col -m-4 sm:-m-6 lg:-m-8"
-        style={{ height: 'calc(100vh - 56px)' }}
+        style={{ height: 'calc(100dvh - 56px)' }}
       >
         {/* ── Page header ── */}
         <div className="flex items-center gap-3 px-4 py-3 border-b bg-background shrink-0">

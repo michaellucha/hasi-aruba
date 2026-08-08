@@ -699,7 +699,7 @@ export default function ProviderDirectDetailPage() {
   if (activeTab === 'messages' && conversation) {
     return (
       <ProviderLayout>
-        <div className="flex flex-col -mx-4 sm:-mx-6" style={{ height: 'calc(100vh - 64px)' }}>
+        <div className="flex flex-col -mx-4 sm:-mx-6" style={{ height: 'calc(100dvh - 64px)' }}>
           <ChatHeader
             conversation={conversation}
             showBack

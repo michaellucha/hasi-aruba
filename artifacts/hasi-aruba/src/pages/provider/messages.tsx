@@ -422,7 +422,7 @@ export default function ProviderMessagesPage() {
     <ProviderLayout>
       <div
         className="-mx-4 sm:-mx-6 -my-6 flex"
-        style={{ height: 'calc(100vh - 64px)' }}
+        style={{ height: 'calc(100dvh - 64px)' }}
       >
         {/* Left panel: conversation list */}
         {/* On mobile: hidden when a conversation is selected */}

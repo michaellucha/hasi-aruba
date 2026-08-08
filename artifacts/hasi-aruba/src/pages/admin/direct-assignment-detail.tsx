@@ -851,7 +851,7 @@ export default function AdminDirectAssignmentDetailPage() {
   if (activeTab === 'messages' && conversation) {
     return (
       <AdminLayout>
-        <div className="flex flex-col -mx-4 sm:-mx-6 lg:-mx-8" style={{ height: 'calc(100vh - 56px)' }}>
+        <div className="flex flex-col -mx-4 sm:-mx-6 lg:-mx-8" style={{ height: 'calc(100dvh - 56px)' }}>
           <ChatHeader
             conversation={conversation}
             showBack
