@@ -1389,6 +1389,7 @@ router.post("/jobs/:id/mark-inspection-complete", async (req, res) => {
     eventKey: `customer:${job.requestId}:inspection_completed`,
     title: "Inspection completed",
     body: "Your inspection is done. A final quote will be available shortly.",
+    type: "quote",
   }).catch(() => {});
 
   // Post system event to customer conversation
@@ -1879,6 +1880,7 @@ router.post("/invites/:token/on-call-respond", async (req, res) => {
       body: statusTransitioned
         ? `A provider has responded to your urgent request ${request.requestNumber}. Tap to see their offer.`
         : `Another provider responded to ${request.requestNumber}. Tap to compare.`,
+      type: "quote",
     }).catch(() => {});
   }
 

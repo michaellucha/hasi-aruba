@@ -161,6 +161,7 @@ export async function autoPublishResponse(
           eventKey: `customer:${requestId}:first_${responseType}`,
           title: pushTitle,
           body: pushBody,
+          type: "quote",
         }).catch(() => {});
       }
       // else: not the first response of this type — background job handles grouped notification
@@ -172,6 +173,7 @@ export async function autoPublishResponse(
         eventKey: `customer:${requestId}:more_options:${responseId}`,
         title: "New option available",
         body: "An additional provider option is available for your request.",
+        type: "quote",
       }).catch(() => {});
     }
 

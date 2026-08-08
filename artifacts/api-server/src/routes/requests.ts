@@ -852,7 +852,7 @@ router.post("/comparison/:token/select", async (req, res) => {
         await sendEmail({ to: request.email, subject: lang === "es" ? `Proveedor confirmado — ${request.requestNumber}` : `Provider confirmed — ${request.requestNumber}`, html });
       } catch { /* non-fatal */ }
     }
-    notify({ recipientType: "provider", recipientId: onCallResp.providerId, eventKey: `on_call:${onCallResp.id}:selected`, title: "You've been selected! 🎉", body: `A customer has chosen you for on-call request ${request.requestNumber}.`, linkPath: "/provider/jobs" }).catch(() => {});
+    notify({ recipientType: "provider", recipientId: onCallResp.providerId, eventKey: `on_call:${onCallResp.id}:selected`, title: "You've been selected! 🎉", body: `A customer has chosen you for on-call request ${request.requestNumber}.`, linkPath: "/provider/jobs", type: "quote" }).catch(() => {});
     await logAudit({ actor: request.email, action: "select_provider_on_call", entityType: "request", entityId: request.id, description: `Selected on-call provider ${provider?.displayName}` });
     let conversationId: string | null = null;
     try {
@@ -1008,6 +1008,7 @@ router.post("/comparison/:token/select", async (req, res) => {
       title: "You've been selected! 🎉",
       body: `A customer has chosen your quote for request ${request.requestNumber}.`,
       linkPath: `/provider/jobs`,
+      type: "quote",
     }).catch(() => {});
   }
 
@@ -1164,6 +1165,7 @@ router.post("/comparison/:token/select", async (req, res) => {
         title: "Inspection scheduled! 📅",
         body: `A customer has booked your inspection for request ${request.requestNumber}.`,
         linkPath: `/provider/jobs`,
+        type: "quote",
       }).catch(() => {});
     }
 

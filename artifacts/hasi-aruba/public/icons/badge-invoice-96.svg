@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 96" width="96" height="96">
+  <!-- Coin/dollar circle representing invoice/payment, pure white on transparent -->
+  <circle cx="48" cy="48" r="40" fill="white"/>
+  <!-- Dollar sign cutout (dark on white so the silhouette reads as a dollar icon) -->
+  <text x="48" y="64" font-family="Arial,sans-serif" font-size="52" font-weight="bold" text-anchor="middle" fill="rgba(0,0,0,0.25)">$</text>
+</svg>

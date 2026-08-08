@@ -44,6 +44,12 @@ export interface NotifyOptions {
   /** Must NOT contain private customer data. */
   body: string;
   linkPath?: string;
+  /**
+   * Notification category used by the service worker to select a badge icon.
+   * "chat" → chat bubble badge, "quote" → document badge, "invoice" → coin badge.
+   * Defaults to "chat" when omitted.
+   */
+  type?: "chat" | "quote" | "invoice";
 }
 
 export async function notify(opts: NotifyOptions): Promise<void> {
@@ -89,6 +95,7 @@ export async function notify(opts: NotifyOptions): Promise<void> {
       title: opts.title,
       body: opts.body,
       url: opts.linkPath ?? "/provider/dashboard",
+      type: opts.type ?? "chat",
     });
 
     for (const sub of subs) {
@@ -128,6 +135,11 @@ export interface CustomerNotifyOptions {
   /** Must NOT contain private customer data. */
   title: string;
   body: string;
+  /**
+   * Notification category forwarded to the service worker for badge icon selection.
+   * Defaults to "chat" when omitted.
+   */
+  type?: "chat" | "quote" | "invoice";
 }
 
 /**
@@ -168,6 +180,7 @@ export async function notifyCustomersByRequest(
       title: opts.title,
       body: opts.body,
       url: linkPath,
+      type: opts.type ?? "chat",
     });
 
     for (const sub of subs) {
@@ -409,7 +422,7 @@ async function _fireChatPush(
       url = customerStatusToken ? `/status/${customerStatusToken}` : `/status`;
     }
 
-    const payload = JSON.stringify({ title, body, url });
+    const payload = JSON.stringify({ title, body, url, type: "chat" });
 
     try {
       if (participant.participantType === "provider" && participant.userId) {

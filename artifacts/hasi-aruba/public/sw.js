@@ -105,11 +105,18 @@ self.addEventListener('push', event => {
     }
   } catch {}
 
+  const BADGE_BY_TYPE = {
+    chat: '/icons/badge-96.png',
+    quote: '/icons/badge-quote-96.png',
+    invoice: '/icons/badge-invoice-96.png',
+  };
+  const badge = BADGE_BY_TYPE[data.type] ?? '/icons/badge-96.png';
+
   event.waitUntil(
     self.registration.showNotification(data.title, {
       body: data.body,
       icon: '/icons/icon-192.png',
-      badge: '/icons/badge-96.png',
+      badge,
       data: { url: data.url },
     })
   );
