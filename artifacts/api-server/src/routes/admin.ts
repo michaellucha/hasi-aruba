@@ -785,6 +785,50 @@ router.post("/statements/generate", async (req, res) => {
   res.json({ generated: results.length, statementIds: results });
 });
 
+// POST /api/admin/statements/:id/void
+// Cancels an accidentally-generated statement and resets its fee entries to
+// unbilled so they can be included in the next Generate Statements run.
+// Only allowed for statements in 'draft' or 'issued' status.
+router.post("/statements/:id/void", async (req, res) => {
+  const [stmt] = await db
+    .select()
+    .from(monthlyStatementsTable)
+    .where(eq(monthlyStatementsTable.id, req.params.id))
+    .limit(1);
+
+  if (!stmt) { res.status(404).json({ error: "Statement not found" }); return; }
+  if (!["draft", "issued"].includes(stmt.status)) {
+    res.status(409).json({
+      error: `Cannot void a statement with status '${stmt.status}'. Only draft or issued statements can be voided.`,
+    });
+    return;
+  }
+
+  // Reset all linked fee entries back to unbilled
+  await db
+    .update(providerFeeEntriesTable)
+    .set({ isBilled: false, statementId: null })
+    .where(eq(providerFeeEntriesTable.statementId, req.params.id));
+
+  // Mark the statement cancelled (keep the record for audit trail)
+  const [voided] = await db
+    .update(monthlyStatementsTable)
+    .set({ status: "cancelled" })
+    .where(eq(monthlyStatementsTable.id, req.params.id))
+    .returning();
+
+  await logAudit({
+    actor: actorEmail(req),
+    actorRole: "admin",
+    action: "void_statement",
+    entityType: "statement",
+    entityId: req.params.id,
+    description: `Voided statement ${stmt.statementNumber} — fee entries reset to unbilled`,
+  });
+
+  res.json({ status: "cancelled", statement: voided });
+});
+
 // PATCH /api/admin/statements/:id/paid
 router.patch("/statements/:id/paid", async (req, res) => {
   const [stmt] = await db.update(monthlyStatementsTable).set({ status: "paid", paidAt: new Date(), paidVerifiedBy: actorEmail(req) }).where(eq(monthlyStatementsTable.id, req.params.id)).returning();

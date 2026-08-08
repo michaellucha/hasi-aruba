@@ -864,6 +864,10 @@ export default function ProviderDirectDetailPage() {
                     loading={feePreviewLoading && !feePreview}
                     foundingDiscount={feePreview?.foundingDiscount}
                     isFoundingProvider={feePreview?.isFoundingProvider}
+                    variant="direct"
+                    materialsAmount={receipts.reduce((s, r) => s + (r.amountLocal ?? 0), 0) || null}
+                    tierLabel={feePreview?.tierLabel}
+                    foundingJobsRemaining={feePreview?.foundingJobsRemaining}
                   />
                 )}
               </CardContent>

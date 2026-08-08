@@ -123,6 +123,8 @@ router.get("/fee-preview", async (req, res) => {
     providerReceives: breakdown.providerEarnings,
     foundingDiscount: breakdown.foundingDiscount,
     isFoundingProvider: breakdown.isFoundingProvider,
+    tierLabel: breakdown.tierLabel,
+    foundingJobsRemaining: breakdown.foundingJobsRemaining,
   });
 });
 

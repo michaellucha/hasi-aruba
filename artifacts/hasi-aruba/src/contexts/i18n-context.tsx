@@ -236,7 +236,7 @@ const translations: Record<Language, Record<string, string>> = {
     // Provider fee breakdown
     'provider.fee.label': 'Fee Breakdown',
     'provider.fee.laborAmount': 'Labour amount',
-    'provider.fee.hasiFee': 'Hasi service fee',
+    'provider.fee.hasiFee': 'HASI Service Fee',
     'provider.fee.youReceive': 'You receive',
     'provider.fee.locked': 'Locked — finalized at submission',
 
@@ -1348,7 +1348,7 @@ const translations: Record<Language, Record<string, string>> = {
     // Provider fee breakdown (ES)
     'provider.fee.label': 'Desglose de tarifa',
     'provider.fee.laborAmount': 'Monto de mano de obra',
-    'provider.fee.hasiFee': 'Tarifa de servicio Hasi',
+    'provider.fee.hasiFee': 'Tarifa de servicio HASI',
     'provider.fee.youReceive': 'Tú recibes',
     'provider.fee.locked': 'Bloqueado — finalizado al enviar',
 

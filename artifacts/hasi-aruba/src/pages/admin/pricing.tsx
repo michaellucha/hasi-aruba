@@ -353,7 +353,7 @@ export default function AdminPricingPage() {
                 <div className="mt-4 grid grid-cols-2 sm:grid-cols-3 gap-4">
                   {[
                     { label: 'Client Pays', value: `AWG ${calcResult.clientPrice.toFixed(2)}`, highlight: false },
-                    { label: 'Hasi Fee', value: `AWG ${calcResult.hasiFee.toFixed(2)}`, highlight: true },
+                    { label: 'HASI Service Fee', value: `AWG ${calcResult.hasiFee.toFixed(2)}`, highlight: true },
                     { label: 'Provider Earns', value: `AWG ${calcResult.providerEarnings.toFixed(2)}`, highlight: false },
                     { label: 'Amount Due to Hasi', value: `AWG ${calcResult.amountDueToHasi.toFixed(2)}`, highlight: false },
                   ].map(({ label, value, highlight }) => (

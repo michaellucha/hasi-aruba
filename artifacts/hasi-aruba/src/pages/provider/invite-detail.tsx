@@ -49,6 +49,9 @@ function LiveFeeBreakdown({ grandTotal }: { grandTotal: number }) {
       loading={loading && !preview}
       foundingDiscount={preview?.foundingDiscount}
       isFoundingProvider={preview?.isFoundingProvider}
+      variant="marketplace"
+      tierLabel={preview?.tierLabel}
+      foundingJobsRemaining={preview?.foundingJobsRemaining}
     />
   );
 }
@@ -274,6 +277,9 @@ function QuoteReadOnly({ quote, locked }: { quote: ExistingQuote; locked?: boole
               loading={feeLoading}
               foundingDiscount={feePreview?.foundingDiscount}
               isFoundingProvider={feePreview?.isFoundingProvider}
+              variant="marketplace"
+              tierLabel={feePreview?.tierLabel}
+              foundingJobsRemaining={feePreview?.foundingJobsRemaining}
             />
           </div>
         )}

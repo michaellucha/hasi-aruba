@@ -10,7 +10,7 @@ import {
   DialogDescription,
 } from '@/components/ui/dialog';
 import { useAuth } from '@/contexts/auth-context';
-import { Loader2, Receipt, RefreshCw, CheckCircle } from 'lucide-react';
+import { Loader2, Receipt, RefreshCw, CheckCircle, XCircle } from 'lucide-react';
 
 interface Statement {
   id: string;
@@ -82,6 +82,11 @@ export default function AdminStatementsPage() {
   const [payLoading, setPayLoading] = useState(false);
   const [payError, setPayError] = useState('');
 
+  // Void (cancel) accidentally-generated statement
+  const [voidTarget, setVoidTarget] = useState<Statement | null>(null);
+  const [voidLoading, setVoidLoading] = useState(false);
+  const [voidError, setVoidError] = useState('');
+
   const fetchStatements = useCallback(async (p = page, f = filter) => {
     setLoading(true);
     try {
@@ -151,6 +156,31 @@ export default function AdminStatementsPage() {
       }
     } finally {
       setPayLoading(false);
+    }
+  };
+
+  const voidStatement = async () => {
+    if (!voidTarget) return;
+    setVoidLoading(true);
+    setVoidError('');
+    try {
+      const res = await fetch(`/api/admin/statements/${voidTarget.id}/void`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (res.ok) {
+        setStatements(prev =>
+          prev.map(s => s.id === voidTarget.id ? { ...s, status: 'cancelled' } : s)
+        );
+        setVoidTarget(null);
+        // Refresh to sync unbilledCount in billing summary
+        fetchStatements(page, filter);
+      } else {
+        const err = await res.json();
+        setVoidError(err.error ?? 'Failed to void statement');
+      }
+    } finally {
+      setVoidLoading(false);
     }
   };
 
@@ -254,17 +284,30 @@ export default function AdminStatementsPage() {
                         )}
                       </td>
                       <td className="px-4 py-3 text-right">
-                        {(s.status === 'issued' || s.status === 'payment_submitted' || s.status === 'overdue') && (
-                          <Button
-                            size="sm"
-                            variant="outline"
-                            onClick={() => { setPayTarget(s); setPayError(''); }}
-                            className="gap-1.5 text-green-700 border-green-300 hover:bg-green-50"
-                          >
-                            <CheckCircle className="h-3.5 w-3.5" />
-                            Mark Paid
-                          </Button>
-                        )}
+                        <div className="flex items-center justify-end gap-2">
+                          {(s.status === 'issued' || s.status === 'payment_submitted' || s.status === 'overdue') && (
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              onClick={() => { setPayTarget(s); setPayError(''); }}
+                              className="gap-1.5 text-green-700 border-green-300 hover:bg-green-50"
+                            >
+                              <CheckCircle className="h-3.5 w-3.5" />
+                              Mark Paid
+                            </Button>
+                          )}
+                          {(s.status === 'draft' || s.status === 'issued') && (
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              onClick={() => { setVoidTarget(s); setVoidError(''); }}
+                              className="gap-1.5 text-destructive border-destructive/30 hover:bg-destructive/5"
+                            >
+                              <XCircle className="h-3.5 w-3.5" />
+                              Void
+                            </Button>
+                          )}
+                        </div>
                       </td>
                     </tr>
                   ))}
@@ -287,6 +330,31 @@ export default function AdminStatementsPage() {
           </div>
         )}
       </div>
+
+      {/* Void statement confirm dialog */}
+      <Dialog open={!!voidTarget} onOpenChange={open => { if (!open) setVoidTarget(null); }}>
+        <DialogContent className="max-w-sm">
+          {voidTarget && (
+            <>
+              <DialogHeader>
+                <DialogTitle>Void this statement?</DialogTitle>
+                <DialogDescription>
+                  Statement <strong>{voidTarget.statementNumber}</strong> — AWG {voidTarget.totalDueAwg.toFixed(2)} will be cancelled and its fee entries reset to unbilled so they can be included in the next Generate Statements run.
+                </DialogDescription>
+              </DialogHeader>
+              {voidError && <p className="text-sm text-destructive">{voidError}</p>}
+              <div className="flex gap-2 mt-2">
+                <Button onClick={voidStatement} disabled={voidLoading} variant="destructive" className="gap-2">
+                  {voidLoading && <Loader2 className="h-4 w-4 animate-spin" />}
+                  <XCircle className="h-4 w-4" />
+                  Void Statement
+                </Button>
+                <Button variant="ghost" onClick={() => setVoidTarget(null)} disabled={voidLoading}>Cancel</Button>
+              </div>
+            </>
+          )}
+        </DialogContent>
+      </Dialog>
 
       {/* Mark Paid confirm dialog */}
       <Dialog open={!!payTarget} onOpenChange={open => { if (!open) setPayTarget(null); }}>
