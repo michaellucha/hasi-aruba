@@ -298,7 +298,41 @@ export function ChatView({
         } catch (err: unknown) {
           const msg = err instanceof Error ? err.message : String(err);
           setActionError(`Could not update status: ${msg}`);
-          // Auto-clear after 6 s
+          setTimeout(() => setActionError(null), 6000);
+        }
+        return;
+      }
+      if (action.type === 'labor_update') {
+        setActionError(null);
+        try {
+          await conversationAction.mutateAsync({ type: 'labor_update', amount: action.amount });
+        } catch (err: unknown) {
+          const msg = err instanceof Error ? err.message : String(err);
+          setActionError(`Could not update estimate: ${msg}`);
+          setTimeout(() => setActionError(null), 6000);
+        }
+        return;
+      }
+      if (action.type === 'schedule') {
+        setActionError(null);
+        try {
+          await conversationAction.mutateAsync({ type: 'schedule', datetime: action.datetime, notes: action.notes });
+        } catch (err: unknown) {
+          const msg = err instanceof Error ? err.message : String(err);
+          setActionError(`Could not schedule appointment: ${msg}`);
+          setTimeout(() => setActionError(null), 6000);
+        }
+        return;
+      }
+      if (action.type === 'approval_request' || action.type === 'approve' || action.type === 'reject') {
+        setActionError(null);
+        const approvalAction = action.type === 'approval_request' ? 'request'
+          : action.type === 'approve' ? 'approve' : 'reject';
+        try {
+          await conversationAction.mutateAsync({ type: 'approval', action: approvalAction });
+        } catch (err: unknown) {
+          const msg = err instanceof Error ? err.message : String(err);
+          setActionError(`Could not perform approval action: ${msg}`);
           setTimeout(() => setActionError(null), 6000);
         }
         return;

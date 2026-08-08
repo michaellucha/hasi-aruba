@@ -1249,12 +1249,42 @@ router.post("/jobs/:id/appointment/propose", async (req, res) => {
   res.json({ ok: true });
 });
 
+/**
+ * Statuses that a provider must NEVER be able to set via the portal PATCH endpoint.
+ * "completed" and "dispute" are canonical terminal states that are only reached
+ * through the dedicated completion-confirmation and dispute flows. Blocking them
+ * here prevents bypassing those flows while still allowing all legitimate
+ * provider-initiated transitions (on_my_way, arrived, work_started, work_in_progress,
+ * inspection_scheduled, inspection_in_progress, cancelled, etc.).
+ */
+const PROVIDER_PORTAL_BLOCKED_STATUSES = new Set(["completed", "dispute"]);
+
 // PATCH /api/provider/jobs/:id/status
 router.patch("/jobs/:id/status", async (req, res) => {
   const pid = providerId(req);
   const { status, notes } = req.body as { status: string; notes?: string };
+
+  if (!status || typeof status !== "string") {
+    res.status(400).json({ error: "status is required" });
+    return;
+  }
+
+  if (PROVIDER_PORTAL_BLOCKED_STATUSES.has(status)) {
+    res.status(400).json({
+      error: `'${status}' cannot be set via the status endpoint. Use the dedicated completion or dispute workflow instead.`,
+    });
+    return;
+  }
+
   const [job] = await db.select().from(jobsTable).where(and(eq(jobsTable.id, req.params.id), eq(jobsTable.providerId, pid))).limit(1);
   if (!job) { res.status(404).json({ error: "Job not found" }); return; }
+
+  // Guard against mutating jobs that are already in a terminal state
+  if (PROVIDER_PORTAL_BLOCKED_STATUSES.has(job.status) || job.status === "cancelled") {
+    res.status(409).json({ error: `Cannot update status — job is already in terminal state: ${job.status}` });
+    return;
+  }
+
   await db.update(jobsTable).set({ status }).where(eq(jobsTable.id, job.id));
   await db.insert(jobStatusHistoryTable).values({ id: generateId(), jobId: job.id, status, notes, changedBy: pid });
 
@@ -1294,6 +1324,29 @@ router.patch("/jobs/:id/status", async (req, res) => {
     } catch (err) {
       // Non-fatal — status update already succeeded
     }
+  }
+
+  // Post system events for status transitions that have customer-visible meaning.
+  // Quick-update statuses (on_my_way, arrived, work_started) post to both sides so
+  // customers receive a friendly notification regardless of whether the provider
+  // triggered the update from the chat action menu or the provider portal.
+  const PROVIDER_STATUS_MESSAGES: Record<string, { internal: string; customer: string; level: "silent" | "normal" }> = {
+    on_my_way: { internal: "Status — On My Way", customer: "Your provider is on the way", level: "silent" },
+    arrived: { internal: "Status — Arrived", customer: "Your provider has arrived at the property", level: "silent" },
+    work_started: { internal: "Status — Work Started", customer: "Work has begun on your request", level: "silent" },
+    cancelled: { internal: "Status — Job Cancelled", customer: "The provider has cancelled this job. Our team will be in touch.", level: "normal" },
+  };
+  const statusMsg = PROVIDER_STATUS_MESSAGES[status];
+  if (statusMsg) {
+    publishJobEvent({
+      requestId: job.requestId,
+      providerId: pid,
+      side: "both",
+      eventKey: `provider_status:${job.id}:${status}:${Date.now()}`,
+      body: statusMsg.customer,
+      providerBody: statusMsg.internal,
+      notificationLevel: statusMsg.level,
+    }).catch(() => {});
   }
 
   res.json({ status, message: "Status updated" });

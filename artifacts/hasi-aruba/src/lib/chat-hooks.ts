@@ -190,14 +190,17 @@ export function useSetMute(
   });
 }
 
-// ── Conversation actions (status change) ──────────────────────────────────────
-
+export type ConversationActionPayload =
+  | { type: 'status'; status: string }
+  | { type: 'labor_update'; amount: number }
+  | { type: 'schedule'; datetime: string; notes?: string }
+  | { type: 'approval'; action: 'request' | 'approve' | 'reject' };
 export function useConversationAction(
   conversationId: string | null,
   headers?: Record<string, string>,
 ) {
   return useMutation({
-    mutationFn: async (payload: { type: 'status'; status: string }) => {
+    mutationFn: async (payload: ConversationActionPayload) => {
       if (!conversationId) throw new Error('No conversation');
       if (payload.type === 'status') {
         return apiFetch<{ ok: boolean; status: string }>(
@@ -206,7 +209,28 @@ export function useConversationAction(
           headers,
         );
       }
-      throw new Error(`Unknown action type: ${payload.type}`);
+      if (payload.type === 'labor_update') {
+        return apiFetch<{ ok: boolean; amount: number }>(
+          `/api/jobs/${conversationId}/actions/labor_update`,
+          { method: 'POST', body: JSON.stringify({ amount: payload.amount }) },
+          headers,
+        );
+      }
+      if (payload.type === 'schedule') {
+        return apiFetch<{ ok: boolean; appointmentAt: string }>(
+          `/api/jobs/${conversationId}/actions/schedule`,
+          { method: 'POST', body: JSON.stringify({ datetime: payload.datetime, notes: payload.notes }) },
+          headers,
+        );
+      }
+      if (payload.type === 'approval') {
+        return apiFetch<{ ok: boolean; action: string; newStatus: string }>(
+          `/api/jobs/${conversationId}/actions/approval`,
+          { method: 'POST', body: JSON.stringify({ action: payload.action }) },
+          headers,
+        );
+      }
+      throw new Error(`Unknown action type: ${(payload as { type: string }).type}`);
     },
   });
 }

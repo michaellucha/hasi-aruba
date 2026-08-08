@@ -4,21 +4,30 @@ import {
   X,
   Activity,
   StickyNote,
-  CheckCircle,
   Car,
   MapPin,
   Wrench,
+  DollarSign,
+  CalendarClock,
+  ThumbsUp,
+  ThumbsDown,
+  HelpCircle,
+  ArrowLeft,
 } from 'lucide-react';
 import { useI18n } from '@/contexts/i18n-context';
 
 export type ChatAction =
   | { type: 'change_status'; status: string; label: string }
   | { type: 'toggle_internal_note' }
-  | { type: 'request_labor_update' };
+  | { type: 'labor_update'; amount: number }
+  | { type: 'schedule'; datetime: string; notes?: string }
+  | { type: 'approval_request' }
+  | { type: 'approve' }
+  | { type: 'reject' };
 
 interface ChatActionMenuProps {
   senderRole: 'provider' | 'admin';
-  /** Current job status — determines which provider status options to show */
+  /** Current job/request status — determines which provider status options and approval actions to show */
   jobStatus?: string | null;
   /** Whether internal note mode is currently on */
   isInternalNote?: boolean;
@@ -55,6 +64,14 @@ const ADMIN_STATUS_OPTIONS: Array<{ status: string; label: string }> = [
   { status: 'issue_reported', label: 'Issue reported' },
 ];
 
+// Statuses where approval-related admin actions make sense
+const APPROVAL_ELIGIBLE_STATUSES = new Set([
+  'work_in_progress', 'provider_selected', 'completion_pending',
+  'inspection_completed', 'inspection_scheduled',
+]);
+
+type MenuView = 'list' | 'labor_input' | 'schedule_input';
+
 export function ChatActionMenu({
   senderRole,
   jobStatus,
@@ -65,6 +82,10 @@ export function ChatActionMenu({
 }: ChatActionMenuProps) {
   const { t } = useI18n();
   const [open, setOpen] = useState(false);
+  const [view, setView] = useState<MenuView>('list');
+  const [laborAmount, setLaborAmount] = useState('');
+  const [scheduleDate, setScheduleDate] = useState('');
+  const [scheduleNotes, setScheduleNotes] = useState('');
   const menuRef = useRef<HTMLDivElement>(null);
 
   // Close on outside click
@@ -72,16 +93,37 @@ export function ChatActionMenu({
     if (!open) return;
     const handler = (e: MouseEvent) => {
       if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
-        setOpen(false);
+        handleClose();
       }
     };
     document.addEventListener('mousedown', handler);
     return () => document.removeEventListener('mousedown', handler);
   }, [open]);
 
-  const handleAction = (action: ChatAction) => {
+  const handleClose = () => {
     setOpen(false);
+    setView('list');
+    setLaborAmount('');
+    setScheduleDate('');
+    setScheduleNotes('');
+  };
+
+  const handleAction = (action: ChatAction) => {
+    handleClose();
     onAction(action);
+  };
+
+  const handleLaborSubmit = () => {
+    const parsed = parseFloat(laborAmount.replace(',', '.'));
+    if (!isFinite(parsed) || parsed <= 0) return;
+    handleClose();
+    onAction({ type: 'labor_update', amount: parsed });
+  };
+
+  const handleScheduleSubmit = () => {
+    if (!scheduleDate) return;
+    handleClose();
+    onAction({ type: 'schedule', datetime: scheduleDate, notes: scheduleNotes.trim() || undefined });
   };
 
   // Build action list based on role
@@ -108,6 +150,14 @@ export function ChatActionMenu({
           action: { type: 'change_status', status: opt.status, label: opt.label },
         });
       }
+
+      // "Update estimate" — provider can update the job's estimated amount
+      actions.push({
+        id: 'labor_update',
+        label: 'Update estimate',
+        icon: <DollarSign className="h-4 w-4" />,
+        action: { type: 'labor_update', amount: 0 }, // placeholder; actual value from inline input
+      });
     }
   }
 
@@ -121,8 +171,8 @@ export function ChatActionMenu({
       className: isInternalNote ? 'text-amber-600' : undefined,
     });
 
-    // Admin: status options only for marketplace conversations
     if (conversationType === 'marketplace') {
+      // Status actions
       for (const opt of ADMIN_STATUS_OPTIONS) {
         actions.push({
           id: `status_${opt.status}`,
@@ -131,16 +181,63 @@ export function ChatActionMenu({
           action: { type: 'change_status', status: opt.status, label: opt.label },
         });
       }
+
+      // Schedule appointment
+      actions.push({
+        id: 'schedule',
+        label: 'Schedule appointment',
+        icon: <CalendarClock className="h-4 w-4" />,
+        action: { type: 'schedule', datetime: '' }, // placeholder; actual value from inline input
+      });
+
+      // Approval actions — conditional on current job status
+      if (jobStatus === 'completion_pending') {
+        // Customer has been asked to confirm — admin can now approve or reject
+        actions.push({
+          id: 'approve',
+          label: 'Mark approved',
+          icon: <ThumbsUp className="h-4 w-4" />,
+          action: { type: 'approve' },
+          className: 'text-green-600',
+        });
+        actions.push({
+          id: 'reject',
+          label: 'Mark rejected',
+          icon: <ThumbsDown className="h-4 w-4" />,
+          action: { type: 'reject' },
+          className: 'text-destructive',
+        });
+      } else if (APPROVAL_ELIGIBLE_STATUSES.has(jobStatus ?? '')) {
+        actions.push({
+          id: 'approval_request',
+          label: 'Request approval',
+          icon: <HelpCircle className="h-4 w-4" />,
+          action: { type: 'approval_request' },
+        });
+      }
     }
   }
 
   if (actions.length === 0) return null;
 
+  // Handlers for items that open an inline form instead of firing immediately
+  const handleItemClick = (item: ActionItem) => {
+    if (item.id === 'labor_update') {
+      setView('labor_input');
+      return;
+    }
+    if (item.id === 'schedule') {
+      setView('schedule_input');
+      return;
+    }
+    handleAction(item.action);
+  };
+
   return (
     <div className="relative" ref={menuRef}>
       <button
         type="button"
-        onClick={() => setOpen((v) => !v)}
+        onClick={() => { setOpen((v) => !v); setView('list'); }}
         disabled={disabled}
         className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full border transition-colors disabled:opacity-40 ${
           open
@@ -153,23 +250,93 @@ export function ChatActionMenu({
       </button>
 
       {open && (
-        <div className="absolute bottom-full mb-2 left-0 z-40 w-52 rounded-xl bg-card border shadow-lg overflow-hidden">
-          <div className="px-3 py-2 border-b">
+        <div className="absolute bottom-full mb-2 left-0 z-40 w-60 rounded-xl bg-card border shadow-lg overflow-hidden">
+          {/* Header */}
+          <div className="flex items-center gap-2 px-3 py-2 border-b">
+            {view !== 'list' && (
+              <button
+                type="button"
+                onClick={() => setView('list')}
+                className="text-muted-foreground hover:text-foreground"
+              >
+                <ArrowLeft className="h-4 w-4" />
+              </button>
+            )}
             <span className="text-xs font-semibold text-muted-foreground uppercase tracking-wide">
-              {t('chat.quickActions')}
+              {view === 'list' ? t('chat.quickActions') : view === 'labor_input' ? 'Update estimate' : 'Schedule appointment'}
             </span>
           </div>
-          {actions.map((item) => (
+
+          {/* List view */}
+          {view === 'list' && actions.map((item) => (
             <button
               key={item.id}
               type="button"
-              onClick={() => handleAction(item.action)}
+              onClick={() => handleItemClick(item)}
               className={`flex items-center gap-2.5 w-full px-3.5 py-2.5 text-sm hover:bg-muted transition-colors text-left ${item.className ?? ''}`}
             >
               <span className="text-muted-foreground shrink-0">{item.icon}</span>
               {item.label}
             </button>
           ))}
+
+          {/* Labor / estimate input */}
+          {view === 'labor_input' && (
+            <div className="p-3 flex flex-col gap-2">
+              <label className="text-xs text-muted-foreground">New estimate (AWG)</label>
+              <input
+                type="number"
+                min="0.01"
+                step="0.01"
+                placeholder="e.g. 250.00"
+                value={laborAmount}
+                onChange={(e) => setLaborAmount(e.target.value)}
+                autoFocus
+                className="w-full rounded-lg border bg-background px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-primary/50"
+                onKeyDown={(e) => { if (e.key === 'Enter') handleLaborSubmit(); }}
+              />
+              <button
+                type="button"
+                onClick={handleLaborSubmit}
+                disabled={!laborAmount || parseFloat(laborAmount) <= 0}
+                className="w-full rounded-lg bg-primary text-primary-foreground py-2 text-sm font-medium disabled:opacity-40 hover:bg-primary/90 transition-colors"
+              >
+                Update estimate
+              </button>
+            </div>
+          )}
+
+          {/* Schedule input */}
+          {view === 'schedule_input' && (
+            <div className="p-3 flex flex-col gap-2">
+              <label className="text-xs text-muted-foreground">Date & time</label>
+              <input
+                type="datetime-local"
+                value={scheduleDate}
+                onChange={(e) => setScheduleDate(e.target.value)}
+                autoFocus
+                className="w-full rounded-lg border bg-background px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-primary/50"
+              />
+              <label className="text-xs text-muted-foreground">Notes (optional)</label>
+              <input
+                type="text"
+                placeholder="e.g. Bring access card"
+                value={scheduleNotes}
+                onChange={(e) => setScheduleNotes(e.target.value)}
+                maxLength={200}
+                className="w-full rounded-lg border bg-background px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-primary/50"
+                onKeyDown={(e) => { if (e.key === 'Enter') handleScheduleSubmit(); }}
+              />
+              <button
+                type="button"
+                onClick={handleScheduleSubmit}
+                disabled={!scheduleDate}
+                className="w-full rounded-lg bg-primary text-primary-foreground py-2 text-sm font-medium disabled:opacity-40 hover:bg-primary/90 transition-colors"
+              >
+                Schedule appointment
+              </button>
+            </div>
+          )}
         </div>
       )}
     </div>

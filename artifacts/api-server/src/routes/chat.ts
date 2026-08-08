@@ -28,6 +28,10 @@ import {
   requestStatusHistoryTable,
   providerProfilesTable,
   providerInvoiceTemplatesTable,
+  providerFeeEntriesTable,
+  providerResponsesTable,
+  platformSettingsTable,
+  completionConfirmationsTable,
 } from "@workspace/db";
 import { ObjectNotFoundError } from "../lib/objectStorage";
 import { eq, and, lt, sql, desc, inArray, isNull } from "drizzle-orm";
@@ -44,7 +48,10 @@ import {
   publishJobEvent,
 } from "../lib/chatService";
 import { notifyChatMessage, notify } from "../lib/notify";
-import { generateId } from "../lib/tokens";
+import { generateId, generateSecureToken } from "../lib/tokens";
+import { sendEmail, completionConfirmationEmail, reviewInvitationEmail } from "../lib/email";
+import { logAudit } from "../lib/audit";
+import { deactivateCustomerPushSubscriptions } from "../lib/notify";
 import { logger } from "../lib/logger";
 import { ObjectStorageService } from "../lib/objectStorage";
 
@@ -1389,6 +1396,25 @@ const PROVIDER_CHAT_STATUS_ALLOWLIST = new Set([
   "work_started",
 ]);
 
+/** Human-readable label pairs for provider status quick-updates.
+ *  internal = shown in the provider↔HASI conversation
+ *  customer = safe phrasing shown in the customer↔HASI conversation
+ */
+const PROVIDER_STATUS_LABELS: Record<string, { internal: string; customer: string }> = {
+  on_my_way: {
+    internal: "Status — On My Way",
+    customer: "Your provider is on the way",
+  },
+  arrived: {
+    internal: "Status — Arrived",
+    customer: "Your provider has arrived at the property",
+  },
+  work_started: {
+    internal: "Status — Work Started",
+    customer: "Work has begun on your request",
+  },
+};
+
 /**
  * Statuses an admin/staff can set from within the chat composer.
  * Terminal states (completed, cancelled) and confirmation-requiring states
@@ -1402,6 +1428,37 @@ const ADMIN_CHAT_STATUS_ALLOWLIST = new Set([
   "work_in_progress",
   "issue_reported",
 ]);
+
+/** Human-readable label pairs for admin status updates.
+ *  internal = shown in provider↔HASI conversation (more detailed)
+ *  customer = safe phrasing for customer↔HASI conversation
+ */
+const ADMIN_STATUS_LABELS: Record<string, { internal: string; customer: string }> = {
+  under_review: {
+    internal: "Status — Under Review",
+    customer: "Your request is being reviewed by our team",
+  },
+  options_available: {
+    internal: "Status — Options Available",
+    customer: "Your provider options are now ready for you to review",
+  },
+  provider_selected: {
+    internal: "Status — Provider Selected",
+    customer: "A provider has been selected for your request",
+  },
+  inspection_scheduled: {
+    internal: "Status — Inspection Scheduled",
+    customer: "An inspection has been scheduled for your request",
+  },
+  work_in_progress: {
+    internal: "Status — Work In Progress",
+    customer: "Work is now in progress on your request",
+  },
+  issue_reported: {
+    internal: "Status — Issue Reported",
+    customer: "An issue has been noted with your request. Our team is looking into it",
+  },
+};
 
 /**
  * POST /api/jobs/:conversationId/actions/status
@@ -1457,7 +1514,20 @@ router.post("/:jobId/actions/status", async (req: Request, res: Response) => {
       return;
     }
 
-    await db.update(jobsTable).set({ status }).where(eq(jobsTable.id, job.id));
+    // Use a conditional update so terminal jobs are never reopened — returns
+    // empty array if job is already completed, disputed, or cancelled.
+    const CHAT_TERMINAL = ["completed", "dispute", "cancelled"];
+    const updated = await db
+      .update(jobsTable)
+      .set({ status })
+      .where(and(eq(jobsTable.id, job.id), sql`${jobsTable.status} NOT IN ('completed','dispute','cancelled')`))
+      .returning({ id: jobsTable.id });
+
+    if (updated.length === 0) {
+      res.status(409).json({ error: `Cannot update status — job is in a terminal state (${job.status}) and cannot be changed.` });
+      return;
+    }
+
     await db.insert(jobStatusHistoryTable).values({
       id: generateId(),
       jobId: job.id,
@@ -1465,13 +1535,19 @@ router.post("/:jobId/actions/status", async (req: Request, res: Response) => {
       changedBy: ctx.caller.providerId,
     });
 
-    // Post system event to the provider-side conversation
+    const labels = PROVIDER_STATUS_LABELS[status] ?? {
+      internal: `Status — ${status.replace(/_/g, " ")}`,
+      customer: `Your provider status has been updated`,
+    };
+
+    // Post to both sides: provider sees internal label, customer sees friendly message
     publishJobEvent({
       requestId: conv.requestId,
       providerId: ctx.caller.providerId,
-      side: "provider",
+      side: "both",
       eventKey: `status_chat:${job.id}:${status}:${Date.now()}`,
-      body: `Status updated: ${status.replace(/_/g, " ")}`,
+      body: labels.customer,
+      providerBody: labels.internal,
       notificationLevel: "silent",
     }).catch(() => {});
 
@@ -1500,11 +1576,17 @@ router.post("/:jobId/actions/status", async (req: Request, res: Response) => {
       changedBy: ctx.caller.userId ?? "admin",
     });
 
+    const adminLabels = ADMIN_STATUS_LABELS[status] ?? {
+      internal: `Status — ${status.replace(/_/g, " ")}`,
+      customer: `Your request status has been updated`,
+    };
+
     publishJobEvent({
       requestId: conv.requestId,
       side: "both",
       eventKey: `admin_status_chat:${conv.requestId}:${status}:${Date.now()}`,
-      body: `Request status: ${status.replace(/_/g, " ")}`,
+      body: adminLabels.customer,
+      providerBody: adminLabels.internal,
       notificationLevel: "silent",
     }).catch(() => {});
 
@@ -1513,6 +1595,509 @@ router.post("/:jobId/actions/status", async (req: Request, res: Response) => {
   }
 
   res.status(403).json({ error: "Action not permitted for your role in this conversation." });
+});
+
+/**
+ * POST /api/jobs/:jobId/actions/labor_update
+ * Provider: update the estimated job amount and post a system event.
+ * Body: { amount: number }
+ * Only marketplace conversations are supported.
+ */
+router.post("/:jobId/actions/labor_update", async (req: Request, res: Response) => {
+  const ctx = await authorizeConversation(req, res);
+  if (!ctx) return;
+
+  if (ctx.caller.role !== "provider" || !ctx.caller.providerId) {
+    res.status(403).json({ error: "Only providers can update the job estimate" });
+    return;
+  }
+
+  const conv = ctx.conversation;
+  if (!conv.requestId) {
+    res.status(400).json({ error: "Estimate updates are only available for marketplace conversations" });
+    return;
+  }
+
+  const { amount } = req.body as { amount?: unknown };
+  const parsed = Number(amount);
+  if (!isFinite(parsed) || parsed <= 0) {
+    res.status(400).json({ error: "amount must be a positive number" });
+    return;
+  }
+
+  const [job] = await db
+    .select({ id: jobsTable.id, status: jobsTable.status })
+    .from(jobsTable)
+    .where(
+      and(
+        eq(jobsTable.requestId, conv.requestId),
+        eq(jobsTable.providerId, ctx.caller.providerId),
+      ),
+    )
+    .limit(1);
+
+  if (!job) {
+    res.status(404).json({ error: "Job not found for this provider in this conversation" });
+    return;
+  }
+
+  // Update the job's final price estimate
+  await db.update(jobsTable).set({ finalPrice: parsed }).where(eq(jobsTable.id, job.id));
+
+  const formatted = new Intl.NumberFormat("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(parsed);
+
+  publishJobEvent({
+    requestId: conv.requestId,
+    providerId: ctx.caller.providerId,
+    side: "provider",
+    eventKey: `labor_update:${job.id}:${Date.now()}`,
+    body: `Estimate Updated — AWG ${formatted}`,
+    notificationLevel: "normal",
+  }).catch(() => {});
+
+  res.json({ ok: true, amount: parsed });
+});
+
+/**
+ * POST /api/jobs/:jobId/actions/schedule
+ * Admin: set or update the appointment datetime on the job.
+ * Body: { datetime: string (ISO), notes?: string }
+ * Only marketplace conversations are supported.
+ */
+router.post("/:jobId/actions/schedule", async (req: Request, res: Response) => {
+  const ctx = await authorizeConversation(req, res);
+  if (!ctx) return;
+
+  if (ctx.caller.role !== "admin" && ctx.caller.role !== "staff") {
+    res.status(403).json({ error: "Only admins can schedule appointments via chat" });
+    return;
+  }
+
+  const conv = ctx.conversation;
+  if (!conv.requestId) {
+    res.status(400).json({ error: "Appointment scheduling via chat is only available for marketplace conversations" });
+    return;
+  }
+
+  const { datetime, notes } = req.body as { datetime?: string; notes?: string };
+  if (!datetime || typeof datetime !== "string") {
+    res.status(400).json({ error: "datetime is required (ISO 8601 string)" });
+    return;
+  }
+
+  const appointmentAt = new Date(datetime);
+  if (isNaN(appointmentAt.getTime())) {
+    res.status(400).json({ error: "datetime must be a valid ISO 8601 date-time string" });
+    return;
+  }
+
+  const [job] = await db
+    .select({ id: jobsTable.id, providerId: jobsTable.providerId })
+    .from(jobsTable)
+    .where(
+      and(
+        eq(jobsTable.requestId, conv.requestId),
+        sql`${jobsTable.status} NOT IN ('completed', 'cancelled')`,
+      ),
+    )
+    .limit(1);
+
+  if (!job) {
+    res.status(404).json({ error: "No active job found for this conversation" });
+    return;
+  }
+
+  await db.update(jobsTable).set({
+    proposedAppointmentAt: appointmentAt,
+    appointmentNotes: notes?.trim() ?? null,
+    appointmentConfirmedAt: null,
+    appointmentChangeRequestedAt: null,
+  }).where(eq(jobsTable.id, job.id));
+
+  // Format for display: "Mon, Jan 15 at 9:00 AM"
+  const formatted = appointmentAt.toLocaleString("en-US", {
+    weekday: "short", month: "short", day: "numeric",
+    hour: "numeric", minute: "2-digit", hour12: true,
+    timeZone: "America/Aruba",
+  });
+
+  publishJobEvent({
+    requestId: conv.requestId,
+    providerId: job.providerId ?? undefined,
+    side: "both",
+    eventKey: `schedule_chat:${job.id}:${Date.now()}`,
+    body: `Appointment scheduled for ${formatted}`,
+    providerBody: `Appointment Scheduled — ${formatted}`,
+    notificationLevel: "normal",
+  }).catch(() => {});
+
+  res.json({ ok: true, appointmentAt: appointmentAt.toISOString() });
+});
+
+/**
+ * POST /api/jobs/:jobId/actions/approval
+ * Admin: request customer approval (→ completion_pending), approve (→ completed),
+ * or reject (→ issue_reported) a marketplace job via chat.
+ * Body: { action: 'request' | 'approve' | 'reject' }
+ *
+ * All three actions synchronize both jobsTable and customerRequestsTable atomically
+ * and guard invalid source states. "approve" runs the same canonical confirmation
+ * flow as POST /api/admin/jobs/:id/confirm (fee entry, review token, push deactivation).
+ * "request" generates a fresh confirmationToken and sends the completion email so the
+ * customer receives the standard confirmation link.
+ *
+ * Only marketplace conversations are supported; direct assignments have a dedicated flow.
+ */
+router.post("/:jobId/actions/approval", async (req: Request, res: Response) => {
+  const ctx = await authorizeConversation(req, res);
+  if (!ctx) return;
+
+  if (ctx.caller.role !== "admin" && ctx.caller.role !== "staff") {
+    res.status(403).json({ error: "Only admins can perform approval actions" });
+    return;
+  }
+
+  const conv = ctx.conversation;
+  if (!conv.requestId) {
+    res.status(400).json({ error: "Approval actions via chat are only available for marketplace conversations" });
+    return;
+  }
+
+  const { action } = req.body as { action?: string };
+  if (!action || !["request", "approve", "reject"].includes(action)) {
+    res.status(400).json({ error: "action must be one of: request, approve, reject" });
+    return;
+  }
+
+  // Load current state of both records so we can guard invalid transitions
+  const [request] = await db
+    .select()
+    .from(customerRequestsTable)
+    .where(eq(customerRequestsTable.id, conv.requestId))
+    .limit(1);
+  if (!request) {
+    res.status(404).json({ error: "Request not found" });
+    return;
+  }
+
+  // Find the active (non-cancelled, non-terminal) job for this request
+  const [job] = await db
+    .select()
+    .from(jobsTable)
+    .where(
+      and(
+        eq(jobsTable.requestId, conv.requestId),
+        sql`${jobsTable.status} NOT IN ('cancelled', 'dispute')`,
+      ),
+    )
+    .orderBy(desc(jobsTable.createdAt))
+    .limit(1);
+  if (!job) {
+    res.status(404).json({ error: "No active job found for this request" });
+    return;
+  }
+
+  const TERMINAL = ["completed", "dispute", "cancelled"];
+
+  // ── "request" — admin manually triggers the completion confirmation flow ───────
+  if (action === "request") {
+    if (TERMINAL.includes(job.status)) {
+      res.status(409).json({ error: `Cannot request approval — job is already in terminal state: ${job.status}` });
+      return;
+    }
+
+    const confirmationToken = generateSecureToken();
+    const now = new Date();
+
+    // Atomically update both records
+    let requestAlreadyProcessed = false;
+
+    await db.transaction(async (tx) => {
+      const jobUpdated = await tx
+        .update(jobsTable)
+        .set({ status: "completion_pending", completionPendingAt: now })
+        .where(and(eq(jobsTable.id, job.id), sql`${jobsTable.status} NOT IN ('completed','dispute','cancelled','completion_pending')`))
+        .returning({ id: jobsTable.id });
+
+      if (jobUpdated.length === 0) {
+        requestAlreadyProcessed = true;
+        return;
+      }
+
+      await tx
+        .update(customerRequestsTable)
+        .set({ status: "completion_pending", confirmationToken })
+        .where(eq(customerRequestsTable.id, request.id));
+
+      await tx.insert(jobStatusHistoryTable).values({
+        id: generateId(),
+        jobId: job.id,
+        status: "completion_pending",
+        changedBy: ctx.caller.userId ?? "admin",
+      });
+
+      await tx.insert(requestStatusHistoryTable).values({
+        id: generateId(),
+        requestId: request.id,
+        status: "completion_pending",
+        changedBy: ctx.caller.userId ?? "admin",
+      });
+    });
+
+    if (requestAlreadyProcessed) {
+      res.status(409).json({ error: "Job is already in a terminal or completion_pending state" });
+      return;
+    }
+
+    // Send completion confirmation email (non-fatal)
+    try {
+      const [settings] = await db
+        .select()
+        .from(platformSettingsTable)
+        .where(eq(platformSettingsTable.id, "singleton"))
+        .limit(1);
+      const publicUrl = (settings as any)?.hasiPublicUrl ?? "https://hasiaruba.com";
+      const confirmUrl = `${publicUrl}/confirm/${confirmationToken}`;
+      const lang = (request.preferredLanguage as "en" | "es") ?? "en";
+      const [providerProfile] = job.providerId
+        ? await db.select({ displayName: providerProfilesTable.displayName }).from(providerProfilesTable).where(eq(providerProfilesTable.id, job.providerId)).limit(1)
+        : [{ displayName: "Your provider" }];
+      if (request.email) {
+        const html = completionConfirmationEmail(
+          lang,
+          request.requestNumber,
+          providerProfile?.displayName ?? "Your provider",
+          job.finalPrice ?? 0,
+          confirmUrl,
+        );
+        await sendEmail({
+          to: request.email,
+          subject: lang === "es" ? "Confirma que el trabajo fue completado" : "Confirm work completion",
+          html,
+        });
+      }
+    } catch { /* non-fatal — state has already been committed */ }
+
+    publishJobEvent({
+      requestId: request.id,
+      providerId: job.providerId ?? undefined,
+      side: "both",
+      eventKey: `approval_request_chat:${job.id}:${Date.now()}`,
+      body: "Your job is complete! Please check your email to review and confirm.",
+      providerBody: "Approval Requested — customer confirmation email sent",
+      notificationLevel: "critical",
+    }).catch(() => {});
+
+    res.json({ ok: true, action, newStatus: "completion_pending" });
+    return;
+  }
+
+  // ── "approve" — admin directly confirms completion (canonical confirm flow) ────
+  if (action === "approve") {
+    // Both job and request must be in completion_pending — approve/reject only make
+    // sense after the completion confirmation flow has been started.
+    if (job.status !== "completion_pending" || request.status !== "completion_pending") {
+      res.status(409).json({
+        error: `Cannot approve — job must be in completion_pending state (current: job=${job.status}, request=${request.status})`,
+      });
+      return;
+    }
+
+    // Look up fee from the provider's pricing snapshot (same as admin confirm endpoint)
+    const [response] = job.responseId
+      ? await db
+          .select({ estimatedHasiFee: providerResponsesTable.estimatedHasiFee, pricingSnapshotJson: providerResponsesTable.pricingSnapshotJson })
+          .from(providerResponsesTable)
+          .where(eq(providerResponsesTable.id, job.responseId))
+          .limit(1)
+      : [null];
+
+    let amountOwedToHasi = response?.estimatedHasiFee ?? 0;
+    if (response?.pricingSnapshotJson) {
+      try {
+        const snap = JSON.parse(response.pricingSnapshotJson) as { amountDueToHasi?: number };
+        if (typeof snap.amountDueToHasi === "number") amountOwedToHasi = snap.amountDueToHasi;
+      } catch { /* use estimatedHasiFee */ }
+    }
+
+    let alreadyCompleted = false;
+    let reviewToken: string | null = null;
+
+    await db.transaction(async (tx) => {
+      const updated = await tx
+        .update(jobsTable)
+        .set({ status: "completed", completedAt: new Date(), feeConfirmed: true })
+        .where(and(eq(jobsTable.id, job.id), eq(jobsTable.status, "completion_pending")))
+        .returning({ id: jobsTable.id });
+
+      if (updated.length === 0) {
+        alreadyCompleted = true;
+        return;
+      }
+
+      // Canonical completion confirmation record — isManualConfirmation distinguishes
+      // admin-initiated approvals from customer self-confirmation
+      await tx.insert(completionConfirmationsTable).values({
+        id: generateId(),
+        jobId: job.id,
+        outcome: "confirmed",
+        confirmedFinalPrice: job.finalPrice ?? 0,
+        confirmedAt: new Date(),
+        isManualConfirmation: true,
+        manualConfirmReason: "admin approved via chat action",
+      });
+
+      if (amountOwedToHasi > 0 && job.providerId) {
+        await tx.insert(providerFeeEntriesTable).values({
+          id: generateId(),
+          providerId: job.providerId,
+          jobId: job.id,
+          entryType: "hasi_fee",
+          amountAwg: amountOwedToHasi,
+          isBilled: false,
+          description: "Hasi platform fee — admin approved via chat",
+        });
+      }
+
+      reviewToken = generateSecureToken();
+      await tx.update(customerRequestsTable)
+        .set({ status: "completed", reviewToken })
+        .where(eq(customerRequestsTable.id, request.id));
+
+      await tx.insert(jobStatusHistoryTable).values({
+        id: generateId(),
+        jobId: job.id,
+        status: "completed",
+        changedBy: ctx.caller.userId ?? "admin",
+      });
+
+      await tx.insert(requestStatusHistoryTable).values({
+        id: generateId(),
+        requestId: request.id,
+        status: "completed",
+        changedBy: ctx.caller.userId ?? "admin",
+      });
+    });
+
+    if (alreadyCompleted) {
+      res.json({ ok: true, action, newStatus: "completed", alreadyCompleted: true });
+      return;
+    }
+
+    await logAudit({
+      actor: ctx.caller.userId ?? "admin",
+      actorRole: "admin",
+      action: "approve_job_via_chat",
+      entityType: "job",
+      entityId: job.id,
+      description: "Admin approved job completion via chat action",
+    });
+
+    deactivateCustomerPushSubscriptions(request.id).catch(() => {});
+
+    // Send review invitation (non-fatal)
+    if (reviewToken && request.email) {
+      try {
+        const [settings] = await db.select().from(platformSettingsTable).where(eq(platformSettingsTable.id, "singleton")).limit(1);
+        const publicUrl = (settings as any)?.hasiPublicUrl ?? "https://hasiaruba.com";
+        const lang = (request.preferredLanguage as "en" | "es") ?? "en";
+        const reviewUrl = `${publicUrl}/review/${reviewToken}`;
+        const [providerProfile] = job.providerId
+          ? await db.select({ displayName: providerProfilesTable.displayName }).from(providerProfilesTable).where(eq(providerProfilesTable.id, job.providerId)).limit(1)
+          : [{ displayName: "Provider" }];
+        const html = reviewInvitationEmail(lang, request.requestNumber, providerProfile?.displayName ?? "Provider", reviewUrl);
+        await sendEmail({ to: request.email, subject: lang === "es" ? "Deja tu reseña" : "Leave your review", html });
+      } catch { /* non-fatal */ }
+    }
+
+    publishJobEvent({
+      requestId: request.id,
+      providerId: job.providerId ?? undefined,
+      side: "both",
+      eventKey: `approved_chat:${job.id}:${Date.now()}`,
+      body: "Your job has been marked as complete. Thank you for using Hasi!",
+      providerBody: "Job Approved — marked as complete by admin",
+      notificationLevel: "normal",
+    }).catch(() => {});
+
+    res.json({ ok: true, action, newStatus: "completed" });
+    return;
+  }
+
+  // ── "reject" — admin marks the job as issue_reported ─────────────────────────
+  if (action === "reject") {
+    // Must be in completion_pending — rejection is a response to a pending confirmation request
+    if (job.status !== "completion_pending" || request.status !== "completion_pending") {
+      res.status(409).json({
+        error: `Cannot reject — job must be in completion_pending state (current: job=${job.status}, request=${request.status})`,
+      });
+      return;
+    }
+
+    // Canonical pattern: job → "dispute", request → "issue_reported" (mirrors /confirm/:token flow)
+    let rejectAlreadyProcessed = false;
+
+    await db.transaction(async (tx) => {
+      const jobUpdated = await tx
+        .update(jobsTable)
+        .set({ status: "dispute" })
+        .where(and(eq(jobsTable.id, job.id), eq(jobsTable.status, "completion_pending")))
+        .returning({ id: jobsTable.id });
+
+      if (jobUpdated.length === 0) {
+        rejectAlreadyProcessed = true;
+        return;
+      }
+
+      // Canonical completion confirmation record for the rejection outcome
+      await tx.insert(completionConfirmationsTable).values({
+        id: generateId(),
+        jobId: job.id,
+        outcome: "issue",
+        confirmedFinalPrice: job.finalPrice ?? 0,
+        confirmedAt: new Date(),
+        isManualConfirmation: true,
+        manualConfirmReason: "admin rejected via chat action",
+      });
+
+      await tx
+        .update(customerRequestsTable)
+        .set({ status: "issue_reported" })
+        .where(eq(customerRequestsTable.id, request.id));
+
+      await tx.insert(jobStatusHistoryTable).values({
+        id: generateId(),
+        jobId: job.id,
+        status: "dispute",
+        changedBy: ctx.caller.userId ?? "admin",
+      });
+
+      await tx.insert(requestStatusHistoryTable).values({
+        id: generateId(),
+        requestId: request.id,
+        status: "issue_reported",
+        changedBy: ctx.caller.userId ?? "admin",
+      });
+    });
+
+    if (rejectAlreadyProcessed) {
+      res.status(409).json({ error: "Job is no longer in completion_pending state — concurrent request may have already processed this transition" });
+      return;
+    }
+
+    publishJobEvent({
+      requestId: request.id,
+      providerId: job.providerId ?? undefined,
+      side: "both",
+      eventKey: `rejected_chat:${job.id}:${Date.now()}`,
+      body: "An issue has been reported with your job. Our team will be in touch shortly.",
+      providerBody: "Job Rejected — issue reported by admin",
+      notificationLevel: "normal",
+    }).catch(() => {});
+
+    res.json({ ok: true, action, newStatus: "dispute" });
+    return;
+  }
 });
 
 /**
