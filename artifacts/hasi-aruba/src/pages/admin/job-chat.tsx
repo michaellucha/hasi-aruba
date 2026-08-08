@@ -45,6 +45,18 @@ const API = import.meta.env.BASE_URL.replace(/\/$/, '');
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
+interface LuchaProperty {
+  id: string;
+  name: string;
+  address: string;
+  mapLink: string | null;
+}
+
+interface AssignmentContext {
+  mapLink: string | null;
+  luchaProperty: LuchaProperty | null;
+}
+
 interface Report {
   id: string;
   messageId: string;
@@ -145,6 +157,9 @@ export default function AdminJobChatPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
+  // ── Assignment context (map link + Lucha property for direct convs) ───────────
+  const [assignmentCtx, setAssignmentCtx] = useState<AssignmentContext | null>(null);
+
   // ── UI state ─────────────────────────────────────────────────────────────────
   const [showAccessModal, setShowAccessModal] = useState(false);
   const [accessReason, setAccessReason] = useState('');
@@ -161,6 +176,26 @@ export default function AdminJobChatPage() {
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const json = await res.json() as ConversationData;
       setData(json);
+
+      // If this is a direct assignment conversation, fetch the assignment context
+      // in parallel (fire-and-forget — share options simply won't appear if it fails)
+      if (json.conversation.directAssignmentId) {
+        fetch(`${API}/api/admin/direct/assignments/${json.conversation.directAssignmentId}`, {
+          headers: authHeaders,
+        })
+          .then((r) => r.ok ? r.json() : null)
+          .then((a: { mapLink?: string | null; luchaProperty?: LuchaProperty | null } | null) => {
+            if (a) {
+              setAssignmentCtx({
+                mapLink: a.mapLink ?? null,
+                luchaProperty: a.luchaProperty
+                  ? { id: a.luchaProperty.id, name: a.luchaProperty.name, address: a.luchaProperty.address, mapLink: a.luchaProperty.mapLink }
+                  : null,
+              });
+            }
+          })
+          .catch(() => {/* share options just won't appear */});
+      }
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Failed to load conversation');
     } finally {
@@ -343,6 +378,8 @@ export default function AdminJobChatPage() {
               currentSenderType="admin"
               authHeaders={authHeaders}
               conversationType={conversationType}
+              assignmentMapLink={assignmentCtx?.mapLink ?? null}
+              luchaProperty={assignmentCtx?.luchaProperty ?? null}
             />
           )}
         </div>
