@@ -225,6 +225,7 @@ export default function AdminDirectAssignmentDetailPage() {
           // fall back to the client org name only when no provider is assigned yet.
           name: data.assignedProvider?.displayName ?? data.clientOrg?.name ?? 'Provider',
           role: 'provider' as const,
+          title: conversationDiscovery.providerTitle ?? undefined,
         },
         unreadCount: 0,
         providerLogoUrl:

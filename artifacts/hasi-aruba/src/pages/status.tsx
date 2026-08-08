@@ -406,6 +406,7 @@ export default function StatusPage() {
         otherParticipant: {
           name: status?.selectedProviderName ?? 'Provider',
           role: 'provider',
+          title: conversationDiscovery.providerTitle ?? undefined,
         },
         unreadCount: status?.unreadChatMessages ?? 0,
         providerLogoUrl: conversationDiscovery.providerLogoUrl ?? null,

@@ -37,6 +37,8 @@ export interface DiscoveryResult {
   conversationStatus: 'active' | 'read_only' | 'cancelled' | string;
   /** Provider's invoice-template logo (falling back to profile logo), if any */
   providerLogoUrl?: string | null;
+  /** Provider's company/business name (falling back to display name) */
+  providerTitle?: string | null;
 }
 
 /** Conversation metadata — built locally from discovery result + page context */
@@ -49,6 +51,8 @@ export interface Conversation {
   otherParticipant: {
     name: string;
     role: 'customer' | 'provider';
+    /** Subtitle shown in the chat header (company name, "Customer", etc.) */
+    title?: string;
   };
   unreadCount?: number;
   lastReadAt?: string | null;

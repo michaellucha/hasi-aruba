@@ -118,11 +118,12 @@ const STATUS_BADGE_CLS: Record<string, string> = {
 
 // ── Helper: infer the best "other participant" label from the participant list ──
 
-function inferOtherParticipant(participants: Participant[]): { name: string; role: 'customer' | 'provider' } {
+function inferOtherParticipant(participants: Participant[]): { name: string; role: 'customer' | 'provider'; title?: string } {
   const non = participants.find((p) => p.participantType !== 'admin' && p.participantType !== 'staff');
   if (!non) return { name: 'Participant', role: 'customer' };
   const role: 'customer' | 'provider' = non.participantType === 'provider' ? 'provider' : 'customer';
-  return { name: non.displayName, role };
+  const title = role === 'customer' ? 'Customer' : undefined;
+  return { name: non.displayName, role, title };
 }
 
 // ── Main Page ─────────────────────────────────────────────────────────────────

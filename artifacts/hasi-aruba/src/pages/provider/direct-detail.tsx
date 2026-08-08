@@ -313,6 +313,7 @@ export default function ProviderDirectDetailPage() {
         otherParticipant: {
           name: data.clientOrg?.name ?? 'Organization',
           role: 'customer' as const,
+          title: 'Customer',
         },
         unreadCount: 0,
         providerLogoUrl: conversationDiscovery.providerLogoUrl ?? null,

@@ -353,13 +353,16 @@ router.get("/by-request/:requestId/conversation", async (req: Request, res: Resp
     return;
   }
 
-  // Resolve provider logo (invoice template logo → profile logo → null)
+  // Resolve provider logo (invoice template logo → profile logo → null) and business title
   let providerLogoUrl: string | null = null;
+  let providerTitle: string | null = null;
   if (conversation.providerId) {
     const [logoRow] = await db
       .select({
         invoiceLogo: providerInvoiceTemplatesTable.logoUrl,
         profileLogo: providerProfilesTable.logoUrl,
+        companyName: providerProfilesTable.companyName,
+        providerDisplayName: providerProfilesTable.displayName,
       })
       .from(providerProfilesTable)
       .leftJoin(
@@ -381,6 +384,10 @@ router.get("/by-request/:requestId/conversation", async (req: Request, res: Resp
           providerLogoUrl = null;
         }
       }
+      // Company name is the preferred subtitle; fall back to display name
+      providerTitle = (logoRow.companyName?.trim())
+        ? logoRow.companyName
+        : (logoRow.providerDisplayName ?? null);
     }
   }
 
@@ -389,6 +396,7 @@ router.get("/by-request/:requestId/conversation", async (req: Request, res: Resp
     conversationStatus: conversation.conversationStatus,
     conversationSide: conversation.conversationSide,
     providerLogoUrl,
+    providerTitle,
   });
 });
 
@@ -434,13 +442,16 @@ router.get("/by-assignment/:assignmentId/conversation", async (req: Request, res
     return;
   }
 
-  // Resolve provider logo (invoice template logo → profile logo → null)
+  // Resolve provider logo (invoice template logo → profile logo → null) and business title
   let providerLogoUrl: string | null = null;
+  let providerTitle: string | null = null;
   if (conversation.providerId) {
     const [logoRow] = await db
       .select({
         invoiceLogo: providerInvoiceTemplatesTable.logoUrl,
         profileLogo: providerProfilesTable.logoUrl,
+        companyName: providerProfilesTable.companyName,
+        providerDisplayName: providerProfilesTable.displayName,
       })
       .from(providerProfilesTable)
       .leftJoin(
@@ -460,6 +471,9 @@ router.get("/by-assignment/:assignmentId/conversation", async (req: Request, res
           providerLogoUrl = null;
         }
       }
+      providerTitle = (logoRow.companyName?.trim())
+        ? logoRow.companyName
+        : (logoRow.providerDisplayName ?? null);
     }
   }
 
@@ -467,6 +481,7 @@ router.get("/by-assignment/:assignmentId/conversation", async (req: Request, res
     conversationId: conversation.id,
     conversationStatus: conversation.conversationStatus,
     providerLogoUrl,
+    providerTitle,
   });
 });
 
@@ -1533,7 +1548,7 @@ router.get("/:jobId/participants", async (req: Request, res: Response) => {
     if (p.participantType === "provider" && p.userId) {
       displayName = providerMap.get(p.userId) ?? "Provider";
     } else if (["admin", "staff", "org_user"].includes(p.participantType)) {
-      displayName = "Hasi Staff";
+      displayName = "Hasi Admin";
     } else if (p.participantType === "customer") {
       displayName = "Customer";
     } else {

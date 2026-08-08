@@ -273,7 +273,9 @@ export function ChatHeader({ conversation, onBack, showBack, authHeaders, sender
           <p className="text-xs text-muted-foreground mt-0.5 truncate">
             {conversation.otherParticipant.name}
             {' · '}
-            <span className="capitalize">{conversation.otherParticipant.role}</span>
+            <span className="capitalize">
+              {conversation.otherParticipant.title ?? conversation.otherParticipant.role}
+            </span>
           </p>
         </div>
 

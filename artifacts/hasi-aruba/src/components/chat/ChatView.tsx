@@ -419,10 +419,10 @@ export function ChatView({
           senderName = conversation.otherParticipant.name;
         } else if (msg.senderType === 'admin' || msg.senderType === 'staff') {
           avatarUrl = null;
-          senderName = 'Hasi Staff';
+          senderName = 'Hasi Admin';
         } else if (msg.senderType === 'customer') {
           avatarUrl = null;
-          senderName = 'Customer';
+          senderName = conversation.otherParticipant.name;
         }
       }
 
