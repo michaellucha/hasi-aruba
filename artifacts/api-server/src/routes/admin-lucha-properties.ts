@@ -11,8 +11,8 @@
  *   3. Every credential-view event is audit-logged.
  */
 import { Router } from "express";
-import { db, luchaPropertiesTable, luchaPropertyCredentialsTable } from "@workspace/db";
-import { eq, ilike, or, and, sql } from "drizzle-orm";
+import { db, luchaPropertiesTable, luchaPropertyCredentialsTable, jobPropertyAccessGrantsTable, jobPropertyAccessViewsTable, directAssignmentsTable, providerProfilesTable } from "@workspace/db";
+import { eq, ilike, or, and, sql, count, inArray } from "drizzle-orm";
 import { generateId } from "../lib/tokens";
 import { logAudit } from "../lib/audit";
 import { encryptCredential, decryptCredentials } from "../lib/credential-crypto";
@@ -111,6 +111,81 @@ router.get("/", async (req, res) => {
   }
 
   res.json(rows);
+});
+
+// ─── Access Audit Log — must appear before /:id to avoid Express parameter capture ──
+
+// GET /api/admin/properties/lucha/access-audit?jobId=&propertyId=
+// Returns property access grants with view counts. No credential values.
+router.get("/access-audit", async (req, res) => {
+  const { jobId, propertyId } = req.query as Record<string, string>;
+
+  // Build filter conditions
+  const conditions: Parameters<typeof and> = [];
+  if (jobId) conditions.push(eq(jobPropertyAccessGrantsTable.jobId, jobId));
+  if (propertyId) conditions.push(eq(jobPropertyAccessGrantsTable.propertyId, propertyId));
+
+  const grants = await db
+    .select()
+    .from(jobPropertyAccessGrantsTable)
+    .where(conditions.length > 0 ? and(...conditions) : undefined)
+    .orderBy(jobPropertyAccessGrantsTable.createdAt);
+
+  if (grants.length === 0) { res.json([]); return; }
+
+  // Get view counts per grant
+  const grantIds = grants.map(g => g.id);
+  const viewCounts = await db
+    .select({
+      grantId: jobPropertyAccessViewsTable.grantId,
+      viewCount: count(jobPropertyAccessViewsTable.id),
+      lastViewedAt: sql<string>`MAX(${jobPropertyAccessViewsTable.viewedAt})`,
+    })
+    .from(jobPropertyAccessViewsTable)
+    .where(inArray(jobPropertyAccessViewsTable.grantId, grantIds))
+    .groupBy(jobPropertyAccessViewsTable.grantId);
+
+  const viewCountMap = new Map(viewCounts.map(v => [v.grantId, { count: Number(v.viewCount), lastViewedAt: v.lastViewedAt }]));
+
+  // Enrich with property names and provider names
+  const propertyIds = [...new Set(grants.map(g => g.propertyId))];
+  const providerIds = [...new Set(grants.map(g => g.assignedProviderId))];
+
+  const [properties, providers] = await Promise.all([
+    propertyIds.length > 0
+      ? db.select({ id: luchaPropertiesTable.id, name: luchaPropertiesTable.name })
+          .from(luchaPropertiesTable)
+          .where(inArray(luchaPropertiesTable.id, propertyIds))
+      : Promise.resolve([]),
+    providerIds.length > 0
+      ? db.select({ id: providerProfilesTable.id, displayName: providerProfilesTable.displayName })
+          .from(providerProfilesTable)
+          .where(inArray(providerProfilesTable.id, providerIds))
+      : Promise.resolve([]),
+  ]);
+
+  const propMap = new Map(properties.map(p => [p.id, p.name]));
+  const provMap = new Map(providers.map(p => [p.id, p.displayName]));
+
+  const result = grants.map(g => ({
+    id: g.id,
+    conversationId: g.conversationId,
+    messageId: g.messageId,
+    jobId: g.jobId,
+    propertyId: g.propertyId,
+    propertyName: propMap.get(g.propertyId) ?? g.propertyId,
+    sharedByAdminId: g.sharedByAdminId,
+    assignedProviderId: g.assignedProviderId,
+    assignedProviderName: provMap.get(g.assignedProviderId) ?? g.assignedProviderId,
+    expiresAt: g.expiresAt,
+    revokedAt: g.revokedAt,
+    revokedByAdminId: g.revokedByAdminId,
+    createdAt: g.createdAt,
+    viewCount: viewCountMap.get(g.id)?.count ?? 0,
+    lastViewedAt: viewCountMap.get(g.id)?.lastViewedAt ?? null,
+  }));
+
+  res.json(result);
 });
 
 // ─── Get single property (includes decrypted credentials — admin only) ────────

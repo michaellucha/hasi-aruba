@@ -1,7 +1,7 @@
 import { pgTable, text, boolean, timestamp, integer, index, uniqueIndex, check } from "drizzle-orm/pg-core";
 import { sql } from "drizzle-orm";
 import { customerRequestsTable, secureTokensTable } from "./requests";
-import { directAssignmentsTable } from "./direct";
+import { directAssignmentsTable, luchaPropertiesTable } from "./direct";
 
 // job_conversations — one conversation thread per job (marketplace or direct)
 // Exactly one of request_id / direct_assignment_id is set; job_type discriminates.
@@ -170,6 +170,45 @@ export const conversationMutesTable = pgTable("conversation_mutes", {
   uniqueIndex("conversation_mutes_conversation_participant_idx").on(t.conversationId, t.participantId),
 ]);
 
+// job_property_access_grants — tracks when an admin shares Lucha property credentials
+// with a provider via a chat message. Credentials are NEVER stored here; only metadata.
+// When revokedAt is set or expiresAt has passed, the provider can no longer retrieve
+// credentials via the dedicated endpoint.
+export const jobPropertyAccessGrantsTable = pgTable("job_property_access_grants", {
+  id: text("id").primaryKey(),
+  /** FK to the conversation the share card lives in */
+  conversationId: text("conversation_id").notNull().references(() => jobConversationsTable.id, { onDelete: "cascade" }),
+  /** FK to the job_messages row displaying the card */
+  messageId: text("message_id").notNull().references(() => jobMessagesTable.id, { onDelete: "cascade" }),
+  /** FK to direct_assignments */
+  jobId: text("job_id").notNull(),
+  /** FK to lucha_properties */
+  propertyId: text("property_id").notNull().references(() => luchaPropertiesTable.id),
+  /** Admin email who shared the access */
+  sharedByAdminId: text("shared_by_admin_id").notNull(),
+  /** Snapshot of the assigned provider at share-time — used for reassignment invalidation */
+  assignedProviderId: text("assigned_provider_id").notNull(),
+  expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+  revokedAt: timestamp("revoked_at", { withTimezone: true }),
+  /** Admin email who revoked (null for system/reassignment revocation) */
+  revokedByAdminId: text("revoked_by_admin_id"),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+}, (t) => [
+  index("jpag_job_id_idx").on(t.jobId),
+  index("jpag_property_id_idx").on(t.propertyId),
+  index("jpag_conversation_id_idx").on(t.conversationId),
+]);
+
+// job_property_access_views — append-only audit log of each credential retrieval.
+export const jobPropertyAccessViewsTable = pgTable("job_property_access_views", {
+  id: text("id").primaryKey(),
+  grantId: text("grant_id").notNull().references(() => jobPropertyAccessGrantsTable.id, { onDelete: "cascade" }),
+  viewedByProviderId: text("viewed_by_provider_id").notNull(),
+  viewedAt: timestamp("viewed_at", { withTimezone: true }).notNull().defaultNow(),
+}, (t) => [
+  index("jpav_grant_id_idx").on(t.grantId),
+]);
+
 export type JobConversation = typeof jobConversationsTable.$inferSelect;
 export type JobConversationParticipant = typeof jobConversationParticipantsTable.$inferSelect;
 export type JobMessage = typeof jobMessagesTable.$inferSelect;
@@ -177,3 +216,5 @@ export type JobMessageAttachment = typeof jobMessageAttachmentsTable.$inferSelec
 export type JobMessageReport = typeof jobMessageReportsTable.$inferSelect;
 export type JobChatAdminAccess = typeof jobChatAdminAccessTable.$inferSelect;
 export type ConversationMute = typeof conversationMutesTable.$inferSelect;
+export type JobPropertyAccessGrant = typeof jobPropertyAccessGrantsTable.$inferSelect;
+export type JobPropertyAccessView = typeof jobPropertyAccessViewsTable.$inferSelect;

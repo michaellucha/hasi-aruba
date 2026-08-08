@@ -22,9 +22,11 @@ import { DateSeparator } from './DateSeparator';
 import { NewMessagesDivider } from './NewMessagesDivider';
 import { MessageComposer } from './MessageComposer';
 import { ReportMessageModal } from './ReportMessageModal';
+import { SharePropertyAccessModal } from './SharePropertyAccessModal';
 import type { Conversation, ChatMessage, MessagesPage } from './types';
 import type { ChatAction } from './ChatActionMenu';
 
+type LuchaProperty = { id: string; name: string; address: string; mapLink: string | null };
 
 interface ChatViewProps {
   /** Conversation UUID from discovery — used for all API calls */
@@ -43,6 +45,8 @@ interface ChatViewProps {
    * Defaults to 'marketplace' when omitted.
    */
   conversationType?: 'marketplace' | 'direct';
+  /** Lucha property linked to this Direct assignment — enables "Share Property Access" for admins */
+  luchaProperty?: LuchaProperty | null;
 }
 
 export function ChatView({
@@ -52,12 +56,21 @@ export function ChatView({
   guestToken,
   authHeaders,
   conversationType = 'marketplace',
+  luchaProperty,
 }: ChatViewProps) {
   const { t } = useI18n();
   const queryClient = useQueryClient();
 
   // ── Internal note state (admin only) ────────────────────────────────────────
   const [isInternalNote, setIsInternalNote] = useState(false);
+
+  // ── Share Property Access modal (admin only) ─────────────────────────────────
+  const [sharePropertyAccessOpen, setSharePropertyAccessOpen] = useState(false);
+
+  // ── Revoked property access grant IDs ────────────────────────────────────────
+  // Populated by SSE `property_access_revoked` events so open cards immediately
+  // clear credentials without requiring a page reload.
+  const [revokedGrantIds, setRevokedGrantIds] = useState<Set<string>>(new Set());
 
   // ── Action error (shown in chat area for failed actions) ─────────────────────
   const [actionError, setActionError] = useState<string | null>(null);
@@ -147,6 +160,19 @@ export function ChatView({
           setOtherReadCursors((prev) => {
             const next = new Map(prev);
             next.set(rr.participantId, rr.lastReadMessageId);
+            return next;
+          });
+        }
+        return;
+      }
+
+      // Property access grant revoked (admin manual revoke or system reassignment revoke)
+      if (eventType === 'property_access_revoked') {
+        const { grantId } = payload as { grantId: string };
+        if (grantId) {
+          setRevokedGrantIds((prev) => {
+            const next = new Set(prev);
+            next.add(grantId);
             return next;
           });
         }
@@ -335,6 +361,10 @@ export function ChatView({
           setActionError(`Could not perform approval action: ${msg}`);
           setTimeout(() => setActionError(null), 6000);
         }
+        return;
+      }
+      if (action.type === 'share_property_access') {
+        setSharePropertyAccessOpen(true);
         return;
       }
     },
@@ -535,6 +565,7 @@ export function ChatView({
               isFirstInRun={isFirstInRun}
               avatarUrl={avatarUrl}
               senderName={senderName}
+              revokedGrantIds={revokedGrantIds}
             />
           );
         })}
@@ -575,6 +606,7 @@ export function ChatView({
         onAction={currentSenderType !== 'customer' ? handleChatAction : undefined}
         isInternalNote={isInternalNote && currentSenderType === 'admin'}
         conversationType={conversationType}
+        luchaProperty={luchaProperty}
       />
 
       {/* Report modal */}
@@ -584,6 +616,21 @@ export function ChatView({
         onSubmit={handleReport}
         isPending={reportMessage.isPending}
       />
+
+      {/* Share Property Access modal (admin only) */}
+      {luchaProperty && (
+        <SharePropertyAccessModal
+          open={sharePropertyAccessOpen}
+          onClose={() => setSharePropertyAccessOpen(false)}
+          property={luchaProperty}
+          conversationId={conversationId}
+          authHeaders={effectiveHeaders}
+          onShared={() => {
+            setSharePropertyAccessOpen(false);
+            setTimeout(scrollToBottom, 200);
+          }}
+        />
+      )}
     </div>
   );
 }

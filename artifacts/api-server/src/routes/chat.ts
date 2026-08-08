@@ -32,9 +32,15 @@ import {
   providerResponsesTable,
   platformSettingsTable,
   completionConfirmationsTable,
+  directAssignmentsTable,
+  luchaPropertiesTable,
+  luchaPropertyCredentialsTable,
+  jobPropertyAccessGrantsTable,
+  jobPropertyAccessViewsTable,
 } from "@workspace/db";
 import { ObjectNotFoundError } from "../lib/objectStorage";
-import { eq, and, lt, sql, desc, inArray, isNull } from "drizzle-orm";
+import { eq, and, lt, sql, desc, inArray, isNull, gt } from "drizzle-orm";
+import { decryptCredentials } from "../lib/credential-crypto";
 import { verifyToken, extractBearerToken } from "../lib/auth";
 import {
   registerSse,
@@ -2233,6 +2239,313 @@ router.post("/:jobId/participants/invite", async (req: Request, res: Response) =
   }).catch(() => {});
 
   res.json({ ok: true, participantId: newParticipantId, displayName: provider.displayName });
+});
+
+// ── Property Access endpoints ─────────────────────────────────────────────────
+
+/**
+ * POST /api/jobs/:jobId/chat/property-access
+ * Admin only. Share Lucha property access with the assigned provider.
+ * Body: { expiresIn?: number (seconds), expiresAt?: string (ISO datetime) }
+ * Creates a property_access message and a grant row. Does NOT store credentials.
+ */
+router.post("/:jobId/chat/property-access", async (req: Request, res: Response) => {
+  const ctx = await authorizeConversation(req, res);
+  if (!ctx) return;
+
+  if (ctx.caller.role !== "admin") {
+    res.status(403).json({ error: "Only admins can share property access" });
+    return;
+  }
+
+  const conversation = ctx.conversation;
+
+  // Must be a Direct assignment conversation
+  if (!conversation.directAssignmentId) {
+    res.status(400).json({ error: "Property access can only be shared on Direct assignment conversations" });
+    return;
+  }
+
+  const assignmentId = conversation.directAssignmentId;
+
+  // Load the assignment + linked property
+  const [assignment] = await db
+    .select({
+      id: directAssignmentsTable.id,
+      assignmentNumber: directAssignmentsTable.assignmentNumber,
+      assignedProviderId: directAssignmentsTable.assignedProviderId,
+      luchaPropertyId: directAssignmentsTable.luchaPropertyId,
+    })
+    .from(directAssignmentsTable)
+    .where(eq(directAssignmentsTable.id, assignmentId))
+    .limit(1);
+
+  if (!assignment) {
+    res.status(404).json({ error: "Assignment not found" });
+    return;
+  }
+
+  if (!assignment.luchaPropertyId) {
+    res.status(400).json({ error: "This assignment is not linked to a Lucha property" });
+    return;
+  }
+
+  if (!assignment.assignedProviderId) {
+    res.status(400).json({ error: "No provider is assigned to this assignment" });
+    return;
+  }
+
+  // Load property (non-sensitive fields only)
+  const [property] = await db
+    .select({
+      id: luchaPropertiesTable.id,
+      name: luchaPropertiesTable.name,
+      address: luchaPropertiesTable.address,
+      mapLink: luchaPropertiesTable.mapLink,
+      accessInstructions: luchaPropertiesTable.accessInstructions,
+      isActive: luchaPropertiesTable.isActive,
+    })
+    .from(luchaPropertiesTable)
+    .where(eq(luchaPropertiesTable.id, assignment.luchaPropertyId))
+    .limit(1);
+
+  if (!property || !property.isActive) {
+    res.status(400).json({ error: "Property not found or inactive" });
+    return;
+  }
+
+  // Compute expiry time
+  const { expiresIn, expiresAt: expiresAtParam } = req.body as { expiresIn?: number; expiresAt?: string };
+  let expiresAt: Date;
+  if (expiresAtParam) {
+    expiresAt = new Date(expiresAtParam);
+    if (isNaN(expiresAt.getTime())) {
+      res.status(400).json({ error: "expiresAt must be a valid ISO datetime string" });
+      return;
+    }
+  } else if (typeof expiresIn === "number" && expiresIn > 0) {
+    expiresAt = new Date(Date.now() + expiresIn * 1000);
+  } else {
+    res.status(400).json({ error: "expiresIn (seconds) or expiresAt (ISO datetime) is required" });
+    return;
+  }
+
+  if (expiresAt <= new Date()) {
+    res.status(400).json({ error: "expiresAt must be in the future" });
+    return;
+  }
+
+  const adminId = ctx.caller.userId ?? "admin";
+  const grantId = generateId();
+  const messageId = generateId();
+  const conversationId = conversation.id;
+
+  // Store only safe (non-credential) fields in the message body
+  const messageBody = JSON.stringify({
+    grantId,
+    propertyName: property.name,
+    address: property.address,
+    mapLink: property.mapLink ?? null,
+    accessInstructions: property.accessInstructions ?? null,
+    expiresAt: expiresAt.toISOString(),
+  });
+
+  // Atomically insert the message and grant in a single transaction so that
+  // an open card is never visible without a backing grant (or vice versa).
+  await db.transaction(async (tx) => {
+    await tx.insert(jobMessagesTable).values({
+      id: messageId,
+      conversationId,
+      senderType: "admin",
+      senderUserId: adminId,
+      messageType: "property_access",
+      body: messageBody,
+      notificationLevel: "critical",
+    });
+
+    await tx.insert(jobPropertyAccessGrantsTable).values({
+      id: grantId,
+      conversationId,
+      messageId,
+      jobId: assignmentId,
+      propertyId: property.id,
+      sharedByAdminId: adminId,
+      assignedProviderId: assignment.assignedProviderId!, // non-null validated above
+      expiresAt,
+    });
+  });
+
+  // Fan out via SSE to open chat sessions (after commit)
+  const [savedMsg] = await db.select().from(jobMessagesTable).where(eq(jobMessagesTable.id, messageId)).limit(1);
+  if (savedMsg) {
+    fanOutSse(conversationId, "message", serializeMessage(savedMsg, []));
+  }
+
+  // Increment unread for provider participant (after commit)
+  await db.execute(sql`
+    UPDATE job_conversation_participants
+    SET unread_count = unread_count + 1,
+        unread_since = COALESCE(unread_since, NOW())
+    WHERE conversation_id = ${conversationId}
+      AND id <> ${ctx.participant.id}
+      AND removed_at IS NULL
+  `);
+
+  // Push notification — safe text only, no credentials
+  notify({
+    recipientType: "provider",
+    recipientId: assignment.assignedProviderId,
+    eventKey: `property_access:${grantId}:shared`,
+    title: "Property Access Shared",
+    body: "Property access information is available for your assigned job.",
+    linkPath: `/provider/direct/${assignmentId}`,
+    type: "chat",
+  }).catch(() => {});
+
+  res.status(201).json({
+    messageId,
+    grantId,
+    expiresAt: expiresAt.toISOString(),
+  });
+});
+
+/**
+ * GET /api/jobs/:jobId/chat/property-access/:grantId/credentials
+ * Provider JWT only. Returns decrypted credentials if the grant is valid.
+ * - Caller must be the assignedProviderId snapshot on the grant.
+ * - Caller must still be the current assignedProviderId on the assignment.
+ * - Grant must not be expired or revoked.
+ * Records a view row for the audit log.
+ */
+router.get("/:jobId/chat/property-access/:grantId/credentials", async (req: Request, res: Response) => {
+  const ctx = await authorizeConversation(req, res);
+  if (!ctx) return;
+
+  if (ctx.caller.role !== "provider" || !ctx.caller.providerId) {
+    res.status(403).json({ error: "Provider authentication required", reason: "unauthorized" });
+    return;
+  }
+
+  const grantId = req.params.grantId as string;
+  const providerId = ctx.caller.providerId;
+
+  // Load the grant
+  const [grant] = await db
+    .select()
+    .from(jobPropertyAccessGrantsTable)
+    .where(
+      and(
+        eq(jobPropertyAccessGrantsTable.id, grantId),
+        eq(jobPropertyAccessGrantsTable.conversationId, ctx.conversation.id),
+      ),
+    )
+    .limit(1);
+
+  if (!grant) {
+    res.status(404).json({ error: "Grant not found" });
+    return;
+  }
+
+  // Check caller matches the snapshot
+  if (grant.assignedProviderId !== providerId) {
+    res.status(403).json({ error: "Access denied", reason: "unauthorized" });
+    return;
+  }
+
+  // Check expiry
+  if (grant.expiresAt <= new Date()) {
+    res.status(403).json({ error: "This access grant has expired", reason: "expired" });
+    return;
+  }
+
+  // Check revocation
+  if (grant.revokedAt !== null) {
+    res.status(403).json({ error: "This access grant has been revoked", reason: "revoked" });
+    return;
+  }
+
+  // Check the provider is still the current assignee (reassignment invalidation)
+  const [assignment] = await db
+    .select({ assignedProviderId: directAssignmentsTable.assignedProviderId })
+    .from(directAssignmentsTable)
+    .where(eq(directAssignmentsTable.id, grant.jobId))
+    .limit(1);
+
+  if (!assignment || assignment.assignedProviderId !== providerId) {
+    res.status(403).json({ error: "You are no longer the assigned provider on this job", reason: "unauthorized" });
+    return;
+  }
+
+  // Fetch and decrypt credentials — NO credential values logged
+  const [credRow] = await db
+    .select()
+    .from(luchaPropertyCredentialsTable)
+    .where(eq(luchaPropertyCredentialsTable.propertyId, grant.propertyId))
+    .limit(1);
+
+  const credentials = decryptCredentials(credRow ?? null);
+
+  // Record view in audit log
+  await db.insert(jobPropertyAccessViewsTable).values({
+    id: generateId(),
+    grantId: grantId as string,
+    viewedByProviderId: providerId as string,
+  });
+
+  res.json({
+    grantId,
+    smartLockCode: credentials?.smartLockCode ?? null,
+    keyboxCode: credentials?.keyboxCode ?? null,
+    alarmCode: credentials?.alarmCode ?? null,
+    sensitiveNotes: credentials?.sensitiveNotes ?? null,
+  });
+});
+
+/**
+ * POST /api/jobs/:jobId/chat/property-access/:grantId/revoke
+ * Admin only. Revoke an active property access grant.
+ */
+router.post("/:jobId/chat/property-access/:grantId/revoke", async (req: Request, res: Response) => {
+  const ctx = await authorizeConversation(req, res);
+  if (!ctx) return;
+
+  if (ctx.caller.role !== "admin") {
+    res.status(403).json({ error: "Only admins can revoke property access grants" });
+    return;
+  }
+
+  const grantId = req.params.grantId as string;
+
+  const [grant] = await db
+    .select({ id: jobPropertyAccessGrantsTable.id, revokedAt: jobPropertyAccessGrantsTable.revokedAt })
+    .from(jobPropertyAccessGrantsTable)
+    .where(
+      and(
+        eq(jobPropertyAccessGrantsTable.id, grantId),
+        eq(jobPropertyAccessGrantsTable.conversationId, ctx.conversation.id),
+      ),
+    )
+    .limit(1);
+
+  if (!grant) {
+    res.status(404).json({ error: "Grant not found" });
+    return;
+  }
+
+  if (grant.revokedAt !== null) {
+    res.status(409).json({ error: "Grant is already revoked" });
+    return;
+  }
+
+  await db
+    .update(jobPropertyAccessGrantsTable)
+    .set({ revokedAt: new Date(), revokedByAdminId: ctx.caller.userId ?? "admin" })
+    .where(eq(jobPropertyAccessGrantsTable.id, grantId as string));
+
+  // Fan out SSE so the card refreshes for all open viewers
+  fanOutSse(ctx.conversation.id, "property_access_revoked", { grantId });
+
+  res.json({ ok: true });
 });
 
 export default router;

@@ -4,6 +4,7 @@ import { format } from 'date-fns';
 import { useI18n } from '@/contexts/i18n-context';
 import { PhotoAttachmentPreview } from './PhotoAttachmentPreview';
 import { VoiceMessageBubble } from './VoiceMessageBubble';
+import { PropertyAccessCard } from './PropertyAccessCard';
 import type { ChatMessage } from './types';
 
 // ── Avatar ────────────────────────────────────────────────────────────────────
@@ -85,6 +86,8 @@ interface MessageBubbleProps {
   avatarUrl?: string | null;
   /** Sender display name shown above the first bubble in a run */
   senderName?: string;
+  /** Set of grant IDs that have been revoked via SSE — used to instantly clear credentials */
+  revokedGrantIds?: Set<string>;
 }
 
 export function MessageBubble({
@@ -101,6 +104,7 @@ export function MessageBubble({
   isFirstInRun = false,
   avatarUrl,
   senderName,
+  revokedGrantIds,
 }: MessageBubbleProps) {
   const { t } = useI18n();
   const [menuOpen, setMenuOpen] = useState(false);
@@ -147,6 +151,41 @@ export function MessageBubble({
         <span className="text-xs text-muted-foreground italic px-3 py-1.5 rounded-xl bg-black/5">
           {t('chat.messageRemoved')}
         </span>
+      </div>
+    );
+  }
+
+  // ── Property access card — special full-width layout for both roles ─────────
+  if (message.messageType === 'property_access') {
+    let body: Parameters<typeof PropertyAccessCard>[0]['body'] | null = null;
+    try { body = message.body ? JSON.parse(message.body) : null; } catch { body = null; }
+
+    return (
+      <div className={`flex items-end gap-2 px-3 my-1 ${isSelf ? 'flex-row-reverse' : 'flex-row'}`}>
+        {!isSelf && (
+          <div className="shrink-0 w-7">
+            {isFirstInRun ? <Avatar url={avatarUrl ?? null} name={senderName ?? 'Hasi'} /> : null}
+          </div>
+        )}
+        <div className={`flex flex-col ${isSelf ? 'items-end' : 'items-start'} max-w-[85%] sm:max-w-[72%]`}>
+          {!isSelf && isFirstInRun && senderName && (
+            <p className="text-[11px] font-semibold text-secondary/80 mb-0.5 ml-0.5">{senderName}</p>
+          )}
+          {body ? (
+            <PropertyAccessCard
+              body={body}
+              conversationId={message.conversationId}
+              isSelf={isSelf}
+              authHeaders={authHeaders}
+              forceRevoked={revokedGrantIds?.has(body.grantId) ?? false}
+            />
+          ) : (
+            <div className="text-xs text-muted-foreground italic px-3 py-2 rounded-xl bg-muted/50 border">
+              Property access card (unable to load)
+            </div>
+          )}
+          <span className="text-[10px] text-gray-500 mt-0.5 mx-1">{time}</span>
+        </div>
       </div>
     );
   }

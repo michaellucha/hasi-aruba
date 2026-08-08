@@ -13,6 +13,7 @@ import {
   ThumbsDown,
   HelpCircle,
   ArrowLeft,
+  Key,
 } from 'lucide-react';
 import { useI18n } from '@/contexts/i18n-context';
 
@@ -23,7 +24,8 @@ export type ChatAction =
   | { type: 'schedule'; datetime: string; notes?: string }
   | { type: 'approval_request' }
   | { type: 'approve' }
-  | { type: 'reject' };
+  | { type: 'reject' }
+  | { type: 'share_property_access' };
 
 interface ChatActionMenuProps {
   senderRole: 'provider' | 'admin';
@@ -38,6 +40,8 @@ interface ChatActionMenuProps {
    * marketplace conversations; they are hidden for direct assignments.
    */
   conversationType?: 'marketplace' | 'direct';
+  /** Lucha property linked to this assignment — enables "Share Property Access" action for admins */
+  luchaProperty?: { id: string; name: string; address: string; mapLink: string | null } | null;
 }
 
 interface ActionItem {
@@ -79,6 +83,7 @@ export function ChatActionMenu({
   onAction,
   disabled = false,
   conversationType = 'marketplace',
+  luchaProperty,
 }: ChatActionMenuProps) {
   const { t } = useI18n();
   const [open, setOpen] = useState(false);
@@ -170,6 +175,17 @@ export function ChatActionMenu({
       action: { type: 'toggle_internal_note' },
       className: isInternalNote ? 'text-amber-600' : undefined,
     });
+
+    // Share Property Access — admin only, direct assignment with a linked Lucha property
+    if (conversationType === 'direct' && luchaProperty) {
+      actions.push({
+        id: 'share_property_access',
+        label: 'Share Property Access',
+        icon: <Key className="h-4 w-4" />,
+        action: { type: 'share_property_access' },
+        className: 'text-teal-700',
+      });
+    }
 
     if (conversationType === 'marketplace') {
       // Status actions

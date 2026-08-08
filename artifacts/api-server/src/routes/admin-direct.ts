@@ -3,7 +3,7 @@
  * Mounted at /api/admin/direct (inside the admin router which already guards admin/staff)
  */
 import { Router } from "express";
-import { db, directClientOrganizationsTable, directAssignmentsTable, directAssignmentInvitesTable, directAssignmentAuditTable, directAssignmentSequenceTable, directAssignmentMediaTable, providerProfilesTable, providerAccountsTable, providerFeeEntriesTable, pricingTiersTable, platformSettingsTable, directEligibleJobsTable, directInvoicesTable, directInvoiceJobsTable, providerInvoiceTemplatesTable, reviewsTable, directLabourPriceRequestsTable, directJobReceiptsTable, mediaUploadTokensTable, serviceCategoriesTable, luchaPropertiesTable } from "@workspace/db";
+import { db, directClientOrganizationsTable, directAssignmentsTable, directAssignmentInvitesTable, directAssignmentAuditTable, directAssignmentSequenceTable, directAssignmentMediaTable, providerProfilesTable, providerAccountsTable, providerFeeEntriesTable, pricingTiersTable, platformSettingsTable, directEligibleJobsTable, directInvoicesTable, directInvoiceJobsTable, providerInvoiceTemplatesTable, reviewsTable, directLabourPriceRequestsTable, directJobReceiptsTable, mediaUploadTokensTable, serviceCategoriesTable, luchaPropertiesTable, jobPropertyAccessGrantsTable } from "@workspace/db";
 import { eq, desc, and, inArray, not, sql, isNull, count, avg, sum, ne, gte, lt, notInArray } from "drizzle-orm";
 import { ObjectStorageService } from "../lib/objectStorage";
 import { generateProofOfWorkPdf, generateInvoicePdf, generateWorkReportPdf } from "../lib/directInvoicePdf";
@@ -13,7 +13,8 @@ import { generateId } from "../lib/tokens";
 import { logAudit } from "../lib/audit";
 import { requireAuth } from "../lib/auth";
 import { notify } from "../lib/notify";
-import { publishJobEvent } from "../lib/chatService";
+import { logger } from "../lib/logger";
+import { publishJobEvent, fanOutSse } from "../lib/chatService";
 import { sendEmail, directAssignmentInviteEmail, directChangesRequestedEmail, directCompletionApprovedEmail, directCompletionRejectedEmail, directAssignmentCancelledEmail } from "../lib/email";
 import type { Request } from "express";
 
@@ -721,6 +722,56 @@ router.patch("/assignments/:id", async (req, res) => {
       return;
     }
     assignment = updated;
+
+    // If provider was reassigned, revoke any active property access grants for this job.
+    // "System revoke" — revokedByAdminId is left null to indicate an automated action.
+    // After revoking, fan out SSE so any open provider chat immediately hides credentials.
+    //
+    // Lifecycle note: assignedProviderId changes are only permitted while the assignment
+    // is in draft or invited state (enforced above). Access cards are typically shared
+    // once a provider has accepted the job, at which point reassignment is blocked.
+    // This hook therefore covers the edge case where a card was shared with an invited
+    // provider who is then swapped before acceptance. For accepted/in_progress jobs,
+    // admin manual revocation (POST .../revoke) is the appropriate mechanism.
+    if (
+      updates.assignedProviderId !== undefined &&
+      updates.assignedProviderId !== current.assignedProviderId
+    ) {
+      try {
+        // Fetch active grants before revoking so we have their conversationIds for SSE fan-out
+        const activeGrants = await db
+          .select({
+            id: jobPropertyAccessGrantsTable.id,
+            conversationId: jobPropertyAccessGrantsTable.conversationId,
+          })
+          .from(jobPropertyAccessGrantsTable)
+          .where(
+            and(
+              eq(jobPropertyAccessGrantsTable.jobId, assignmentId),
+              isNull(jobPropertyAccessGrantsTable.revokedAt),
+            ),
+          );
+
+        if (activeGrants.length > 0) {
+          await db
+            .update(jobPropertyAccessGrantsTable)
+            .set({ revokedAt: new Date() })
+            .where(
+              and(
+                eq(jobPropertyAccessGrantsTable.jobId, assignmentId),
+                isNull(jobPropertyAccessGrantsTable.revokedAt),
+              ),
+            );
+
+          // Fan out SSE so open provider chat sessions immediately clear credentials
+          for (const grant of activeGrants) {
+            fanOutSse(grant.conversationId, "property_access_revoked", { grantId: grant.id });
+          }
+        }
+      } catch (err: unknown) {
+        logger.warn({ err }, "Failed to revoke property access grants on provider reassignment");
+      }
+    }
 
     // Register any new/updated brief media photos so the storage auth route can serve them
     if (updates.mediaJson !== undefined) {

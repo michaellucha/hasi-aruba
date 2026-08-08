@@ -450,6 +450,7 @@ export function useChatStream(
         es.addEventListener('message_edited', handleEvent('message_edited'));
         es.addEventListener('message_removed', handleEvent('message_removed'));
         es.addEventListener('read_receipt', handleEvent('read_receipt'));
+        es.addEventListener('property_access_revoked', handleEvent('property_access_revoked'));
 
         es.onerror = () => {
           es?.close();

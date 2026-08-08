@@ -659,6 +659,37 @@ async function runSchemaMigrations(): Promise<void> {
   // Add luchaPropertyId FK to direct_assignments (nullable)
   await db.execute(sql`ALTER TABLE direct_assignments ADD COLUMN IF NOT EXISTS lucha_property_id text REFERENCES lucha_properties(id)`);
   logger.info("Schema migration applied: Lucha property directory tables");
+
+  // Migration: Property access grants + views (secure chat-based credential sharing)
+  await db.execute(sql`
+    CREATE TABLE IF NOT EXISTS job_property_access_grants (
+      id text PRIMARY KEY,
+      conversation_id text NOT NULL REFERENCES job_conversations(id) ON DELETE CASCADE,
+      message_id text NOT NULL REFERENCES job_messages(id) ON DELETE CASCADE,
+      job_id text NOT NULL,
+      property_id text NOT NULL REFERENCES lucha_properties(id),
+      shared_by_admin_id text NOT NULL,
+      assigned_provider_id text NOT NULL,
+      expires_at timestamptz NOT NULL,
+      revoked_at timestamptz,
+      revoked_by_admin_id text,
+      created_at timestamptz NOT NULL DEFAULT now()
+    )
+  `);
+  await db.execute(sql`CREATE INDEX IF NOT EXISTS jpag_job_id_idx ON job_property_access_grants(job_id)`);
+  await db.execute(sql`CREATE INDEX IF NOT EXISTS jpag_property_id_idx ON job_property_access_grants(property_id)`);
+  await db.execute(sql`CREATE INDEX IF NOT EXISTS jpag_conversation_id_idx ON job_property_access_grants(conversation_id)`);
+
+  await db.execute(sql`
+    CREATE TABLE IF NOT EXISTS job_property_access_views (
+      id text PRIMARY KEY,
+      grant_id text NOT NULL REFERENCES job_property_access_grants(id) ON DELETE CASCADE,
+      viewed_by_provider_id text NOT NULL,
+      viewed_at timestamptz NOT NULL DEFAULT now()
+    )
+  `);
+  await db.execute(sql`CREATE INDEX IF NOT EXISTS jpav_grant_id_idx ON job_property_access_views(grant_id)`);
+  logger.info("Schema migration applied: job_property_access_grants and job_property_access_views");
 }
 
 const SALT = process.env.PASSWORD_SALT ?? "hasi-aruba-salt";

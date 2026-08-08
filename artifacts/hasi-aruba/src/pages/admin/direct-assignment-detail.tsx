@@ -155,6 +155,90 @@ const INVITE_COLOURS: Record<string, string> = {
   locked_out: 'bg-gray-50 text-gray-500 border-gray-200',
 };
 
+interface AccessAuditGrant {
+  id: string;
+  jobId: string;
+  propertyName: string;
+  sharedByAdminId: string;
+  assignedProviderName: string;
+  expiresAt: string;
+  revokedAt: string | null;
+  revokedByAdminId: string | null;
+  createdAt: string;
+  viewCount: number;
+  lastViewedAt: string | null;
+}
+
+function AccessAuditSection({ assignmentId, authHeaders }: { assignmentId: string; authHeaders?: Record<string, string> }) {
+  const [grants, setGrants] = useState<AccessAuditGrant[]>([]);
+  const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    let cancelled = false;
+    setLoading(true);
+    fetch(`/api/admin/properties/lucha/access-audit?jobId=${assignmentId}`, { headers: authHeaders })
+      .then(r => r.json())
+      .then(d => { if (!cancelled) { setGrants(Array.isArray(d) ? d : []); setLoading(false); } })
+      .catch(() => { if (!cancelled) setLoading(false); });
+    return () => { cancelled = true; };
+  }, [assignmentId]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  if (loading) {
+    return (
+      <Card>
+        <CardContent className="flex items-center justify-center py-12">
+          <Loader2 className="h-5 w-5 animate-spin text-muted-foreground" />
+        </CardContent>
+      </Card>
+    );
+  }
+
+  return (
+    <Card>
+      <CardHeader className="pb-3">
+        <CardTitle className="text-base">Property Access Audit</CardTitle>
+        <p className="text-xs text-muted-foreground">All property access grants shared in this assignment's chat. Credentials are never shown here.</p>
+      </CardHeader>
+      <CardContent>
+        {grants.length === 0 ? (
+          <p className="text-sm text-muted-foreground">No property access grants have been issued for this assignment yet.</p>
+        ) : (
+          <div className="space-y-3">
+            {grants.map(g => {
+              const now = new Date();
+              const expired = new Date(g.expiresAt) <= now;
+              const revoked = g.revokedAt !== null;
+              const status = revoked ? 'Revoked' : expired ? 'Expired' : 'Active';
+              const statusClass = revoked ? 'bg-red-50 text-red-700 border-red-200'
+                : expired ? 'bg-gray-100 text-gray-500 border-gray-200'
+                : 'bg-green-50 text-green-700 border-green-200';
+              return (
+                <div key={g.id} className="rounded-lg border bg-muted/20 p-3 space-y-2">
+                  <div className="flex items-center justify-between gap-2 flex-wrap">
+                    <div className="flex items-center gap-2">
+                      <span className={`inline-flex text-[10px] font-medium px-2 py-0.5 rounded-full border ${statusClass}`}>{status}</span>
+                      <span className="text-xs font-medium">{g.propertyName}</span>
+                    </div>
+                    <span className="text-xs text-muted-foreground">{new Date(g.createdAt).toLocaleString()}</span>
+                  </div>
+                  <div className="grid grid-cols-2 gap-x-4 gap-y-1 text-xs">
+                    <div><span className="text-muted-foreground">Provider: </span>{g.assignedProviderName}</div>
+                    <div><span className="text-muted-foreground">Shared by: </span>{g.sharedByAdminId}</div>
+                    <div><span className="text-muted-foreground">Expires: </span>{new Date(g.expiresAt).toLocaleString()}</div>
+                    <div><span className="text-muted-foreground">Views: </span>{g.viewCount}</div>
+                    {g.lastViewedAt && <div><span className="text-muted-foreground">Last viewed: </span>{new Date(g.lastViewedAt).toLocaleString()}</div>}
+                    {revoked && <div><span className="text-muted-foreground">Revoked: </span>{new Date(g.revokedAt!).toLocaleString()}{g.revokedByAdminId ? ` by ${g.revokedByAdminId}` : ' (system)'}</div>}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </CardContent>
+    </Card>
+  );
+}
+
 function statusBadge(status: string) {
   const map: Record<string, string> = {
     draft: 'bg-gray-100 text-gray-600',
@@ -188,7 +272,7 @@ export default function AdminDirectAssignmentDetailPage() {
   const [loading, setLoading] = useState(true);
 
   // Messages tab
-  const [activeTab, setActiveTab] = useState<'details' | 'messages'>('details');
+  const [activeTab, setActiveTab] = useState<'details' | 'messages' | 'access_audit'>('details');
   const { data: conversationDiscovery } = useAssignmentConversation(params.id, authHeaders);
 
   // Auto-join admin as participant for direct assignment conversations.
@@ -859,6 +943,21 @@ export default function AdminDirectAssignmentDetailPage() {
 
   const currency = data?.clientOrg?.defaultCurrency ?? 'AWG';
 
+  // ── Full-screen access audit view ─────────────────────────────────────────
+  if (activeTab === 'access_audit' && data?.luchaProperty) {
+    return (
+      <AdminLayout>
+        <div className="max-w-4xl">
+          <Button variant="ghost" size="sm" className="mb-4 -ml-1 text-muted-foreground" onClick={() => setActiveTab('details')}>
+            <ArrowLeft className="h-4 w-4 mr-1" />
+            Back to Details
+          </Button>
+          <AccessAuditSection assignmentId={data.id} authHeaders={authHeaders} />
+        </div>
+      </AdminLayout>
+    );
+  }
+
   // Full-screen messages view
   if (activeTab === 'messages' && conversation) {
     return (
@@ -884,6 +983,12 @@ export default function AdminDirectAssignmentDetailPage() {
                 currentSenderType="admin"
                 authHeaders={authHeaders}
                 conversationType="direct"
+                luchaProperty={data?.luchaProperty ? {
+                  id: data.luchaProperty.id,
+                  name: data.luchaProperty.name,
+                  address: data.luchaProperty.address,
+                  mapLink: data.luchaProperty.mapLink,
+                } : null}
               />
             )}
           </div>
@@ -938,6 +1043,18 @@ export default function AdminDirectAssignmentDetailPage() {
                   <MessageCircle className="h-3.5 w-3.5" />
                   Messages
                 </button>
+                {data?.luchaProperty && (
+                  <button
+                    onClick={() => setActiveTab('access_audit')}
+                    className={`flex-1 py-2.5 text-sm font-medium flex items-center justify-center gap-1.5 transition-colors ${
+                      activeTab === 'access_audit'
+                        ? 'bg-background text-foreground shadow-sm'
+                        : 'text-muted-foreground hover:text-foreground'
+                    }`}
+                  >
+                    Access Audit
+                  </button>
+                )}
               </div>
             )}
 
