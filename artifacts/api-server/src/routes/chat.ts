@@ -369,7 +369,18 @@ router.get("/by-request/:requestId/conversation", async (req: Request, res: Resp
       .where(eq(providerProfilesTable.id, conversation.providerId))
       .limit(1);
     if (logoRow) {
-      providerLogoUrl = logoRow.invoiceLogo ?? logoRow.profileLogo ?? null;
+      const rawLogo = logoRow.invoiceLogo ?? logoRow.profileLogo ?? null;
+      if (rawLogo) {
+        try {
+          // Storage keys are /objects/... — resolve to a short-lived signed URL so
+          // the browser can load them directly without auth headers.
+          providerLogoUrl = rawLogo.startsWith('http')
+            ? rawLogo  // already a full URL (legacy data)
+            : await objectStorageService.getSignedDownloadURL(rawLogo, 3600);
+        } catch {
+          providerLogoUrl = null;
+        }
+      }
     }
   }
 
@@ -439,7 +450,16 @@ router.get("/by-assignment/:assignmentId/conversation", async (req: Request, res
       .where(eq(providerProfilesTable.id, conversation.providerId))
       .limit(1);
     if (logoRow) {
-      providerLogoUrl = logoRow.invoiceLogo ?? logoRow.profileLogo ?? null;
+      const rawLogo = logoRow.invoiceLogo ?? logoRow.profileLogo ?? null;
+      if (rawLogo) {
+        try {
+          providerLogoUrl = rawLogo.startsWith('http')
+            ? rawLogo
+            : await objectStorageService.getSignedDownloadURL(rawLogo, 3600);
+        } catch {
+          providerLogoUrl = null;
+        }
+      }
     }
   }
 

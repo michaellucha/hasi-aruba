@@ -326,7 +326,10 @@ export default function ProviderJobDetailPage() {
         jobTitle: (typedJobForDiscovery?.request?.title as string | undefined) ?? null,
         jobNumber: typedJobForDiscovery?.jobNumber ?? null,
         jobStatus: typedJobForDiscovery?.status ?? null,
-        otherParticipant: { name: 'Customer', role: 'customer' },
+        otherParticipant: {
+          name: typedJobForDiscovery?.request?.customerName ?? 'Customer',
+          role: 'customer',
+        },
         unreadCount: 0,
         providerLogoUrl: conversationDiscovery.providerLogoUrl ?? null,
       }

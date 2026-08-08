@@ -122,7 +122,7 @@ function inferOtherParticipant(participants: Participant[]): { name: string; rol
   const non = participants.find((p) => p.participantType !== 'admin' && p.participantType !== 'staff');
   if (!non) return { name: 'Participant', role: 'customer' };
   const role: 'customer' | 'provider' = non.participantType === 'provider' ? 'provider' : 'customer';
-  return { name: non.userId?.slice(0, 12) ?? non.participantType, role };
+  return { name: non.displayName, role };
 }
 
 // ── Main Page ─────────────────────────────────────────────────────────────────
