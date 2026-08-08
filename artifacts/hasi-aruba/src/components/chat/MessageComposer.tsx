@@ -88,24 +88,6 @@ export function MessageComposer({
     ta.style.height = `${Math.min(ta.scrollHeight, 140)}px`;
   }, [text]);
 
-  // iOS/Android keyboard — lift composer above the soft keyboard
-  useEffect(() => {
-    const vv = window.visualViewport;
-    if (!vv) return;
-    const handleResize = () => {
-      const offset = window.innerHeight - vv.height - vv.offsetTop;
-      if (composerRef.current) {
-        composerRef.current.style.bottom = `${Math.max(offset, 0)}px`;
-      }
-    };
-    vv.addEventListener('resize', handleResize);
-    vv.addEventListener('scroll', handleResize);
-    return () => {
-      vv.removeEventListener('resize', handleResize);
-      vv.removeEventListener('scroll', handleResize);
-    };
-  }, []);
-
   const handleFileChange = useCallback(
     async (e: React.ChangeEvent<HTMLInputElement>) => {
       const file = e.target.files?.[0];

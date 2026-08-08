@@ -376,7 +376,7 @@ export default function ProviderJobDetailPage() {
   if (activeTab === 'messages' && conversation) {
     return (
       <ProviderLayout>
-        <div className="flex flex-col -mx-4 sm:-mx-6" style={{ height: 'calc(100vh - 64px)' }}>
+        <div className="flex flex-col -mx-4 sm:-mx-6" style={{ height: 'calc(100dvh - 64px)' }}>
           <ChatHeader
             conversation={conversation}
             showBack
@@ -659,6 +659,26 @@ export default function ProviderJobDetailPage() {
           </Card>
         )}
       </div>
+
+      {/* ── Mobile floating Chat button (FAB) ────────────────────────────────
+          Shown only on small screens when on the details tab and a conversation
+          exists. Hides at lg breakpoint so it never appears on desktop. */}
+      {activeTab === 'details' && conversation && (
+        <button
+          type="button"
+          onClick={() => { setActiveTab('messages'); void triggerPushPermission(); }}
+          className="lg:hidden fixed z-50 flex h-14 w-14 items-center justify-center rounded-full bg-secondary text-secondary-foreground shadow-xl hover:bg-secondary/90 active:scale-95 transition-all right-4"
+          style={{ bottom: 'calc(1.5rem + env(safe-area-inset-bottom, 0px))' }}
+          aria-label="Open chat"
+        >
+          <MessageCircle className="h-6 w-6" />
+          {(conversation.unreadCount ?? 0) > 0 && (
+            <span className="absolute -top-1 -right-1 flex h-5 min-w-5 items-center justify-center rounded-full bg-red-500 text-[11px] font-bold text-white leading-none px-1">
+              {(conversation.unreadCount ?? 0) > 9 ? '9+' : conversation.unreadCount}
+            </span>
+          )}
+        </button>
+      )}
     </ProviderLayout>
   );
 }
