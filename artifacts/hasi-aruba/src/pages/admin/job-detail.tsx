@@ -8,13 +8,25 @@ import { Textarea } from '@/components/ui/textarea';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import {
   ArrowLeft, User, Calendar, DollarSign, Pencil, X,
-  CheckCircle2, Clock, Loader2, Phone, Mail, AlertCircle,
+  CheckCircle2, Clock, Loader2, Phone, Mail, AlertCircle, MessageSquare,
 } from 'lucide-react';
 import { useToast } from '@/hooks/use-toast';
 import { useAuth } from '@/contexts/auth-context';
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import { useGetAdminJob } from '@workspace/api-client-react';
 import { format } from 'date-fns';
+
+/** Decode the `sub` claim from a JWT without verifying the signature. */
+function decodeTokenSub(token: string): string | null {
+  try {
+    const segment = token.split('.')[1];
+    const json = atob(segment.replace(/-/g, '+').replace(/_/g, '/'));
+    const payload = JSON.parse(json) as Record<string, unknown>;
+    return typeof payload.sub === 'string' ? payload.sub : null;
+  } catch {
+    return null;
+  }
+}
 
 const JOB_STATUS_LABELS: Record<string, { label: string; cls: string }> = {
   selected:              { label: 'Selected',              cls: 'bg-sky-50 text-sky-700 border-sky-200' },
@@ -58,6 +70,35 @@ export default function AdminJobDetailPage() {
   const ah = () => ({ Authorization: `Bearer ${token}` });
 
   const { data, isLoading, refetch } = useGetAdminJob(params.id);
+
+  // Chat conversation resolution
+  const [chatConvId, setChatConvId] = useState<string | null>(null);
+  const [chatUnread, setChatUnread] = useState(0);
+
+  useEffect(() => {
+    if (!data?.request?.id) return;
+    const requestId = data.request.id;
+    const headers = ah();
+
+    fetch(`/api/jobs/by-request/${requestId}/conversation`, { headers })
+      .then(r => r.ok ? r.json() as Promise<{ conversationId: string }> : null)
+      .then(j => {
+        if (!j?.conversationId) return;
+        setChatConvId(j.conversationId);
+        // Fetch unread count for this admin
+        return fetch(`/api/admin/jobs/${j.conversationId}/conversations`, { headers })
+          .then(r => r.ok ? r.json() as Promise<{ isParticipant: boolean; participants: { participantType: string; userId: string | null; removedAt: string | null; unreadCount: number }[] }> : null)
+          .then(meta => {
+            if (!meta?.isParticipant) return;
+            const adminSub = token ? decodeTokenSub(token) : null;
+            const adminPart = meta.participants.find(
+              p => p.participantType === 'admin' && p.userId === adminSub && !p.removedAt,
+            );
+            if (adminPart) setChatUnread(adminPart.unreadCount);
+          });
+      })
+      .catch(() => {});
+  }, [data?.request?.id, token]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Edit panel
   const [editPanel, setEditPanel] = useState(false);
@@ -175,6 +216,24 @@ export default function AdminJobDetailPage() {
               {' · '}{data.request.title ?? 'Untitled request'}
             </p>
           </div>
+          {chatConvId && (
+            <div className="relative shrink-0 mt-0.5">
+              <Button
+                variant="outline"
+                size="sm"
+                className="gap-1.5"
+                onClick={() => navigate(`/admin/conversations/${chatConvId}`)}
+              >
+                <MessageSquare className="h-4 w-4" />
+                Chat
+              </Button>
+              {chatUnread > 0 && (
+                <span className="absolute -top-1.5 -right-1.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-red-500 px-1 text-[10px] font-bold text-white leading-none">
+                  {chatUnread > 9 ? '9+' : chatUnread}
+                </span>
+              )}
+            </div>
+          )}
         </div>
 
         <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
