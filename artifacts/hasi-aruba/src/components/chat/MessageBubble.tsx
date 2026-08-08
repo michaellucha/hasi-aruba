@@ -5,6 +5,64 @@ import { useI18n } from '@/contexts/i18n-context';
 import { PhotoAttachmentPreview } from './PhotoAttachmentPreview';
 import type { ChatMessage } from './types';
 
+// ── Avatar ────────────────────────────────────────────────────────────────────
+function initials(name: string) {
+  return name
+    .split(' ')
+    .map((w) => w[0] ?? '')
+    .join('')
+    .slice(0, 2)
+    .toUpperCase();
+}
+
+interface AvatarProps {
+  url?: string | null;
+  name: string;
+  size?: 'sm' | 'xs';
+}
+
+function Avatar({ url, name, size = 'sm' }: AvatarProps) {
+  const dim = size === 'sm' ? 'h-7 w-7 text-[10px]' : 'h-5 w-5 text-[8px]';
+  if (url) {
+    return (
+      <img
+        src={url}
+        alt={name}
+        className={`${dim} rounded-full object-cover shrink-0 border border-black/5 bg-muted`}
+        onError={(e) => { (e.target as HTMLImageElement).style.display = 'none'; }}
+      />
+    );
+  }
+  return (
+    <div className={`${dim} rounded-full shrink-0 flex items-center justify-center font-bold bg-secondary/20 text-secondary`}>
+      {initials(name)}
+    </div>
+  );
+}
+
+// ── Status icon (adapts to bubble background color) ───────────────────────────
+function StatusIcon({
+  sendStatus,
+  isRead,
+}: {
+  sendStatus?: ChatMessage['sendStatus'];
+  isRead?: boolean;
+}) {
+  switch (sendStatus) {
+    case 'sending':
+      // On teal self-bubble: white/50
+      return <Clock className="h-3 w-3 text-white/50" />;
+    case 'failed':
+      return <AlertCircle className="h-3 w-3 text-red-300" />;
+    default:
+      if (isRead) {
+        return <CheckCheck className="h-3 w-3 text-white" />;
+      }
+      return <Check className="h-3 w-3 text-white/50" />;
+  }
+}
+
+// ── Props ─────────────────────────────────────────────────────────────────────
 interface MessageBubbleProps {
   message: ChatMessage;
   isSelf: boolean;
@@ -18,33 +76,14 @@ interface MessageBubbleProps {
   guestToken?: string;
   /** Provider/admin auth headers for attachment auth */
   authHeaders?: Record<string, string>;
-  /**
-   * Whether the other participant has read this specific message.
-   * Determined by the parent by comparing message position to otherLastReadMessageId.
-   * Only used for self (sent) messages.
-   */
+  /** Whether the other participant has read this specific message (self-only) */
   isRead?: boolean;
-}
-
-function StatusIcon({
-  sendStatus,
-  isRead,
-}: {
-  sendStatus?: ChatMessage['sendStatus'];
-  isRead?: boolean;
-}) {
-  switch (sendStatus) {
-    case 'sending':
-      return <Clock className="h-3 w-3 text-muted-foreground/60" />;
-    case 'failed':
-      return <AlertCircle className="h-3 w-3 text-destructive" />;
-    default:
-      // Confirmed server message — show read receipt if the other party has seen it
-      if (isRead) {
-        return <CheckCheck className="h-3 w-3 text-teal-500" />;
-      }
-      return <Check className="h-3 w-3 text-muted-foreground/60" />;
-  }
+  /** True when this is the first message in a consecutive run from the same sender */
+  isFirstInRun?: boolean;
+  /** Avatar URL to show beside incoming messages (e.g. provider logo) */
+  avatarUrl?: string | null;
+  /** Sender display name shown above the first bubble in a run */
+  senderName?: string;
 }
 
 export function MessageBubble({
@@ -58,6 +97,9 @@ export function MessageBubble({
   guestToken,
   authHeaders,
   isRead,
+  isFirstInRun = false,
+  avatarUrl,
+  senderName,
 }: MessageBubbleProps) {
   const { t } = useI18n();
   const [menuOpen, setMenuOpen] = useState(false);
@@ -84,7 +126,7 @@ export function MessageBubble({
     setMenuOpen(true);
   }, []);
 
-  // Close menu when clicking outside
+  // Close menu on outside click
   React.useEffect(() => {
     if (!menuOpen) return;
     const handler = (e: MouseEvent) => {
@@ -96,11 +138,12 @@ export function MessageBubble({
     return () => document.removeEventListener('mousedown', handler);
   }, [menuOpen]);
 
-  // Removed placeholder
+  // ── Removed placeholder ─────────────────────────────────────────────────
   if (message.removed) {
     return (
-      <div className={`flex ${isSelf ? 'justify-end' : 'justify-start'} px-4 my-1`}>
-        <span className="text-xs text-muted-foreground italic px-3 py-1.5 rounded-xl border bg-muted/40">
+      <div className={`flex items-end gap-2 px-3 my-0.5 ${isSelf ? 'flex-row-reverse' : 'flex-row'}`}>
+        {!isSelf && <div className="w-7 shrink-0" />}
+        <span className="text-xs text-muted-foreground italic px-3 py-1.5 rounded-xl bg-black/5">
           {t('chat.messageRemoved')}
         </span>
       </div>
@@ -110,140 +153,206 @@ export function MessageBubble({
   const isInternalNote = message.messageType === 'internal_note';
   const hasMenu = (isSelf && (canEdit || onRemove)) || (!isSelf && onReport);
 
-  return (
-    <div className={`flex flex-col ${isSelf ? 'items-end' : 'items-start'} px-4 my-1`}>
-      {/* Internal note label */}
-      {isInternalNote && (
-        <div className={`flex items-center gap-1 mb-0.5 ${isSelf ? 'flex-row-reverse' : 'flex-row'}`}>
-          <Lock className="h-2.5 w-2.5 text-amber-500" />
-          <span className="text-[10px] font-medium text-amber-600 uppercase tracking-wide">Admin only</span>
-        </div>
-      )}
-      <div
-        className={`relative max-w-[80%] sm:max-w-[60%] group select-none`}
-        onPointerDown={handlePointerDown}
-        onPointerUp={handlePointerUp}
-        onPointerCancel={handlePointerCancel}
-        onContextMenu={handleContextMenu}
-      >
-        {/* Bubble */}
+  // ── SELF (outgoing) bubble ────────────────────────────────────────────────
+  if (isSelf) {
+    return (
+      <div className="flex flex-col items-end px-3 my-0.5">
+        {isInternalNote && (
+          <div className="flex items-center gap-1 mb-0.5 mr-1">
+            <Lock className="h-2.5 w-2.5 text-amber-500" />
+            <span className="text-[10px] font-medium text-amber-600 uppercase tracking-wide">Admin only</span>
+          </div>
+        )}
         <div
-          className={`rounded-2xl px-3.5 py-2.5 text-sm leading-relaxed shadow-sm ${
-            isInternalNote
-              ? 'bg-amber-50 border border-amber-200 rounded-br-md italic text-amber-900'
-              : isSelf
-              ? 'bg-secondary text-secondary-foreground rounded-br-md'
-              : 'bg-card border rounded-bl-md text-foreground'
-          }`}
+          className="relative max-w-[78%] sm:max-w-[62%] group select-none"
+          onPointerDown={handlePointerDown}
+          onPointerUp={handlePointerUp}
+          onPointerCancel={handlePointerCancel}
+          onContextMenu={handleContextMenu}
         >
-          {/* Photo attachments */}
-          {message.attachments.length > 0 && (
-            <div className="mb-2 space-y-1">
-              {message.attachments.map((att) => (
-                <PhotoAttachmentPreview
-                  key={att.id}
-                  storageKey={att.storageKey}
-                  mimeType={att.mediaType}
-                  guestToken={guestToken}
-                  authHeaders={authHeaders}
-                  expandable
+          <div
+            className={`px-3.5 py-2 text-sm leading-relaxed shadow-sm ${
+              isInternalNote
+                ? 'bg-amber-50 border border-amber-200 rounded-2xl rounded-br-sm italic text-amber-900'
+                : 'bg-teal-600 text-white rounded-2xl rounded-br-sm'
+            }`}
+          >
+            {/* Attachments */}
+            {message.attachments.length > 0 && (
+              <div className="mb-2 space-y-1">
+                {message.attachments.map((att) => (
+                  <PhotoAttachmentPreview
+                    key={att.id}
+                    storageKey={att.storageKey}
+                    mimeType={att.mediaType}
+                    guestToken={guestToken}
+                    authHeaders={authHeaders}
+                    expandable
+                  />
+                ))}
+              </div>
+            )}
+            {message.body && (
+              <p className="whitespace-pre-wrap break-words">{message.body}</p>
+            )}
+            {/* Footer */}
+            <div className="flex items-center justify-end gap-1.5 mt-1">
+              {message.edited && (
+                <span className={`text-[10px] ${isInternalNote ? 'opacity-70' : 'text-white/50'}`}>
+                  {t('chat.edited')}
+                </span>
+              )}
+              <span className={`text-[10px] ${isInternalNote ? 'opacity-60' : 'text-white/50'}`}>{time}</span>
+              {!isInternalNote && (
+                <StatusIcon
+                  sendStatus={message.sendStatus}
+                  isRead={!message.isOptimistic && (isRead ?? false)}
                 />
-              ))}
+              )}
+            </div>
+          </div>
+
+          {/* Floating menu button */}
+          {hasMenu && (
+            <button
+              onClick={() => setMenuOpen((v) => !v)}
+              className="absolute top-1 -left-7 h-6 w-6 flex items-center justify-center rounded-full bg-muted border opacity-0 group-hover:opacity-100 focus:opacity-100 transition-opacity"
+              type="button"
+            >
+              <MoreVertical className="h-3.5 w-3.5 text-muted-foreground" />
+            </button>
+          )}
+
+          {/* Dropdown menu */}
+          {menuOpen && hasMenu && (
+            <div
+              ref={menuRef}
+              className="absolute z-30 mt-1 w-44 rounded-xl bg-card border shadow-lg overflow-hidden right-0"
+              style={{ top: '100%' }}
+            >
+              {isSelf && canEdit && onEdit && (
+                <button
+                  className="flex items-center gap-2 w-full px-3.5 py-2.5 text-sm hover:bg-muted transition-colors text-left"
+                  onClick={() => { setMenuOpen(false); onEdit(message); }}
+                >
+                  <Pencil className="h-3.5 w-3.5 text-muted-foreground" />
+                  {t('chat.editMessage')}
+                </button>
+              )}
+              {isSelf && onRemove && (
+                <button
+                  className="flex items-center gap-2 w-full px-3.5 py-2.5 text-sm hover:bg-muted transition-colors text-left text-destructive"
+                  onClick={() => { setMenuOpen(false); onRemove(message.id); }}
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                  {t('chat.removeMessage')}
+                </button>
+              )}
             </div>
           )}
-
-          {/* Text body */}
-          {message.body && (
-            <p className="whitespace-pre-wrap break-words">{message.body}</p>
-          )}
-
-          {/* Footer row */}
-          <div
-            className={`flex items-center gap-1.5 mt-1 ${isSelf ? 'justify-end' : 'justify-start'}`}
-          >
-            {message.edited && (
-              <span className="text-[10px] opacity-70">{t('chat.edited')}</span>
-            )}
-            <span className="text-[10px] opacity-60">{time}</span>
-            {isSelf && (
-              <StatusIcon
-                sendStatus={message.sendStatus}
-                isRead={!message.isOptimistic && (isRead ?? false)}
-              />
-            )}
-          </div>
         </div>
 
-        {/* Floating menu button — visible on hover on desktop */}
-        {hasMenu && (
+        {/* Retry on failed */}
+        {message.sendStatus === 'failed' && onRetry && (
           <button
-            onClick={() => setMenuOpen((v) => !v)}
-            className={`absolute top-1 ${isSelf ? '-left-7' : '-right-7'} h-6 w-6 flex items-center justify-center rounded-full bg-muted border opacity-0 group-hover:opacity-100 focus:opacity-100 transition-opacity`}
-            type="button"
+            onClick={() => onRetry(message)}
+            className="flex items-center gap-1.5 text-xs text-destructive mt-0.5 mr-1 hover:underline"
           >
-            <MoreVertical className="h-3.5 w-3.5 text-muted-foreground" />
+            <RotateCcw className="h-3 w-3" />
+            {t('chat.tapToRetry')}
           </button>
         )}
+      </div>
+    );
+  }
 
-        {/* Dropdown menu */}
-        {menuOpen && hasMenu && (
-          <div
-            ref={menuRef}
-            className={`absolute z-30 mt-1 w-44 rounded-xl bg-card border shadow-lg overflow-hidden ${
-              isSelf ? 'right-0' : 'left-0'
-            }`}
-            style={{ top: '100%' }}
-          >
-            {isSelf && canEdit && onEdit && (
-              <button
-                className="flex items-center gap-2 w-full px-3.5 py-2.5 text-sm hover:bg-muted transition-colors text-left"
-                onClick={() => {
-                  setMenuOpen(false);
-                  onEdit(message);
-                }}
-              >
-                <Pencil className="h-3.5 w-3.5 text-muted-foreground" />
-                {t('chat.editMessage')}
-              </button>
-            )}
-            {isSelf && onRemove && (
-              <button
-                className="flex items-center gap-2 w-full px-3.5 py-2.5 text-sm hover:bg-muted transition-colors text-left text-destructive"
-                onClick={() => {
-                  setMenuOpen(false);
-                  onRemove(message.id);
-                }}
-              >
-                <Trash2 className="h-3.5 w-3.5" />
-                {t('chat.removeMessage')}
-              </button>
-            )}
-            {!isSelf && onReport && (
-              <button
-                className="flex items-center gap-2 w-full px-3.5 py-2.5 text-sm hover:bg-muted transition-colors text-left text-muted-foreground"
-                onClick={() => {
-                  setMenuOpen(false);
-                  onReport(message.id);
-                }}
-              >
-                <Flag className="h-3.5 w-3.5" />
-                {t('chat.reportMessage')}
-              </button>
-            )}
-          </div>
-        )}
+  // ── INCOMING bubble ───────────────────────────────────────────────────────
+  const displayName = senderName ?? 'Unknown';
+
+  return (
+    <div className="flex items-end gap-2 px-3 my-0.5">
+      {/* Avatar column — spacer on subsequent messages in the same run */}
+      <div className="shrink-0 w-7">
+        {isFirstInRun ? (
+          <Avatar url={avatarUrl} name={displayName} />
+        ) : null}
       </div>
 
-      {/* Retry on failed optimistic message */}
-      {message.sendStatus === 'failed' && onRetry && (
-        <button
-          onClick={() => onRetry(message)}
-          className="flex items-center gap-1.5 text-xs text-destructive mt-1 hover:underline"
+      {/* Bubble column */}
+      <div className="flex flex-col items-start max-w-[78%] sm:max-w-[62%]">
+        {/* Sender name on first in run */}
+        {isFirstInRun && senderName && (
+          <p className="text-[11px] font-semibold text-secondary/80 mb-0.5 ml-0.5">
+            {senderName}
+          </p>
+        )}
+
+        <div
+          className="relative group select-none"
+          onPointerDown={handlePointerDown}
+          onPointerUp={handlePointerUp}
+          onPointerCancel={handlePointerCancel}
+          onContextMenu={handleContextMenu}
         >
-          <RotateCcw className="h-3 w-3" />
-          {t('chat.tapToRetry')}
-        </button>
-      )}
+          <div className="bg-white rounded-2xl rounded-bl-sm px-3.5 py-2 text-sm leading-relaxed shadow-sm border border-black/[0.06] text-gray-800">
+            {/* Attachments */}
+            {message.attachments.length > 0 && (
+              <div className="mb-2 space-y-1">
+                {message.attachments.map((att) => (
+                  <PhotoAttachmentPreview
+                    key={att.id}
+                    storageKey={att.storageKey}
+                    mimeType={att.mediaType}
+                    guestToken={guestToken}
+                    authHeaders={authHeaders}
+                    expandable
+                  />
+                ))}
+              </div>
+            )}
+            {message.body && (
+              <p className="whitespace-pre-wrap break-words">{message.body}</p>
+            )}
+            {/* Footer */}
+            <div className="flex items-center gap-1.5 mt-1">
+              {message.edited && (
+                <span className="text-[10px] text-gray-400">{t('chat.edited')}</span>
+              )}
+              <span className="text-[10px] text-gray-400">{time}</span>
+            </div>
+          </div>
+
+          {/* Floating menu button */}
+          {hasMenu && (
+            <button
+              onClick={() => setMenuOpen((v) => !v)}
+              className="absolute top-1 -right-7 h-6 w-6 flex items-center justify-center rounded-full bg-muted border opacity-0 group-hover:opacity-100 focus:opacity-100 transition-opacity"
+              type="button"
+            >
+              <MoreVertical className="h-3.5 w-3.5 text-muted-foreground" />
+            </button>
+          )}
+
+          {/* Dropdown menu */}
+          {menuOpen && hasMenu && (
+            <div
+              ref={menuRef}
+              className="absolute z-30 mt-1 w-44 rounded-xl bg-card border shadow-lg overflow-hidden left-0"
+              style={{ top: '100%' }}
+            >
+              {!isSelf && onReport && (
+                <button
+                  className="flex items-center gap-2 w-full px-3.5 py-2.5 text-sm hover:bg-muted transition-colors text-left text-muted-foreground"
+                  onClick={() => { setMenuOpen(false); onReport(message.id); }}
+                >
+                  <Flag className="h-3.5 w-3.5" />
+                  {t('chat.reportMessage')}
+                </button>
+              )}
+            </div>
+          )}
+        </div>
+      </div>
     </div>
   );
 }

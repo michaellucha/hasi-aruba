@@ -35,6 +35,8 @@ export interface ChatMessage {
 export interface DiscoveryResult {
   conversationId: string;
   conversationStatus: 'active' | 'read_only' | 'cancelled' | string;
+  /** Provider's invoice-template logo (falling back to profile logo), if any */
+  providerLogoUrl?: string | null;
 }
 
 /** Conversation metadata — built locally from discovery result + page context */
@@ -50,6 +52,8 @@ export interface Conversation {
   };
   unreadCount?: number;
   lastReadAt?: string | null;
+  /** Provider logo URL (invoice template → profile → null) — used for chat avatars */
+  providerLogoUrl?: string | null;
 }
 
 /** One page of messages from GET /api/jobs/:conversationId/messages */

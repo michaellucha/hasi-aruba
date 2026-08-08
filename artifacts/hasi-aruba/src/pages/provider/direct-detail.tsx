@@ -388,6 +388,7 @@ export default function ProviderDirectDetailPage() {
           role: 'customer' as const,
         },
         unreadCount: 0,
+        providerLogoUrl: conversationDiscovery.providerLogoUrl ?? null,
       }
     : null;
 

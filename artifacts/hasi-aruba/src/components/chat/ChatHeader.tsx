@@ -1,6 +1,6 @@
 import React, { useState, useCallback } from 'react';
 import {
-  ArrowLeft, MessageCircle, MoreVertical, BellOff, Bell,
+  ArrowLeft, MoreVertical, BellOff, Bell,
   Users, UserPlus, ChevronLeft, Search, Loader2,
 } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
@@ -226,8 +226,28 @@ export function ChatHeader({ conversation, onBack, showBack, authHeaders, sender
           </button>
         )}
 
-        <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-secondary/15 text-secondary">
-          <MessageCircle className="h-4 w-4" />
+        {/* Conversation avatar — provider logo if available, otherwise initials */}
+        <div className="h-9 w-9 shrink-0 rounded-full overflow-hidden bg-secondary/15 flex items-center justify-center">
+          {conversation.providerLogoUrl ? (
+            <img
+              src={conversation.providerLogoUrl}
+              alt={conversation.otherParticipant.name}
+              className="h-full w-full object-cover"
+              onError={(e) => {
+                const el = e.currentTarget;
+                el.style.display = 'none';
+                const parent = el.parentElement;
+                if (parent) {
+                  parent.setAttribute('data-fallback', 'true');
+                  parent.innerHTML = `<span class="text-xs font-bold text-secondary">${initials(conversation.otherParticipant.name)}</span>`;
+                }
+              }}
+            />
+          ) : (
+            <span className="text-xs font-bold text-secondary">
+              {initials(conversation.otherParticipant.name)}
+            </span>
+          )}
         </div>
 
         <div className="flex-1 min-w-0">

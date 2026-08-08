@@ -27,6 +27,7 @@ import {
   jobStatusHistoryTable,
   requestStatusHistoryTable,
   providerProfilesTable,
+  providerInvoiceTemplatesTable,
 } from "@workspace/db";
 import { ObjectNotFoundError } from "../lib/objectStorage";
 import { eq, and, lt, sql, desc, inArray, isNull } from "drizzle-orm";
@@ -352,7 +353,32 @@ router.get("/by-request/:requestId/conversation", async (req: Request, res: Resp
     return;
   }
 
-  res.json({ conversationId: conversation.id, conversationStatus: conversation.conversationStatus, conversationSide: conversation.conversationSide });
+  // Resolve provider logo (invoice template logo → profile logo → null)
+  let providerLogoUrl: string | null = null;
+  if (conversation.providerId) {
+    const [logoRow] = await db
+      .select({
+        invoiceLogo: providerInvoiceTemplatesTable.logoUrl,
+        profileLogo: providerProfilesTable.logoUrl,
+      })
+      .from(providerProfilesTable)
+      .leftJoin(
+        providerInvoiceTemplatesTable,
+        eq(providerInvoiceTemplatesTable.providerId, providerProfilesTable.id),
+      )
+      .where(eq(providerProfilesTable.id, conversation.providerId))
+      .limit(1);
+    if (logoRow) {
+      providerLogoUrl = logoRow.invoiceLogo ?? logoRow.profileLogo ?? null;
+    }
+  }
+
+  res.json({
+    conversationId: conversation.id,
+    conversationStatus: conversation.conversationStatus,
+    conversationSide: conversation.conversationSide,
+    providerLogoUrl,
+  });
 });
 
 /**
@@ -397,7 +423,31 @@ router.get("/by-assignment/:assignmentId/conversation", async (req: Request, res
     return;
   }
 
-  res.json({ conversationId: conversation.id, conversationStatus: conversation.conversationStatus });
+  // Resolve provider logo (invoice template logo → profile logo → null)
+  let providerLogoUrl: string | null = null;
+  if (conversation.providerId) {
+    const [logoRow] = await db
+      .select({
+        invoiceLogo: providerInvoiceTemplatesTable.logoUrl,
+        profileLogo: providerProfilesTable.logoUrl,
+      })
+      .from(providerProfilesTable)
+      .leftJoin(
+        providerInvoiceTemplatesTable,
+        eq(providerInvoiceTemplatesTable.providerId, providerProfilesTable.id),
+      )
+      .where(eq(providerProfilesTable.id, conversation.providerId))
+      .limit(1);
+    if (logoRow) {
+      providerLogoUrl = logoRow.invoiceLogo ?? logoRow.profileLogo ?? null;
+    }
+  }
+
+  res.json({
+    conversationId: conversation.id,
+    conversationStatus: conversation.conversationStatus,
+    providerLogoUrl,
+  });
 });
 
 // ── SSE stream endpoint ───────────────────────────────────────────────────────

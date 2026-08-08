@@ -333,7 +333,16 @@ export function ChatView({
 
   // ── Build render list ───────────────────────────────────────────────────────
   type RenderItem =
-    | { type: 'message'; msg: ChatMessage; isSelf: boolean; canEdit: boolean; isRead: boolean }
+    | {
+        type: 'message';
+        msg: ChatMessage;
+        isSelf: boolean;
+        canEdit: boolean;
+        isRead: boolean;
+        isFirstInRun: boolean;
+        avatarUrl: string | null;
+        senderName: string;
+      }
     | { type: 'date'; date: Date }
     | { type: 'system'; content: string }
     | { type: 'newDivider' };
@@ -360,20 +369,24 @@ export function ChatView({
 
     const items: RenderItem[] = [];
     let lastDate: Date | null = null;
+    // Track the last non-system senderType to detect run boundaries
+    let lastSenderType: string | null = null;
 
     for (let i = 0; i < allMessages.length; i++) {
       const msg = allMessages[i];
       const msgDate = new Date(msg.createdAt);
 
-      // Date separator
+      // Date separator — also resets run tracking
       if (!lastDate || !isSameDay(lastDate, msgDate)) {
         items.push({ type: 'date', date: msgDate });
         lastDate = msgDate;
+        lastSenderType = null; // new day = new run
       }
 
-      // System messages
+      // System messages — don't affect run tracking
       if (msg.messageType === 'system' || msg.senderType === 'system') {
         items.push({ type: 'system', content: msg.body ?? '' });
+        lastSenderType = null; // break run after system msg
         continue;
       }
 
@@ -386,20 +399,38 @@ export function ChatView({
       ) {
         firstUnreadId.current = msg.id;
         items.push({ type: 'newDivider' });
+        lastSenderType = null; // break run at divider
       }
 
       const isSelf = msg.senderType === currentSenderType;
       const canEdit =
         isSelf && !msg.removed && differenceInMinutes(new Date(), new Date(msg.createdAt)) < 5;
-      // A self message is "read" when the other participant has read up to or
-      // past this message's position in the chronological list.
       const isRead = isSelf && !msg.isOptimistic && i <= effectiveReadIdx;
+      // First in run: sender changed from previous non-system message
+      const isFirstInRun = msg.senderType !== lastSenderType;
+      lastSenderType = msg.senderType;
 
-      items.push({ type: 'message', msg, isSelf, canEdit, isRead });
+      // Resolve incoming avatar + sender name for display
+      let avatarUrl: string | null = null;
+      let senderName = '';
+      if (!isSelf) {
+        if (msg.senderType === 'provider') {
+          avatarUrl = conversation.providerLogoUrl ?? null;
+          senderName = conversation.otherParticipant.name;
+        } else if (msg.senderType === 'admin' || msg.senderType === 'staff') {
+          avatarUrl = null;
+          senderName = 'Hasi Staff';
+        } else if (msg.senderType === 'customer') {
+          avatarUrl = null;
+          senderName = 'Customer';
+        }
+      }
+
+      items.push({ type: 'message', msg, isSelf, canEdit, isRead, isFirstInRun, avatarUrl, senderName });
     }
 
     return items;
-  }, [allMessages, currentSenderType, conversation.lastReadAt, otherReadCursors]);
+  }, [allMessages, currentSenderType, conversation.lastReadAt, conversation.otherParticipant.name, conversation.providerLogoUrl, otherReadCursors]);
 
   // ── Render ───────────────────────────────────────────────────────────────────
   if (isLoading) {
@@ -417,7 +448,7 @@ export function ChatView({
       <div
         ref={scrollRef}
         onScroll={handleScroll}
-        className="flex-1 overflow-y-auto overscroll-contain"
+        className="flex-1 overflow-y-auto overscroll-contain bg-[#e5ddd5]"
       >
         {/* Load older messages spinner */}
         {isFetchingNextPage && (
@@ -448,7 +479,7 @@ export function ChatView({
           if (item.type === 'newDivider') {
             return <NewMessagesDivider key="newDivider" />;
           }
-          const { msg, isSelf, canEdit, isRead } = item;
+          const { msg, isSelf, canEdit, isRead, isFirstInRun, avatarUrl, senderName } = item;
           return (
             <MessageBubble
               key={msg.id}
@@ -462,6 +493,9 @@ export function ChatView({
               guestToken={guestToken}
               authHeaders={authHeaders}
               isRead={isRead}
+              isFirstInRun={isFirstInRun}
+              avatarUrl={avatarUrl}
+              senderName={senderName}
             />
           );
         })}

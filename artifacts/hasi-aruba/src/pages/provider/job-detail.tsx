@@ -328,6 +328,7 @@ export default function ProviderJobDetailPage() {
         jobStatus: typedJobForDiscovery?.status ?? null,
         otherParticipant: { name: 'Customer', role: 'customer' },
         unreadCount: 0,
+        providerLogoUrl: conversationDiscovery.providerLogoUrl ?? null,
       }
     : null;
 

@@ -408,6 +408,7 @@ export default function StatusPage() {
           role: 'provider',
         },
         unreadCount: status?.unreadChatMessages ?? 0,
+        providerLogoUrl: conversationDiscovery.providerLogoUrl ?? null,
       }
     : null;
 
