@@ -3,7 +3,7 @@
  * Mounted at /api/admin/direct (inside the admin router which already guards admin/staff)
  */
 import { Router } from "express";
-import { db, directClientOrganizationsTable, directAssignmentsTable, directAssignmentInvitesTable, directAssignmentAuditTable, directAssignmentSequenceTable, directAssignmentMediaTable, providerProfilesTable, providerAccountsTable, providerFeeEntriesTable, pricingTiersTable, platformSettingsTable, directEligibleJobsTable, directInvoicesTable, directInvoiceJobsTable, providerInvoiceTemplatesTable, reviewsTable, directLabourPriceRequestsTable, directJobReceiptsTable, mediaUploadTokensTable, serviceCategoriesTable } from "@workspace/db";
+import { db, directClientOrganizationsTable, directAssignmentsTable, directAssignmentInvitesTable, directAssignmentAuditTable, directAssignmentSequenceTable, directAssignmentMediaTable, providerProfilesTable, providerAccountsTable, providerFeeEntriesTable, pricingTiersTable, platformSettingsTable, directEligibleJobsTable, directInvoicesTable, directInvoiceJobsTable, providerInvoiceTemplatesTable, reviewsTable, directLabourPriceRequestsTable, directJobReceiptsTable, mediaUploadTokensTable, serviceCategoriesTable, luchaPropertiesTable } from "@workspace/db";
 import { eq, desc, and, inArray, not, sql, isNull, count, avg, sum, ne, gte, lt, notInArray } from "drizzle-orm";
 import { ObjectStorageService } from "../lib/objectStorage";
 import { generateProofOfWorkPdf, generateInvoicePdf, generateWorkReportPdf } from "../lib/directInvoicePdf";
@@ -180,6 +180,7 @@ router.post("/assignments", async (req, res) => {
     sendToAll,   // broadcast to all approved Hasi Direct providers
     numAcUnits,  // AC-specific: number of units
     acDetails,   // AC-specific: brand/model info
+    luchaPropertyId, // optional FK to lucha_properties
   } = req.body as Record<string, any>;
 
   // Validate optional URL field
@@ -195,6 +196,19 @@ router.post("/assignments", async (req, res) => {
   if (!clientOrgId || !propertyName || !title || !description) {
     res.status(400).json({ error: "clientOrgId, propertyName, title, and description are required" });
     return;
+  }
+
+  // Validate luchaPropertyId if provided — must exist and be active
+  let resolvedLuchaPropertyId: string | null = null;
+  if (luchaPropertyId && typeof luchaPropertyId === "string" && luchaPropertyId.trim()) {
+    const [prop] = await db
+      .select({ id: luchaPropertiesTable.id, isActive: luchaPropertiesTable.isActive })
+      .from(luchaPropertiesTable)
+      .where(eq(luchaPropertiesTable.id, luchaPropertyId.trim()))
+      .limit(1);
+    if (!prop) { res.status(400).json({ error: "luchaPropertyId does not reference a known property" }); return; }
+    if (!prop.isActive) { res.status(400).json({ error: "luchaPropertyId references an inactive property" }); return; }
+    resolvedLuchaPropertyId = prop.id;
   }
 
   // AC-specific validation: numAcUnits is required and must be a positive integer
@@ -243,6 +257,7 @@ router.post("/assignments", async (req, res) => {
     appointmentDatetime: appointmentDatetime ?? null,
     mapLink: (mapLink && typeof mapLink === "string" && mapLink.trim()) ? mapLink.trim() : null,
     locationNote: (locationNote && typeof locationNote === "string" && locationNote.trim()) ? locationNote.trim() : null,
+    luchaPropertyId: resolvedLuchaPropertyId,
     adminNotes: adminNotes ?? null,
     mediaJson: typeof mediaJson === "string" ? mediaJson : (Array.isArray(mediaJson) ? JSON.stringify(mediaJson) : "[]"),
     assignedProviderId,
@@ -303,34 +318,49 @@ router.get("/assignments/:id", async (req, res) => {
 
   if (!row) { res.status(404).json({ error: "Not found" }); return; }
 
-  const invites = await db
-    .select({
-      invite: directAssignmentInvitesTable,
-      provider: { id: providerProfilesTable.id, displayName: providerProfilesTable.displayName, logoUrl: providerProfilesTable.logoUrl },
-    })
-    .from(directAssignmentInvitesTable)
-    .leftJoin(providerProfilesTable, eq(directAssignmentInvitesTable.providerId, providerProfilesTable.id))
-    .where(eq(directAssignmentInvitesTable.assignmentId, req.params.id));
-
-  const audit = await db
-    .select()
-    .from(directAssignmentAuditTable)
-    .where(eq(directAssignmentAuditTable.assignmentId, req.params.id))
-    .orderBy(desc(directAssignmentAuditTable.createdAt));
-
-  // Fetch ALL price change requests (ordered newest first) so admin can see full history.
-  // The "active" request is the pending one (of which at most one can exist at a time,
-  // enforced by the DB-level partial unique index). Fall back to the most recent overall.
-  const labourPriceRequests = await db
-    .select()
-    .from(directLabourPriceRequestsTable)
-    .where(eq(directLabourPriceRequestsTable.assignmentId, req.params.id))
-    .orderBy(desc(directLabourPriceRequestsTable.createdAt));
+  const [invites, audit, labourPriceRequests] = await Promise.all([
+    db
+      .select({
+        invite: directAssignmentInvitesTable,
+        provider: { id: providerProfilesTable.id, displayName: providerProfilesTable.displayName, logoUrl: providerProfilesTable.logoUrl },
+      })
+      .from(directAssignmentInvitesTable)
+      .leftJoin(providerProfilesTable, eq(directAssignmentInvitesTable.providerId, providerProfilesTable.id))
+      .where(eq(directAssignmentInvitesTable.assignmentId, req.params.id)),
+    db
+      .select()
+      .from(directAssignmentAuditTable)
+      .where(eq(directAssignmentAuditTable.assignmentId, req.params.id))
+      .orderBy(desc(directAssignmentAuditTable.createdAt)),
+    // Fetch ALL price change requests (ordered newest first) so admin can see full history.
+    db
+      .select()
+      .from(directLabourPriceRequestsTable)
+      .where(eq(directLabourPriceRequestsTable.assignmentId, req.params.id))
+      .orderBy(desc(directLabourPriceRequestsTable.createdAt)),
+  ]);
 
   const activePriceChangeRequest =
     labourPriceRequests.find(r => r.status === "pending") ??
     labourPriceRequests[0] ??
     null;
+
+  // Fetch linked Lucha property (name only — no credentials — for admin detail view)
+  let luchaProperty: { id: string; name: string; address: string; mapLink: string | null; accessInstructions: string | null } | null = null;
+  if (row.assignment.luchaPropertyId) {
+    const [lp] = await db
+      .select({
+        id: luchaPropertiesTable.id,
+        name: luchaPropertiesTable.name,
+        address: luchaPropertiesTable.address,
+        mapLink: luchaPropertiesTable.mapLink,
+        accessInstructions: luchaPropertiesTable.accessInstructions,
+      })
+      .from(luchaPropertiesTable)
+      .where(eq(luchaPropertiesTable.id, row.assignment.luchaPropertyId))
+      .limit(1);
+    luchaProperty = lp ?? null;
+  }
 
   res.json({
     ...row.assignment,
@@ -340,6 +370,7 @@ router.get("/assignments/:id", async (req, res) => {
     auditTrail: audit,
     labourPriceRequests,
     activePriceChangeRequest,
+    luchaProperty,
   });
 });
 
@@ -500,7 +531,21 @@ router.patch("/assignments/:id", async (req, res) => {
     res.status(400).json({ error: "numAcUnits is required when setting categoryId to Air Conditioning & Refrigeration" }); return;
   }
 
-  const METADATA_FIELDS = ["propertyName","title","description","categoryId","areaId","priority","labourPrice","requestedCompletionDate","appointmentDatetime","mapLink","locationNote","adminNotes","mediaJson","assignedProviderId","numAcUnits","acDetails"];
+  // Validate luchaPropertyId if being changed
+  if (req.body.luchaPropertyId !== undefined) {
+    const lpId = req.body.luchaPropertyId;
+    if (lpId !== null && typeof lpId === "string" && lpId.trim()) {
+      const [lp] = await db
+        .select({ id: luchaPropertiesTable.id, isActive: luchaPropertiesTable.isActive })
+        .from(luchaPropertiesTable)
+        .where(eq(luchaPropertiesTable.id, lpId.trim()))
+        .limit(1);
+      if (!lp) { res.status(400).json({ error: "luchaPropertyId does not reference a known property" }); return; }
+      if (!lp.isActive) { res.status(400).json({ error: "luchaPropertyId references an inactive property" }); return; }
+    }
+  }
+
+  const METADATA_FIELDS = ["propertyName","title","description","categoryId","areaId","priority","labourPrice","requestedCompletionDate","appointmentDatetime","mapLink","locationNote","luchaPropertyId","adminNotes","mediaJson","assignedProviderId","numAcUnits","acDetails"];
   // Validate optional URL field when provided in PATCH
   if (req.body.mapLink !== undefined && req.body.mapLink && String(req.body.mapLink).trim()) {
     try { new URL(String(req.body.mapLink).trim()); } catch {

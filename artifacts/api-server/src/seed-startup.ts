@@ -2,7 +2,7 @@
  * Startup seed — runs on every server boot, idempotent.
  * Only inserts if tables are empty.
  */
-import { db, serviceCategoriesTable, arubaAreasTable, adminAccountsTable, platformSettingsTable, pricingTiersTable, directClientOrganizationsTable, directAssignmentSequenceTable, directAssignmentsTable, directEligibleJobsTable, directInvoiceJobsTable, directInvoicesTable, providerInvoiceTemplatesTable, providerProfilesTable } from "@workspace/db";
+import { db, serviceCategoriesTable, arubaAreasTable, adminAccountsTable, platformSettingsTable, pricingTiersTable, directClientOrganizationsTable, directAssignmentSequenceTable, directAssignmentsTable, directEligibleJobsTable, directInvoiceJobsTable, directInvoicesTable, providerInvoiceTemplatesTable, providerProfilesTable, luchaPropertiesTable, luchaPropertyCredentialsTable } from "@workspace/db";
 import { eq, and, isNull, inArray, sql } from "drizzle-orm";
 import { createHash } from "crypto";
 import { logger } from "./lib/logger";
@@ -627,6 +627,38 @@ async function runSchemaMigrations(): Promise<void> {
     ALTER TABLE job_conversation_participants
     ADD COLUMN IF NOT EXISTS unread_since timestamptz
   `);
+
+  // Migration: Lucha property directory
+  await db.execute(sql`
+    CREATE TABLE IF NOT EXISTS lucha_properties (
+      id text PRIMARY KEY,
+      name text NOT NULL,
+      address text NOT NULL,
+      map_link text,
+      access_instructions text,
+      notes text,
+      is_active boolean NOT NULL DEFAULT true,
+      created_by text NOT NULL,
+      created_at timestamptz NOT NULL DEFAULT now(),
+      updated_at timestamptz NOT NULL DEFAULT now()
+    )
+  `);
+  await db.execute(sql`CREATE INDEX IF NOT EXISTS lucha_properties_is_active_idx ON lucha_properties(is_active)`);
+  await db.execute(sql`
+    CREATE TABLE IF NOT EXISTS lucha_property_credentials (
+      id text PRIMARY KEY,
+      property_id text NOT NULL UNIQUE REFERENCES lucha_properties(id),
+      smart_lock_code text,
+      keybox_code text,
+      alarm_code text,
+      sensitive_notes text,
+      updated_by text NOT NULL,
+      updated_at timestamptz NOT NULL DEFAULT now()
+    )
+  `);
+  // Add luchaPropertyId FK to direct_assignments (nullable)
+  await db.execute(sql`ALTER TABLE direct_assignments ADD COLUMN IF NOT EXISTS lucha_property_id text REFERENCES lucha_properties(id)`);
+  logger.info("Schema migration applied: Lucha property directory tables");
 }
 
 const SALT = process.env.PASSWORD_SALT ?? "hasi-aruba-salt";

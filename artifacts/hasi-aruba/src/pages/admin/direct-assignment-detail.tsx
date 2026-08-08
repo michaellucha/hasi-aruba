@@ -13,7 +13,7 @@ import {
   ArrowLeft, Building2, CalendarDays, User, AlertCircle, Clock,
   CheckCircle2, AlertTriangle, XCircle, ImageIcon, FileText, Star,
   X, UserPlus, Download, Pencil, Lock, ImagePlus, Loader2, Plus, Trash2,
-  MessageCircle,
+  MessageCircle, Home,
 } from 'lucide-react';
 import { useToast } from '@/hooks/use-toast';
 import { useAuth } from '@/contexts/auth-context';
@@ -75,6 +75,8 @@ interface Detail {
   assignedProviderId: string | null;
   requestedCompletionDate: string | null; appointmentDatetime: string | null;
   mapLink: string | null; locationNote: string | null; adminNotes: string | null; mediaJson: string;
+  luchaPropertyId: string | null;
+  luchaProperty: { id: string; name: string; address: string; mapLink: string | null; accessInstructions: string | null } | null;
   clientOrg: { id: string; name: string; defaultCurrency?: string } | null;
   assignedProvider: { id: string; displayName: string; logoUrl: string | null } | null;
   invites: Invite[];
@@ -337,6 +339,7 @@ export default function AdminDirectAssignmentDetailPage() {
     requestedCompletionDate: string; appointmentDatetime: string;
     mapLink: string; locationNote: string; adminNotes: string;
     numAcUnits: string; acDetails: string;
+    luchaPropertyId: string;
   }
   const [editPanel, setEditPanel] = useState(false);
   const [editForm, setEditForm] = useState<EditForm>({
@@ -344,11 +347,12 @@ export default function AdminDirectAssignmentDetailPage() {
     labourPrice: '', assignedProviderId: '',
     description: '', priority: '', requestedCompletionDate: '', appointmentDatetime: '',
     mapLink: '', locationNote: '', adminNotes: '',
-    numAcUnits: '', acDetails: '',
+    numAcUnits: '', acDetails: '', luchaPropertyId: '',
   });
   const [editSaving, setEditSaving] = useState(false);
   const [editCategories, setEditCategories] = useState<{ id: string; name: string }[]>([]);
   const [editAreas, setEditAreas] = useState<{ id: string; name: string }[]>([]);
+  const [editLuchaProperties, setEditLuchaProperties] = useState<{ id: string; name: string; address: string; mapLink: string | null; accessInstructions: string | null }[]>([]);
 
   const openEditPanel = (d: Detail) => {
     setEditForm({
@@ -367,9 +371,10 @@ export default function AdminDirectAssignmentDetailPage() {
       adminNotes: d.adminNotes ?? '',
       numAcUnits: d.numAcUnits != null ? String(d.numAcUnits) : '',
       acDetails: d.acDetails ?? '',
+      luchaPropertyId: d.luchaPropertyId ?? '',
     });
     setEditPanel(true);
-    // Lazily load categories and areas for selects
+    // Lazily load categories, areas, and Lucha properties for selects
     if (editCategories.length === 0) {
       fetch('/api/categories', { headers: ah() })
         .then(r => r.ok ? r.json() : [])
@@ -380,6 +385,12 @@ export default function AdminDirectAssignmentDetailPage() {
       fetch('/api/areas', { headers: ah() })
         .then(r => r.ok ? r.json() : [])
         .then((as: { id: string; name: string }[]) => setEditAreas(Array.isArray(as) ? as : []))
+        .catch(() => {});
+    }
+    if (editLuchaProperties.length === 0) {
+      fetch('/api/admin/properties/lucha', { headers: ah() })
+        .then(r => r.ok ? r.json() : [])
+        .then((ps: { id: string; name: string; address: string; mapLink: string | null; accessInstructions: string | null }[]) => setEditLuchaProperties(Array.isArray(ps) ? ps : []))
         .catch(() => {});
     }
   };
@@ -409,6 +420,7 @@ export default function AdminDirectAssignmentDetailPage() {
         adminNotes: editForm.adminNotes.trim() || null,
         numAcUnits: editForm.categoryId === 'cat-003' && editForm.numAcUnits ? Number(editForm.numAcUnits) : null,
         acDetails: editForm.categoryId === 'cat-003' && editForm.acDetails.trim() ? editForm.acDetails.trim() : null,
+        luchaPropertyId: editForm.luchaPropertyId || null,
       };
       if (isDraftOrInvited) {
         // Send null explicitly when cleared so the server can clear an existing price
@@ -1194,6 +1206,42 @@ export default function AdminDirectAssignmentDetailPage() {
                       value={editForm.appointmentDatetime}
                       onChange={e => setEditForm(f => ({ ...f, appointmentDatetime: e.target.value }))}
                     />
+                  </div>
+
+                  {/* Lucha Property Picker */}
+                  <div className="space-y-1">
+                    <Label className="text-xs font-medium flex items-center gap-1">
+                      <Home className="h-3 w-3 text-secondary" />
+                      Lucha Property <span className="text-muted-foreground font-normal ml-1">(optional)</span>
+                    </Label>
+                    <Select
+                      value={editForm.luchaPropertyId || '__none__'}
+                      onValueChange={v => {
+                        if (v === '__none__') {
+                          setEditForm(f => ({ ...f, luchaPropertyId: '' }));
+                        } else {
+                          const prop = editLuchaProperties.find(p => p.id === v);
+                          setEditForm(f => ({
+                            ...f,
+                            luchaPropertyId: v,
+                            mapLink: f.mapLink || (prop?.mapLink ?? ''),
+                            locationNote: f.locationNote || (prop?.accessInstructions ?? ''),
+                          }));
+                        }
+                      }}
+                    >
+                      <SelectTrigger className="text-sm h-9">
+                        <SelectValue placeholder="— No property linked —" />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="__none__">— No property linked —</SelectItem>
+                        {editLuchaProperties.map(p => (
+                          <SelectItem key={p.id} value={p.id}>
+                            {p.name} — {p.address}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
                   </div>
 
                   {/* Map link + location note */}
@@ -2077,6 +2125,25 @@ export default function AdminDirectAssignmentDetailPage() {
                 <p className="text-sm whitespace-pre-wrap">{data.description}</p>
               </CardContent>
             </Card>
+
+            {/* ── Linked Lucha Property ── */}
+            {data.luchaProperty && (
+              <Card className="border-secondary/20 bg-secondary/5">
+                <CardHeader className="pb-2">
+                  <CardTitle className="text-sm flex items-center gap-1.5">
+                    <Home className="h-3.5 w-3.5 text-secondary" />
+                    Linked Lucha Property
+                  </CardTitle>
+                </CardHeader>
+                <CardContent className="space-y-1">
+                  <p className="text-sm font-medium">{data.luchaProperty.name}</p>
+                  <p className="text-xs text-muted-foreground">{data.luchaProperty.address}</p>
+                  {data.luchaProperty.accessInstructions && (
+                    <p className="text-xs text-muted-foreground">{data.luchaProperty.accessInstructions}</p>
+                  )}
+                </CardContent>
+              </Card>
+            )}
 
             {/* ── Map Link + Location note ── */}
             {(data.mapLink || data.locationNote) && (

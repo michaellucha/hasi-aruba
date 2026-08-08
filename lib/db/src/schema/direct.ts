@@ -3,6 +3,34 @@ import { providerProfilesTable } from "./providers";
 import { serviceCategoriesTable } from "./categories";
 import { arubaAreasTable } from "./areas";
 
+// ─── Lucha Property Directory ─────────────────────────────────────────────────
+// Admin-managed directory of Lucha-owned properties with sensitive credentials
+// stored in a separate table to prevent accidental exposure.
+
+export const luchaPropertiesTable = pgTable("lucha_properties", {
+  id: text("id").primaryKey(),
+  name: text("name").notNull(),
+  address: text("address").notNull(),
+  mapLink: text("map_link"),               // Google Maps URL (non-sensitive)
+  accessInstructions: text("access_instructions"), // non-sensitive access description
+  notes: text("notes"),
+  isActive: boolean("is_active").notNull().default(true),
+  createdBy: text("created_by").notNull(), // admin email
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow().$onUpdate(() => new Date()),
+});
+
+export const luchaPropertyCredentialsTable = pgTable("lucha_property_credentials", {
+  id: text("id").primaryKey(),
+  propertyId: text("property_id").notNull().unique().references(() => luchaPropertiesTable.id),
+  smartLockCode: text("smart_lock_code"),
+  keyboxCode: text("keybox_code"),
+  alarmCode: text("alarm_code"),
+  sensitiveNotes: text("sensitive_notes"),
+  updatedBy: text("updated_by").notNull(), // admin email
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow().$onUpdate(() => new Date()),
+});
+
 // ─── Client Organizations ────────────────────────────────────────────────────
 
 export const directClientOrganizationsTable = pgTable("direct_client_organizations", {
@@ -55,6 +83,10 @@ export const directAssignmentsTable = pgTable("direct_assignments", {
   // Location details — revealed only after acceptance
   mapLink: text("map_link"),         // URL to Google Maps or similar; open directly on mobile
   locationNote: text("location_note"), // short plain-text location context, max 150 chars
+
+  // Optional link to a Lucha property record (admin-managed directory)
+  // When set, mapLink/locationNote are pre-populated from the property but can be overridden.
+  luchaPropertyId: text("lucha_property_id").references(() => luchaPropertiesTable.id),
 
   // Internal — NEVER exposed to providers or clients
   adminNotes: text("admin_notes"),
@@ -294,6 +326,8 @@ export const directJobReceiptsTable = pgTable("direct_job_receipts", {
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 
+export type LuchaProperty = typeof luchaPropertiesTable.$inferSelect;
+export type LuchaPropertyCredentials = typeof luchaPropertyCredentialsTable.$inferSelect;
 export type DirectClientOrg = typeof directClientOrganizationsTable.$inferSelect;
 export type DirectAssignment = typeof directAssignmentsTable.$inferSelect;
 export type DirectAssignmentInvite = typeof directAssignmentInvitesTable.$inferSelect;

@@ -12,7 +12,7 @@ import {
 import {
   Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter,
 } from '@/components/ui/dialog';
-import { Handshake, Plus, Search, Building2, ChevronRight, AlertCircle, Sparkles, MessageSquare } from 'lucide-react';
+import { Handshake, Plus, Search, Building2, ChevronRight, AlertCircle, Sparkles, MessageSquare, Home } from 'lucide-react';
 
 import { useToast } from '@/hooks/use-toast';
 import { useAuth } from '@/contexts/auth-context';
@@ -108,7 +108,9 @@ export default function AdminDirectPage() {
     categoryId: '',
     numAcUnits: '',
     acDetails: '',
+    luchaPropertyId: '',
   });
+  const [luchaProperties, setLuchaProperties] = useState<{ id: string; name: string; address: string; mapLink: string | null; accessInstructions: string | null }[]>([]);
   const [saving, setSaving] = useState(false);
 
   // ── Hasi Assist state ──────────────────────────────────────────────────────
@@ -137,11 +139,13 @@ export default function AdminDirectPage() {
       getHasiAssistSettings().catch(() => null),
       fetch('/api/admin/direct/whatsapp-queue', { headers: authHeaders }).then(r => r.ok ? r.json() : []).catch(() => []),
       fetch('/api/categories', { headers: authHeaders }).then(r => r.ok ? r.json() : []).catch(() => []),
-    ]).then(([a, o, p, settings, waQueue, cats]) => {
+      fetch('/api/admin/properties/lucha', { headers: authHeaders }).then(r => r.ok ? r.json() : []).catch(() => []),
+    ]).then(([a, o, p, settings, waQueue, cats, luchaPropList]) => {
       setAssignments(Array.isArray(a) ? a : []);
       setClientOrgs(Array.isArray(o) ? o : []);
       setApprovedProviders(Array.isArray(p) ? p : []);
       setCategories(Array.isArray(cats) ? cats : []);
+      setLuchaProperties(Array.isArray(luchaPropList) ? luchaPropList : []);
       setDirectWaPending(Array.isArray(waQueue) ? waQueue.length : 0);
       if (settings) {
         setAssistEnabled(!!(settings.assistEnabled && settings.assistJobEnabled));
@@ -169,7 +173,7 @@ export default function AdminDirectPage() {
       description: '', priority: 'normal', labourPrice: '',
       requestedCompletionDate: '', appointmentDatetime: '',
       mapLink: '', locationNote: '', adminNotes: '', providerIds: [], sendToAll: false,
-      categoryId: '', numAcUnits: '', acDetails: '',
+      categoryId: '', numAcUnits: '', acDetails: '', luchaPropertyId: '',
     });
     resetAssist();
     setShowCreateDialog(false);
@@ -361,6 +365,7 @@ export default function AdminDirectPage() {
           categoryId: form.categoryId || null,
           numAcUnits: form.categoryId === 'cat-003' && form.numAcUnits ? Number(form.numAcUnits) : null,
           acDetails: form.categoryId === 'cat-003' && form.acDetails ? form.acDetails : null,
+          luchaPropertyId: form.luchaPropertyId || null,
         }),
       });
       if (!res.ok) throw new Error(await res.text());
@@ -624,6 +629,49 @@ export default function AdminDirectPage() {
                     {clientOrgs.filter(o => o.isActive).map(o => <SelectItem key={o.id} value={o.id}>{o.name}</SelectItem>)}
                   </SelectContent>
                 </Select>
+              </div>
+
+              {/* Lucha Property Picker */}
+              <div className="sm:col-span-2">
+                <Label className="flex items-center gap-1.5">
+                  <Home className="h-3.5 w-3.5 text-secondary" />
+                  Lucha Property <span className="text-muted-foreground font-normal">(optional)</span>
+                </Label>
+                <Select
+                  value={form.luchaPropertyId || '__none__'}
+                  onValueChange={v => {
+                    if (v === '__none__') {
+                      setForm(f => ({ ...f, luchaPropertyId: '' }));
+                    } else {
+                      const prop = luchaProperties.find(p => p.id === v);
+                      setForm(f => ({
+                        ...f,
+                        luchaPropertyId: v,
+                        // Auto-populate propertyName if empty
+                        propertyName: f.propertyName || (prop?.name ?? ''),
+                        // Auto-populate mapLink if empty and property has one
+                        mapLink: f.mapLink || (prop?.mapLink ?? ''),
+                        // Auto-populate locationNote if empty and property has accessInstructions
+                        locationNote: f.locationNote || (prop?.accessInstructions ?? ''),
+                      }));
+                    }
+                  }}
+                >
+                  <SelectTrigger className="mt-1"><SelectValue placeholder="Link to a Lucha property…" /></SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="__none__">— No property linked —</SelectItem>
+                    {luchaProperties.map(p => (
+                      <SelectItem key={p.id} value={p.id}>
+                        {p.name} — {p.address}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+                {form.luchaPropertyId && (
+                  <p className="text-xs text-muted-foreground mt-1">
+                    Linked to Lucha property directory. Map link and location note auto-filled from property record (you can override below).
+                  </p>
+                )}
               </div>
 
               <div>

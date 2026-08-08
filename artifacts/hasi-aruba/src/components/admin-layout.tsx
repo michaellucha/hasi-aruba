@@ -94,9 +94,10 @@ export function AdminLayout({ children }: AdminLayoutProps) {
     {
       label: 'Hasi Direct',
       items: [
-        { name: t('admin.direct'),          href: '/admin/direct',                icon: Handshake       },
-        { name: t('admin.directOrgs'),      href: '/admin/direct/client-orgs',    icon: Users           },
-        { name: t('admin.directInvoices'),  href: '/admin/direct/invoices',       icon: Receipt         },
+        { name: t('admin.direct'),          href: '/admin/direct',                  icon: Handshake       },
+        { name: t('admin.directOrgs'),      href: '/admin/direct/client-orgs',      icon: Users           },
+        { name: t('admin.directInvoices'),  href: '/admin/direct/invoices',         icon: Receipt         },
+        { name: 'Lucha Properties',         href: '/admin/properties/lucha',        icon: MapPin          },
       ],
     },
     {

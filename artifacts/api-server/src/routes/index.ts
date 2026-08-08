@@ -8,6 +8,7 @@ import requestsRouter from "./requests";
 import providerRouter from "./provider";
 import adminRouter from "./admin";
 import adminDirectRouter from "./admin-direct";
+import adminLuchaPropertiesRouter from "./admin-lucha-properties";
 import providerDirectRouter from "./provider-direct";
 import pricingRouter from "./pricing";
 import settingsRouter from "./settings";
@@ -16,6 +17,7 @@ import notificationsRouter from "./notifications";
 import hasiAssistRouter from "./hasi-assist";
 import chatRouter from "./chat";
 import customerRouter from "./customer";
+import { requireAuth } from "../lib/auth";
 
 const router: IRouter = Router();
 
@@ -29,6 +31,8 @@ router.use("/provider", providerRouter);
 router.use("/provider/direct", providerDirectRouter);
 router.use("/admin", adminRouter);
 router.use("/admin/direct", adminDirectRouter);
+// Lucha property directory — admin/staff only (guard applied inline)
+router.use("/admin/properties/lucha", requireAuth("admin", "staff"), adminLuchaPropertiesRouter);
 router.use("/pricing", pricingRouter);
 router.use("/settings", settingsRouter);
 router.use(storageRouter);
