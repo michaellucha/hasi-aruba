@@ -46,13 +46,19 @@ interface VoiceRecorderProps {
   startX: number;
   /** Y coordinate of the initial touch (for swipe detection) */
   startY: number;
+  /**
+   * When true, start in locked mode immediately — shows Send / Cancel buttons
+   * without requiring a hold-and-release gesture. Set for touch devices where
+   * pointer capture transfer is unreliable.
+   */
+  autoLock?: boolean;
 }
 
 // ── Component ─────────────────────────────────────────────────────────────────
 
-export function VoiceRecorder({ onSend, onCancel, startPointerId, startX, startY }: VoiceRecorderProps) {
+export function VoiceRecorder({ onSend, onCancel, startPointerId, startX, startY, autoLock = false }: VoiceRecorderProps) {
   const [duration, setDuration] = useState(0);
-  const [isLocked, setIsLocked] = useState(false);
+  const [isLocked, setIsLocked] = useState(autoLock);
   /** 0–1: how far the cancel swipe has progressed */
   const [cancelProgress, setCancelProgress] = useState(0);
   /** waveform bar heights (animated) */

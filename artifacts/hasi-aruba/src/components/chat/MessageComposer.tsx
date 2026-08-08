@@ -158,10 +158,16 @@ export function MessageComposer({
     [handleSend],
   );
 
+  const [recordingAutoLock, setRecordingAutoLock] = useState(false);
+
   const handleMicPointerDown = useCallback((e: React.PointerEvent<HTMLButtonElement>) => {
     setRecordingPointerId(e.pointerId);
     setRecordingStartX(e.clientX);
     setRecordingStartY(e.clientY);
+    // On touch devices, skip the hold-to-release gesture and go straight to
+    // locked mode so Send / Cancel buttons appear immediately. Pointer capture
+    // transfer from the mic button is unreliable on Android.
+    setRecordingAutoLock(e.pointerType === 'touch');
     setIsRecording(true);
   }, []);
 
@@ -222,8 +228,8 @@ export function MessageComposer({
         </div>
       )}
 
-      {/* Privacy reminder (hidden in internal-note mode) */}
-      {!isInternalNote && (
+      {/* Privacy reminder (hidden in internal-note mode or while recording) */}
+      {!isInternalNote && !isRecording && (
         <div className="flex items-start gap-2 px-4 pt-2 pb-1">
           <ShieldAlert className="h-3.5 w-3.5 text-amber-500 shrink-0 mt-0.5" />
           <p className="text-[11px] text-muted-foreground leading-snug">
@@ -269,6 +275,7 @@ export function MessageComposer({
           startPointerId={recordingPointerId}
           startX={recordingStartX}
           startY={recordingStartY}
+          autoLock={recordingAutoLock}
         />
       )}
 
