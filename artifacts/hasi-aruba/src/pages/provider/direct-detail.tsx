@@ -282,79 +282,6 @@ function CompletionPhotoGrid({
     </div>
   );
 }
-
-function ReceiptUpload({ photo, onChange }: { photo: UploadedPhoto | null; onChange: (p: UploadedPhoto | null) => void }) {
-  const inputRef = useRef<HTMLInputElement>(null);
-
-  const uploadFile = async (file: File): Promise<{ objectPath: string; uploadTokenId: string }> => {
-    const metaRes = await fetch('/api/storage/uploads/request-url', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ name: file.name, size: file.size, contentType: file.type || 'image/jpeg' }),
-    });
-    if (!metaRes.ok) {
-      const err = await metaRes.json().catch(() => ({}));
-      throw new Error((err as { error?: string }).error ?? 'Failed to get upload URL');
-    }
-    const { uploadURL, objectPath, uploadTokenId } = await metaRes.json() as { uploadURL: string; objectPath: string; uploadTokenId: string };
-    const putRes = await fetch(uploadURL, { method: 'PUT', headers: { 'Content-Type': file.type || 'image/jpeg' }, body: file });
-    if (!putRes.ok) throw new Error('Upload failed');
-    return { objectPath, uploadTokenId };
-  };
-
-  const handleFile = async (file: File) => {
-    const pending: UploadedPhoto = {
-      id: Math.random().toString(36).slice(2),
-      previewUrl: URL.createObjectURL(file),
-      objectPath: '',
-      uploading: true,
-    };
-    onChange(pending);
-    try {
-      const { objectPath, uploadTokenId } = await uploadFile(file);
-      onChange({ ...pending, objectPath, uploading: false, uploadTokenId });
-    } catch {
-      onChange({ ...pending, uploading: false, error: 'Upload failed — tap to retry' });
-    }
-  };
-
-  return (
-    <div className="space-y-2">
-      {photo ? (
-        <div className="relative w-32 aspect-[3/4] rounded-xl overflow-hidden bg-muted border-2 border-muted">
-          <img src={photo.previewUrl} alt="Receipt" className="w-full h-full object-cover" />
-          {photo.uploading && (
-            <div className="absolute inset-0 bg-black/50 flex items-center justify-center">
-              <Loader2 className="h-5 w-5 text-white animate-spin" />
-            </div>
-          )}
-          {photo.error && (
-            <button type="button" onClick={() => onChange(null)}
-              className="absolute inset-0 bg-destructive/80 flex flex-col items-center justify-center gap-1 p-2">
-              <AlertCircle className="h-5 w-5 text-white" />
-              <span className="text-[10px] text-white text-center leading-tight">Tap to remove</span>
-            </button>
-          )}
-          {!photo.uploading && !photo.error && (
-            <button type="button" onClick={() => onChange(null)}
-              className="absolute top-1 right-1 w-6 h-6 bg-black/70 rounded-full flex items-center justify-center hover:bg-black touch-manipulation">
-              <XIcon className="h-3.5 w-3.5 text-white" />
-            </button>
-          )}
-        </div>
-      ) : (
-        <button type="button" onClick={() => inputRef.current?.click()}
-          className="w-32 aspect-[3/4] rounded-xl border-2 border-dashed border-muted-foreground/30 hover:border-secondary/50 hover:bg-muted/50 active:scale-95 flex flex-col items-center justify-center gap-1.5 transition-all touch-manipulation">
-          <ImagePlus className="h-6 w-6 text-muted-foreground" />
-          <span className="text-xs font-medium text-muted-foreground text-center leading-tight">Add Receipt</span>
-        </button>
-      )}
-      <input ref={inputRef} type="file" accept="image/*" className="hidden"
-        onChange={e => { if (e.target.files?.[0]) { handleFile(e.target.files[0]); e.target.value = ''; } }} />
-    </div>
-  );
-}
-
 function decodeJwtSub(token: string | null): string {
   if (!token) return '';
   try { return JSON.parse(atob(token.split('.')[1]))?.sub ?? ''; } catch { return ''; }
@@ -408,7 +335,6 @@ export default function ProviderDirectDetailPage() {
   const [completionDate, setCompletionDate] = useState('');
   const [completionDesc, setCompletionDesc] = useState('');
   const [photos, setPhotos] = useState<UploadedPhoto[]>([]);
-  const [receiptPhoto, setReceiptPhoto] = useState<UploadedPhoto | null>(null);
   const [breakdown, setBreakdown] = useState<BreakdownItem[]>([]);
   const [completionBusy, setCompletionBusy] = useState(false);
 
@@ -492,18 +418,6 @@ export default function ProviderDirectDetailPage() {
             const bk: BreakdownItem[] = JSON.parse(d.completionBreakdownJson);
             if (bk.length > 0) setBreakdown(bk);
           } catch { /**/ }
-          // Pre-fill existing receipt so it is retained unless the provider explicitly removes it
-          if (d.completionReceiptUrl) {
-            setReceiptPhoto({
-              id: Math.random().toString(36).slice(2),
-              previewUrl: d.completionReceiptUrl,
-              objectPath: d.completionReceiptUrl,
-              uploading: false,
-              // No uploadTokenId — token was already consumed; re-submission sends receiptUrl instead
-            });
-          } else {
-            setReceiptPhoto(null);
-          }
           setShowCompletionForm(true);
         }
         setLoading(false);
@@ -704,14 +618,6 @@ export default function ProviderDirectDetailPage() {
             .filter(p => p.uploadTokenId && p.objectPath && !p.uploading)
             .map(p => p.uploadTokenId!),
           breakdown: breakdown.filter(b => b.label.trim() && b.amount > 0),
-          // New upload: send the server-issued token so the API can validate ownership.
-          // Retained existing receipt (resubmission): send the URL; the API verifies it is
-          // already registered for this assignment.
-          ...(receiptPhoto?.objectPath
-            ? receiptPhoto.uploadTokenId
-              ? { receiptUploadTokenId: receiptPhoto.uploadTokenId }
-              : { receiptUrl: receiptPhoto.objectPath }
-            : {}),
         }),
       });
       if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error ?? 'Failed');
@@ -1452,14 +1358,6 @@ export default function ProviderDirectDetailPage() {
                         {t('direct.completionPhotos')} <span className="text-red-500">*</span>
                       </Label>
                       <CompletionPhotoGrid photos={photos} onChange={setPhotos} />
-                    </div>
-
-                    <div className="space-y-2">
-                      <Label className="text-xs flex items-center gap-1.5">
-                        <ImageIcon className="h-3.5 w-3.5" />
-                        Receipt <span className="text-muted-foreground font-normal">(optional — upload if materials were purchased)</span>
-                      </Label>
-                      <ReceiptUpload photo={receiptPhoto} onChange={setReceiptPhoto} />
                     </div>
 
                     <div className="space-y-2">
