@@ -1150,7 +1150,7 @@ router.get("/conversations/unread-count", async (req, res) => {
 
 // ── Admin Chat / Conversation endpoints ──────────────────────────────────────
 
-const VALID_ACCESS_REASONS = ["support", "reported_issue", "dispute", "safety", "technical"];
+const VALID_ACCESS_REASONS = ["support", "reported_issue", "dispute", "safety", "technical", "direct_assignment"];
 
 /**
  * POST /api/admin/jobs/:jobId/conversations/access

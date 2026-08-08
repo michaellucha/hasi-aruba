@@ -1,6 +1,7 @@
 import React, { useState, useRef, useEffect, useCallback } from 'react';
 import { Send, Paperclip, X, Loader2, ShieldAlert, Sparkles, Lock } from 'lucide-react';
 import { useI18n } from '@/contexts/i18n-context';
+import { useToast } from '@/hooks/use-toast';
 import { PhotoAttachmentPreview } from './PhotoAttachmentPreview';
 import { requestAttachmentUploadUrl } from '@/lib/chat-hooks';
 import type { ChatAction } from './ChatActionMenu';
@@ -65,6 +66,7 @@ export function MessageComposer({
   conversationType = 'marketplace',
 }: MessageComposerProps) {
   const { t } = useI18n();
+  const { toast } = useToast();
   const [text, setText] = useState(initialValue);
   const [sending, setSending] = useState(false);
   const [photo, setPhoto] = useState<PendingPhoto | null>(null);
@@ -148,10 +150,16 @@ export function MessageComposer({
       await onSend(body, photo?.uploadTokenId ?? undefined, isInternalNote ? 'internal_note' : undefined);
       setText('');
       setPhoto(null);
+    } catch (e) {
+      toast({
+        title: t('chat.failedToSend'),
+        description: e instanceof Error ? e.message : String(e),
+        variant: 'destructive',
+      });
     } finally {
       setSending(false);
     }
-  }, [text, photo, sending, onSend, isInternalNote]);
+  }, [text, photo, sending, onSend, isInternalNote, toast, t]);
 
   const handleKeyDown = useCallback(
     (e: React.KeyboardEvent<HTMLTextAreaElement>) => {

@@ -189,6 +189,30 @@ export default function AdminDirectAssignmentDetailPage() {
   const [activeTab, setActiveTab] = useState<'details' | 'messages'>('details');
   const { data: conversationDiscovery } = useAssignmentConversation(params.id, authHeaders);
 
+  // Auto-join admin as participant for direct assignment conversations.
+  // The access endpoint is idempotent (no-ops if already a participant).
+  // We join as soon as the conversation ID is known so the admin can send
+  // immediately without needing to explicitly enter a reason.
+  const adminJoinAttempted = useRef(false);
+  const [adminJoining, setAdminJoining] = useState(false);
+  useEffect(() => {
+    const convId = conversationDiscovery?.conversationId;
+    if (!convId || !authHeaders || adminJoinAttempted.current) return;
+    adminJoinAttempted.current = true;
+    setAdminJoining(true);
+    fetch(`/api/admin/jobs/${convId}/conversations/access`, {
+      method: 'POST',
+      headers: { ...authHeaders, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ reason: 'direct_assignment' }),
+    })
+      .catch(() => {
+        // Swallow network errors — if the admin is already a participant the
+        // POST still succeeds; only a hard failure would reach here.
+        toast({ title: 'Could not join conversation', variant: 'destructive' });
+      })
+      .finally(() => setAdminJoining(false));
+  }, [conversationDiscovery?.conversationId]); // eslint-disable-line react-hooks/exhaustive-deps
+
   const conversation: Conversation | null = (conversationDiscovery && data)
     ? {
         id: conversationDiscovery.conversationId,
@@ -830,13 +854,20 @@ export default function AdminDirectAssignmentDetailPage() {
             authHeaders={authHeaders}
           />
           <div className="flex-1 relative overflow-hidden">
-            <ChatView
-              conversationId={conversationDiscovery!.conversationId}
-              conversation={conversation}
-              currentSenderType="admin"
-              authHeaders={authHeaders}
-              conversationType="direct"
-            />
+            {adminJoining ? (
+              <div className="flex h-full items-center justify-center text-muted-foreground gap-2">
+                <Loader2 className="h-5 w-5 animate-spin" />
+                <span className="text-sm">Joining conversation…</span>
+              </div>
+            ) : (
+              <ChatView
+                conversationId={conversationDiscovery!.conversationId}
+                conversation={conversation}
+                currentSenderType="admin"
+                authHeaders={authHeaders}
+                conversationType="direct"
+              />
+            )}
           </div>
         </div>
       </AdminLayout>
