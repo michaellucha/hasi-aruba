@@ -221,10 +221,14 @@ export default function AdminDirectAssignmentDetailPage() {
         jobNumber: data.assignmentNumber ?? null,
         jobStatus: data.status ?? null,
         otherParticipant: {
-          name: data.clientOrg?.name ?? 'Organization',
-          role: 'customer' as const,
+          // The direct assignment conversation is between admin and the assigned provider;
+          // fall back to the client org name only when no provider is assigned yet.
+          name: data.assignedProvider?.displayName ?? data.clientOrg?.name ?? 'Provider',
+          role: 'provider' as const,
         },
         unreadCount: 0,
+        providerLogoUrl:
+          conversationDiscovery.providerLogoUrl ?? data.assignedProvider?.logoUrl ?? null,
       }
     : null;
 

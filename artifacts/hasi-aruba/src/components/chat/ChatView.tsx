@@ -450,6 +450,10 @@ export function ChatView({
         onScroll={handleScroll}
         className="flex-1 overflow-y-auto overscroll-contain bg-[#e5ddd5]"
       >
+        {/* Inner wrapper: min-h-full + flex-col justify-end so messages anchor to
+            the bottom and the warm background always fills the full scroll area */}
+        <div className="min-h-full flex flex-col justify-end py-2">
+
         {/* Load older messages spinner */}
         {isFetchingNextPage && (
           <div className="flex justify-center py-3">
@@ -459,12 +463,12 @@ export function ChatView({
 
         {/* Empty state */}
         {renderItems.length === 0 && (
-          <div className="flex flex-col items-center justify-center h-64 gap-3 text-muted-foreground px-6 text-center">
-            <div className="flex h-14 w-14 items-center justify-center rounded-full bg-muted/60">
-              <MessageSquare className="h-6 w-6 text-muted-foreground/40" />
+          <div className="flex flex-col items-center justify-center h-64 gap-3 text-muted-foreground/70 px-6 text-center">
+            <div className="flex h-14 w-14 items-center justify-center rounded-full bg-black/10">
+              <MessageSquare className="h-6 w-6 text-neutral-500/50" />
             </div>
-            <p className="font-medium text-sm">{t('chat.emptyState')}</p>
-            <p className="text-xs text-muted-foreground">{t('chat.emptyStateHint')}</p>
+            <p className="font-medium text-sm text-neutral-600">{t('chat.emptyState')}</p>
+            <p className="text-xs text-neutral-500">{t('chat.emptyStateHint')}</p>
           </div>
         )}
 
@@ -499,6 +503,8 @@ export function ChatView({
             />
           );
         })}
+
+        </div>{/* end min-h-full inner wrapper */}
       </div>
 
       {/* "New messages ↓" floating button */}
