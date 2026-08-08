@@ -174,8 +174,8 @@ export function MessageComposer({
   return (
     <div
       ref={composerRef}
-      className="fixed left-0 right-0 z-20 bg-background border-t"
-      style={{ bottom: 0, paddingBottom: 'env(safe-area-inset-bottom, 0px)' }}
+      className="shrink-0 z-10 bg-background border-t"
+      style={{ paddingBottom: 'env(safe-area-inset-bottom, 0px)' }}
     >
       {/* Internal note banner */}
       {isInternalNote && (

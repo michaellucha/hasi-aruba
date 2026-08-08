@@ -1,10 +1,8 @@
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import { useParams, useLocation } from 'wouter';
 import { AdminLayout } from '@/components/admin-layout';
 import { Button } from '@/components/ui/button';
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
-import { Textarea } from '@/components/ui/textarea';
 import {
   Select,
   SelectContent,
@@ -19,46 +17,33 @@ import {
   DialogTitle,
   DialogFooter,
 } from '@/components/ui/dialog';
+import {
+  Sheet,
+  SheetContent,
+  SheetHeader,
+  SheetTitle,
+} from '@/components/ui/sheet';
+import { ChatView } from '@/components/chat';
+import type { Conversation } from '@/components/chat/types';
 import { useAuth } from '@/contexts/auth-context';
 import { useI18n } from '@/contexts/i18n-context';
 import {
   Loader2,
-  MessageSquare,
   ShieldCheck,
   Users,
   Clock,
   AlertTriangle,
   ArrowLeft,
-  Send,
   Flag,
   CheckCircle2,
   XCircle,
+  Info,
 } from 'lucide-react';
 import { useToast } from '@/hooks/use-toast';
 
 const API = import.meta.env.BASE_URL.replace(/\/$/, '');
 
-interface Message {
-  id: string;
-  conversationId: string;
-  senderType: string;
-  senderUserId: string | null;
-  messageType: string;
-  body: string | null;
-  editedAt: string | null;
-  removedAt: string | null;
-  createdAt: string;
-  attachments: Attachment[];
-  reports: Report[];
-}
-
-interface Attachment {
-  id: string;
-  storageKey: string;
-  mediaType: string;
-  originalFileName: string | null;
-  fileSize: number | null;
-}
+// ── Types ─────────────────────────────────────────────────────────────────────
 
 interface Report {
   id: string;
@@ -69,6 +54,13 @@ interface Report {
   reviewedBy: string | null;
   reviewedAt: string | null;
   createdAt: string;
+}
+
+interface Message {
+  id: string;
+  body: string | null;
+  senderType: string;
+  reports: Report[];
 }
 
 interface Participant {
@@ -89,7 +81,7 @@ interface AdminAccess {
   accessedAt: string;
 }
 
-interface Conversation {
+interface ConversationMeta {
   id: string;
   jobType: string;
   requestId: string | null;
@@ -100,13 +92,14 @@ interface Conversation {
 }
 
 interface ConversationData {
-  conversation: Conversation;
+  conversation: ConversationMeta;
   participants: Participant[];
-  /** Omitted by the API when the calling admin is not yet a participant */
   messages?: Message[];
   accessHistory: AdminAccess[];
   isParticipant: boolean;
 }
+
+// ── Constants ─────────────────────────────────────────────────────────────────
 
 const ACCESS_REASONS = [
   { value: 'support', label: 'Customer Support' },
@@ -116,125 +109,22 @@ const ACCESS_REASONS = [
   { value: 'technical', label: 'Technical Investigation' },
 ];
 
-const STATUS_COLORS: Record<string, string> = {
-  active: 'bg-green-100 text-green-700',
-  read_only: 'bg-amber-100 text-amber-700',
-  cancelled: 'bg-red-100 text-red-700',
+const STATUS_BADGE_CLS: Record<string, string> = {
+  active: 'bg-green-50 text-green-700 border-green-200',
+  read_only: 'bg-amber-50 text-amber-700 border-amber-200',
+  cancelled: 'bg-muted text-muted-foreground border-border',
 };
 
-const SENDER_COLORS: Record<string, string> = {
-  admin: 'bg-purple-100 border-purple-200',
-  staff: 'bg-purple-100 border-purple-200',
-  provider: 'bg-blue-50 border-blue-100',
-  customer: 'bg-gray-50 border-gray-200',
-  system: 'bg-yellow-50 border-yellow-100',
-};
+// ── Helper: infer the best "other participant" label from the participant list ──
 
-function formatRelative(dateStr: string) {
-  const d = new Date(dateStr);
-  return d.toLocaleString();
+function inferOtherParticipant(participants: Participant[]): { name: string; role: 'customer' | 'provider' } {
+  const non = participants.find((p) => p.participantType !== 'admin' && p.participantType !== 'staff');
+  if (!non) return { name: 'Participant', role: 'customer' };
+  const role: 'customer' | 'provider' = non.participantType === 'provider' ? 'provider' : 'customer';
+  return { name: non.userId?.slice(0, 12) ?? non.participantType, role };
 }
 
-function MessageBubble({
-  message,
-  onReviewReport,
-}: {
-  message: Message;
-  onReviewReport: (reportId: string, action: 'reviewed' | 'dismissed') => void;
-}) {
-  const isAdmin = message.senderType === 'admin' || message.senderType === 'staff';
-  const isSystem = message.senderType === 'system';
-  const pendingReports = message.reports.filter((r) => r.status === 'pending');
-
-  return (
-    <div className={`rounded-lg border px-4 py-3 text-sm ${SENDER_COLORS[message.senderType] ?? 'bg-gray-50 border-gray-200'}`}>
-      <div className="flex items-center justify-between gap-2 mb-1.5">
-        <div className="flex items-center gap-2">
-          {isAdmin && (
-            <Badge className="bg-purple-600 text-white text-[10px] py-0 px-1.5 flex items-center gap-1">
-              <ShieldCheck className="h-3 w-3" />
-              Hasi Support
-            </Badge>
-          )}
-          {isSystem && (
-            <Badge variant="outline" className="text-[10px] py-0 px-1.5">System</Badge>
-          )}
-          {!isAdmin && !isSystem && (
-            <Badge variant="outline" className="text-[10px] py-0 px-1.5 capitalize">
-              {message.senderType}
-            </Badge>
-          )}
-          {message.senderUserId && (
-            <span className="text-xs text-muted-foreground font-mono truncate max-w-[120px]">
-              {message.senderUserId}
-            </span>
-          )}
-        </div>
-        <span className="text-xs text-muted-foreground shrink-0">
-          {formatRelative(message.createdAt)}
-        </span>
-      </div>
-
-      {message.removedAt ? (
-        <p className="text-muted-foreground italic">Message removed</p>
-      ) : (
-        <p className="whitespace-pre-wrap break-words">{message.body}</p>
-      )}
-
-      {message.editedAt && !message.removedAt && (
-        <p className="text-[10px] text-muted-foreground mt-1">(edited)</p>
-      )}
-
-      {message.attachments.length > 0 && (
-        <div className="mt-2 flex flex-wrap gap-2">
-          {message.attachments.map((a) => (
-            <span key={a.id} className="text-xs bg-white border rounded px-2 py-1 text-muted-foreground">
-              📎 {a.originalFileName ?? a.mediaType} {a.fileSize ? `(${Math.round(a.fileSize / 1024)}KB)` : ''}
-            </span>
-          ))}
-        </div>
-      )}
-
-      {pendingReports.length > 0 && (
-        <div className="mt-3 border-t pt-2 space-y-2">
-          {pendingReports.map((r) => (
-            <div key={r.id} className="flex items-start gap-2">
-              <Flag className="h-3.5 w-3.5 text-red-500 mt-0.5 shrink-0" />
-              <div className="flex-1 min-w-0">
-                <p className="text-xs font-medium text-red-700">
-                  Reported: {r.reason.replace(/_/g, ' ')}
-                </p>
-                {r.explanation && (
-                  <p className="text-xs text-muted-foreground">{r.explanation}</p>
-                )}
-              </div>
-              <div className="flex gap-1 shrink-0">
-                <Button
-                  size="sm"
-                  variant="outline"
-                  className="h-6 text-[10px] px-2 text-green-700 border-green-300 hover:bg-green-50"
-                  onClick={() => onReviewReport(r.id, 'reviewed')}
-                >
-                  <CheckCircle2 className="h-3 w-3 mr-1" />
-                  Reviewed
-                </Button>
-                <Button
-                  size="sm"
-                  variant="outline"
-                  className="h-6 text-[10px] px-2 text-gray-600 border-gray-300 hover:bg-gray-50"
-                  onClick={() => onReviewReport(r.id, 'dismissed')}
-                >
-                  <XCircle className="h-3 w-3 mr-1" />
-                  Dismiss
-                </Button>
-              </div>
-            </div>
-          ))}
-        </div>
-      )}
-    </div>
-  );
-}
+// ── Main Page ─────────────────────────────────────────────────────────────────
 
 export default function AdminJobChatPage() {
   const { jobId } = useParams<{ jobId: string }>();
@@ -243,104 +133,90 @@ export default function AdminJobChatPage() {
   const { t } = useI18n();
   const { toast } = useToast();
 
+  const authHeaders: Record<string, string> = token
+    ? { Authorization: `Bearer ${token}` }
+    : {};
+  const jsonHeaders = { ...authHeaders, 'Content-Type': 'application/json' };
+
+  // ── Meta state (participants, access history, reports) ────────────────────────
   const [data, setData] = useState<ConversationData | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
+  // ── UI state ─────────────────────────────────────────────────────────────────
   const [showAccessModal, setShowAccessModal] = useState(false);
   const [accessReason, setAccessReason] = useState('');
   const [accessLoading, setAccessLoading] = useState(false);
+  const [showInfoSheet, setShowInfoSheet] = useState(false);
 
-  const [messageBody, setMessageBody] = useState('');
-  const [sending, setSending] = useState(false);
-
-  const messagesEndRef = useRef<HTMLDivElement>(null);
-
-  const headers = { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' };
-
-  async function load() {
+  // ── Load conversation metadata ────────────────────────────────────────────────
+  const load = useCallback(async () => {
     try {
-      const res = await fetch(`${API}/api/admin/jobs/${jobId}/conversations`, { headers });
+      const res = await fetch(`${API}/api/admin/jobs/${jobId}/conversations`, {
+        headers: authHeaders,
+      });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const json = await res.json();
+      const json = await res.json() as ConversationData;
       setData(json);
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Failed to load conversation');
     } finally {
       setLoading(false);
     }
-  }
+  }, [jobId, token]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  useEffect(() => {
-    load();
-  }, [jobId]);
+  useEffect(() => { void load(); }, [load]);
 
-  useEffect(() => {
-    if (data) {
-      messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
-    }
-  }, [data?.messages?.length]);
-
-  async function handleAccessConversation() {
+  // ── Join conversation ─────────────────────────────────────────────────────────
+  const handleAccessConversation = async () => {
     if (!accessReason) return;
     setAccessLoading(true);
     try {
       const res = await fetch(`${API}/api/admin/jobs/${jobId}/conversations/access`, {
         method: 'POST',
-        headers,
+        headers: jsonHeaders,
         body: JSON.stringify({ reason: accessReason }),
       });
       if (!res.ok) {
-        const j = await res.json();
+        const j = await res.json() as { error?: string };
         throw new Error(j.error ?? 'Failed to access conversation');
       }
       toast({ title: t('admin.chat.accessGranted'), description: t('admin.chat.accessGrantedHint') });
       setShowAccessModal(false);
+      setAccessReason('');
       await load();
     } catch (e) {
-      toast({ title: 'Error', description: e instanceof Error ? e.message : 'Failed', variant: 'destructive' });
+      toast({
+        title: 'Error',
+        description: e instanceof Error ? e.message : 'Failed',
+        variant: 'destructive',
+      });
     } finally {
       setAccessLoading(false);
     }
-  }
+  };
 
-  async function handleSendMessage() {
-    if (!messageBody.trim()) return;
-    setSending(true);
-    try {
-      const res = await fetch(`${API}/api/jobs/${jobId}/messages`, {
-        method: 'POST',
-        headers,
-        body: JSON.stringify({ body: messageBody.trim() }),
-      });
-      if (!res.ok) {
-        const j = await res.json();
-        throw new Error(j.error ?? 'Failed to send');
-      }
-      setMessageBody('');
-      await load();
-    } catch (e) {
-      toast({ title: 'Error', description: e instanceof Error ? e.message : 'Failed', variant: 'destructive' });
-    } finally {
-      setSending(false);
-    }
-  }
-
-  async function handleReviewReport(reportId: string, action: 'reviewed' | 'dismissed') {
+  // ── Review a pending report ───────────────────────────────────────────────────
+  const handleReviewReport = async (reportId: string, action: 'reviewed' | 'dismissed') => {
     try {
       const res = await fetch(`${API}/api/admin/reports/${reportId}/review`, {
         method: 'POST',
-        headers,
+        headers: jsonHeaders,
         body: JSON.stringify({ action }),
       });
       if (!res.ok) throw new Error('Failed to update report');
       toast({ title: t('admin.chat.reportUpdated') });
       await load();
     } catch (e) {
-      toast({ title: 'Error', description: e instanceof Error ? e.message : 'Failed', variant: 'destructive' });
+      toast({
+        title: 'Error',
+        description: e instanceof Error ? e.message : 'Failed',
+        variant: 'destructive',
+      });
     }
-  }
+  };
 
+  // ── Loading / error states ────────────────────────────────────────────────────
   if (loading) {
     return (
       <AdminLayout>
@@ -359,11 +235,9 @@ export default function AdminJobChatPage() {
             <ArrowLeft className="h-4 w-4 mr-2" />
             {t('common.back')}
           </Button>
-          <Card>
-            <CardContent className="pt-6 text-center text-muted-foreground">
-              {error ?? 'Conversation not found'}
-            </CardContent>
-          </Card>
+          <div className="rounded-xl border bg-card px-6 py-10 text-center text-muted-foreground text-sm">
+            {error ?? 'Conversation not found'}
+          </div>
         </div>
       </AdminLayout>
     );
@@ -372,162 +246,271 @@ export default function AdminJobChatPage() {
   const { conversation, participants, messages = [], accessHistory, isParticipant } = data;
   const pendingReports = messages.flatMap((m) => m.reports.filter((r) => r.status === 'pending'));
 
+  // Build the Conversation object ChatView expects
+  const chatConversation: Conversation = {
+    id: conversation.id,
+    conversationStatus: conversation.conversationStatus,
+    jobTitle: null,
+    jobNumber: jobId.slice(0, 8),
+    jobStatus: null,
+    otherParticipant: inferOtherParticipant(participants),
+    unreadCount: 0,
+    lastReadAt: null,
+  };
+
+  const conversationType = conversation.requestId ? 'marketplace' : 'direct';
+
   return (
     <AdminLayout>
-      <div className="space-y-6 max-w-5xl">
-        {/* Header */}
-        <div className="flex items-center gap-3">
-          <Button variant="ghost" size="sm" onClick={() => history.back()}>
-            <ArrowLeft className="h-4 w-4 mr-2" />
-            {t('common.back')}
-          </Button>
+      {/* Full-height container — matches messages hub pattern */}
+      <div
+        className="flex flex-col -m-4 sm:-m-6 lg:-m-8"
+        style={{ height: 'calc(100vh - 56px)' }}
+      >
+        {/* ── Page header ── */}
+        <div className="flex items-center gap-3 px-4 py-3 border-b bg-background shrink-0">
+          <button
+            onClick={() => history.back()}
+            className="flex items-center justify-center h-8 w-8 rounded-full hover:bg-muted transition-colors shrink-0"
+            aria-label={t('common.back')}
+          >
+            <ArrowLeft className="h-4 w-4" />
+          </button>
+
           <div className="flex-1 min-w-0">
             <div className="flex items-center gap-2 flex-wrap">
-              <h1 className="font-display text-2xl font-bold">{t('admin.chat.title')}</h1>
-              <Badge className={STATUS_COLORS[conversation.conversationStatus] ?? 'bg-gray-100 text-gray-700'}>
+              <span className="font-semibold text-sm">{t('admin.chat.title')}</span>
+              <span
+                className={`inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium border ${
+                  STATUS_BADGE_CLS[conversation.conversationStatus] ?? 'bg-muted text-muted-foreground border-border'
+                }`}
+              >
                 {conversation.conversationStatus}
-              </Badge>
+              </span>
+              <span className="text-xs text-muted-foreground border rounded px-1.5 py-0.5 capitalize font-mono">
+                {conversation.jobType}
+              </span>
             </div>
-            <p className="text-sm text-muted-foreground font-mono mt-0.5">{jobId}</p>
+            <p className="text-xs text-muted-foreground font-mono mt-0.5 truncate">{jobId}</p>
           </div>
-          {!isParticipant && (
-            <Button onClick={() => setShowAccessModal(true)} className="shrink-0">
-              <ShieldCheck className="h-4 w-4 mr-2" />
-              {t('admin.chat.accessConversation')}
-            </Button>
+
+          {/* Pending reports badge */}
+          {pendingReports.length > 0 && (
+            <button
+              onClick={() => setShowInfoSheet(true)}
+              className="flex items-center gap-1.5 rounded-full bg-red-50 border border-red-200 px-2.5 py-1 text-xs font-medium text-red-700 hover:bg-red-100 transition-colors shrink-0"
+            >
+              <AlertTriangle className="h-3.5 w-3.5" />
+              {pendingReports.length} report{pendingReports.length > 1 ? 's' : ''}
+            </button>
           )}
+
+          {/* Info button */}
+          <button
+            onClick={() => setShowInfoSheet(true)}
+            className="flex h-8 w-8 items-center justify-center rounded-full hover:bg-muted transition-colors shrink-0"
+            aria-label="Conversation info"
+          >
+            <Info className="h-4 w-4 text-muted-foreground" />
+          </button>
         </div>
 
-        <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-          {/* Main: messages */}
-          <div className="lg:col-span-2 space-y-4">
-            {/* Access gate if not yet a participant */}
-            {!isParticipant && (
-              <Card className="border-amber-200 bg-amber-50">
-                <CardContent className="pt-6 text-center space-y-3">
-                  <ShieldCheck className="h-10 w-10 text-amber-500 mx-auto" />
-                  <p className="font-semibold text-amber-800">{t('admin.chat.notParticipant')}</p>
-                  <p className="text-sm text-amber-700">{t('admin.chat.notParticipantHint')}</p>
-                  <Button onClick={() => setShowAccessModal(true)}>
-                    {t('admin.chat.accessConversation')}
-                  </Button>
-                </CardContent>
-              </Card>
-            )}
+        {/* ── Chat area ── */}
+        <div className="flex-1 relative overflow-hidden">
+          {!isParticipant ? (
+            /* Access gate — shown when admin hasn't joined yet */
+            <div className="flex flex-col items-center justify-center h-full gap-5 px-6 text-center">
+              <div className="flex h-16 w-16 items-center justify-center rounded-full bg-amber-100">
+                <ShieldCheck className="h-7 w-7 text-amber-600" />
+              </div>
+              <div className="max-w-xs">
+                <p className="font-semibold text-amber-800 text-base">{t('admin.chat.notParticipant')}</p>
+                <p className="text-sm text-muted-foreground mt-1">{t('admin.chat.notParticipantHint')}</p>
+              </div>
+              <Button onClick={() => setShowAccessModal(true)}>
+                <ShieldCheck className="h-4 w-4 mr-2" />
+                {t('admin.chat.accessConversation')}
+              </Button>
+            </div>
+          ) : (
+            /* Full ChatView — WhatsApp-style immersive chat */
+            <ChatView
+              conversationId={jobId}
+              conversation={chatConversation}
+              currentSenderType="admin"
+              authHeaders={authHeaders}
+              conversationType={conversationType}
+            />
+          )}
+        </div>
+      </div>
 
-            {/* Message timeline */}
-            <Card>
-              <CardHeader className="pb-3">
-                <CardTitle className="text-base flex items-center gap-2">
-                  <MessageSquare className="h-4 w-4" />
-                  {t('admin.chat.messageTimeline')} ({messages.length})
-                </CardTitle>
-              </CardHeader>
-              <CardContent className="space-y-3 max-h-[600px] overflow-y-auto">
-                {messages.length === 0 ? (
-                  <p className="text-sm text-muted-foreground text-center py-8">{t('admin.chat.noMessages')}</p>
-                ) : (
-                  messages.map((m) => (
-                    <MessageBubble key={m.id} message={m} onReviewReport={handleReviewReport} />
-                  ))
-                )}
-                <div ref={messagesEndRef} />
-              </CardContent>
-            </Card>
-
-            {/* Composer — only when admin is participant and conversation active */}
-            {isParticipant && conversation.conversationStatus === 'active' && (
-              <Card className="border-purple-200">
-                <CardContent className="pt-4 space-y-3">
-                  <div className="flex items-center gap-2 text-sm font-medium text-purple-700">
-                    <ShieldCheck className="h-4 w-4" />
-                    {t('admin.chat.sendAsSupport')}
-                  </div>
-                  <Textarea
-                    value={messageBody}
-                    onChange={(e) => setMessageBody(e.target.value)}
-                    placeholder={t('admin.chat.composerPlaceholder')}
-                    rows={3}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) handleSendMessage();
-                    }}
-                  />
-                  <div className="flex justify-end">
-                    <Button onClick={handleSendMessage} disabled={sending || !messageBody.trim()}>
-                      {sending ? <Loader2 className="h-4 w-4 mr-2 animate-spin" /> : <Send className="h-4 w-4 mr-2" />}
-                      {t('admin.chat.send')}
-                    </Button>
-                  </div>
-                </CardContent>
-              </Card>
-            )}
+      {/* ── Access reason modal ── */}
+      <Dialog open={showAccessModal} onOpenChange={setShowAccessModal}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>{t('admin.chat.accessConversation')}</DialogTitle>
+          </DialogHeader>
+          <div className="space-y-4 py-2">
+            <p className="text-sm text-muted-foreground">{t('admin.chat.accessModalHint')}</p>
+            <div className="space-y-2">
+              <label className="text-sm font-medium">{t('admin.chat.reasonForAccess')}</label>
+              <Select value={accessReason} onValueChange={setAccessReason}>
+                <SelectTrigger>
+                  <SelectValue placeholder={t('admin.chat.selectReason')} />
+                </SelectTrigger>
+                <SelectContent>
+                  {ACCESS_REASONS.map((r) => (
+                    <SelectItem key={r.value} value={r.value}>
+                      {r.label}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
           </div>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setShowAccessModal(false)}>
+              {t('common.cancel')}
+            </Button>
+            <Button
+              onClick={() => void handleAccessConversation()}
+              disabled={!accessReason || accessLoading}
+            >
+              {accessLoading && <Loader2 className="h-4 w-4 mr-2 animate-spin" />}
+              {t('admin.chat.confirmAccess')}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
-          {/* Sidebar */}
-          <div className="space-y-4">
+      {/* ── Info sheet — participants, access history, pending reports ── */}
+      <Sheet open={showInfoSheet} onOpenChange={setShowInfoSheet}>
+        <SheetContent className="w-80 sm:w-96 overflow-y-auto">
+          <SheetHeader className="mb-4">
+            <SheetTitle>Conversation Info</SheetTitle>
+          </SheetHeader>
+
+          <div className="space-y-6">
             {/* Pending reports */}
             {pendingReports.length > 0 && (
-              <Card className="border-red-200 bg-red-50">
-                <CardHeader className="pb-2">
-                  <CardTitle className="text-sm flex items-center gap-2 text-red-700">
-                    <AlertTriangle className="h-4 w-4" />
+              <section>
+                <div className="flex items-center gap-2 mb-3">
+                  <AlertTriangle className="h-4 w-4 text-red-500" />
+                  <h3 className="text-sm font-semibold text-red-700">
                     {t('admin.chat.pendingReports')} ({pendingReports.length})
-                  </CardTitle>
-                </CardHeader>
-                <CardContent className="space-y-2">
+                  </h3>
+                </div>
+                <div className="space-y-3">
                   {pendingReports.map((r) => (
-                    <div key={r.id} className="text-xs bg-white rounded p-2 border border-red-100">
-                      <p className="font-medium capitalize">{r.reason.replace(/_/g, ' ')}</p>
-                      {r.explanation && <p className="text-muted-foreground mt-0.5">{r.explanation}</p>}
+                    <div
+                      key={r.id}
+                      className="rounded-lg border border-red-100 bg-red-50 px-3 py-2.5 space-y-2"
+                    >
+                      <div className="flex items-start gap-2">
+                        <Flag className="h-3.5 w-3.5 text-red-500 mt-0.5 shrink-0" />
+                        <div className="flex-1 min-w-0">
+                          <p className="text-xs font-medium text-red-700 capitalize">
+                            {r.reason.replace(/_/g, ' ')}
+                          </p>
+                          {r.explanation && (
+                            <p className="text-xs text-muted-foreground mt-0.5">{r.explanation}</p>
+                          )}
+                        </div>
+                      </div>
+                      <div className="flex gap-2">
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          className="flex-1 h-7 text-xs text-green-700 border-green-300 hover:bg-green-50"
+                          onClick={() => void handleReviewReport(r.id, 'reviewed')}
+                        >
+                          <CheckCircle2 className="h-3 w-3 mr-1" />
+                          Reviewed
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          className="flex-1 h-7 text-xs text-gray-600 border-gray-300 hover:bg-gray-50"
+                          onClick={() => void handleReviewReport(r.id, 'dismissed')}
+                        >
+                          <XCircle className="h-3 w-3 mr-1" />
+                          Dismiss
+                        </Button>
+                      </div>
                     </div>
                   ))}
-                </CardContent>
-              </Card>
+                </div>
+              </section>
+            )}
+
+            {/* Join button — if not yet a participant */}
+            {!isParticipant && (
+              <section>
+                <div className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-4 text-center space-y-3">
+                  <ShieldCheck className="h-8 w-8 text-amber-500 mx-auto" />
+                  <p className="text-sm font-medium text-amber-800">{t('admin.chat.notParticipant')}</p>
+                  <Button
+                    size="sm"
+                    onClick={() => {
+                      setShowInfoSheet(false);
+                      setShowAccessModal(true);
+                    }}
+                  >
+                    {t('admin.chat.accessConversation')}
+                  </Button>
+                </div>
+              </section>
             )}
 
             {/* Participants */}
-            <Card>
-              <CardHeader className="pb-2">
-                <CardTitle className="text-sm flex items-center gap-2">
-                  <Users className="h-4 w-4" />
+            <section>
+              <div className="flex items-center gap-2 mb-3">
+                <Users className="h-4 w-4 text-muted-foreground" />
+                <h3 className="text-sm font-semibold">
                   {t('admin.chat.participants')} ({participants.length})
-                </CardTitle>
-              </CardHeader>
-              <CardContent className="space-y-2">
+                </h3>
+              </div>
+              <div className="space-y-2">
                 {participants.map((p) => (
-                  <div key={p.id} className="flex items-start gap-2 text-xs">
-                    <Badge variant="outline" className="text-[10px] capitalize shrink-0">
+                  <div key={p.id} className="flex items-start gap-2.5 text-xs rounded-lg border px-3 py-2.5">
+                    <Badge variant="outline" className="text-[10px] capitalize shrink-0 mt-0.5">
                       {p.participantType}
                     </Badge>
                     <div className="min-w-0 flex-1">
-                      <p className="font-mono truncate">{p.userId ?? '(guest)'}</p>
-                      <p className="text-muted-foreground">
-                        Joined: {new Date(p.joinedAt).toLocaleDateString()}
-                        {p.removedAt && ` · Removed: ${new Date(p.removedAt).toLocaleDateString()}`}
+                      <p className="font-mono truncate text-foreground">{p.userId ?? '(guest)'}</p>
+                      <p className="text-muted-foreground mt-0.5">
+                        Joined {new Date(p.joinedAt).toLocaleDateString()}
+                        {p.removedAt && ` · Removed ${new Date(p.removedAt).toLocaleDateString()}`}
                       </p>
                       {p.unreadCount > 0 && (
-                        <p className="text-amber-600 font-medium">{p.unreadCount} unread</p>
+                        <p className="text-amber-600 font-medium mt-0.5">{p.unreadCount} unread</p>
                       )}
                     </div>
                   </div>
                 ))}
-              </CardContent>
-            </Card>
+                {participants.length === 0 && (
+                  <p className="text-xs text-muted-foreground text-center py-3">No participants yet</p>
+                )}
+              </div>
+            </section>
 
             {/* Admin access history */}
-            <Card>
-              <CardHeader className="pb-2">
-                <CardTitle className="text-sm flex items-center gap-2">
-                  <Clock className="h-4 w-4" />
+            <section>
+              <div className="flex items-center gap-2 mb-3">
+                <Clock className="h-4 w-4 text-muted-foreground" />
+                <h3 className="text-sm font-semibold">
                   {t('admin.chat.accessHistory')} ({accessHistory.length})
-                </CardTitle>
-              </CardHeader>
-              <CardContent className="space-y-3">
+                </h3>
+              </div>
+              <div className="space-y-2">
                 {accessHistory.length === 0 ? (
-                  <p className="text-xs text-muted-foreground">{t('admin.chat.noAccessHistory')}</p>
+                  <p className="text-xs text-muted-foreground text-center py-3">
+                    {t('admin.chat.noAccessHistory')}
+                  </p>
                 ) : (
                   accessHistory.map((a) => (
-                    <div key={a.id} className="text-xs border rounded p-2 space-y-1">
+                    <div key={a.id} className="rounded-lg border px-3 py-2.5 space-y-1 text-xs">
                       <div className="flex items-center justify-between gap-2">
                         <p className="font-mono truncate">{a.administratorId}</p>
                         {a.sentMessage && (
@@ -539,51 +522,17 @@ export default function AdminJobChatPage() {
                       <p className="capitalize text-muted-foreground">
                         {a.accessReason.replace(/_/g, ' ')}
                       </p>
-                      <p className="text-muted-foreground">{new Date(a.accessedAt).toLocaleString()}</p>
+                      <p className="text-muted-foreground">
+                        {new Date(a.accessedAt).toLocaleString()}
+                      </p>
                     </div>
                   ))
                 )}
-              </CardContent>
-            </Card>
-          </div>
-        </div>
-
-        {/* Access reason modal */}
-        <Dialog open={showAccessModal} onOpenChange={setShowAccessModal}>
-          <DialogContent>
-            <DialogHeader>
-              <DialogTitle>{t('admin.chat.accessConversation')}</DialogTitle>
-            </DialogHeader>
-            <div className="space-y-4 py-2">
-              <p className="text-sm text-muted-foreground">{t('admin.chat.accessModalHint')}</p>
-              <div className="space-y-2">
-                <label className="text-sm font-medium">{t('admin.chat.reasonForAccess')}</label>
-                <Select value={accessReason} onValueChange={setAccessReason}>
-                  <SelectTrigger>
-                    <SelectValue placeholder={t('admin.chat.selectReason')} />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {ACCESS_REASONS.map((r) => (
-                      <SelectItem key={r.value} value={r.value}>
-                        {r.label}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
               </div>
-            </div>
-            <DialogFooter>
-              <Button variant="outline" onClick={() => setShowAccessModal(false)}>
-                {t('common.cancel')}
-              </Button>
-              <Button onClick={handleAccessConversation} disabled={!accessReason || accessLoading}>
-                {accessLoading && <Loader2 className="h-4 w-4 mr-2 animate-spin" />}
-                {t('admin.chat.confirmAccess')}
-              </Button>
-            </DialogFooter>
-          </DialogContent>
-        </Dialog>
-      </div>
+            </section>
+          </div>
+        </SheetContent>
+      </Sheet>
     </AdminLayout>
   );
 }

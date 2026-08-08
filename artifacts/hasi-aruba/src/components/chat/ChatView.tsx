@@ -23,8 +23,6 @@ import { ReportMessageModal } from './ReportMessageModal';
 import type { Conversation, ChatMessage, MessagesPage } from './types';
 import type { ChatAction } from './ChatActionMenu';
 
-// Approximate height of the fixed composer (px)
-const COMPOSER_HEIGHT = 140;
 
 interface ChatViewProps {
   /** Conversation UUID from discovery — used for all API calls */
@@ -345,7 +343,6 @@ export function ChatView({
         ref={scrollRef}
         onScroll={handleScroll}
         className="flex-1 overflow-y-auto overscroll-contain"
-        style={{ paddingBottom: COMPOSER_HEIGHT }}
       >
         {/* Load older messages spinner */}
         {isFetchingNextPage && (
