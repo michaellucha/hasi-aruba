@@ -279,6 +279,45 @@ export function useReportMessage(
   });
 }
 
+// ── Other participant read state ──────────────────────────────────────────────
+
+export interface ReadCursor {
+  participantId: string;
+  participantType: string;
+  lastReadMessageId: string | null;
+}
+
+interface OtherReadStateResponse {
+  cursors: ReadCursor[];
+}
+
+/**
+ * Fetch per-participant read cursors from counterpart participants.
+ * Returns one entry per counterpart participant so the caller can track
+ * read state at the individual-participant level (avoids cross-role false
+ * receipts in multi-admin conversations).
+ */
+export function useOtherReadState(
+  conversationId: string | null,
+  headers?: Record<string, string>,
+) {
+  return useQuery<ReadCursor[]>({
+    queryKey: ['otherReadState', conversationId],
+    queryFn: async () => {
+      if (!conversationId) return [];
+      const res = await apiFetch<OtherReadStateResponse>(
+        `/api/jobs/${conversationId}/read-state`,
+        undefined,
+        headers,
+      );
+      return res?.cursors ?? [];
+    },
+    enabled: !!conversationId,
+    staleTime: 60_000,
+    retry: false,
+  });
+}
+
 // ── Mark message read ─────────────────────────────────────────────────────────
 
 /**
@@ -384,6 +423,7 @@ export function useChatStream(
         es.addEventListener('message', handleEvent('message'));
         es.addEventListener('message_edited', handleEvent('message_edited'));
         es.addEventListener('message_removed', handleEvent('message_removed'));
+        es.addEventListener('read_receipt', handleEvent('read_receipt'));
 
         es.onerror = () => {
           es?.close();

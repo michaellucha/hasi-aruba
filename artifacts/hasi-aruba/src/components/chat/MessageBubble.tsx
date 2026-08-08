@@ -18,16 +18,31 @@ interface MessageBubbleProps {
   guestToken?: string;
   /** Provider/admin auth headers for attachment auth */
   authHeaders?: Record<string, string>;
+  /**
+   * Whether the other participant has read this specific message.
+   * Determined by the parent by comparing message position to otherLastReadMessageId.
+   * Only used for self (sent) messages.
+   */
+  isRead?: boolean;
 }
 
-function StatusIcon({ sendStatus }: { sendStatus?: ChatMessage['sendStatus'] }) {
+function StatusIcon({
+  sendStatus,
+  isRead,
+}: {
+  sendStatus?: ChatMessage['sendStatus'];
+  isRead?: boolean;
+}) {
   switch (sendStatus) {
     case 'sending':
       return <Clock className="h-3 w-3 text-muted-foreground/60" />;
     case 'failed':
       return <AlertCircle className="h-3 w-3 text-destructive" />;
     default:
-      // Confirmed server message
+      // Confirmed server message — show read receipt if the other party has seen it
+      if (isRead) {
+        return <CheckCheck className="h-3 w-3 text-teal-500" />;
+      }
       return <Check className="h-3 w-3 text-muted-foreground/60" />;
   }
 }
@@ -42,6 +57,7 @@ export function MessageBubble({
   canEdit = false,
   guestToken,
   authHeaders,
+  isRead,
 }: MessageBubbleProps) {
   const { t } = useI18n();
   const [menuOpen, setMenuOpen] = useState(false);
@@ -149,7 +165,12 @@ export function MessageBubble({
               <span className="text-[10px] opacity-70">{t('chat.edited')}</span>
             )}
             <span className="text-[10px] opacity-60">{time}</span>
-            {isSelf && <StatusIcon sendStatus={message.sendStatus} />}
+            {isSelf && (
+              <StatusIcon
+                sendStatus={message.sendStatus}
+                isRead={!message.isOptimistic && (isRead ?? false)}
+              />
+            )}
           </div>
         </div>
 

@@ -534,6 +534,14 @@ router.get("/:jobId/messages", async (req: Request, res: Response) => {
         unreadSince: null,
       })
       .where(eq(jobConversationParticipantsTable.id, ctx.participant.id));
+
+    // Notify the other party's open chat sessions so their read-receipt icons
+    // update immediately when the recipient opens the conversation.
+    fanOutSse(ctx.conversation.id, "read_receipt", {
+      participantId: ctx.participant.id,
+      participantType: ctx.participant.participantType,
+      lastReadMessageId: lastMsg.id,
+    });
   }
 
   res.json({
@@ -823,12 +831,62 @@ router.post("/:jobId/messages/:messageId/read", async (req: Request, res: Respon
   }
 
   // Update read-state unconditionally for all participant types (including admin).
+  const now = new Date();
   await db
     .update(jobConversationParticipantsTable)
-    .set({ lastReadMessageId: messageId, lastReadAt: new Date(), unreadCount: 0, unreadSince: null })
+    .set({ lastReadMessageId: messageId, lastReadAt: now, unreadCount: 0, unreadSince: null })
     .where(eq(jobConversationParticipantsTable.id, ctx.participant.id));
 
+  // Broadcast read receipt to all SSE clients for this conversation so the
+  // sender's UI can update its checkmark in real-time.
+  fanOutSse(ctx.conversation.id, "read_receipt", {
+    participantId: ctx.participant.id,
+    participantType: ctx.participant.participantType,
+    lastReadMessageId: messageId,
+  });
+
   res.json({ ok: true });
+});
+
+/**
+ * GET /api/jobs/:jobId/read-state
+ * Returns per-participant read cursors from counterpart participants only
+ * (participantType differs from the caller's).  Returns a `cursors` array so
+ * the client can track read state at the individual-participant level and avoid
+ * false "seen" indicators when multiple people of the same role are present.
+ */
+router.get("/:jobId/read-state", async (req: Request, res: Response) => {
+  const ctx = await authorizeConversation(req, res);
+  if (!ctx) return;
+
+  const conversationId = ctx.conversation.id;
+
+  // Fetch active COUNTERPART participants only — those with a different
+  // participantType than the caller.  This prevents one admin's read from
+  // appearing as a read-receipt on another admin's sent messages.
+  const others = await db
+    .select({
+      participantId: jobConversationParticipantsTable.id,
+      participantType: jobConversationParticipantsTable.participantType,
+      lastReadMessageId: jobConversationParticipantsTable.lastReadMessageId,
+    })
+    .from(jobConversationParticipantsTable)
+    .where(
+      and(
+        eq(jobConversationParticipantsTable.conversationId, conversationId),
+        sql`${jobConversationParticipantsTable.id} <> ${ctx.participant.id}`,
+        sql`${jobConversationParticipantsTable.participantType} <> ${ctx.participant.participantType}`,
+        sql`${jobConversationParticipantsTable.removedAt} IS NULL`,
+      ),
+    );
+
+  res.json({
+    cursors: others.map((p) => ({
+      participantId: p.participantId,
+      participantType: p.participantType,
+      lastReadMessageId: p.lastReadMessageId,
+    })),
+  });
 });
 
 // ── POST edit message ─────────────────────────────────────────────────────────

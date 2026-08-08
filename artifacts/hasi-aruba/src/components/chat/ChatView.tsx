@@ -10,6 +10,8 @@ import {
   useRemoveMessage,
   useReportMessage,
   useMarkMessageRead,
+  useOtherReadState,
+  type ReadCursor,
   useChatStream,
   requestAttachmentUploadUrl,
   useConversationAction,
@@ -92,6 +94,36 @@ export function ChatView({
   const reportMessage = useReportMessage(conversationId, effectiveHeaders);
   const markRead = useMarkMessageRead(conversationId, effectiveHeaders);
 
+  // ── Other participant read state (drives read-receipt checkmarks) ────────────
+  // Tracks per-participant read cursors keyed by participantId.  Using
+  // individual participant identity (not just role) prevents one admin's
+  // read from creating false "seen" indicators on another admin's messages,
+  // and avoids the org_user vs "admin" display-type mismatch in Direct convs.
+  const { data: otherReadStateData } = useOtherReadState(conversationId, effectiveHeaders);
+  // Map<participantId, lastReadMessageId>
+  const [otherReadCursors, setOtherReadCursors] = useState<Map<string, string>>(() => new Map());
+  // Set of counterpart participant IDs returned by the API — used as the
+  // authoritative allow-list for SSE receipt events (avoids type-string comparisons).
+  const counterpartParticipantIds = React.useRef<Set<string>>(new Set());
+
+  // Seed from initial fetch; keep local state so SSE updates propagate instantly.
+  useEffect(() => {
+    if (!otherReadStateData || otherReadStateData.length === 0) return;
+    // Record which participant IDs are legitimate counterparts
+    const ids = new Set<string>();
+    setOtherReadCursors((prev) => {
+      const next = new Map(prev);
+      for (const cursor of otherReadStateData as ReadCursor[]) {
+        ids.add(cursor.participantId);
+        if (cursor.lastReadMessageId) {
+          next.set(cursor.participantId, cursor.lastReadMessageId);
+        }
+      }
+      counterpartParticipantIds.current = ids;
+      return next;
+    });
+  }, [otherReadStateData]);
+
   // Flatten pages — pages[0] = latest, reverse so oldest page first for display
   const allMessages: ChatMessage[] = React.useMemo(() => {
     if (!data) return [];
@@ -101,6 +133,26 @@ export function ChatView({
   // ── SSE — append / update / remove messages from stream ───────────────────
   const handleSSEEvent = useCallback(
     (eventType: string, payload: unknown) => {
+      // Read receipt — update the specific participant's cursor when they read
+      if (eventType === 'read_receipt') {
+        const rr = payload as {
+          participantId: string;
+          participantType: string;
+          lastReadMessageId: string;
+        };
+        // Use the API-returned counterpart participant ID set as the allow-list.
+        // Avoids type-string mismatches (e.g. org_user vs "admin" in Direct convs)
+        // and prevents own markRead broadcasts from creating false receipts.
+        if (counterpartParticipantIds.current.has(rr.participantId)) {
+          setOtherReadCursors((prev) => {
+            const next = new Map(prev);
+            next.set(rr.participantId, rr.lastReadMessageId);
+            return next;
+          });
+        }
+        return;
+      }
+
       const update = payload as ChatMessage & { id?: string; conversationId?: string };
 
       queryClient.setQueryData(['messages', conversationId], (old: { pages: MessagesPage[]; pageParams: unknown[] } | undefined) => {
@@ -281,16 +333,36 @@ export function ChatView({
 
   // ── Build render list ───────────────────────────────────────────────────────
   type RenderItem =
-    | { type: 'message'; msg: ChatMessage; isSelf: boolean; canEdit: boolean }
+    | { type: 'message'; msg: ChatMessage; isSelf: boolean; canEdit: boolean; isRead: boolean }
     | { type: 'date'; date: Date }
     | { type: 'system'; content: string }
     | { type: 'newDivider' };
 
   const renderItems: RenderItem[] = React.useMemo(() => {
+    // Build a lookup of messageId → array-index for the current page window.
+    const msgIdToIdx = new Map<string, number>();
+    for (let i = 0; i < allMessages.length; i++) {
+      msgIdToIdx.set(allMessages[i].id, i);
+    }
+
+    // Compute the maximum read-cursor index across all tracked counterpart
+    // participants.  Each participant's cursor is represented by the index of
+    // their lastReadMessageId in allMessages.  If a cursor message is not in
+    // the current window, we cannot place it — be conservative and skip it
+    // (avoids false-read indicators when the cursor is outside this page).
+    let effectiveReadIdx = -1;
+    for (const msgId of otherReadCursors.values()) {
+      const idx = msgIdToIdx.get(msgId);
+      if (idx !== undefined && idx > effectiveReadIdx) {
+        effectiveReadIdx = idx;
+      }
+    }
+
     const items: RenderItem[] = [];
     let lastDate: Date | null = null;
 
-    for (const msg of allMessages) {
+    for (let i = 0; i < allMessages.length; i++) {
+      const msg = allMessages[i];
       const msgDate = new Date(msg.createdAt);
 
       // Date separator
@@ -319,12 +391,15 @@ export function ChatView({
       const isSelf = msg.senderType === currentSenderType;
       const canEdit =
         isSelf && !msg.removed && differenceInMinutes(new Date(), new Date(msg.createdAt)) < 5;
+      // A self message is "read" when the other participant has read up to or
+      // past this message's position in the chronological list.
+      const isRead = isSelf && !msg.isOptimistic && i <= effectiveReadIdx;
 
-      items.push({ type: 'message', msg, isSelf, canEdit });
+      items.push({ type: 'message', msg, isSelf, canEdit, isRead });
     }
 
     return items;
-  }, [allMessages, currentSenderType, conversation.lastReadAt]);
+  }, [allMessages, currentSenderType, conversation.lastReadAt, otherReadCursors]);
 
   // ── Render ───────────────────────────────────────────────────────────────────
   if (isLoading) {
@@ -373,7 +448,7 @@ export function ChatView({
           if (item.type === 'newDivider') {
             return <NewMessagesDivider key="newDivider" />;
           }
-          const { msg, isSelf, canEdit } = item;
+          const { msg, isSelf, canEdit, isRead } = item;
           return (
             <MessageBubble
               key={msg.id}
@@ -386,6 +461,7 @@ export function ChatView({
               onRetry={(m) => handleSend(m.body ?? '', undefined)}
               guestToken={guestToken}
               authHeaders={authHeaders}
+              isRead={isRead}
             />
           );
         })}
