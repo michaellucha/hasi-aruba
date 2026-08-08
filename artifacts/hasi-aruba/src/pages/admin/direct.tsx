@@ -409,17 +409,17 @@ export default function AdminDirectPage() {
           </div>
           <div className="flex items-center gap-2">
             <Button variant="outline" size="sm" onClick={() => navigate('/admin/direct-whatsapp-queue')} className="relative">
-              <MessageSquare className="h-4 w-4 mr-1.5" />
-              Direct WhatsApp Queue
+              <MessageSquare className="h-4 w-4 sm:mr-1.5" />
+              <span className="hidden sm:inline">Direct WhatsApp Queue</span>
               {directWaPending > 0 && (
-                <span className="ml-1.5 inline-flex items-center justify-center rounded-full bg-amber-500 text-white text-xs font-bold min-w-[18px] h-[18px] px-1 leading-none">
+                <span className="ml-1 sm:ml-1.5 inline-flex items-center justify-center rounded-full bg-amber-500 text-white text-xs font-bold min-w-[18px] h-[18px] px-1 leading-none">
                   {directWaPending}
                 </span>
               )}
             </Button>
             <Button variant="outline" size="sm" onClick={() => navigate('/admin/direct/client-orgs')}>
-              <Building2 className="h-4 w-4 mr-1.5" />
-              Organizations
+              <Building2 className="h-4 w-4 sm:mr-1.5" />
+              <span className="hidden sm:inline">Organizations</span>
             </Button>
             <Button size="sm" onClick={() => setShowCreateDialog(true)}>
               <Plus className="h-4 w-4 mr-1.5" />
