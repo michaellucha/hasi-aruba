@@ -3,6 +3,7 @@ import { Toaster } from '@/components/ui/toaster';
 import { TooltipProvider } from '@/components/ui/tooltip';
 import { I18nProvider } from '@/contexts/i18n-context';
 import { AuthProvider, ProtectedRoute } from '@/contexts/auth-context';
+import { OrgAuthProvider, RequireOrgAuth } from '@/contexts/org-auth-context';
 import { Route, Switch, Router as WouterRouter } from 'wouter';
 
 // Public pages
@@ -79,6 +80,19 @@ import AdminLuchaPropertiesPage from '@/pages/admin/lucha-properties';
 import AdminReportedMessagesPage from '@/pages/admin/reported-messages';
 import AdminJobChatPage from '@/pages/admin/job-chat';
 import AdminMessagesPage from '@/pages/admin/messages';
+
+// Org portal
+import OrgLoginPage from '@/pages/org/login';
+import OrgForgotPasswordPage from '@/pages/org/forgot-password';
+import OrgResetPasswordPage from '@/pages/org/reset-password';
+import OrgHomePage from '@/pages/org/home';
+import OrgRequestsPage from '@/pages/org/requests';
+import OrgNewRequestPage from '@/pages/org/new-request';
+import OrgRequestDetailPage from '@/pages/org/request-detail';
+import OrgMessagesPage from '@/pages/org/messages';
+import OrgPropertiesPage from '@/pages/org/properties';
+import OrgNotificationsPage from '@/pages/org/notifications';
+import OrgAccountPage from '@/pages/org/account';
 
 import MyRequestsPage from '@/pages/my-requests';
 import FindRequestPage from '@/pages/find-request';
@@ -358,6 +372,57 @@ function Router() {
         </ProtectedRoute>
       </Route>
 
+      {/* Org portal — public routes */}
+      <Route path="/org/login" component={OrgLoginPage} />
+      <Route path="/org/forgot-password" component={OrgForgotPasswordPage} />
+      <Route path="/org/reset-password" component={OrgResetPasswordPage} />
+      {/* Org portal — protected routes */}
+      <Route path="/org/requests/new">
+        <RequireOrgAuth>
+          <OrgNewRequestPage />
+        </RequireOrgAuth>
+      </Route>
+      <Route path="/org/requests/:id">
+        <RequireOrgAuth>
+          <OrgRequestDetailPage />
+        </RequireOrgAuth>
+      </Route>
+      <Route path="/org/requests">
+        <RequireOrgAuth>
+          <OrgRequestsPage />
+        </RequireOrgAuth>
+      </Route>
+      <Route path="/org/messages/:conversationId">
+        <RequireOrgAuth>
+          <OrgMessagesPage />
+        </RequireOrgAuth>
+      </Route>
+      <Route path="/org/messages">
+        <RequireOrgAuth>
+          <OrgMessagesPage />
+        </RequireOrgAuth>
+      </Route>
+      <Route path="/org/properties">
+        <RequireOrgAuth>
+          <OrgPropertiesPage />
+        </RequireOrgAuth>
+      </Route>
+      <Route path="/org/notifications">
+        <RequireOrgAuth>
+          <OrgNotificationsPage />
+        </RequireOrgAuth>
+      </Route>
+      <Route path="/org/account">
+        <RequireOrgAuth>
+          <OrgAccountPage />
+        </RequireOrgAuth>
+      </Route>
+      <Route path="/org">
+        <RequireOrgAuth>
+          <OrgHomePage />
+        </RequireOrgAuth>
+      </Route>
+
       {/* Customer portal */}
       <Route path="/account/login" component={AccountLoginPage} />
       <Route path="/account/register" component={AccountRegisterPage} />
@@ -404,12 +469,14 @@ function App() {
     <QueryClientProvider client={queryClient}>
       <I18nProvider>
         <AuthProvider>
-          <TooltipProvider>
-            <WouterRouter base={import.meta.env.BASE_URL.replace(/\/$/, '')}>
-              <Router />
-            </WouterRouter>
-            <Toaster />
-          </TooltipProvider>
+          <OrgAuthProvider>
+            <TooltipProvider>
+              <WouterRouter base={import.meta.env.BASE_URL.replace(/\/$/, '')}>
+                <Router />
+              </WouterRouter>
+              <Toaster />
+            </TooltipProvider>
+          </OrgAuthProvider>
         </AuthProvider>
       </I18nProvider>
     </QueryClientProvider>

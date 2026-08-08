@@ -9,12 +9,13 @@ import { useToast } from '@/hooks/use-toast';
 // an unexpected logout.  The key is derived from the current URL path on each
 // access, so it stays correct even after SPA navigation.
 
-type PortalKey = 'hasi-token-admin' | 'hasi-token-provider' | 'hasi-token-customer';
+type PortalKey = 'hasi-token-admin' | 'hasi-token-provider' | 'hasi-token-customer' | 'hasi-token-org';
 
 function portalKey(): PortalKey {
   const path = window.location.pathname;
   if (path.includes('/admin')) return 'hasi-token-admin';
   if (path.startsWith('/account')) return 'hasi-token-customer';
+  if (path.startsWith('/org')) return 'hasi-token-org';
   return 'hasi-token-provider';
 }
 
@@ -113,6 +114,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     localStorage.removeItem('hasi-token-admin');
     localStorage.removeItem('hasi-token-provider');
     localStorage.removeItem('hasi-token-customer');
+    localStorage.removeItem('hasi-token-org');
     // Legacy key cleanup.
     localStorage.removeItem('hasi-token');
     localStorage.removeItem('hasi-role');
@@ -154,6 +156,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
             const path = window.location.pathname;
             const loginPath = path.includes('/admin/') ? '/admin/login'
               : path.startsWith('/account') ? '/account/login'
+              : path.startsWith('/org') ? '/org/login'
               : '/provider/login';
             // Short delay so the toast is visible before the page changes.
             setTimeout(() => { window.location.href = loginPath; }, 800);
