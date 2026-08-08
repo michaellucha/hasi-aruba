@@ -3,9 +3,10 @@
  * Only inserts if tables are empty.
  */
 import { db, serviceCategoriesTable, arubaAreasTable, adminAccountsTable, platformSettingsTable, pricingTiersTable, directClientOrganizationsTable, directAssignmentSequenceTable, directAssignmentsTable, directEligibleJobsTable, directInvoiceJobsTable, directInvoicesTable, providerInvoiceTemplatesTable, providerProfilesTable, luchaPropertiesTable, luchaPropertyCredentialsTable, orgAccountsTable } from "@workspace/db";
-import { eq, and, isNull, inArray, sql } from "drizzle-orm";
-import { createHash } from "crypto";
+import { eq, and, isNull, inArray, sql, count } from "drizzle-orm";
+import { createHash, randomUUID } from "crypto";
 import { logger } from "./lib/logger";
+import { encryptCredential } from "./lib/credential-crypto";
 
 // ── Idempotent schema migrations ─────────────────────────────────────────────
 // These run on every boot and are safe to re-run (IF NOT EXISTS / IF column
@@ -1540,4 +1541,76 @@ export async function runSeed(): Promise<void> {
     ADD COLUMN IF NOT EXISTS duration_seconds integer
   `);
   logger.info("Schema migration applied: duration_seconds on job_message_attachments");
+
+  // ── Seed: Lucha property directory ───────────────────────────────────────────
+  // Idempotent: only runs when the table is completely empty.
+  // Access codes are AES-256-GCM encrypted via encryptCredential() before storage.
+  // Source: Property_Codes spreadsheet (imported 2026-08-08).
+  const [{ total: luchaCount }] = await db.select({ total: count() }).from(luchaPropertiesTable);
+  if (luchaCount === 0) {
+    const PROPERTIES: Array<{ name: string; address: string; mapLink: string | null; accessCode: string }> = [
+      { name: "Washington A",           address: "Washington 11, Noord, Aruba",          mapLink: "https://maps.app.goo.gl/gDwuWi4fhhv4VHje7",                            accessCode: "KeyBox 1# 1031" },
+      { name: "Washington B",           address: "Washington 11, Noord, Aruba",          mapLink: "https://maps.app.goo.gl/gDwuWi4fhhv4VHje7",                            accessCode: "KeyBox 1# 3110" },
+      { name: "Luxury Villa",           address: "94-F Noord Aruba",                     mapLink: "https://maps.app.goo.gl/mMZ1JoYuaTeDU4138",                            accessCode: "KeyBox 1# 2142" },
+      { name: "Palm Beach 496",         address: "Palm Beach 496, Noord, Aruba",         mapLink: "https://maps.app.goo.gl/1m581mZu7UcMniKX8",                            accessCode: "House alarm # 1665\nKeyBox 1# 3110\nKeyBox 2# 1665" },
+      { name: "Cadushi Cove",           address: "129C, Piedra Plat, Aruba",             mapLink: "https://maps.app.goo.gl/N3VfifaPFktCnZQXA",                            accessCode: "KeyBox 1# 1031" },
+      { name: "Salina Cerca 1",         address: "Selina Cerca 22J, Noord, Aruba",       mapLink: "https://maps.app.goo.gl/9q85TdRwwPzHXNQU7",                            accessCode: "KeyBox 1# 3323" },
+      { name: "Salina Cerca 2",         address: "Selina Cerca 22J, Noord, Aruba",       mapLink: "https://maps.app.goo.gl/9q85TdRwwPzHXNQU7",                            accessCode: "KeyBox 1# 3233" },
+      { name: "Salina Cerca 3",         address: "Selina Cerca 22J, Noord, Aruba",       mapLink: "https://maps.app.goo.gl/9q85TdRwwPzHXNQU7",                            accessCode: "KeyBox 1# 4400" },
+      { name: "Salina Cerca 4",         address: "Selina Cerca 22J, Noord, Aruba",       mapLink: "https://maps.app.goo.gl/9q85TdRwwPzHXNQU7",                            accessCode: "Keybox 1# 3305" },
+      { name: "Salina Cerca Main House",address: "Selina Cerca 22J, Noord, Aruba",       mapLink: "https://maps.app.goo.gl/9q85TdRwwPzHXNQU7",                            accessCode: "KeyBox 1# 4602" },
+      { name: "51 Washington",          address: "Washington 51, Noord, Aruba",          mapLink: "https://maps.app.goo.gl/GEMNEUeAVwaJvUh59",                            accessCode: "KeyBox 1# 3110\nKeyPad # 1665 bell icon / Keybox code 1665" },
+      { name: "Villa Amara",            address: "36G Westpunt, Noord, Aruba",           mapLink: "https://maps.app.goo.gl/YZwiVLoMJz3umXfbA",                            accessCode: "KeyBox 1# 1031" },
+      { name: "Villa Sol Y Luna",       address: "23 Safir, Noord, Aruba",               mapLink: "https://maps.app.goo.gl/Koicun1teqR78ZS67",                            accessCode: "KeyBox 1# 1031" },
+      { name: "Villa Camila",           address: "Esmeralda 120A, Noord, Aruba",         mapLink: "https://maps.app.goo.gl/GUKYJtsUVLXA9LCs6",                            accessCode: "Keybox code: 3110" },
+      { name: "Babijn",                 address: "21-i Babijn, Aruba",                   mapLink: "https://maps.app.goo.gl/qF3pFKWHL5FMBKj66",                            accessCode: "Keybox 1665" },
+      { name: "Kudawecha 53 — Apt 1",   address: "Kudawecha 53, Aruba",                  mapLink: "https://maps.app.goo.gl/HimoadHT3XPfcFdQA",                            accessCode: "Apt 1: 1664" },
+      { name: "Kudawecha 53 — Apt 2",   address: "Kudawecha 53, Aruba",                  mapLink: "https://maps.app.goo.gl/HimoadHT3XPfcFdQA",                            accessCode: "Apt 2: 1665" },
+      { name: "Kudawecha 53 — Apt 3",   address: "Kudawecha 53, Aruba",                  mapLink: "https://maps.app.goo.gl/HimoadHT3XPfcFdQA",                            accessCode: "Apt 3: 1666" },
+      { name: "Kudawecha 53 — House",   address: "Kudawecha 53, Aruba",                  mapLink: "https://maps.app.goo.gl/HimoadHT3XPfcFdQA",                            accessCode: "Apt House: 1667" },
+      { name: "Villa Tisora",           address: "Boulevard 532, Aruba",                 mapLink: "https://maps.app.goo.gl/YcVuNXFpdD6nDBRS7",                            accessCode: "Front Door: Home button + 5294\nLower Apartment: Home button + 2891 (When exiting, press the lock button.)\nUpper Apartment: Home button + 2023" },
+      { name: "Gold Coast 79",          address: "Diamente 300, Apt 79, Noord, Aruba",  mapLink: "https://maps.app.goo.gl/RxHLeebyGKxhmtfZ9",                            accessCode: "Keybox 1031" },
+      { name: "Mesa Vista 17",          address: "Tierra Del Sol, Aruba",                mapLink: "https://maps.app.goo.gl/7gmcm2chbMHcBtbX7",                            accessCode: "Front gate 1665\nApartments & House 1665" },
+      { name: "Good Vibes Condo",       address: "Gold Coast 229 M, Aruba",              mapLink: "https://maps.app.goo.gl/quVdv3i8yhU7aBR98",                            accessCode: "Front door 1665" },
+      { name: "Shoco Verde",            address: "Gold Coast 229 P, Aruba",              mapLink: "https://maps.app.goo.gl/quVdv3i8yhU7aBR98",                            accessCode: "Front door 2572" },
+      { name: "Villa Kamay Hills",      address: "Kamay 77, Aruba",                      mapLink: "https://maps.app.goo.gl/82QJwkcECCQfJnpY9",                            accessCode: "Lockbox 3110" },
+      { name: "Cas MaDidi",             address: "Jan Flemming 37, Aruba",               mapLink: "https://maps.app.goo.gl/mGrd2LJ4ybi8cSkS9",                            accessCode: "Lockbox 3701 — Press remote to deactivate alarm" },
+      { name: "Sabana Liber",           address: "Sabana Liber 382, Aruba",              mapLink: "https://maps.app.goo.gl/3tQjNqZLvMPn2gQH6",                            accessCode: "Lockbox 1773" },
+      { name: "Savaneta 222",           address: "Savaneta 222, Aruba",                  mapLink: "https://maps.app.goo.gl/A5KiQeuEzXdK7vRj6",                            accessCode: "Lockbox 4958" },
+      { name: "The Tides",              address: "Caya Ritmo 7, Aruba",                  mapLink: "https://maps.app.goo.gl/cJq4DRkYxZpE9HQs8",                            accessCode: "Lockbox 1642" },
+      { name: "Bakval 7B",              address: "Bakval 7B, Aruba",                     mapLink: "https://maps.app.goo.gl/nocF5rbpaLcWTTRz8",                            accessCode: "" },
+      { name: "Papaya 6-O",             address: "Papaya 6-O, Aruba",                    mapLink: "https://maps.app.goo.gl/hxtrUQytN1MZBvg17",                            accessCode: "Lockbox 1213 — code for septic/storage: 166" },
+      { name: "Palm Beach 224",         address: "Palm Beach 224, Aruba",                mapLink: "https://maps.app.goo.gl/3uZLc5ML6m9o4N3s7",                            accessCode: "Lockbox Code 1665" },
+      { name: "Kamay 92",               address: "Kamay 92, Aruba",                      mapLink: "https://maps.app.goo.gl/2GYMUoJAQ5PSXLs89",                            accessCode: "Lockbox 1010" },
+      { name: "Safir 43 — Unit A",      address: "Safir 43, Aruba",                      mapLink: "https://maps.app.goo.gl/PvafRrPL5PKJ1y7p7",                            accessCode: "Press C first then 6280 (Black Lion door)" },
+      { name: "Safir 43 — Unit B",      address: "Safir 43, Aruba",                      mapLink: null,                                                                    accessCode: "Front door: 6776 (hold to close)" },
+      { name: "Washington 54J",         address: "Washington 54J, Aruba",                mapLink: "https://maps.app.goo.gl/o9YHmojWh5NR4Vhh6",                            accessCode: "Employee Code 1577 / Guest Code 9522" },
+      { name: "Gold Coast 189-B",       address: "Gold Coast 189-B, Aruba",              mapLink: "https://maps.app.goo.gl/Z9X2hfuxun2FKHZw5",                            accessCode: "Lockbox 1212 / Gate code (employee only): 1337 — put key back" },
+      { name: "Villa Trankilo",         address: "Sero Janchi 48K, Aruba",               mapLink: "https://maps.app.goo.gl/hoDjy2yWDptNpHRm8",                            accessCode: "Lockbox code: 1665" },
+    ];
+
+    for (const prop of PROPERTIES) {
+      const propertyId = randomUUID();
+      await db.insert(luchaPropertiesTable).values({
+        id: propertyId,
+        name: prop.name,
+        address: prop.address,
+        mapLink: prop.mapLink,
+        accessInstructions: null,
+        notes: null,
+        isActive: true,
+        createdBy: "system-seed",
+      });
+      await db.insert(luchaPropertyCredentialsTable).values({
+        id: randomUUID(),
+        propertyId,
+        smartLockCode: null,
+        keyboxCode: null,
+        alarmCode: null,
+        sensitiveNotes: encryptCredential(prop.accessCode || null),
+        updatedBy: "system-seed",
+      });
+    }
+    logger.info(`Seeded ${PROPERTIES.length} Lucha properties`);
+  }
 }
