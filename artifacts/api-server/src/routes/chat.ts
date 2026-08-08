@@ -26,6 +26,8 @@ import {
   jobsTable,
   jobStatusHistoryTable,
   requestStatusHistoryTable,
+  providerProfilesTable,
+  adminAccountsTable,
 } from "@workspace/db";
 import { ObjectNotFoundError } from "../lib/objectStorage";
 import { eq, and, lt, sql, desc, inArray, isNull } from "drizzle-orm";
@@ -41,7 +43,7 @@ import {
   removeActiveViewer,
   publishJobEvent,
 } from "../lib/chatService";
-import { notifyChatMessage } from "../lib/notify";
+import { notifyChatMessage, notify } from "../lib/notify";
 import { generateId } from "../lib/tokens";
 import { logger } from "../lib/logger";
 import { ObjectStorageService } from "../lib/objectStorage";
@@ -1358,6 +1360,150 @@ router.post("/:jobId/actions/status", async (req: Request, res: Response) => {
   }
 
   res.status(403).json({ error: "Action not permitted for your role in this conversation." });
+});
+
+/**
+ * GET /api/jobs/:jobId/participants
+ * Returns active participants with resolved display names.
+ * Auth: any conversation participant (customer, provider, admin).
+ */
+router.get("/:jobId/participants", async (req: Request, res: Response) => {
+  const ctx = await authorizeConversation(req, res);
+  if (!ctx) return;
+
+  const conversationId = ctx.conversation.id;
+
+  const rows = await db
+    .select()
+    .from(jobConversationParticipantsTable)
+    .where(
+      and(
+        eq(jobConversationParticipantsTable.conversationId, conversationId),
+        sql`${jobConversationParticipantsTable.removedAt} IS NULL`,
+      ),
+    )
+    .orderBy(jobConversationParticipantsTable.joinedAt);
+
+  // Resolve display names from the relevant tables
+  const providerIds = rows
+    .filter((p) => p.participantType === "provider" && p.userId)
+    .map((p) => p.userId as string);
+  const adminIds = rows
+    .filter((p) => ["admin", "staff", "org_user"].includes(p.participantType) && p.userId)
+    .map((p) => p.userId as string);
+
+  const [providerProfiles, adminRows] = await Promise.all([
+    providerIds.length > 0
+      ? db
+          .select({ id: providerProfilesTable.id, displayName: providerProfilesTable.displayName })
+          .from(providerProfilesTable)
+          .where(inArray(providerProfilesTable.id, providerIds))
+      : [],
+    adminIds.length > 0
+      ? db
+          .select({ id: adminAccountsTable.id, name: adminAccountsTable.name })
+          .from(adminAccountsTable)
+          .where(inArray(adminAccountsTable.id, adminIds))
+      : [],
+  ]);
+
+  const providerMap = new Map(providerProfiles.map((p) => [p.id, p.displayName]));
+  const adminMap = new Map(adminRows.map((a) => [a.id, a.name]));
+
+  const participants = rows.map((p) => {
+    let displayName: string;
+    if (p.participantType === "provider" && p.userId) {
+      displayName = providerMap.get(p.userId) ?? "Provider";
+    } else if (["admin", "staff", "org_user"].includes(p.participantType) && p.userId) {
+      displayName = adminMap.get(p.userId) ?? "Admin";
+    } else if (p.participantType === "customer") {
+      displayName = "Customer";
+    } else {
+      displayName = p.participantType;
+    }
+    return {
+      id: p.id,
+      participantType: p.participantType,
+      userId: p.userId,
+      displayName,
+      joinedAt: p.joinedAt,
+    };
+  });
+
+  res.json({ participants });
+});
+
+/**
+ * POST /api/jobs/:jobId/participants/invite
+ * Admin-only: add a provider as a participant and notify them.
+ * Body: { providerId }
+ */
+router.post("/:jobId/participants/invite", async (req: Request, res: Response) => {
+  const ctx = await authorizeConversation(req, res);
+  if (!ctx) return;
+
+  if (ctx.caller.role !== "admin") {
+    res.status(403).json({ error: "Admin only" });
+    return;
+  }
+
+  const { providerId } = req.body as { providerId?: string };
+  if (!providerId) {
+    res.status(400).json({ error: "providerId is required" });
+    return;
+  }
+
+  const [provider] = await db
+    .select({ id: providerProfilesTable.id, displayName: providerProfilesTable.displayName })
+    .from(providerProfilesTable)
+    .where(eq(providerProfilesTable.id, providerId))
+    .limit(1);
+
+  if (!provider) {
+    res.status(404).json({ error: "Provider not found" });
+    return;
+  }
+
+  const conversationId = ctx.conversation.id;
+
+  // Idempotency — skip if already an active participant
+  const [existing] = await db
+    .select({ id: jobConversationParticipantsTable.id })
+    .from(jobConversationParticipantsTable)
+    .where(
+      and(
+        eq(jobConversationParticipantsTable.conversationId, conversationId),
+        eq(jobConversationParticipantsTable.participantType, "provider"),
+        eq(jobConversationParticipantsTable.userId, providerId),
+        sql`${jobConversationParticipantsTable.removedAt} IS NULL`,
+      ),
+    )
+    .limit(1);
+
+  if (existing) {
+    res.status(409).json({ error: "Provider is already a participant" });
+    return;
+  }
+
+  const newParticipantId = generateId();
+  await db.insert(jobConversationParticipantsTable).values({
+    id: newParticipantId,
+    conversationId,
+    participantType: "provider",
+    userId: providerId,
+  });
+
+  // Notify provider — fire and forget
+  notify({
+    recipientType: "provider",
+    recipientId: providerId,
+    eventKey: `chat_invite:${conversationId}:${providerId}`,
+    title: "You have been added to a conversation",
+    body: "An admin has added you to a job conversation",
+    linkPath: "/provider/messages",
+  }).catch(() => {});
+
+  res.json({ ok: true, participantId: newParticipantId, displayName: provider.displayName });
 });
 
 export default router;

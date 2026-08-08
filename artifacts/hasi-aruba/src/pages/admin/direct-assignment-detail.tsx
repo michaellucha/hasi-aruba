@@ -852,6 +852,7 @@ export default function AdminDirectAssignmentDetailPage() {
             showBack
             onBack={() => setActiveTab('details')}
             authHeaders={authHeaders}
+            senderRole="admin"
           />
           <div className="flex-1 relative overflow-hidden">
             {adminJoining ? (
