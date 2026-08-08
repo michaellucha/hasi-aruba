@@ -1,5 +1,5 @@
 import React, { useState, useRef, useCallback } from 'react';
-import { Check, CheckCheck, Clock, AlertCircle, RotateCcw, Pencil, Trash2, Flag, MoreVertical, Lock } from 'lucide-react';
+import { Check, CheckCheck, Clock, AlertCircle, RotateCcw, Pencil, Trash2, Flag, MoreVertical, Lock, MapPin } from 'lucide-react';
 import { format } from 'date-fns';
 import { useI18n } from '@/contexts/i18n-context';
 import { PhotoAttachmentPreview } from './PhotoAttachmentPreview';
@@ -151,6 +151,40 @@ export function MessageBubble({
         <span className="text-xs text-muted-foreground italic px-3 py-1.5 rounded-xl bg-black/5">
           {t('chat.messageRemoved')}
         </span>
+      </div>
+    );
+  }
+
+  // ── Map link card — tappable location card ──────────────────────────────────
+  if (message.messageType === 'map_link') {
+    const url = message.body ?? '';
+    return (
+      <div className={`flex items-end gap-2 px-3 my-1 ${isSelf ? 'flex-row-reverse' : 'flex-row'}`}>
+        {!isSelf && (
+          <div className="shrink-0 w-7">
+            {isFirstInRun ? <Avatar url={avatarUrl ?? null} name={senderName ?? 'Hasi'} /> : null}
+          </div>
+        )}
+        <div className={`flex flex-col ${isSelf ? 'items-end' : 'items-start'} max-w-[85%] sm:max-w-[72%]`}>
+          {!isSelf && isFirstInRun && senderName && (
+            <p className="text-[11px] font-semibold text-secondary/80 mb-0.5 ml-0.5">{senderName}</p>
+          )}
+          <a
+            href={url}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="flex items-center gap-3 rounded-2xl border bg-white px-4 py-3 shadow-sm hover:bg-blue-50 transition-colors max-w-xs"
+          >
+            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-blue-100">
+              <MapPin className="h-5 w-5 text-blue-600" />
+            </div>
+            <div className="min-w-0">
+              <p className="text-sm font-semibold text-blue-700 leading-tight">View Location</p>
+              <p className="text-[11px] text-muted-foreground mt-0.5 truncate max-w-[180px]">{url}</p>
+            </div>
+          </a>
+          <span className="text-[10px] text-gray-500 mt-0.5 mx-1">{time}</span>
+        </div>
       </div>
     );
   }

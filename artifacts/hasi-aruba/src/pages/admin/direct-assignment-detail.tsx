@@ -999,6 +999,7 @@ export default function AdminDirectAssignmentDetailPage() {
                   address: data.luchaProperty.address,
                   mapLink: data.luchaProperty.mapLink,
                 } : null}
+                assignmentMapLink={data?.mapLink ?? null}
               />
             )}
           </div>

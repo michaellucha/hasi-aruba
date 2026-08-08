@@ -45,8 +45,10 @@ interface ChatViewProps {
    * Defaults to 'marketplace' when omitted.
    */
   conversationType?: 'marketplace' | 'direct';
-  /** Lucha property linked to this Direct assignment — enables "Share Property Access" for admins */
+  /** Lucha property linked to this Direct assignment — enables "Share Access Details" for admins */
   luchaProperty?: LuchaProperty | null;
+  /** Map link on the assignment itself — enables "Share Location" even without a linked Lucha property */
+  assignmentMapLink?: string | null;
 }
 
 export function ChatView({
@@ -57,6 +59,7 @@ export function ChatView({
   authHeaders,
   conversationType = 'marketplace',
   luchaProperty,
+  assignmentMapLink,
 }: ChatViewProps) {
   const { t } = useI18n();
   const queryClient = useQueryClient();
@@ -367,8 +370,19 @@ export function ChatView({
         setSharePropertyAccessOpen(true);
         return;
       }
+      if (action.type === 'share_location') {
+        setActionError(null);
+        try {
+          await handleSend(action.url, undefined, 'map_link');
+        } catch (err: unknown) {
+          const msg = err instanceof Error ? err.message : String(err);
+          setActionError(`Could not share location: ${msg}`);
+          setTimeout(() => setActionError(null), 6000);
+        }
+        return;
+      }
     },
-    [conversationAction],
+    [conversationAction, handleSend],
   );
 
   const handleEditSave = useCallback(
@@ -607,6 +621,7 @@ export function ChatView({
         isInternalNote={isInternalNote && currentSenderType === 'admin'}
         conversationType={conversationType}
         luchaProperty={luchaProperty}
+        assignmentMapLink={assignmentMapLink}
       />
 
       {/* Report modal */}

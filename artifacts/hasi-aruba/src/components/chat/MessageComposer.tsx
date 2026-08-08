@@ -49,8 +49,10 @@ interface MessageComposerProps {
    * Status-change action is hidden for direct conversations.
    */
   conversationType?: 'marketplace' | 'direct';
-  /** Lucha property linked to this assignment — enables "Share Property Access" for admins in direct convs */
+  /** Lucha property linked to this assignment — enables "Share Access Details" for admins in direct convs */
   luchaProperty?: { id: string; name: string; address: string; mapLink: string | null } | null;
+  /** Map link on the assignment itself — enables "Share Location" for admins */
+  assignmentMapLink?: string | null;
 }
 
 export function MessageComposer({
@@ -68,6 +70,7 @@ export function MessageComposer({
   isInternalNote = false,
   conversationType = 'marketplace',
   luchaProperty,
+  assignmentMapLink,
 }: MessageComposerProps) {
   const { t } = useI18n();
   const { toast } = useToast();
@@ -295,6 +298,7 @@ export function MessageComposer({
               disabled={disabled}
               conversationType={conversationType}
               luchaProperty={luchaProperty}
+              assignmentMapLink={assignmentMapLink}
             />
           ) : (
             <button
