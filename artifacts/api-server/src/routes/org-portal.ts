@@ -1,18 +1,203 @@
 /**
- * Org user portal — basic self-service routes.
+ * Org user portal — all Property Operations portal routes.
  * Mounted at /api/org
  *
- * GET  /api/org/me              — return the authenticated org user's profile
- * GET  /api/org/assignments     — list direct assignments belonging to the org
+ * FINANCIAL PRIVACY: Every org-facing response goes through toOrgSafeAssignment()
+ * which explicitly picks only safe columns and omits all HASI-internal financial
+ * fields: labourPrice, adminApprovedAmount, adminApprovedAmountReason,
+ * approvedLabourPrice, originalLabourPrice, completionFinalAmount,
+ * completionBreakdownJson, adminNotes, changesRequestedNotes, rejectionNotes, etc.
+ *
+ * ORG ISOLATION: Every DB query includes `AND client_org_id = :orgId` (from JWT).
+ * Attempting to access another org's data by manipulating URL IDs returns 403/404.
+ *
+ * Routes:
+ *   GET    /api/org/me
+ *   PATCH  /api/org/me
+ *   GET    /api/org/assignments
+ *   POST   /api/org/assignments
+ *   GET    /api/org/assignments/:id
+ *   GET    /api/org/conversations
+ *   GET    /api/org/conversations/:conversationId/messages
+ *   POST   /api/org/conversations/:conversationId/messages
+ *   GET    /api/org/properties
+ *   GET    /api/org/notifications
  */
 import { Router, type Request } from "express";
-import { db, orgAccountsTable, directAssignmentsTable, directClientOrganizationsTable, jobConversationsTable } from "@workspace/db";
-import { eq, desc, and, sql } from "drizzle-orm";
+import bcrypt from "bcryptjs";
+import {
+  db,
+  orgAccountsTable,
+  directAssignmentsTable,
+  directClientOrganizationsTable,
+  jobConversationsTable,
+  jobConversationParticipantsTable,
+  jobMessagesTable,
+  jobMessageAttachmentsTable,
+  notificationsTable,
+  luchaPropertiesTable,
+  directAssignmentSequenceTable,
+  directAssignmentAuditTable,
+} from "@workspace/db";
+import { eq, desc, and, sql, ilike, or, inArray } from "drizzle-orm";
 import { requireOrgAuth, type AuthenticatedRequest } from "../lib/auth";
+import { generateId } from "../lib/tokens";
+import { fanOutSse, serializeMessage } from "../lib/chatService";
+import { logAudit } from "../lib/audit";
+import { logger } from "../lib/logger";
 
 const router = Router();
 
-// ── GET /api/org/me ───────────────────────────────────────────────────────────
+// ─── Financial privacy allowlist ─────────────────────────────────────────────
+//
+// FIELDS THE ORG RESPONSE MUST NEVER CONTAIN:
+//   labour_price, admin_approved_amount, admin_approved_amount_reason,
+//   approved_labour_price, original_labour_price, completion_final_amount,
+//   completion_breakdown_json, admin_notes, changes_requested_notes,
+//   changes_requested_at, rejection_notes, rejection_at,
+//   admin_approved_at, admin_approved_by, created_by (internal actor email)
+//   Any provider invoice / fee data
+//
+// This function is the single source of truth for org-visible assignment fields.
+// It is called for EVERY assignment response returned to org users.
+
+function toOrgSafeAssignment(row: typeof directAssignmentsTable.$inferSelect) {
+  // Location fields (mapLink, locationNote) are only revealed after acceptance
+  // so providers cannot extract location from a draft/invited brief.
+  const LOCATION_VISIBLE_STATUSES = new Set([
+    "accepted", "in_progress", "provider_marked_complete",
+    "changes_requested", "admin_approved", "ready_for_invoice", "invoiced",
+  ]);
+  const showLocation = LOCATION_VISIBLE_STATUSES.has(row.status);
+
+  return {
+    id: row.id,
+    assignmentNumber: row.assignmentNumber,
+    assignmentType: row.assignmentType,
+    status: row.status,
+    propertyName: row.propertyName,
+    title: row.title,
+    description: row.description,
+    categoryId: row.categoryId,
+    areaId: row.areaId,
+    priority: row.priority,
+    requestedCompletionDate: row.requestedCompletionDate,
+    appointmentDatetime: row.appointmentDatetime,
+    // Location — visible only after the job is accepted
+    mapLink: showLocation ? row.mapLink : null,
+    locationNote: showLocation ? row.locationNote : null,
+    // AC-specific fields
+    numAcUnits: row.numAcUnits,
+    acDetails: row.acDetails,
+    // Brief media (assignment photos/documents uploaded by admin)
+    mediaJson: row.mediaJson,
+    // Progress (provider-submitted updates — org-visible)
+    progressNotesJson: row.progressNotesJson,
+    // Completion fields — visible once the job reaches a post-completion status
+    completionDate: row.completionDate,
+    completionDescription: row.completionDescription,
+    completionImagesJson: row.completionImagesJson,
+    completionReceiptUrl: row.completionReceiptUrl,
+    completionSubmittedAt: row.completionSubmittedAt,
+    // Lucha property link (org can see which property this relates to, but not credentials)
+    luchaPropertyId: row.luchaPropertyId,
+    // Timestamps
+    createdAt: row.createdAt,
+    updatedAt: row.updatedAt,
+    // ── EXPLICITLY OMITTED (never serialized) ──────────────────────────────
+    // labourPrice, adminApprovedAmount, adminApprovedAmountReason,
+    // approvedLabourPrice, originalLabourPrice, completionFinalAmount,
+    // completionBreakdownJson, adminNotes, changesRequestedNotes,
+    // changesRequestedAt, rejectionNotes, rejectionAt,
+    // adminApprovedAt, adminApprovedBy, createdBy, assignedProviderId
+  };
+}
+
+// ─── Sequence helper ──────────────────────────────────────────────────────────
+
+async function nextAssignmentNumber(): Promise<string> {
+  const [row] = await db
+    .insert(directAssignmentSequenceTable)
+    .values({ id: "singleton", lastNumber: 1 })
+    .onConflictDoUpdate({
+      target: directAssignmentSequenceTable.id,
+      set: { lastNumber: sql`direct_assignment_sequence.last_number + 1` },
+    })
+    .returning();
+  return `HD-${String(row.lastNumber).padStart(4, "0")}`;
+}
+
+// ─── Conversation access helper ───────────────────────────────────────────────
+
+/**
+ * Verify that the given conversation exists and that the org user (identified
+ * by orgId from JWT) is an active participant in it.
+ * Returns the conversation row on success, null with a response sent on failure.
+ */
+async function requireOrgConversationAccess(
+  req: Request,
+  res: { status: (n: number) => { json: (o: unknown) => void } },
+  conversationId: string,
+  orgId: string,
+  userId: string,
+): Promise<typeof jobConversationsTable.$inferSelect | null> {
+  const [conversation] = await db
+    .select()
+    .from(jobConversationsTable)
+    .where(eq(jobConversationsTable.id, conversationId))
+    .limit(1);
+
+  if (!conversation) {
+    res.status(404).json({ error: "Conversation not found" });
+    return null;
+  }
+
+  // Verify the conversation is linked to an assignment that belongs to this org
+  if (conversation.directAssignmentId) {
+    const [assignment] = await db
+      .select({ id: directAssignmentsTable.id })
+      .from(directAssignmentsTable)
+      .where(
+        and(
+          eq(directAssignmentsTable.id, conversation.directAssignmentId),
+          eq(directAssignmentsTable.clientOrgId, orgId),
+        ),
+      )
+      .limit(1);
+    if (!assignment) {
+      res.status(403).json({ error: "Forbidden" });
+      return null;
+    }
+  } else {
+    // Non-direct conversations are not accessible via the org portal
+    res.status(403).json({ error: "Forbidden" });
+    return null;
+  }
+
+  // Verify participant row
+  const [participant] = await db
+    .select()
+    .from(jobConversationParticipantsTable)
+    .where(
+      and(
+        eq(jobConversationParticipantsTable.conversationId, conversationId),
+        eq(jobConversationParticipantsTable.participantType, "org_user"),
+        eq(jobConversationParticipantsTable.userId, userId),
+        sql`${jobConversationParticipantsTable.organizationId} = ${orgId}`,
+        sql`${jobConversationParticipantsTable.removedAt} IS NULL`,
+      ),
+    )
+    .limit(1);
+
+  if (!participant) {
+    res.status(403).json({ error: "Not a participant in this conversation" });
+    return null;
+  }
+
+  return conversation;
+}
+
+// ─── GET /api/org/me ──────────────────────────────────────────────────────────
 
 router.get("/me", requireOrgAuth(), async (req, res) => {
   const auth = (req as unknown as AuthenticatedRequest).auth;
@@ -46,30 +231,130 @@ router.get("/me", requireOrgAuth(), async (req, res) => {
   res.json({ ...account, orgName: org?.name ?? null });
 });
 
-// ── GET /api/org/assignments ──────────────────────────────────────────────────
+// ─── PATCH /api/org/me ────────────────────────────────────────────────────────
+// Update own name, phone, or password.
+
+router.patch("/me", requireOrgAuth(), async (req, res) => {
+  const auth = (req as unknown as AuthenticatedRequest).auth;
+  const { name, phone, currentPassword, newPassword } = req.body as {
+    name?: string;
+    phone?: string;
+    currentPassword?: string;
+    newPassword?: string;
+  };
+
+  const [account] = await db
+    .select()
+    .from(orgAccountsTable)
+    .where(eq(orgAccountsTable.id, auth.sub))
+    .limit(1);
+
+  if (!account) {
+    res.status(404).json({ error: "Account not found" });
+    return;
+  }
+
+  const updates: Partial<typeof account> = {};
+  if (name !== undefined) updates.name = name.trim() || account.name;
+  if (phone !== undefined) updates.phone = phone || null;
+
+  // Password change requires current password verification
+  if (newPassword !== undefined) {
+    if (!currentPassword) {
+      res.status(400).json({ error: "currentPassword is required to set a new password" });
+      return;
+    }
+    if (newPassword.length < 8) {
+      res.status(400).json({ error: "New password must be at least 8 characters" });
+      return;
+    }
+    if (account.hasPassword && account.passwordHash) {
+      const valid = await bcrypt.compare(currentPassword, account.passwordHash);
+      if (!valid) {
+        res.status(403).json({ error: "Current password is incorrect" });
+        return;
+      }
+    }
+    const hash = await bcrypt.hash(newPassword, 12);
+    updates.passwordHash = hash;
+    updates.hasPassword = true;
+  }
+
+  if (Object.keys(updates).length === 0) {
+    res.status(400).json({ error: "No fields to update" });
+    return;
+  }
+
+  await db.update(orgAccountsTable).set(updates).where(eq(orgAccountsTable.id, auth.sub));
+
+  const [updated] = await db
+    .select({
+      id: orgAccountsTable.id,
+      orgId: orgAccountsTable.orgId,
+      email: orgAccountsTable.email,
+      name: orgAccountsTable.name,
+      phone: orgAccountsTable.phone,
+      role: orgAccountsTable.role,
+      isActive: orgAccountsTable.isActive,
+      hasPassword: orgAccountsTable.hasPassword,
+      createdAt: orgAccountsTable.createdAt,
+    })
+    .from(orgAccountsTable)
+    .where(eq(orgAccountsTable.id, auth.sub))
+    .limit(1);
+
+  res.json(updated);
+});
+
+// ─── GET /api/org/assignments ─────────────────────────────────────────────────
 // Lists direct assignments for the authenticated user's org, newest first.
-// Financial fields (labourPrice, adminApprovedAmount, etc.) are omitted so
-// providers cannot reverse-engineer client billing; those will be exposed
-// selectively in Task 2 (org portal backend API).
+// Supports filter by: status, propertyName, categoryId, priority, search (title/description),
+//                     dateFrom, dateTo (on requestedCompletionDate)
+// Financial fields are omitted via toOrgSafeAssignment().
 
 router.get("/assignments", requireOrgAuth(), async (req, res) => {
   const auth = (req as unknown as AuthenticatedRequest).auth;
+  const {
+    status,
+    propertyName,
+    categoryId,
+    priority,
+    search,
+    dateFrom,
+    dateTo,
+    page = "1",
+    limit = "50",
+  } = req.query as Record<string, string>;
+
+  const pageNum = Math.max(1, parseInt(page) || 1);
+  const limitNum = Math.min(100, Math.max(1, parseInt(limit) || 50));
+  const offset = (pageNum - 1) * limitNum;
+
+  const conditions = [eq(directAssignmentsTable.clientOrgId, auth.orgId!)];
+
+  if (status) conditions.push(eq(directAssignmentsTable.status, status));
+  if (propertyName) conditions.push(ilike(directAssignmentsTable.propertyName, `%${propertyName}%`));
+  if (categoryId) conditions.push(eq(directAssignmentsTable.categoryId, categoryId));
+  if (priority) conditions.push(eq(directAssignmentsTable.priority, priority));
+  if (search) {
+    conditions.push(
+      or(
+        ilike(directAssignmentsTable.title, `%${search}%`),
+        ilike(directAssignmentsTable.description, `%${search}%`),
+        ilike(directAssignmentsTable.assignmentNumber, `%${search}%`),
+      )!,
+    );
+  }
+  if (dateFrom) {
+    conditions.push(sql`${directAssignmentsTable.requestedCompletionDate} >= ${dateFrom}`);
+  }
+  if (dateTo) {
+    conditions.push(sql`${directAssignmentsTable.requestedCompletionDate} <= ${dateTo}`);
+  }
 
   const rows = await db
     .select({
-      id: directAssignmentsTable.id,
-      assignmentNumber: directAssignmentsTable.assignmentNumber,
-      assignmentType: directAssignmentsTable.assignmentType,
-      status: directAssignmentsTable.status,
-      propertyName: directAssignmentsTable.propertyName,
-      title: directAssignmentsTable.title,
-      description: directAssignmentsTable.description,
-      priority: directAssignmentsTable.priority,
-      requestedCompletionDate: directAssignmentsTable.requestedCompletionDate,
-      appointmentDatetime: directAssignmentsTable.appointmentDatetime,
-      createdAt: directAssignmentsTable.createdAt,
-      updatedAt: directAssignmentsTable.updatedAt,
-      // Expose conversation ID so org users can navigate directly to the chat
+      assignment: directAssignmentsTable,
       conversationId: jobConversationsTable.id,
     })
     .from(directAssignmentsTable)
@@ -80,10 +365,518 @@ router.get("/assignments", requireOrgAuth(), async (req, res) => {
         sql`${jobConversationsTable.conversationStatus} <> 'cancelled'`,
       ),
     )
-    .where(eq(directAssignmentsTable.clientOrgId, auth.orgId!))
-    .orderBy(desc(directAssignmentsTable.createdAt));
+    .where(and(...conditions))
+    .orderBy(desc(directAssignmentsTable.createdAt))
+    .limit(limitNum)
+    .offset(offset);
 
-  res.json(rows);
+  res.json(
+    rows.map((r) => ({
+      ...toOrgSafeAssignment(r.assignment),
+      conversationId: r.conversationId ?? null,
+    })),
+  );
+});
+
+// ─── POST /api/org/assignments ────────────────────────────────────────────────
+// Create a new direct assignment submitted by the org user.
+// - client_org_id is always taken from the JWT (never from the request body)
+// - status starts as 'draft'
+// - created_by stores "[Name] via Property Operations" for admin traceability
+// - No internal pricing is set; all financial fields remain null
+// - source is encoded in created_by to avoid a schema change
+
+router.post("/assignments", requireOrgAuth(), async (req, res) => {
+  const auth = (req as unknown as AuthenticatedRequest).auth;
+  const {
+    propertyName,
+    title,
+    description,
+    categoryId,
+    areaId,
+    priority,
+    requestedCompletionDate,
+    appointmentDatetime,
+    mapLink,
+    locationNote,
+    numAcUnits,
+    acDetails,
+  } = req.body as Record<string, any>;
+
+  if (!propertyName || !title || !description) {
+    res.status(400).json({ error: "propertyName, title, and description are required" });
+    return;
+  }
+
+  // Validate optional URL field
+  if (mapLink && typeof mapLink === "string" && mapLink.trim()) {
+    try { new URL(mapLink.trim()); } catch {
+      res.status(400).json({ error: "mapLink must be a valid URL" }); return;
+    }
+  }
+  if (locationNote && typeof locationNote === "string" && locationNote.length > 150) {
+    res.status(400).json({ error: "locationNote must be 150 characters or less" }); return;
+  }
+
+  // AC-specific validation
+  if (categoryId === "cat-003") {
+    if (typeof numAcUnits !== "number" || !Number.isInteger(numAcUnits) || numAcUnits < 1) {
+      res.status(400).json({ error: "numAcUnits is required for Air Conditioning & Refrigeration assignments and must be a positive integer" });
+      return;
+    }
+  }
+
+  // Resolve submitting org user's name for the created_by field
+  const [account] = await db
+    .select({ name: orgAccountsTable.name, email: orgAccountsTable.email })
+    .from(orgAccountsTable)
+    .where(eq(orgAccountsTable.id, auth.sub))
+    .limit(1);
+
+  const submitterLabel = account
+    ? `${account.name} <${account.email}> via Property Operations`
+    : `${auth.email} via Property Operations`;
+
+  const assignmentNumber = await nextAssignmentNumber();
+  const assignmentId = generateId();
+
+  const [assignment] = await db
+    .insert(directAssignmentsTable)
+    .values({
+      id: assignmentId,
+      assignmentNumber,
+      clientOrgId: auth.orgId!,
+      assignmentType: "direct",
+      status: "draft",
+      propertyName,
+      title,
+      description,
+      categoryId: categoryId ?? null,
+      areaId: areaId ?? null,
+      priority: priority ?? null,
+      // Financial fields intentionally not set by org users
+      labourPrice: null,
+      requestedCompletionDate: requestedCompletionDate ?? null,
+      appointmentDatetime: appointmentDatetime ?? null,
+      mapLink: (mapLink && typeof mapLink === "string" && mapLink.trim()) ? mapLink.trim() : null,
+      locationNote: (locationNote && typeof locationNote === "string" && locationNote.trim()) ? locationNote.trim() : null,
+      adminNotes: null,
+      mediaJson: "[]",
+      assignedProviderId: null,
+      numAcUnits: categoryId === "cat-003" && typeof numAcUnits === "number" ? numAcUnits : null,
+      acDetails: categoryId === "cat-003" && typeof acDetails === "string" && acDetails.trim() ? acDetails.trim() : null,
+      // Source traceability: admin detail pages can see this was org-submitted
+      createdBy: submitterLabel,
+    })
+    .returning();
+
+  // Audit trail
+  await db.insert(directAssignmentAuditTable).values({
+    id: generateId(),
+    assignmentId,
+    actor: account?.email ?? auth.email,
+    actorRole: "org_user",
+    action: "create_assignment",
+    description: `Assignment ${assignmentNumber} submitted via Property Operations by ${account?.name ?? auth.email}`,
+  }).catch(() => {});
+
+  await logAudit({
+    actor: account?.email ?? auth.email,
+    actorRole: "org_user",
+    action: "org_create_direct_assignment",
+    entityType: "direct_assignment",
+    entityId: assignmentId,
+    description: `${assignmentNumber}: ${title} (org portal submission)`,
+  }).catch(() => {});
+
+  res.status(201).json(toOrgSafeAssignment(assignment));
+});
+
+// ─── GET /api/org/assignments/:id ─────────────────────────────────────────────
+// Org-scoped detail view. Returns org-safe fields only.
+// Accessing another org's assignment by manipulating :id returns 404.
+
+router.get("/assignments/:id", requireOrgAuth(), async (req, res) => {
+  const auth = (req as unknown as AuthenticatedRequest).auth;
+
+  const [row] = await db
+    .select({
+      assignment: directAssignmentsTable,
+      conversationId: jobConversationsTable.id,
+    })
+    .from(directAssignmentsTable)
+    .leftJoin(
+      jobConversationsTable,
+      and(
+        eq(jobConversationsTable.directAssignmentId, directAssignmentsTable.id),
+        sql`${jobConversationsTable.conversationStatus} <> 'cancelled'`,
+      ),
+    )
+    .where(
+      and(
+        eq(directAssignmentsTable.id, String(req.params.id)),
+        // ORG ISOLATION: hard-scope to the JWT's orgId — manipulating the URL ID
+        // for a different org's assignment returns 404 (not 403, to avoid enumeration)
+        eq(directAssignmentsTable.clientOrgId, auth.orgId!),
+      ),
+    )
+    .limit(1);
+
+  if (!row) {
+    res.status(404).json({ error: "Assignment not found" });
+    return;
+  }
+
+  // Optionally fetch the lucha property name for display (no credentials — those are admin-only)
+  let luchaProperty: { id: string; name: string; address: string; mapLink: string | null; accessInstructions: string | null } | null = null;
+  if (row.assignment.luchaPropertyId) {
+    const [lp] = await db
+      .select({
+        id: luchaPropertiesTable.id,
+        name: luchaPropertiesTable.name,
+        address: luchaPropertiesTable.address,
+        mapLink: luchaPropertiesTable.mapLink,
+        accessInstructions: luchaPropertiesTable.accessInstructions,
+      })
+      .from(luchaPropertiesTable)
+      .where(eq(luchaPropertiesTable.id, row.assignment.luchaPropertyId))
+      .limit(1);
+    luchaProperty = lp ?? null;
+  }
+
+  res.json({
+    ...toOrgSafeAssignment(row.assignment),
+    conversationId: row.conversationId ?? null,
+    luchaProperty,
+  });
+});
+
+// ─── GET /api/org/conversations ───────────────────────────────────────────────
+// Lists all conversations for direct assignments belonging to this org.
+// Only conversations in which this org is a participant are returned.
+
+router.get("/conversations", requireOrgAuth(), async (req, res) => {
+  const auth = (req as unknown as AuthenticatedRequest).auth;
+
+  // Find all active conversations for assignments owned by this org
+  const rows = await db
+    .select({
+      conversation: jobConversationsTable,
+      assignmentNumber: directAssignmentsTable.assignmentNumber,
+      propertyName: directAssignmentsTable.propertyName,
+      status: directAssignmentsTable.status,
+      title: directAssignmentsTable.title,
+      participant: {
+        id: jobConversationParticipantsTable.id,
+        unreadCount: jobConversationParticipantsTable.unreadCount,
+        lastReadAt: jobConversationParticipantsTable.lastReadAt,
+      },
+    })
+    .from(jobConversationsTable)
+    .innerJoin(
+      directAssignmentsTable,
+      and(
+        eq(directAssignmentsTable.id, jobConversationsTable.directAssignmentId),
+        // ORG ISOLATION: only conversations linked to this org's assignments
+        eq(directAssignmentsTable.clientOrgId, auth.orgId!),
+      ),
+    )
+    .innerJoin(
+      jobConversationParticipantsTable,
+      and(
+        eq(jobConversationParticipantsTable.conversationId, jobConversationsTable.id),
+        eq(jobConversationParticipantsTable.participantType, "org_user"),
+        eq(jobConversationParticipantsTable.userId, auth.sub),
+        sql`${jobConversationParticipantsTable.organizationId} = ${auth.orgId!}`,
+        sql`${jobConversationParticipantsTable.removedAt} IS NULL`,
+      ),
+    )
+    .where(sql`${jobConversationsTable.conversationStatus} <> 'cancelled'`)
+    .orderBy(desc(jobConversationsTable.createdAt));
+
+  res.json(
+    rows.map((r) => ({
+      id: r.conversation.id,
+      conversationStatus: r.conversation.conversationStatus,
+      directAssignmentId: r.conversation.directAssignmentId,
+      assignmentNumber: r.assignmentNumber,
+      propertyName: r.propertyName,
+      assignmentStatus: r.status,
+      title: r.title,
+      createdAt: r.conversation.createdAt,
+      unreadCount: r.participant.unreadCount,
+      lastReadAt: r.participant.lastReadAt,
+    })),
+  );
+});
+
+// ─── GET /api/org/conversations/:conversationId/messages ──────────────────────
+// Read messages from a conversation the org user is a participant in.
+// System events (senderType='system') are included but do not count as unread.
+
+router.get("/conversations/:conversationId/messages", requireOrgAuth(), async (req, res) => {
+  const auth = (req as unknown as AuthenticatedRequest).auth;
+  const conversationId = String(req.params.conversationId);
+  const { before, limit = "50" } = req.query as Record<string, string>;
+  const limitNum = Math.min(100, Math.max(1, parseInt(limit) || 50));
+
+  const conversation = await requireOrgConversationAccess(
+    req, res as any, conversationId, auth.orgId!, auth.sub,
+  );
+  if (!conversation) return;
+
+  const conditions = [eq(jobMessagesTable.conversationId, conversationId)];
+  if (before) {
+    conditions.push(sql`${jobMessagesTable.createdAt} < ${new Date(before)}`);
+  }
+
+  const messages = await db
+    .select()
+    .from(jobMessagesTable)
+    .where(and(...conditions))
+    .orderBy(desc(jobMessagesTable.createdAt))
+    .limit(limitNum);
+
+  // Fetch attachments for messages that have them
+  const messageIds = messages.map((m) => m.id);
+  const attachments =
+    messageIds.length > 0
+      ? await db
+          .select()
+          .from(jobMessageAttachmentsTable)
+          .where(inArray(jobMessageAttachmentsTable.messageId, messageIds))
+      : [];
+
+  const attachmentsByMessage = attachments.reduce<Record<string, typeof attachments>>(
+    (acc, a) => {
+      if (!acc[a.messageId]) acc[a.messageId] = [];
+      acc[a.messageId].push(a);
+      return acc;
+    },
+    {},
+  );
+
+  // Mark as read — update participant's unread count and lastReadAt
+  if (messages.length > 0) {
+    const latestMessage = messages[0]; // DESC order → newest first
+    await db
+      .update(jobConversationParticipantsTable)
+      .set({ unreadCount: 0, lastReadAt: new Date(), lastReadMessageId: latestMessage.id, unreadSince: null })
+      .where(
+        and(
+          eq(jobConversationParticipantsTable.conversationId, conversationId),
+          eq(jobConversationParticipantsTable.participantType, "org_user"),
+          eq(jobConversationParticipantsTable.userId, auth.sub),
+        ),
+      )
+      .catch(() => {});
+  }
+
+  res.json(
+    messages
+      .slice()
+      .reverse() // Return oldest-first for chronological display
+      .map((m) => serializeMessage(m, attachmentsByMessage[m.id] ?? [])),
+  );
+});
+
+// ─── POST /api/org/conversations/:conversationId/messages ─────────────────────
+// Send a message in a conversation the org user is a participant in.
+// Sender is recorded as { type: 'org_user', userId: account.id, organizationId: orgId }.
+// System/status events are not counted as human messages for unread purposes.
+
+router.post("/conversations/:conversationId/messages", requireOrgAuth(), async (req, res) => {
+  const auth = (req as unknown as AuthenticatedRequest).auth;
+  const conversationId = String(req.params.conversationId);
+  const { body: messageBody, clientMessageId, messageType = "text" } = req.body as {
+    body?: string;
+    clientMessageId?: string;
+    messageType?: string;
+  };
+
+  if (!messageBody || !messageBody.trim()) {
+    res.status(400).json({ error: "Message body is required" });
+    return;
+  }
+
+  const conversation = await requireOrgConversationAccess(
+    req, res as any, conversationId, auth.orgId!, auth.sub,
+  );
+  if (!conversation) return;
+
+  // Verify the conversation is still active
+  if (conversation.conversationStatus === "read_only") {
+    res.status(409).json({ error: "This conversation is read-only" });
+    return;
+  }
+  if (conversation.conversationStatus === "cancelled") {
+    res.status(409).json({ error: "This conversation has been closed" });
+    return;
+  }
+
+  const messageId = generateId();
+
+  // Insert message — idempotent via clientMessageId unique index
+  const [message] = await db
+    .insert(jobMessagesTable)
+    .values({
+      id: messageId,
+      conversationId,
+      senderType: "org_user",
+      senderUserId: auth.sub,
+      clientMessageId: clientMessageId ?? null,
+      messageType: messageType === "text" ? "text" : "text", // org users can only send text for now
+      body: messageBody.trim(),
+      notificationLevel: "normal",
+    })
+    .onConflictDoNothing()
+    .returning();
+
+  if (!message) {
+    // clientMessageId already used — idempotent success
+    const [existing] = await db
+      .select()
+      .from(jobMessagesTable)
+      .where(
+        and(
+          eq(jobMessagesTable.conversationId, conversationId),
+          eq(jobMessagesTable.clientMessageId, clientMessageId!),
+        ),
+      )
+      .limit(1);
+    if (existing) {
+      res.status(200).json(serializeMessage(existing, []));
+    } else {
+      res.status(409).json({ error: "Duplicate message" });
+    }
+    return;
+  }
+
+  // Increment unread count for all other active participants (not system, not this user)
+  await db.execute(sql`
+    UPDATE job_conversation_participants
+    SET
+      unread_count = unread_count + 1,
+      unread_since = CASE WHEN unread_count = 0 THEN NOW() ELSE unread_since END
+    WHERE conversation_id = ${conversationId}
+      AND removed_at IS NULL
+      AND NOT (participant_type = 'org_user' AND user_id = ${auth.sub})
+  `).catch(() => {});
+
+  // Fan out via SSE so other participants see the message in real time
+  const serialized = serializeMessage(message, []);
+  fanOutSse(conversationId, "message", serialized);
+
+  res.status(201).json(serialized);
+});
+
+// ─── GET /api/org/properties ──────────────────────────────────────────────────
+// Lists Lucha properties that appear in this org's assignments.
+// Credentials (smartLockCode, keyboxCode, alarmCode) are never returned.
+
+router.get("/properties", requireOrgAuth(), async (req, res) => {
+  const auth = (req as unknown as AuthenticatedRequest).auth;
+
+  // Find all distinct luchaPropertyId values on this org's assignments
+  const assignmentRows = await db
+    .select({ luchaPropertyId: directAssignmentsTable.luchaPropertyId })
+    .from(directAssignmentsTable)
+    .where(
+      and(
+        eq(directAssignmentsTable.clientOrgId, auth.orgId!),
+        sql`${directAssignmentsTable.luchaPropertyId} IS NOT NULL`,
+      ),
+    );
+
+  const propertyIds = [
+    ...new Set(assignmentRows.map((r) => r.luchaPropertyId).filter(Boolean) as string[]),
+  ];
+
+  if (propertyIds.length === 0) {
+    res.json([]);
+    return;
+  }
+
+  const properties = await db
+    .select({
+      id: luchaPropertiesTable.id,
+      name: luchaPropertiesTable.name,
+      address: luchaPropertiesTable.address,
+      mapLink: luchaPropertiesTable.mapLink,
+      accessInstructions: luchaPropertiesTable.accessInstructions,
+      isActive: luchaPropertiesTable.isActive,
+    })
+    .from(luchaPropertiesTable)
+    .where(inArray(luchaPropertiesTable.id, propertyIds));
+
+  res.json(properties);
+});
+
+// ─── GET /api/org/notifications ───────────────────────────────────────────────
+// Returns notifications addressed to this org (recipientType='org_user', recipientId=orgId).
+// System notifications targeting a specific org user use recipientId=accountId.
+
+router.get("/notifications", requireOrgAuth(), async (req, res) => {
+  const auth = (req as unknown as AuthenticatedRequest).auth;
+  const { unreadOnly } = req.query as Record<string, string>;
+
+  const conditions = [
+    sql`${notificationsTable.recipientType} = 'org_user'`,
+    // Match notifications for this org OR specifically for this account
+    or(
+      sql`${notificationsTable.recipientId} = ${auth.orgId!}`,
+      sql`${notificationsTable.recipientId} = ${auth.sub}`,
+    )!,
+  ];
+
+  if (unreadOnly === "true") {
+    conditions.push(eq(notificationsTable.isRead, false));
+  }
+
+  const notifications = await db
+    .select()
+    .from(notificationsTable)
+    .where(and(...conditions))
+    .orderBy(desc(notificationsTable.createdAt))
+    .limit(100);
+
+  res.json(notifications);
+});
+
+// ─── PATCH /api/org/notifications/:id/read ───────────────────────────────────
+// Mark a notification as read (org-scoped).
+
+router.patch("/notifications/:id/read", requireOrgAuth(), async (req, res) => {
+  const auth = (req as unknown as AuthenticatedRequest).auth;
+
+  // Verify the notification belongs to this org/user before marking read
+  const notifId = String(req.params.id);
+  const [notification] = await db
+    .select()
+    .from(notificationsTable)
+    .where(
+      and(
+        eq(notificationsTable.id, notifId),
+        sql`${notificationsTable.recipientType} = 'org_user'`,
+        or(
+          sql`${notificationsTable.recipientId} = ${auth.orgId!}`,
+          sql`${notificationsTable.recipientId} = ${auth.sub}`,
+        )!,
+      ),
+    )
+    .limit(1);
+
+  if (!notification) {
+    res.status(404).json({ error: "Notification not found" });
+    return;
+  }
+
+  await db
+    .update(notificationsTable)
+    .set({ isRead: true })
+    .where(eq(notificationsTable.id, notifId));
+
+  res.json({ ok: true });
 });
 
 export default router;

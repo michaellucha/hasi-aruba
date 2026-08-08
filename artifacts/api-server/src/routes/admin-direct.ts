@@ -3101,4 +3101,73 @@ router.delete("/receipts/:id", async (req, res) => {
 // (around the invoice PDF routes). It uses the same adminObjectStorage singleton and
 // is already accessible to all admin receipt IDs without a separate registration here.
 
+// ─── Org link ─────────────────────────────────────────────────────────────────
+
+/**
+ * POST /api/admin/direct/assignments/:id/link-org
+ * Associate an existing manually-created assignment with a client org.
+ * Body: { clientOrgId: string }
+ * Useful when an assignment was created without a clientOrgId or needs to be
+ * moved to a different org (admin-only action).
+ */
+router.post("/assignments/:id/link-org", async (req, res) => {
+  const assignmentId = req.params.id;
+  const { clientOrgId } = req.body as { clientOrgId?: string };
+
+  if (!clientOrgId) {
+    res.status(400).json({ error: "clientOrgId is required" });
+    return;
+  }
+
+  // Verify the assignment exists
+  const [assignment] = await db
+    .select()
+    .from(directAssignmentsTable)
+    .where(eq(directAssignmentsTable.id, assignmentId))
+    .limit(1);
+
+  if (!assignment) {
+    res.status(404).json({ error: "Assignment not found" });
+    return;
+  }
+
+  // Verify the target org exists
+  const [org] = await db
+    .select({ id: directClientOrganizationsTable.id, name: directClientOrganizationsTable.name })
+    .from(directClientOrganizationsTable)
+    .where(eq(directClientOrganizationsTable.id, clientOrgId))
+    .limit(1);
+
+  if (!org) {
+    res.status(400).json({ error: "Client org not found" });
+    return;
+  }
+
+  const [updated] = await db
+    .update(directAssignmentsTable)
+    .set({ clientOrgId })
+    .where(eq(directAssignmentsTable.id, assignmentId))
+    .returning();
+
+  await db.insert(directAssignmentAuditTable).values({
+    id: generateId(),
+    assignmentId,
+    actor: actorEmail(req),
+    actorRole: "admin",
+    action: "link_org",
+    description: `Linked assignment to org: ${org.name} (${clientOrgId})${assignment.clientOrgId !== clientOrgId ? ` (was: ${assignment.clientOrgId})` : ""}`,
+  });
+
+  await logAudit({
+    actor: actorEmail(req),
+    actorRole: "admin",
+    action: "link_assignment_to_org",
+    entityType: "direct_assignment",
+    entityId: assignmentId,
+    description: `${assignment.assignmentNumber} linked to org ${org.name}`,
+  });
+
+  res.json(updated);
+});
+
 export default router;
