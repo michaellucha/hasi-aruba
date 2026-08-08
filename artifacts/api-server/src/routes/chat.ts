@@ -27,7 +27,6 @@ import {
   jobStatusHistoryTable,
   requestStatusHistoryTable,
   providerProfilesTable,
-  adminAccountsTable,
 } from "@workspace/db";
 import { ObjectNotFoundError } from "../lib/objectStorage";
 import { eq, and, lt, sql, desc, inArray, isNull } from "drizzle-orm";
@@ -1384,38 +1383,29 @@ router.get("/:jobId/participants", async (req: Request, res: Response) => {
     )
     .orderBy(jobConversationParticipantsTable.joinedAt);
 
-  // Resolve display names from the relevant tables
+  // Resolve display names — only providers need a DB lookup;
+  // admin/staff/org_user rows always surface as "Hasi Staff" to avoid
+  // exposing individual admin identities.
   const providerIds = rows
     .filter((p) => p.participantType === "provider" && p.userId)
     .map((p) => p.userId as string);
-  const adminIds = rows
-    .filter((p) => ["admin", "staff", "org_user"].includes(p.participantType) && p.userId)
-    .map((p) => p.userId as string);
 
-  const [providerProfiles, adminRows] = await Promise.all([
+  const providerProfiles =
     providerIds.length > 0
-      ? db
+      ? await db
           .select({ id: providerProfilesTable.id, displayName: providerProfilesTable.displayName })
           .from(providerProfilesTable)
           .where(inArray(providerProfilesTable.id, providerIds))
-      : [],
-    adminIds.length > 0
-      ? db
-          .select({ id: adminAccountsTable.id, name: adminAccountsTable.name })
-          .from(adminAccountsTable)
-          .where(inArray(adminAccountsTable.id, adminIds))
-      : [],
-  ]);
+      : [];
 
   const providerMap = new Map(providerProfiles.map((p) => [p.id, p.displayName]));
-  const adminMap = new Map(adminRows.map((a) => [a.id, a.name]));
 
   const participants = rows.map((p) => {
     let displayName: string;
     if (p.participantType === "provider" && p.userId) {
       displayName = providerMap.get(p.userId) ?? "Provider";
-    } else if (["admin", "staff", "org_user"].includes(p.participantType) && p.userId) {
-      displayName = adminMap.get(p.userId) ?? "Admin";
+    } else if (["admin", "staff", "org_user"].includes(p.participantType)) {
+      displayName = "Hasi Staff";
     } else if (p.participantType === "customer") {
       displayName = "Customer";
     } else {

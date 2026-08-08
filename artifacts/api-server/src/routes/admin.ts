@@ -1266,6 +1266,34 @@ router.get("/jobs/:jobId/conversations", async (req, res) => {
       .orderBy(desc(jobChatAdminAccessTable.accessedAt)),
   ]);
 
+  // Resolve provider display names for the participant list so the UI never
+  // shows raw UUIDs. Admin/staff/org_user rows surface as "Hasi Staff".
+  const providerParticipantIds = participants
+    .filter((p) => p.participantType === "provider" && p.userId)
+    .map((p) => p.userId as string);
+
+  const providerProfiles =
+    providerParticipantIds.length > 0
+      ? await db
+          .select({ id: providerProfilesTable.id, displayName: providerProfilesTable.displayName })
+          .from(providerProfilesTable)
+          .where(inArray(providerProfilesTable.id, providerParticipantIds))
+      : [];
+
+  const providerNameMap = new Map(providerProfiles.map((p) => [p.id, p.displayName]));
+
+  const participantsWithNames = participants.map((p) => {
+    let displayName: string;
+    if (p.participantType === "provider" && p.userId) {
+      displayName = providerNameMap.get(p.userId) ?? "Provider";
+    } else if (["admin", "staff", "org_user"].includes(p.participantType)) {
+      displayName = "Hasi Staff";
+    } else {
+      displayName = "Customer";
+    }
+    return { ...p, displayName };
+  });
+
   // Determine whether this admin is an active participant
   const isParticipant = participants.some(
     (p) => p.userId === adminId && p.participantType === "admin" && !p.removedAt,
@@ -1274,7 +1302,7 @@ router.get("/jobs/:jobId/conversations", async (req, res) => {
   // Only return sensitive message content to admins who have formally accessed
   // this conversation (i.e. have an active participant row).
   if (!isParticipant) {
-    res.json({ conversation, participants, accessHistory, isParticipant: false });
+    res.json({ conversation, participants: participantsWithNames, accessHistory, isParticipant: false });
     return;
   }
 
@@ -1315,7 +1343,7 @@ router.get("/jobs/:jobId/conversations", async (req, res) => {
 
   res.json({
     conversation,
-    participants,
+    participants: participantsWithNames,
     messages: enrichedMessages,
     accessHistory,
     isParticipant: true,

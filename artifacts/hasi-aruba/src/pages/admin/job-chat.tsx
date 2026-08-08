@@ -68,6 +68,7 @@ interface Participant {
   conversationId: string;
   participantType: string;
   userId: string | null;
+  displayName: string;
   joinedAt: string;
   removedAt: string | null;
   unreadCount: number;
@@ -148,6 +149,7 @@ export default function AdminJobChatPage() {
   const [accessReason, setAccessReason] = useState('');
   const [accessLoading, setAccessLoading] = useState(false);
   const [showInfoSheet, setShowInfoSheet] = useState(false);
+
 
   // ── Load conversation metadata ────────────────────────────────────────────────
   const load = useCallback(async () => {
@@ -478,7 +480,7 @@ export default function AdminJobChatPage() {
                       {p.participantType}
                     </Badge>
                     <div className="min-w-0 flex-1">
-                      <p className="font-mono truncate text-foreground">{p.userId ?? '(guest)'}</p>
+                      <p className="font-medium truncate text-foreground">{p.displayName}</p>
                       <p className="text-muted-foreground mt-0.5">
                         Joined {new Date(p.joinedAt).toLocaleDateString()}
                         {p.removedAt && ` · Removed ${new Date(p.removedAt).toLocaleDateString()}`}
