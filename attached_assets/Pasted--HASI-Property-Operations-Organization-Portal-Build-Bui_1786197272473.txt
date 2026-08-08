@@ -1,0 +1,604 @@
+# HASI Property Operations — Organization Portal Build
+
+Build a new multi-organization login portal and admin section called:
+
+**Property Operations**
+
+Do NOT use any company name in the feature name or architecture.
+
+The first company using it may be one existing organization, but the system must be completely generic so HASI can add more organizations later without changing the code.
+
+Before changing anything, inspect the existing HASI authentication, HASI Direct workflow, admin-created assignments, provider assignment, pricing, fees, receipts, properties/locations, messaging, statuses, notifications and database structure.
+
+Reuse the existing system wherever possible.
+
+## 1. Core Purpose
+
+Property Operations is a portal for organizations whose staff need to:
+
+* Submit maintenance/service requests
+* Track their requests
+* Communicate with HASI
+* See relevant job status/activity
+* Upload photos/files
+* See relevant receipts/documents
+* Manage requests across multiple properties
+* Work together under one organization account
+
+These requests must feed into the EXISTING **HASI Direct** workflow.
+
+Do NOT build a separate organization job engine.
+
+Conceptually:
+
+**Organization Agent**
+→ submits request
+→ **HASI Direct**
+→ HASI Admin reviews/manages it
+→ Provider is assigned through the existing HASI Direct flow
+→ Organization tracks progress through Property Operations
+
+HASI Admin must still be able to manually create HASI Direct jobs exactly as they can today.
+
+The organization portal is an additional entry point, not a replacement.
+
+## 2. Multi-Organization Architecture
+
+Build this as a true multi-organization system.
+
+Example:
+
+**Property Operations**
+
+* Organization A
+* Organization B
+* Organization C
+
+Each organization gets its own completely isolated workspace.
+
+Each organization can have multiple users.
+
+Example:
+
+Organization A
+
+* Manager
+* Agent 1
+* Agent 2
+* Agent 3
+
+Do NOT hardcode the first organization's name anywhere in business logic.
+
+Organizations must be stored as data.
+
+Use an organization ID or the appropriate existing equivalent to scope all organization-owned information.
+
+This includes:
+
+* Users
+* Requests
+* HASI Direct jobs
+* Properties/locations
+* Conversations
+* Messages
+* Attachments
+* Receipts/documents
+* Notifications
+* Activity/history
+* Organization settings
+
+## 3. Strict Organization Isolation
+
+This is critical.
+
+An organization user must NEVER be able to access another organization's:
+
+* Requests
+* Jobs
+* Messages
+* Properties
+* Users
+* Documents
+* Receipts
+* Notifications
+* Activity
+* Financial information
+
+Do NOT rely only on frontend filtering.
+
+Enforce organization access SERVER-SIDE on:
+
+* API requests
+* Database queries
+* Attachments
+* Realtime subscriptions
+* Conversation access
+* Request/job access
+* Property access
+
+Changing a URL, organization ID, job ID or conversation ID manually must never allow access to another organization.
+
+## 4. Organization Users
+
+Each employee/agent should have their OWN login.
+
+Do not require organizations to share one password.
+
+Every action should record who performed it.
+
+Examples:
+
+**Request submitted by:** Maria
+
+**Message sent by:** John
+
+**Document uploaded by:** Agent Name
+
+Prepare at least two organization roles:
+
+### Organization Manager
+
+Broader access to the organization's workspace.
+
+May manage users/settings where appropriate.
+
+Can see all organization requests and messages according to permissions.
+
+### Organization Agent
+
+Can submit requests, track jobs and communicate with HASI.
+
+Keep the permission architecture expandable for future roles.
+
+## 5. Property Operations Portal
+
+Create a clean mobile-first portal.
+
+Main navigation should include:
+
+### Home
+
+Show useful operational information such as:
+
+* Active requests
+* Requests awaiting attention
+* Jobs in progress
+* Recently completed jobs
+* Unread messages
+* Recent activity
+
+### Requests
+
+Show all requests/HASI Direct jobs belonging to that organization.
+
+Allow useful search/filtering such as:
+
+* Status
+* Property
+* Service/category
+* Date
+* Request/job number
+* Priority
+
+### Messages
+
+Central organization inbox.
+
+### New Request
+
+Fast service/maintenance request submission.
+
+### Properties / Locations
+
+Show properties/locations belonging to that organization if HASI already supports this structure.
+
+### Notifications
+
+### Account / Organization
+
+Keep the portal simple enough for agents to use every day.
+
+## 6. New Request Flow
+
+Organization agents should be able to submit a request directly from Property Operations.
+
+The request must become or feed into the existing HASI Direct architecture.
+
+Reuse existing HASI Direct fields and workflow.
+
+Use appropriate available fields such as:
+
+* Property/location
+* Service/category
+* Request title
+* Problem description
+* Photos/videos
+* Priority/urgency
+* Preferred timing
+* On-site/contact information where appropriate
+* Notes
+* Budget/approved maximum/expected price information where appropriate
+
+Do NOT create duplicate request/job records unnecessarily.
+
+## 7. Admin Review
+
+When an organization submits a request, HASI Admin should clearly see:
+
+**Property Operations Request**
+
+Organization: [Organization Name]
+
+Submitted by: [Agent Name]
+
+Property: [Property]
+
+Service: [Service]
+
+Request details
+
+Attachments
+
+The request should then continue through the existing HASI Direct workflow.
+
+Admin should still be able to:
+
+* Review/edit appropriate request details
+* Set/manage provider-facing pricing
+* Assign/send the job to providers
+* Use the existing acceptance workflow
+* Manage status
+* Manage labor
+* Manage receipts
+* Complete the job through the existing flow
+
+Do NOT duplicate these systems.
+
+## 8. Organization Job Tracking
+
+Organization users should be able to open a request and see organization-safe information such as:
+
+* Request/job number
+* Property/location
+* Service
+* Description
+* Submitted date
+* Current status
+* Scheduled date/time
+* Relevant provider progress
+* Organization-facing price/approved amount where appropriate
+* Attachments
+* Customer-visible/organization-visible receipts
+* Messages
+* Activity/history
+* Completion information
+
+Keep the tracking simple and understandable.
+
+## 9. Financial Privacy
+
+This is extremely important.
+
+Organization users must NEVER see HASI internal financial information.
+
+Do NOT expose:
+
+* HASI fee
+* HASI commission
+* HASI margin
+* HASI profit
+* Provider payout
+* Provider internal labor rate
+* Internal fee percentages
+* Internal calculations
+* Internal admin financial notes
+* Internal provider pricing details not intended for the organization
+
+The organization should only see financial information specifically intended for them.
+
+Example:
+
+**Approved service amount: AWG 250**
+
+if that amount is meant to be visible to the organization.
+
+Server/API responses must not return hidden financial fields.
+
+Do not merely hide them with CSS or frontend conditions.
+
+## 10. Organization Price / Budget Information
+
+Inspect the existing HASI Direct pricing workflow.
+
+Organization users may need to submit something such as:
+
+* Budget
+* Approved maximum
+* Expected amount
+* Existing quote
+* Amount authorized by organization
+
+Use whichever structure best fits the existing HASI Direct workflow.
+
+Do NOT allow organization users to set or manipulate:
+
+* Provider payout
+* HASI fee
+* HASI margin
+* Internal HASI pricing
+
+Admin retains control over the actual HASI Direct provider/fee mechanics.
+
+## 11. Organization Messaging
+
+Each organization request must have:
+
+**Organization ↔ HASI**
+
+chat.
+
+Reuse the existing HASI messaging system being built.
+
+Do NOT create another messaging engine.
+
+All authorized organization agents should be able to access the organization's job conversation according to permissions.
+
+Internally record which organization agent sent each message.
+
+Example for Admin:
+
+**Maria — Organization A**
+
+Guest reports that the AC stopped again.
+
+Organization users should have a central Messages Inbox so they do not need to open every request individually.
+
+## 12. Chat Features
+
+Organization chat should support appropriate existing features such as:
+
+* Real-time messages
+* Read/unread state
+* Photos
+* Videos/files where supported
+* Attachments
+* Send location
+* Request information
+* Appointment information
+* Relevant receipt/document cards
+* Relevant job status/activity
+* Mobile-friendly experience
+
+Every job status change that is safe for the organization to see should automatically appear in the chat.
+
+Example:
+
+**Status updated**
+
+Scheduled → On My Way
+
+or organization-friendly wording such as:
+
+**Your service provider is on the way**
+
+Routine status/system events should NOT be treated as human unread chat messages.
+
+## 13. Unread Organization Messages
+
+Actual human messages from HASI should create unread state.
+
+Status/system events should not create fake unread-message counts.
+
+If the existing delayed unread-email system is implemented, organization users can use the same appropriate behavior:
+
+Human message unread for the configured period
+→ send one reminder email
+
+System/status event
+→ no unread-message email
+
+Reuse the existing notification architecture rather than creating a second system.
+
+## 14. Receipts & Existing Sheet/Expense System
+
+Inspect HASI's current receipt/material workflow, including any existing form, database record, spreadsheet/sheet or export format.
+
+Do NOT create a separate Property Operations receipt system.
+
+If an organization-visible receipt/document is submitted or shared, it should use the SAME existing HASI receipt/material/document record.
+
+If receipt data currently updates an existing sheet/spreadsheet, continue using that same workflow.
+
+Property Operations is only another way to access/view the appropriate saved record.
+
+Internal receipts or provider financial records that should not be visible to the organization must remain hidden.
+
+## 15. Properties / Locations
+
+If an organization handles many properties, allow those properties to belong to that organization.
+
+Agents should be able to select an existing property when submitting a request.
+
+Avoid retyping addresses every time.
+
+The organization should only see its own properties.
+
+HASI Admin should be able to see which organization owns/manages the property.
+
+A service location can also be sent through chat as a structured location card where appropriate.
+
+## 16. Admin Property Operations Section
+
+Rename the current company-specific admin section to:
+
+**Property Operations**
+
+This section should become the admin control area for all organizations.
+
+Admins should be able to:
+
+* View organizations
+* Open an organization
+* See organization users
+* See organization properties
+* See organization requests/HASI Direct jobs
+* See organization conversations
+* Search/filter by organization
+* Create/manage organization accounts
+* Add/invite organization users where appropriate
+
+Do NOT show one company's name as the feature/section name.
+
+## 17. Existing Admin-Created HASI Direct Jobs
+
+Do not remove the existing workflow where HASI Admin manually creates HASI Direct assignments.
+
+Admin must still be able to create a HASI Direct job and associate it with an organization when appropriate.
+
+So there are two valid entry points:
+
+### Admin-Created
+
+HASI Admin
+→ creates HASI Direct job
+→ links organization if appropriate
+
+### Organization-Created
+
+Organization Agent
+→ submits request through Property Operations
+→ enters same HASI Direct workflow
+
+Both should ultimately use the same job engine.
+
+## 18. Organization Activity History
+
+Keep useful organization-facing activity history.
+
+Examples:
+
+* Request submitted
+* Request reviewed
+* Provider assigned
+* Appointment scheduled
+* Provider on the way
+* Provider arrived
+* Work started
+* Document shared
+* Job completed
+
+Do not expose internal admin/provider-only events.
+
+## 19. Completed Requests
+
+Completed HASI Direct jobs must remain available to the organization.
+
+Allow organization users to search/view historical jobs according to permissions.
+
+Keep their conversation, approved documents and relevant history.
+
+Do not delete the history after completion.
+
+## 20. Mobile-First Design
+
+Property Operations should feel like a product organizations can actually use from their phones.
+
+Make it:
+
+* Fast
+* Clean
+* Professional
+* Touch friendly
+* Responsive
+* Easy to understand
+* Consistent with HASI branding
+
+Do not expose the full HASI admin dashboard to organization users.
+
+This is a dedicated organization-facing experience with only the tools they need.
+
+## 21. Future Organizations
+
+The system must support adding a new organization without requiring new development.
+
+Conceptually:
+
+HASI Admin
+→ Create Organization
+→ Add organization users
+→ Add/import properties
+→ Organization logs in
+→ Organization can submit and track HASI Direct requests
+
+All organizations use the SAME Property Operations system while remaining completely isolated from each other.
+
+## 22. Important Tests
+
+Before calling this complete, verify:
+
+1. Organization users can log in.
+2. Each user belongs to the correct organization.
+3. Organization agents can submit requests.
+4. Submitted requests correctly feed into HASI Direct.
+5. Existing admin-created HASI Direct jobs still work.
+6. Admin can link a HASI Direct job to an organization.
+7. Organization can track its jobs.
+8. Organization chat works through the existing messaging system.
+9. Multiple agents can collaborate on organization requests.
+10. Agent actions record the actual user.
+11. Organization A cannot access Organization B.
+12. Organization users cannot access internal HASI fees/margins/provider payout.
+13. Restricted financial fields are not returned through APIs.
+14. Organization properties remain isolated.
+15. Organization attachments/documents remain isolated.
+16. Receipts reuse the existing receipt/sheet system.
+17. Completed jobs remain accessible.
+18. Mobile layouts work correctly.
+19. Existing HASI Direct provider workflow remains working.
+20. Existing fee/labor/receipt functionality is not broken.
+
+## Final Requirement
+
+Treat **Property Operations** as a reusable organization-facing layer on top of the EXISTING HASI Direct engine.
+
+Do NOT create:
+
+* A second job engine
+* A second provider assignment system
+* A second receipt system
+* A second messaging system
+* A company-specific hardcoded portal
+
+The structure should be:
+
+**One HASI platform**
+
+→ Property Operations
+
+→ Multiple isolated organizations
+
+→ Multiple users per organization
+
+→ Organization requests feed into HASI Direct
+
+→ HASI Admin manages operations
+
+→ Providers continue using the existing HASI Direct workflow
+
+→ Organizations track and communicate without seeing HASI internal financial information.
+
+After implementation, report:
+
+* Database/auth changes
+* Organization structure
+* Roles created
+* Screens added
+* How organization requests connect to HASI Direct
+* How existing admin-created HASI Direct jobs were preserved
+* Messaging integration
+* Receipt/sheet integration
+* Financial privacy protections
+* Organization isolation/security
+* Tests performed
+
+Do not claim something works unless it was actually implemented and tested.
