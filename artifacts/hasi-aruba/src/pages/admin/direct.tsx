@@ -419,7 +419,7 @@ export default function AdminDirectPage() {
             </Button>
             <Button variant="outline" size="sm" onClick={() => navigate('/admin/direct/client-orgs')}>
               <Building2 className="h-4 w-4 mr-1.5" />
-              Client Orgs
+              Organizations
             </Button>
             <Button size="sm" onClick={() => setShowCreateDialog(true)}>
               <Plus className="h-4 w-4 mr-1.5" />
@@ -494,7 +494,12 @@ export default function AdminDirectPage() {
                     </div>
                     <div className="flex items-center gap-3 flex-wrap">
                       <span className="font-medium text-sm">{a.propertyName} — {a.title}</span>
-                      {a.clientOrg && <span className="text-xs text-muted-foreground">{a.clientOrg.name}</span>}
+                      {a.clientOrg && (
+                        <span className="inline-flex items-center gap-1 text-xs font-medium px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-700 border border-indigo-200">
+                          <Building2 className="h-3 w-3" />
+                          Property Ops · {a.clientOrg.name}
+                        </span>
+                      )}
                       {a.assignedProvider && <span className="text-xs text-muted-foreground">→ {a.assignedProvider.displayName}</span>}
                     </div>
                   </div>

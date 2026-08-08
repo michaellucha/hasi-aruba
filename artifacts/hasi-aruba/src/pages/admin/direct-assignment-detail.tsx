@@ -271,6 +271,12 @@ export default function AdminDirectAssignmentDetailPage() {
   const [data, setData] = useState<Detail | null>(null);
   const [loading, setLoading] = useState(true);
 
+  // Property Operations — link-to-org
+  const [allClientOrgs, setAllClientOrgs] = useState<{ id: string; name: string; isActive: boolean }[]>([]);
+  const [linkOrgSelected, setLinkOrgSelected] = useState('');
+  const [linkOrgSaving, setLinkOrgSaving] = useState(false);
+  const [orgCardOpen, setOrgCardOpen] = useState(true);
+
   // Messages tab
   const [activeTab, setActiveTab] = useState<'details' | 'messages' | 'access_audit'>('details');
   const { data: conversationDiscovery } = useAssignmentConversation(params.id, authHeaders);
@@ -576,6 +582,10 @@ export default function AdminDirectAssignmentDetailPage() {
     fetch('/api/admin/direct/providers?approved=true', { headers: ah() })
       .then(r => r.ok ? r.json() : [])
       .then((ps: ApprovedProvider[]) => setApprovedProviders(Array.isArray(ps) ? ps : []))
+      .catch(() => {});
+    fetch('/api/admin/direct/client-orgs', { headers: ah() })
+      .then(r => r.ok ? r.json() : [])
+      .then((orgs: { id: string; name: string; isActive: boolean }[]) => setAllClientOrgs(Array.isArray(orgs) ? orgs : []))
       .catch(() => {});
   }, [params.id, token]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -1125,6 +1135,134 @@ export default function AdminDirectAssignmentDetailPage() {
                 )}
               </CardContent>
             </Card>
+
+            {/* ── Property Operations Info Card ── */}
+            {data.clientOrg && (
+              <Card className="border-indigo-200 bg-indigo-50/30">
+                <CardHeader className="pb-2">
+                  <button
+                    className="flex items-center justify-between w-full text-left"
+                    onClick={() => setOrgCardOpen(o => !o)}
+                  >
+                    <CardTitle className="text-sm flex items-center gap-2 text-indigo-800">
+                      <Building2 className="h-4 w-4" />
+                      Property Operations
+                    </CardTitle>
+                    <span className="text-xs text-indigo-600">{orgCardOpen ? '▲ Hide' : '▼ Show'}</span>
+                  </button>
+                </CardHeader>
+                {orgCardOpen && (
+                  <CardContent className="space-y-2 text-sm pt-0">
+                    <div className="flex items-start gap-2">
+                      <span className="text-muted-foreground w-28 shrink-0">Organization</span>
+                      <span className="font-medium">{data.clientOrg.name}</span>
+                    </div>
+                    <div className="flex items-start gap-2">
+                      <span className="text-muted-foreground w-28 shrink-0">Submitted by</span>
+                      <span>{data.createdBy}</span>
+                    </div>
+                    <div className="flex items-start gap-2">
+                      <span className="text-muted-foreground w-28 shrink-0">Submitted at</span>
+                      <span>{new Date(data.createdAt).toLocaleString()}</span>
+                    </div>
+                    <div className="pt-2 border-t border-indigo-100">
+                      <p className="text-xs text-indigo-700 font-medium mb-1.5">Re-link to a different organization</p>
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <Select value={linkOrgSelected} onValueChange={setLinkOrgSelected}>
+                          <SelectTrigger className="h-8 text-xs w-52">
+                            <SelectValue placeholder="Select organization…" />
+                          </SelectTrigger>
+                          <SelectContent>
+                            {allClientOrgs.filter(o => o.isActive).map(o => (
+                              <SelectItem key={o.id} value={o.id}>{o.name}</SelectItem>
+                            ))}
+                          </SelectContent>
+                        </Select>
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          className="h-8 text-xs"
+                          disabled={!linkOrgSelected || linkOrgSaving}
+                          onClick={async () => {
+                            if (!linkOrgSelected) return;
+                            setLinkOrgSaving(true);
+                            try {
+                              const res = await fetch(`/api/admin/direct/assignments/${params.id}/link-org`, {
+                                method: 'POST',
+                                headers: { 'Content-Type': 'application/json', ...ah() },
+                                body: JSON.stringify({ clientOrgId: linkOrgSelected }),
+                              });
+                              if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error ?? 'Failed');
+                              toast({ title: 'Organization linked' });
+                              setLinkOrgSelected('');
+                              load();
+                            } catch (e: unknown) {
+                              toast({ title: 'Error', description: e instanceof Error ? e.message : 'Failed', variant: 'destructive' });
+                            } finally {
+                              setLinkOrgSaving(false);
+                            }
+                          }}
+                        >
+                          {linkOrgSaving ? 'Saving…' : 'Re-link'}
+                        </Button>
+                      </div>
+                    </div>
+                  </CardContent>
+                )}
+              </Card>
+            )}
+
+            {/* ── Link to Organization (for assignments without org) ── */}
+            {!data.clientOrg && (
+              <Card className="border-dashed">
+                <CardContent className="p-4">
+                  <p className="text-sm font-medium mb-2 flex items-center gap-1.5">
+                    <Building2 className="h-4 w-4 text-muted-foreground" />
+                    Link to Organization
+                  </p>
+                  <p className="text-xs text-muted-foreground mb-3">
+                    This assignment is not linked to any Property Operations organization. Link it to associate it with a client org.
+                  </p>
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <Select value={linkOrgSelected} onValueChange={setLinkOrgSelected}>
+                      <SelectTrigger className="h-9 text-sm w-56">
+                        <SelectValue placeholder="Select organization…" />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {allClientOrgs.filter(o => o.isActive).map(o => (
+                          <SelectItem key={o.id} value={o.id}>{o.name}</SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                    <Button
+                      size="sm"
+                      disabled={!linkOrgSelected || linkOrgSaving}
+                      onClick={async () => {
+                        if (!linkOrgSelected) return;
+                        setLinkOrgSaving(true);
+                        try {
+                          const res = await fetch(`/api/admin/direct/assignments/${params.id}/link-org`, {
+                            method: 'POST',
+                            headers: { 'Content-Type': 'application/json', ...ah() },
+                            body: JSON.stringify({ clientOrgId: linkOrgSelected }),
+                          });
+                          if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error ?? 'Failed');
+                          toast({ title: 'Organization linked' });
+                          setLinkOrgSelected('');
+                          load();
+                        } catch (e: unknown) {
+                          toast({ title: 'Error', description: e instanceof Error ? e.message : 'Failed', variant: 'destructive' });
+                        } finally {
+                          setLinkOrgSaving(false);
+                        }
+                      }}
+                    >
+                      {linkOrgSaving ? 'Linking…' : 'Link to Organization'}
+                    </Button>
+                  </div>
+                </CardContent>
+              </Card>
+            )}
 
             {/* ── Edit Details Panel ── */}
             {editPanel && (

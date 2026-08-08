@@ -131,12 +131,12 @@ export default function AdminDirectClientOrgsPage() {
             </Button>
             <div className="flex items-center gap-2">
               <Building2 className="h-5 w-5 text-muted-foreground" />
-              <h1 className="text-xl font-display font-bold">Client Organizations</h1>
+              <h1 className="text-xl font-display font-bold">Property Operations — Organizations</h1>
             </div>
           </div>
           <Button size="sm" onClick={openCreate}>
             <Plus className="h-4 w-4 mr-1.5" />
-            New Client Org
+            New Organization
           </Button>
         </div>
 
@@ -154,7 +154,8 @@ export default function AdminDirectClientOrgsPage() {
         ) : (
           <div className="space-y-3">
             {orgs.map(org => (
-              <Card key={org.id}>
+              <Card key={org.id} className="cursor-pointer hover:border-secondary/40 transition-colors"
+                onClick={() => navigate(`/admin/property-ops/orgs/${org.id}`)}>
                 <CardContent className="p-5 flex items-start justify-between gap-4">
                   <div className="min-w-0 flex-1">
                     <div className="flex items-center gap-2 mb-1 flex-wrap">
@@ -163,10 +164,10 @@ export default function AdminDirectClientOrgsPage() {
                     </div>
                     <p className="text-sm text-muted-foreground">{org.financeEmail}</p>
                     <p className="text-xs text-muted-foreground mt-0.5">
-                      {org.invoiceSchedule} invoicing · AWG · cutoff day {org.invoiceCutoffDay}
+                      {org.invoiceSchedule} invoicing · {org.defaultCurrency} · cutoff day {org.invoiceCutoffDay}
                     </p>
                   </div>
-                  <div className="flex items-center gap-2 shrink-0">
+                  <div className="flex items-center gap-2 shrink-0" onClick={e => e.stopPropagation()}>
                     {org.isActive ? (
                       <Button variant="outline" size="sm" onClick={() => setActive(org, false)}>Deactivate</Button>
                     ) : (
@@ -187,7 +188,7 @@ export default function AdminDirectClientOrgsPage() {
       <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
         <DialogContent className="max-w-xl max-h-[90vh] overflow-y-auto">
           <DialogHeader>
-            <DialogTitle>{editing ? 'Edit Client Organization' : 'New Client Organization'}</DialogTitle>
+            <DialogTitle>{editing ? 'Edit Organization' : 'New Organization'}</DialogTitle>
           </DialogHeader>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 py-2">
             <div className="sm:col-span-2">

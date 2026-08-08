@@ -72,6 +72,7 @@ import AdminAuditLogsPage from '@/pages/admin/audit-logs';
 import AdminEmailOutboxPage from '@/pages/admin/email-outbox';
 import AdminDirectPage from '@/pages/admin/direct';
 import AdminDirectClientOrgsPage from '@/pages/admin/direct-client-orgs';
+import AdminPropertyOpsOrgDetailPage from '@/pages/admin/property-ops-org-detail';
 import AdminDirectAssignmentDetailPage from '@/pages/admin/direct-assignment-detail';
 import AdminDirectInvoicesPage from '@/pages/admin/direct-invoices';
 import AdminDirectInvoiceDetailPage from '@/pages/admin/direct-invoice-detail';
@@ -324,6 +325,11 @@ function Router() {
       <Route path="/admin/direct/client-orgs">
         <ProtectedRoute requiredRole="admin" redirectTo="/admin/login">
           <AdminDirectClientOrgsPage />
+        </ProtectedRoute>
+      </Route>
+      <Route path="/admin/property-ops/orgs/:orgId">
+        <ProtectedRoute requiredRole="admin" redirectTo="/admin/login">
+          <AdminPropertyOpsOrgDetailPage />
         </ProtectedRoute>
       </Route>
       <Route path="/admin/direct/invoices/:id">

@@ -92,7 +92,7 @@ export function AdminLayout({ children }: AdminLayoutProps) {
       ],
     },
     {
-      label: 'Hasi Direct',
+      label: 'Property Operations',
       items: [
         { name: t('admin.direct'),          href: '/admin/direct',                  icon: Handshake       },
         { name: t('admin.directOrgs'),      href: '/admin/direct/client-orgs',      icon: Users           },

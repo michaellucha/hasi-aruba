@@ -115,6 +115,48 @@ router.get("/client-orgs/:id", async (req, res) => {
   res.json(org);
 });
 
+// GET /api/admin/direct/client-orgs/:id/properties
+// Returns the distinct Lucha properties referenced by this org's direct assignments.
+router.get("/client-orgs/:id/properties", async (req, res) => {
+  const orgId = req.params.id;
+
+  // Verify org exists
+  const [org] = await db
+    .select({ id: directClientOrganizationsTable.id })
+    .from(directClientOrganizationsTable)
+    .where(eq(directClientOrganizationsTable.id, orgId))
+    .limit(1);
+  if (!org) { res.status(404).json({ error: "Not found" }); return; }
+
+  // Find all assignments for this org that have a linked luchaPropertyId
+  const rows = await db
+    .select({
+      id: luchaPropertiesTable.id,
+      name: luchaPropertiesTable.name,
+      address: luchaPropertiesTable.address,
+      mapLink: luchaPropertiesTable.mapLink,
+      isActive: luchaPropertiesTable.isActive,
+    })
+    .from(directAssignmentsTable)
+    .innerJoin(luchaPropertiesTable, eq(directAssignmentsTable.luchaPropertyId, luchaPropertiesTable.id))
+    .where(
+      and(
+        eq(directAssignmentsTable.clientOrgId, orgId),
+        not(isNull(directAssignmentsTable.luchaPropertyId)),
+      )
+    );
+
+  // Deduplicate by property id (multiple assignments may reference the same property)
+  const seen = new Set<string>();
+  const properties = rows.filter(p => {
+    if (seen.has(p.id)) return false;
+    seen.add(p.id);
+    return true;
+  });
+
+  res.json(properties);
+});
+
 // PATCH /api/admin/direct/client-orgs/:id
 router.patch("/client-orgs/:id", async (req, res) => {
   const allowed = ["name","financeEmail","generalContactEmail","contactPhone","billingAddress","defaultCurrency","preferredInvoiceLanguage","invoiceCutoffDay","invoiceSchedule","paymentProcessingNotes","invoiceRequirements","adminNotes","isActive"];
@@ -147,7 +189,12 @@ router.get("/assignments", async (req, res) => {
   const limitNum = Math.min(100, Math.max(1, parseInt(limit)));
   const offset = (pageNum - 1) * limitNum;
 
-  let rows = await db
+  // Build WHERE conditions so filters are applied before pagination
+  const conditions = [];
+  if (status) conditions.push(eq(directAssignmentsTable.status, status));
+  if (clientOrgId) conditions.push(eq(directAssignmentsTable.clientOrgId, clientOrgId));
+
+  const rows = await db
     .select({
       assignment: directAssignmentsTable,
       org: { id: directClientOrganizationsTable.id, name: directClientOrganizationsTable.name },
@@ -156,12 +203,10 @@ router.get("/assignments", async (req, res) => {
     .from(directAssignmentsTable)
     .leftJoin(directClientOrganizationsTable, eq(directAssignmentsTable.clientOrgId, directClientOrganizationsTable.id))
     .leftJoin(providerProfilesTable, eq(directAssignmentsTable.assignedProviderId, providerProfilesTable.id))
+    .where(conditions.length > 0 ? and(...conditions) : undefined)
     .orderBy(desc(directAssignmentsTable.createdAt))
     .limit(limitNum)
     .offset(offset);
-
-  if (status) rows = rows.filter(r => r.assignment.status === status);
-  if (clientOrgId) rows = rows.filter(r => r.assignment.clientOrgId === clientOrgId);
 
   const result = rows.map(r => ({
     ...r.assignment,
