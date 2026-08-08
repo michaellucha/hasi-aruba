@@ -1,7 +1,7 @@
 /**
  * Notification routes — in-app bell + push subscription management
  *
- * GET    /api/notifications                    — list (auth: provider | admin)
+ * GET    /api/notifications                    — list (auth: provider | admin | org_user)
  * PATCH  /api/notifications/read-all           — mark all read (auth)
  * PATCH  /api/notifications/:id/read           — mark one read (auth)
  * POST   /api/notifications/subscribe          — save push subscription (auth)
@@ -27,8 +27,44 @@ router.get("/vapid-public-key", (_req, res) => {
   res.json({ vapidPublicKey: key });
 });
 
-// All remaining routes require authentication
-router.use(requireAuth("provider", "admin", "staff"));
+// All remaining routes require authentication.
+// org_user is included so org portal users can read their chat notifications and register push.
+router.use(requireAuth("provider", "admin", "staff", "org_user"));
+
+// ── Ownership predicate helpers ───────────────────────────────────────────────
+
+/**
+ * Build a WHERE clause that scopes notification queries to the authenticated caller.
+ * Each role has strict ownership — no cross-role fallthrough.
+ */
+function ownershipWhere(auth: AuthenticatedRequest["auth"], notifId?: string) {
+  const idClause = notifId ? eq(notificationsTable.id, notifId) : undefined;
+
+  let roleClause;
+  if (auth.role === "provider") {
+    roleClause = and(
+      eq(notificationsTable.recipientType, "provider"),
+      eq(notificationsTable.recipientId, auth.providerId ?? ""),
+    );
+  } else if (auth.role === "org_user") {
+    // Org users only see their own individual notifications (recipientId = org account id)
+    roleClause = and(
+      eq(notificationsTable.recipientType, "org_user"),
+      eq(notificationsTable.recipientId, auth.sub),
+    );
+  } else {
+    // admin / staff: may receive broadcast (recipientId IS NULL) or targeted (= sub)
+    roleClause = and(
+      eq(notificationsTable.recipientType, "admin"),
+      or(
+        isNull(notificationsTable.recipientId),
+        eq(notificationsTable.recipientId, auth.sub),
+      ),
+    );
+  }
+
+  return idClause ? and(idClause, roleClause) : roleClause;
+}
 
 // ─── List notifications ───────────────────────────────────────────────────────
 router.get("/", async (req, res) => {
@@ -37,20 +73,7 @@ router.get("/", async (req, res) => {
   const rows = await db
     .select()
     .from(notificationsTable)
-    .where(
-      auth.role === "provider"
-        ? and(
-            eq(notificationsTable.recipientType, "provider"),
-            eq(notificationsTable.recipientId, auth.providerId ?? ""),
-          )
-        : and(
-            eq(notificationsTable.recipientType, "admin"),
-            or(
-              isNull(notificationsTable.recipientId),
-              eq(notificationsTable.recipientId, auth.sub),
-            ),
-          ),
-    )
+    .where(ownershipWhere(auth))
     .orderBy(desc(notificationsTable.createdAt))
     .limit(50);
 
@@ -66,20 +89,7 @@ router.patch("/read-all", async (req, res) => {
   await db
     .update(notificationsTable)
     .set({ isRead: true })
-    .where(
-      auth.role === "provider"
-        ? and(
-            eq(notificationsTable.recipientType, "provider"),
-            eq(notificationsTable.recipientId, auth.providerId ?? ""),
-          )
-        : and(
-            eq(notificationsTable.recipientType, "admin"),
-            or(
-              isNull(notificationsTable.recipientId),
-              eq(notificationsTable.recipientId, auth.sub),
-            ),
-          ),
-    );
+    .where(ownershipWhere(auth));
 
   res.json({ ok: true });
 });
@@ -91,18 +101,7 @@ router.patch("/:id/read", async (req, res) => {
   const [row] = await db
     .select({ id: notificationsTable.id })
     .from(notificationsTable)
-    .where(
-      auth.role === "provider"
-        ? and(
-            eq(notificationsTable.id, req.params.id),
-            eq(notificationsTable.recipientType, "provider"),
-            eq(notificationsTable.recipientId, auth.providerId ?? ""),
-          )
-        : and(
-            eq(notificationsTable.id, req.params.id),
-            eq(notificationsTable.recipientType, "admin"),
-          ),
-    )
+    .where(ownershipWhere(auth, req.params.id))
     .limit(1);
 
   if (!row) { res.status(404).json({ error: "Not found" }); return; }
@@ -126,7 +125,8 @@ router.post("/subscribe", async (req, res) => {
   }
 
   const recipientId = auth.role === "provider" ? (auth.providerId ?? null) : auth.sub;
-  const recipientType = auth.role === "provider" ? "provider" : "admin";
+  const recipientType =
+    auth.role === "provider" ? "provider" : auth.role === "org_user" ? "org_user" : "admin";
 
   // Upsert: replace on conflict (endpoint might be reused by a new subscription)
   await db
@@ -155,14 +155,15 @@ router.delete("/unsubscribe", async (req, res) => {
   const { endpoint } = req.body ?? {};
   if (!endpoint) { res.status(400).json({ error: "endpoint required" }); return; }
 
-  const recipientType = auth.role === "provider" ? "provider" : "admin";
-  const recipientId   = auth.role === "provider" ? (auth.providerId ?? null) : auth.sub;
+  const recipientType =
+    auth.role === "provider" ? "provider" : auth.role === "org_user" ? "org_user" : "admin";
+  const recipientId = auth.role === "provider" ? (auth.providerId ?? null) : auth.sub;
 
   const result = await db
     .delete(pushSubscriptionsTable)
     .where(
       and(
-        eq(pushSubscriptionsTable.endpoint,      endpoint),
+        eq(pushSubscriptionsTable.endpoint, endpoint),
         eq(pushSubscriptionsTable.recipientType, recipientType),
         // recipientId may be null for admin broadcast rows; match exactly
         recipientId

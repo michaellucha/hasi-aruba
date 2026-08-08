@@ -4,7 +4,7 @@
  * Additional guard: requires hasDirectApproved = true on the provider profile.
  */
 import { Router } from "express";
-import { db, directAssignmentsTable, directAssignmentInvitesTable, directAssignmentAuditTable, directAssignmentMediaTable, directClientOrganizationsTable, providerProfilesTable, directEligibleJobsTable, directInvoicesTable, directInvoiceJobsTable, invoiceSequenceTable, providerInvoiceTemplatesTable, mediaUploadTokensTable, directLabourPriceRequestsTable, serviceCategoriesTable, directJobReceiptsTable } from "@workspace/db";
+import { db, directAssignmentsTable, directAssignmentInvitesTable, directAssignmentAuditTable, directAssignmentMediaTable, directClientOrganizationsTable, providerProfilesTable, directEligibleJobsTable, directInvoicesTable, directInvoiceJobsTable, invoiceSequenceTable, providerInvoiceTemplatesTable, mediaUploadTokensTable, directLabourPriceRequestsTable, serviceCategoriesTable, directJobReceiptsTable, orgAccountsTable } from "@workspace/db";
 import { eq, desc, and, isNull, inArray, sql, or, ne, gte, lt, notInArray } from "drizzle-orm";
 import { requireAuth, type AuthenticatedRequest } from "../lib/auth";
 import { generateId } from "../lib/tokens";
@@ -345,13 +345,23 @@ router.post("/assignments/:id/accept", async (req, res) => {
   // conversationId is returned in the response. Non-fatal: failure is logged but does not block accept.
   let chatConversationId: string | null = null;
   try {
+    // Look up active org users for this org to add as participants
+    const activeOrgUsers = await db
+      .select({ id: orgAccountsTable.id })
+      .from(orgAccountsTable)
+      .where(
+        and(
+          eq(orgAccountsTable.orgId, row.assignment.clientOrgId ?? ""),
+          eq(orgAccountsTable.isActive, true),
+        ),
+      );
     chatConversationId = await openJobConversation({
       jobType: "direct",
       directAssignmentId: assignmentId,
       providerId: pid,
       conversationType: "direct",
       providerUserId: pid,
-      orgUserId: row.assignment.createdBy ?? undefined,
+      orgAccountIds: activeOrgUsers.map((u) => u.id),
       organizationId: row.assignment.clientOrgId ?? undefined,
     });
     publishJobEvent({

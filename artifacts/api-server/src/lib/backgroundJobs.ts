@@ -471,10 +471,7 @@ export async function sendChatFallbackEmails(): Promise<void> {
         viewUrl = row.requestId
           ? `${publicUrl}/provider/jobs/${row.requestId}`
           : `${publicUrl}/provider/direct/${row.directAssignmentId}`;
-      } else if (
-        (row.participantType === "admin" || row.participantType === "org_user") &&
-        row.userId
-      ) {
+      } else if (row.participantType === "admin" && row.userId) {
         // userId = admin account ID
         const [acct] = await db
           .select({ email: adminAccountsTable.email })
@@ -485,6 +482,15 @@ export async function sendChatFallbackEmails(): Promise<void> {
         viewUrl = row.directAssignmentId
           ? `${publicUrl}/admin/direct/assignments/${row.directAssignmentId}`
           : `${publicUrl}/admin/requests`;
+      } else if (row.participantType === "org_user" && row.userId) {
+        // userId = org_accounts.id — look up in org_accounts, not admin_accounts
+        const orgAcctResult = await db.execute<{ email: string }>(sql`
+          SELECT email FROM org_accounts WHERE id = ${row.userId} LIMIT 1
+        `);
+        recipientEmail = orgAcctResult.rows[0]?.email ?? null;
+        viewUrl = row.directAssignmentId
+          ? `${publicUrl}/org/assignments/${row.directAssignmentId}`
+          : `${publicUrl}/org/assignments`;
       } else {
         continue; // Unknown participant type — skip
       }

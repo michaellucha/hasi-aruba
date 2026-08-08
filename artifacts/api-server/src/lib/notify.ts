@@ -275,7 +275,14 @@ export async function notifyChatMessage(
     // Insert in-app notifications for provider/admin/org_user participants (not customers)
     for (const participant of participants) {
       if (participant.participantType === "customer") continue;
-      const recipientType = participant.participantType === "provider" ? "provider" : "admin";
+      // Map participant type to the notification recipientType column value.
+      // org_user is first-class — do NOT collapse to 'admin'.
+      const recipientType: "provider" | "admin" | "org_user" =
+        participant.participantType === "provider"
+          ? "provider"
+          : participant.participantType === "org_user"
+          ? "org_user"
+          : "admin";
       const recipientId = participant.userId ?? null;
       // eventKey is per-message-per-recipient; idempotent via DB unique constraint
       const eventKey = `chat_msg:${messageId}:${participant.id}`;
@@ -286,8 +293,11 @@ export async function notifyChatMessage(
         linkPath = conversation.requestId
           ? `/provider/jobs/${conversation.requestId}`
           : `/provider/direct/${conversation.directAssignmentId}`;
+      } else if (participant.participantType === "org_user") {
+        // Org users navigate to the org portal, not the admin panel
+        linkPath = `/org/assignments/${conversation.directAssignmentId}`;
       } else {
-        // admin / org_user
+        // admin / staff
         linkPath = conversation.requestId
           ? `/admin/requests`
           : `/admin/direct/assignments/${conversation.directAssignmentId}`;
@@ -413,7 +423,10 @@ async function _fireChatPush(
       url = conversation.requestId
         ? `/provider/jobs/${conversation.requestId}`
         : `/provider/direct/${conversation.directAssignmentId}`;
-    } else if (participant.participantType === "admin" || participant.participantType === "org_user") {
+    } else if (participant.participantType === "org_user") {
+      // Org users navigate to the org portal
+      url = `/org/assignments/${conversation.directAssignmentId}`;
+    } else if (participant.participantType === "admin") {
       url = conversation.requestId
         ? `/admin/requests`
         : `/admin/direct/assignments/${conversation.directAssignmentId}`;
@@ -448,10 +461,31 @@ async function _fireChatPush(
               logger.warn({ endpoint: sub.endpoint, status: err?.statusCode }, "Chat push (provider) failed");
             });
         }
-      } else if (
-        (participant.participantType === "admin" || participant.participantType === "org_user") &&
-        participant.userId
-      ) {
+      } else if (participant.participantType === "org_user" && participant.userId) {
+        // Org users have their own recipientType in push_subscriptions
+        const subs = await db
+          .select()
+          .from(pushSubscriptionsTable)
+          .where(
+            and(
+              eq(pushSubscriptionsTable.recipientType, "org_user"),
+              eq(pushSubscriptionsTable.recipientId, participant.userId),
+            ),
+          );
+        for (const sub of subs) {
+          webpush
+            .sendNotification(
+              { endpoint: sub.endpoint, keys: { p256dh: sub.p256dh, auth: sub.auth } },
+              payload,
+            )
+            .catch((err: any) => {
+              if (err?.statusCode === 410) {
+                db.delete(pushSubscriptionsTable).where(eq(pushSubscriptionsTable.id, sub.id)).catch(() => {});
+              }
+              logger.warn({ endpoint: sub.endpoint, status: err?.statusCode }, "Chat push (org_user) failed");
+            });
+        }
+      } else if (participant.participantType === "admin" && participant.userId) {
         const subs = await db
           .select()
           .from(pushSubscriptionsTable)

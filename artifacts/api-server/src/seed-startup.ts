@@ -2,7 +2,7 @@
  * Startup seed — runs on every server boot, idempotent.
  * Only inserts if tables are empty.
  */
-import { db, serviceCategoriesTable, arubaAreasTable, adminAccountsTable, platformSettingsTable, pricingTiersTable, directClientOrganizationsTable, directAssignmentSequenceTable, directAssignmentsTable, directEligibleJobsTable, directInvoiceJobsTable, directInvoicesTable, providerInvoiceTemplatesTable, providerProfilesTable, luchaPropertiesTable, luchaPropertyCredentialsTable } from "@workspace/db";
+import { db, serviceCategoriesTable, arubaAreasTable, adminAccountsTable, platformSettingsTable, pricingTiersTable, directClientOrganizationsTable, directAssignmentSequenceTable, directAssignmentsTable, directEligibleJobsTable, directInvoiceJobsTable, directInvoicesTable, providerInvoiceTemplatesTable, providerProfilesTable, luchaPropertiesTable, luchaPropertyCredentialsTable, orgAccountsTable } from "@workspace/db";
 import { eq, and, isNull, inArray, sql } from "drizzle-orm";
 import { createHash } from "crypto";
 import { logger } from "./lib/logger";
@@ -690,6 +690,56 @@ async function runSchemaMigrations(): Promise<void> {
   `);
   await db.execute(sql`CREATE INDEX IF NOT EXISTS jpav_grant_id_idx ON job_property_access_views(grant_id)`);
   logger.info("Schema migration applied: job_property_access_grants and job_property_access_views");
+
+  // Migration: Org user accounts — Property Operations portal login
+  await db.execute(sql`
+    CREATE TABLE IF NOT EXISTS org_accounts (
+      id text PRIMARY KEY,
+      org_id text NOT NULL REFERENCES direct_client_organizations(id),
+      email text NOT NULL UNIQUE,
+      password_hash text,
+      has_password boolean NOT NULL DEFAULT false,
+      name text NOT NULL,
+      phone text,
+      role text NOT NULL DEFAULT 'agent',
+      is_active boolean NOT NULL DEFAULT true,
+      reset_token text,
+      reset_token_expires_at timestamptz,
+      invited_by text,
+      created_at timestamptz NOT NULL DEFAULT now(),
+      updated_at timestamptz NOT NULL DEFAULT now()
+    )
+  `);
+  await db.execute(sql`CREATE INDEX IF NOT EXISTS org_accounts_org_id_idx ON org_accounts(org_id)`);
+  logger.info("Schema migration applied: org_accounts table");
+
+  // ─── Unique partial index for active chat participants ──────────────────────
+  // Prevents duplicate participant rows for (conversation, type, user) where not removed.
+  // This makes the onConflictDoNothing() in chatService.ts truly idempotent under concurrency.
+  // The partial WHERE (removed_at IS NULL) allows re-adding a previously removed participant.
+  await db.execute(sql`
+    CREATE UNIQUE INDEX IF NOT EXISTS jcp_active_participant_unique_idx
+    ON job_conversation_participants(conversation_id, participant_type, user_id)
+    WHERE removed_at IS NULL AND user_id IS NOT NULL
+  `);
+  logger.info("Schema migration applied: jcp_active_participant_unique_idx (idempotent participant dedup)");
+
+  // Remove any pre-existing duplicate active participant rows (keep the oldest by joined_at)
+  await db.execute(sql`
+    DELETE FROM job_conversation_participants
+    WHERE id IN (
+      SELECT id FROM (
+        SELECT id,
+               ROW_NUMBER() OVER (
+                 PARTITION BY conversation_id, participant_type, user_id
+                 ORDER BY joined_at ASC
+               ) AS rn
+        FROM job_conversation_participants
+        WHERE removed_at IS NULL AND user_id IS NOT NULL
+      ) ranked
+      WHERE rn > 1
+    )
+  `);
 }
 
 const SALT = process.env.PASSWORD_SALT ?? "hasi-aruba-salt";
@@ -865,6 +915,28 @@ export async function runSeed(): Promise<void> {
       isActive: true,
     });
     logger.info("Seeded Lucha Aruba client organization");
+  }
+
+  // Seed: Test org manager account for org-lucha-aruba (development only)
+  // This fixture is intentionally restricted to non-production environments.
+  // In production, org accounts are created by admins via POST /api/admin/org/users.
+  if (process.env.NODE_ENV !== "production") {
+    const existingOrgManager = await db.select({ id: orgAccountsTable.id })
+      .from(orgAccountsTable).where(eq(orgAccountsTable.email, "manager@luchaaruba.com")).limit(1);
+    if (existingOrgManager.length === 0) {
+      await db.insert(orgAccountsTable).values({
+        id: "orgacc-lucha-manager-001",
+        orgId: "org-lucha-aruba",
+        email: "manager@luchaaruba.com",
+        passwordHash: hashPassword("manager123"),
+        hasPassword: true,
+        name: "Lucha Manager",
+        role: "manager",
+        isActive: true,
+        invitedBy: "admin-001",
+      });
+      logger.info("Seeded test org manager: manager@luchaaruba.com (dev only)");
+    }
   }
 
   const existingTiers = await db.select({ id: pricingTiersTable.id }).from(pricingTiersTable).limit(1);

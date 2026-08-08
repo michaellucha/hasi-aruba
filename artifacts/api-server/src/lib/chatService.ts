@@ -6,7 +6,7 @@
  * - sseRegistry: in-process SSE subscriber map
  */
 import { Response } from "express";
-import { db, jobConversationsTable, jobConversationParticipantsTable, jobMessagesTable } from "@workspace/db";
+import { db, jobConversationsTable, jobConversationParticipantsTable, jobMessagesTable, orgAccountsTable } from "@workspace/db";
 import { eq, and, sql } from "drizzle-orm";
 import { generateId } from "./tokens";
 import { logger } from "./logger";
@@ -82,10 +82,16 @@ export interface OpenConversationOptions {
   customerRequestId?: string | null;
   /** Provider user id for participant row */
   providerUserId?: string | null;
-  /** org user id for direct assignments */
+  /** Single org user id (legacy — prefer orgAccountIds) */
   orgUserId?: string | null;
   /** org id for direct assignments */
   organizationId?: string | null;
+  /**
+   * Array of org_accounts.id values to add as org_user participants.
+   * When provided, these are used instead of orgUserId.
+   * organizationId must be set when using this option.
+   */
+  orgAccountIds?: string[];
 }
 
 /**
@@ -154,6 +160,25 @@ export async function openJobConversation(opts: OpenConversationOptions): Promis
           .set({ conversationStatus: "active", readOnlyAt: null, closedAt: null })
           .where(eq(jobConversationsTable.id, existing.id));
       }
+
+      // Idempotently ensure all supplied org account IDs have participant rows.
+      // This handles the case where org users are created after the conversation
+      // already exists, or when a conversation is reused across multiple acceptances.
+      const orgIds = opts.orgAccountIds && opts.orgAccountIds.length > 0
+        ? opts.orgAccountIds
+        : opts.orgUserId ? [opts.orgUserId] : [];
+      if (orgIds.length > 0 && opts.organizationId) {
+        const orgParticipants: Array<typeof jobConversationParticipantsTable.$inferInsert> = orgIds.map((uid) => ({
+          id: generateId(),
+          conversationId: existing.id,
+          participantType: "org_user",
+          userId: uid,
+          guestAccessId: null,
+          organizationId: opts.organizationId ?? null,
+        }));
+        await db.insert(jobConversationParticipantsTable).values(orgParticipants).onConflictDoNothing();
+      }
+
       return existing.id;
     }
 
@@ -187,12 +212,16 @@ export async function openJobConversation(opts: OpenConversationOptions): Promis
       });
     }
 
-    if (opts.orgUserId) {
+    // Prefer orgAccountIds array; fall back to legacy single orgUserId
+    const orgIds = opts.orgAccountIds && opts.orgAccountIds.length > 0
+      ? opts.orgAccountIds
+      : opts.orgUserId ? [opts.orgUserId] : [];
+    for (const uid of orgIds) {
       participants.push({
         id: generateId(),
         conversationId,
         participantType: "org_user",
-        userId: opts.orgUserId,
+        userId: uid,
         guestAccessId: null,
         organizationId: opts.organizationId ?? null,
       });
@@ -221,6 +250,48 @@ export async function openJobConversation(opts: OpenConversationOptions): Promis
   } catch (err) {
     logger.error({ err }, "openJobConversation failed");
     throw err;
+  }
+}
+
+/**
+ * Add an org user as a participant in all active direct-assignment conversations
+ * that belong to their org. Idempotent — skips if a participant row already exists.
+ * Used when a new org_account is created so they can access existing conversations.
+ *
+ * @param orgAccountId  - The org_accounts.id of the newly created account
+ * @param organizationId - The org's direct_client_organizations.id
+ */
+export async function addOrgUserToExistingConversations(
+  orgAccountId: string,
+  organizationId: string,
+): Promise<void> {
+  try {
+    // Find all active (non-cancelled) conversations linked to direct assignments for this org
+    const rows = await db.execute<{ id: string }>(sql`
+      SELECT jc.id
+      FROM job_conversations jc
+      JOIN direct_assignments da ON da.id = jc.direct_assignment_id
+      WHERE da.client_org_id = ${organizationId}
+        AND jc.conversation_status <> 'cancelled'
+        AND jc.direct_assignment_id IS NOT NULL
+    `);
+
+    if (rows.rows.length === 0) return;
+
+    // Insert all participant rows in one shot — the unique partial index
+    // jcp_active_participant_unique_idx(conversation_id, participant_type, user_id WHERE removed_at IS NULL)
+    // makes onConflictDoNothing() truly idempotent without a racy check-then-insert.
+    const newRows = rows.rows.map((row) => ({
+      id: generateId(),
+      conversationId: row.id,
+      participantType: "org_user",
+      userId: orgAccountId,
+      guestAccessId: null,
+      organizationId,
+    }));
+    await db.insert(jobConversationParticipantsTable).values(newRows).onConflictDoNothing();
+  } catch (err) {
+    logger.warn({ err, orgAccountId, organizationId }, "addOrgUserToExistingConversations failed");
   }
 }
 

@@ -1,5 +1,7 @@
 import { type Request, type Response, type NextFunction } from "express";
 import { createHmac } from "crypto";
+import { db, orgAccountsTable } from "@workspace/db";
+import { eq } from "drizzle-orm";
 
 const JWT_SECRET = process.env.JWT_SECRET ?? process.env.SESSION_SECRET ?? "hasi-dev-secret-change-in-production";
 
@@ -14,9 +16,11 @@ function base64urlDecode(str: string): string {
 
 export interface JwtPayload {
   sub: string; // userId or accountId
-  role: "admin" | "staff" | "provider" | "customer";
+  role: "admin" | "staff" | "provider" | "customer" | "org_user";
   email: string;
   providerId?: string;
+  orgId?: string;
+  orgRole?: string; // 'manager' | 'agent'
   iat: number;
   exp: number;
 }
@@ -51,7 +55,7 @@ export function extractBearerToken(req: Request): string | null {
 }
 
 // Middleware factories
-export function requireAuth(...roles: Array<"admin" | "staff" | "provider" | "customer">) {
+export function requireAuth(...roles: Array<"admin" | "staff" | "provider" | "customer" | "org_user">) {
   return (req: Request, res: Response, next: NextFunction): void => {
     const token = extractBearerToken(req);
     if (!token) {
@@ -74,4 +78,71 @@ export function requireAuth(...roles: Array<"admin" | "staff" | "provider" | "cu
 
 export interface AuthenticatedRequest extends Request {
   auth: JwtPayload;
+}
+
+/**
+ * Middleware that requires a valid org_user JWT AND rechecks the account's
+ * current state in the database on every request. This ensures that:
+ *   - Deactivated accounts (isActive=false) are rejected immediately, even
+ *     if a valid JWT was issued before deactivation.
+ *   - The token's orgId still matches the account's current org binding.
+ *
+ * Optionally restricts to a specific orgRole ('manager' | 'agent').
+ * Stores the verified payload in req.auth.
+ */
+export function requireOrgAuth(orgRole?: "manager" | "agent") {
+  return async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+    const token = extractBearerToken(req);
+    if (!token) {
+      res.status(401).json({ error: "Authentication required" });
+      return;
+    }
+    const payload = verifyToken(token);
+    if (!payload) {
+      res.status(401).json({ error: "Invalid or expired token" });
+      return;
+    }
+    if (payload.role !== "org_user") {
+      res.status(403).json({ error: "Org user authentication required" });
+      return;
+    }
+    if (orgRole && payload.orgRole !== orgRole) {
+      res.status(403).json({ error: "Insufficient org permissions" });
+      return;
+    }
+
+    // Recheck current account state — JWT alone is not sufficient because
+    // admins can deactivate accounts or change org membership at any time.
+    const [account] = await db
+      .select({
+        isActive: orgAccountsTable.isActive,
+        orgId: orgAccountsTable.orgId,
+        role: orgAccountsTable.role,
+      })
+      .from(orgAccountsTable)
+      .where(eq(orgAccountsTable.id, payload.sub))
+      .limit(1);
+
+    if (!account) {
+      res.status(401).json({ error: "Account not found" });
+      return;
+    }
+    if (!account.isActive) {
+      res.status(403).json({ error: "Account has been deactivated" });
+      return;
+    }
+    // Verify the token's orgId still matches the account's current org binding
+    if (account.orgId !== payload.orgId) {
+      res.status(403).json({ error: "Org membership has changed — please log in again" });
+      return;
+    }
+    // Verify the role restriction against current DB role (not just token claim)
+    if (orgRole && account.role !== orgRole) {
+      res.status(403).json({ error: "Insufficient org permissions" });
+      return;
+    }
+
+    (req as AuthenticatedRequest).auth = payload;
+    next();
+  };
 }

@@ -37,6 +37,7 @@ import {
   luchaPropertyCredentialsTable,
   jobPropertyAccessGrantsTable,
   jobPropertyAccessViewsTable,
+  orgAccountsTable,
 } from "@workspace/db";
 import { ObjectNotFoundError } from "../lib/objectStorage";
 import { eq, and, lt, sql, desc, inArray, isNull, gt } from "drizzle-orm";
@@ -74,13 +75,16 @@ const MAX_CHAT_FILE_SIZE = 100 * 1024 * 1024; // 100 MB (raised for video suppor
 // ── Auth / Authorization helper ───────────────────────────────────────────────
 
 interface CallerIdentity {
-  /** 'provider' | 'admin' | 'staff' | 'customer' */
+  /** 'provider' | 'admin' | 'staff' | 'customer' | 'org_user' */
   role: string;
-  /** JWT sub for providers/admins */
+  /** JWT sub for providers/admins/org_users */
   userId?: string;
   providerId?: string;
   /** statusToken used by guest customers */
   guestToken?: string;
+  /** Set when role === 'org_user' */
+  orgId?: string;
+  orgRole?: string;
 }
 
 interface ConversationCtx {
@@ -103,6 +107,8 @@ function resolveCaller(req: Request): CallerIdentity | null {
         role: payload.role,
         userId: payload.sub,
         providerId: payload.providerId,
+        orgId: payload.orgId,
+        orgRole: payload.orgRole,
       };
     }
   }
@@ -146,6 +152,53 @@ async function authorizeConversation(
   if (!conversation) {
     res.status(404).json({ error: "Conversation not found" });
     return null;
+  }
+
+  // Org user: must have an explicit participant row with participantType='org_user' and
+  // organizationId matching the caller's orgId. Org users can only access conversations
+  // belonging to their own org — cross-org access is always 403.
+  // Current account state is rechecked on every request (deactivation revokes immediately).
+  if (caller.role === "org_user") {
+    if (!caller.orgId || !caller.userId) {
+      res.status(403).json({ error: "Org authentication incomplete" });
+      return null;
+    }
+    // Recheck current account state — JWT alone is not sufficient
+    const [orgAcct] = await db
+      .select({ isActive: orgAccountsTable.isActive, orgId: orgAccountsTable.orgId })
+      .from(orgAccountsTable)
+      .where(eq(orgAccountsTable.id, caller.userId))
+      .limit(1);
+    if (!orgAcct) {
+      res.status(401).json({ error: "Account not found" });
+      return null;
+    }
+    if (!orgAcct.isActive) {
+      res.status(403).json({ error: "Account has been deactivated" });
+      return null;
+    }
+    if (orgAcct.orgId !== caller.orgId) {
+      res.status(403).json({ error: "Org membership has changed — please log in again" });
+      return null;
+    }
+    const [participant] = await db
+      .select()
+      .from(jobConversationParticipantsTable)
+      .where(
+        and(
+          eq(jobConversationParticipantsTable.conversationId, conversationId),
+          eq(jobConversationParticipantsTable.participantType, "org_user"),
+          eq(jobConversationParticipantsTable.userId, caller.userId),
+          eq(jobConversationParticipantsTable.organizationId, caller.orgId),
+          sql`${jobConversationParticipantsTable.removedAt} IS NULL`,
+        ),
+      )
+      .limit(1);
+    if (!participant) {
+      res.status(403).json({ error: "Not a participant in this conversation" });
+      return null;
+    }
+    return { conversation, participant, caller };
   }
 
   // Admin/staff: must have an explicit participant row (added by POST /conversations/admin-access
@@ -420,7 +473,7 @@ router.get("/by-request/:requestId/conversation", async (req: Request, res: Resp
 /**
  * GET /api/jobs/by-assignment/:assignmentId/conversation
  * Resolve the active conversation for a Hasi Direct assignment.
- * Auth: JWT provider/admin/staff only.
+ * Auth: JWT provider/admin/staff/org_user.
  */
 router.get("/by-assignment/:assignmentId/conversation", async (req: Request, res: Response) => {
   const assignmentId = String(req.params.assignmentId);
@@ -430,9 +483,36 @@ router.get("/by-assignment/:assignmentId/conversation", async (req: Request, res
     res.status(401).json({ error: "Authentication required" });
     return;
   }
-  if (caller.role !== "admin" && caller.role !== "staff" && caller.role !== "provider") {
+  if (caller.role !== "admin" && caller.role !== "staff" && caller.role !== "provider" && caller.role !== "org_user") {
     res.status(403).json({ error: "Forbidden" });
     return;
+  }
+
+  // Org user: recheck current account state and verify they belong to the assignment's org
+  if (caller.role === "org_user") {
+    if (!caller.orgId || !caller.userId) {
+      res.status(403).json({ error: "Org authentication incomplete" });
+      return;
+    }
+    const [orgAcct] = await db
+      .select({ isActive: orgAccountsTable.isActive, orgId: orgAccountsTable.orgId })
+      .from(orgAccountsTable)
+      .where(eq(orgAccountsTable.id, caller.userId))
+      .limit(1);
+    if (!orgAcct || !orgAcct.isActive || orgAcct.orgId !== caller.orgId) {
+      res.status(403).json({ error: "Access denied" });
+      return;
+    }
+    // Verify the assignment belongs to this org (prevents cross-org enumeration)
+    const [asgn] = await db
+      .select({ clientOrgId: directAssignmentsTable.clientOrgId })
+      .from(directAssignmentsTable)
+      .where(eq(directAssignmentsTable.id, assignmentId))
+      .limit(1);
+    if (!asgn || asgn.clientOrgId !== caller.orgId) {
+      res.status(403).json({ error: "Not authorized to access this assignment" });
+      return;
+    }
   }
 
   const conditions: ReturnType<typeof eq>[] = [
@@ -457,6 +537,27 @@ router.get("/by-assignment/:assignmentId/conversation", async (req: Request, res
   if (!conversation) {
     res.status(404).json({ error: "Conversation not found" });
     return;
+  }
+
+  // Org user: verify they have a participant row in THIS specific resolved conversation
+  if (caller.role === "org_user" && caller.userId && caller.orgId) {
+    const [participant] = await db
+      .select({ id: jobConversationParticipantsTable.id })
+      .from(jobConversationParticipantsTable)
+      .where(
+        and(
+          eq(jobConversationParticipantsTable.conversationId, conversation.id),
+          eq(jobConversationParticipantsTable.participantType, "org_user"),
+          eq(jobConversationParticipantsTable.userId, caller.userId),
+          eq(jobConversationParticipantsTable.organizationId, caller.orgId),
+          sql`${jobConversationParticipantsTable.removedAt} IS NULL`,
+        ),
+      )
+      .limit(1);
+    if (!participant) {
+      res.status(403).json({ error: "Not a participant in this conversation" });
+      return;
+    }
   }
 
   // Resolve provider logo (invoice template logo → profile logo → null) and business title
@@ -703,6 +804,8 @@ router.post("/:jobId/messages", async (req: Request, res: Response) => {
       ? ctx.caller.role
       : ctx.caller.role === "provider"
       ? "provider"
+      : ctx.caller.role === "org_user"
+      ? "org_user"
       : "customer";
 
   const msgId = generateId();

@@ -1,6 +1,7 @@
 import { Router, type IRouter } from "express";
 import healthRouter from "./health";
 import authRouter from "./auth";
+import authOrgRouter from "./auth-org";
 import categoriesRouter from "./categories";
 import areasRouter from "./areas";
 import providersRouter from "./providers";
@@ -17,12 +18,15 @@ import notificationsRouter from "./notifications";
 import hasiAssistRouter from "./hasi-assist";
 import chatRouter from "./chat";
 import customerRouter from "./customer";
+import adminOrgUsersRouter from "./admin-org-users";
+import orgPortalRouter from "./org-portal";
 import { requireAuth } from "../lib/auth";
 
 const router: IRouter = Router();
 
 router.use(healthRouter);
 router.use("/auth", authRouter);
+router.use("/auth/org", authOrgRouter);
 router.use("/categories", categoriesRouter);
 router.use("/areas", areasRouter);
 router.use("/providers", providersRouter);
@@ -40,5 +44,7 @@ router.use("/notifications", notificationsRouter);
 router.use("/hasi-assist", hasiAssistRouter);
 router.use("/jobs", chatRouter);
 router.use("/customer", customerRouter);
+router.use("/admin/org/users", adminOrgUsersRouter);
+router.use("/org", orgPortalRouter);
 
 export default router;
