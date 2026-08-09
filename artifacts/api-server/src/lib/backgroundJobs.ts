@@ -370,11 +370,17 @@ export async function expireCompletedConversations(): Promise<void> {
 /**
  * Chat fallback email thresholds (all in milliseconds).
  * Configurable via environment variables for easier testing/tuning.
+ *
+ * Org users (property managers) receive at most one reminder per 24 hours per
+ * conversation — they are passive observers who may not visit the portal daily,
+ * so the standard 60-minute cooldown would produce dozens of emails per day.
  */
 const CHAT_FALLBACK_UNREAD_THRESHOLD_MS =
   parseInt(process.env.CHAT_FALLBACK_UNREAD_THRESHOLD_MINUTES ?? "12", 10) * 60 * 1000;
 const CHAT_FALLBACK_COOLDOWN_MS =
   parseInt(process.env.CHAT_FALLBACK_COOLDOWN_MINUTES ?? "60", 10) * 60 * 1000;
+const CHAT_FALLBACK_ORG_COOLDOWN_MS =
+  parseInt(process.env.CHAT_FALLBACK_ORG_COOLDOWN_HOURS ?? "24", 10) * 60 * 60 * 1000;
 
 interface FallbackParticipantRow extends Record<string, unknown> {
   participantId: string;
@@ -398,9 +404,12 @@ export async function sendChatFallbackEmails(): Promise<void> {
   const publicUrl = await getPublicUrl();
   const thresholdAgo = new Date(Date.now() - CHAT_FALLBACK_UNREAD_THRESHOLD_MS);
   const cooldownAgo = new Date(Date.now() - CHAT_FALLBACK_COOLDOWN_MS);
+  const orgCooldownAgo = new Date(Date.now() - CHAT_FALLBACK_ORG_COOLDOWN_MS);
 
   // Find participants with stale unread messages in active conversations
-  // that haven't received a fallback email within the cooldown window.
+  // that haven't received a fallback email within their role-specific cooldown window.
+  // Org users use a 24-hour cooldown (vs the standard 60-minute cooldown for
+  // providers/admins) to avoid flooding property managers who visit the portal infrequently.
   const rows = await db.execute<FallbackParticipantRow>(sql`
     SELECT
       jcp.id AS "participantId",
@@ -419,7 +428,10 @@ export async function sendChatFallbackEmails(): Promise<void> {
       AND jcp.unread_since < ${thresholdAgo}
       AND (
         jcp.last_fallback_email_at IS NULL
-        OR jcp.last_fallback_email_at < ${cooldownAgo}
+        OR jcp.last_fallback_email_at < CASE
+          WHEN jcp.participant_type = 'org_user' THEN ${orgCooldownAgo}
+          ELSE ${cooldownAgo}
+        END
       )
   `);
 
@@ -497,6 +509,10 @@ export async function sendChatFallbackEmails(): Promise<void> {
 
       if (!recipientEmail) continue;
 
+      // Use role-specific cooldown for the concurrent-run guard
+      const effectiveCooldownAgo =
+        row.participantType === "org_user" ? orgCooldownAgo : cooldownAgo;
+
       // Re-check to avoid a concurrent run sending a duplicate
       const recheck = await db.execute<{ last_fallback: Date | null }>(sql`
         SELECT last_fallback_email_at AS last_fallback
@@ -505,7 +521,7 @@ export async function sendChatFallbackEmails(): Promise<void> {
         LIMIT 1
       `);
       const lastFallback = recheck.rows[0]?.last_fallback;
-      if (lastFallback && new Date(lastFallback) > cooldownAgo) continue;
+      if (lastFallback && new Date(lastFallback) > effectiveCooldownAgo) continue;
 
       const html = chatMessageFallbackEmail(lang, jobRef, viewUrl);
       const subject =
@@ -520,7 +536,7 @@ export async function sendChatFallbackEmails(): Promise<void> {
         UPDATE job_conversation_participants
         SET last_fallback_email_at = NOW()
         WHERE id = ${row.participantId}
-          AND (last_fallback_email_at IS NULL OR last_fallback_email_at < ${cooldownAgo})
+          AND (last_fallback_email_at IS NULL OR last_fallback_email_at < ${effectiveCooldownAgo})
       `);
 
       logger.info({ participantId: row.participantId, jobRef }, "Chat fallback email sent");

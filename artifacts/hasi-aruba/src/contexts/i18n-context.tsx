@@ -1122,6 +1122,7 @@ const translations: Record<Language, Record<string, string>> = {
     'chat.tab.activity': 'Activity',
     'chat.scrollToNew': 'New messages ↓',
     'chat.typeMessage': 'Type a message…',
+    'chat.quickActions': 'Quick actions',
   },
   es: {
     // Header
@@ -2234,6 +2235,7 @@ const translations: Record<Language, Record<string, string>> = {
     'chat.tab.activity': 'Actividad',
     'chat.scrollToNew': 'Mensajes nuevos ↓',
     'chat.typeMessage': 'Escribe un mensaje…',
+    'chat.quickActions': 'Acciones rápidas',
   },
 };
 
