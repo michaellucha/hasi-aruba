@@ -1,5 +1,5 @@
 import { Router } from "express";
-import { db, providerProfilesTable, providerServicesTable, providerAreasTable, requestProviderInvitesTable, providerResponsesTable, customerRequestsTable, jobsTable, jobStatusHistoryTable, reviewsTable, invoicesTable, invoiceSequenceTable, monthlyStatementsTable, statementItemsTable, providerFeeEntriesTable, requestStatusHistoryTable, platformSettingsTable, pricingTiersTable, serviceCategoriesTable, arubaAreasTable, requestMediaTable, providerWorkPhotosTable, mediaUploadTokensTable, providerAgreementsTable, antiBypassResponsesTable, providerInvoiceTemplatesTable, jobConversationParticipantsTable, onCallResponsesTable, jobConversationsTable, directAssignmentsTable } from "@workspace/db";
+import { db, providerProfilesTable, providerServicesTable, providerAreasTable, requestProviderInvitesTable, providerResponsesTable, customerRequestsTable, jobsTable, jobStatusHistoryTable, reviewsTable, invoicesTable, invoiceSequenceTable, monthlyStatementsTable, statementItemsTable, providerFeeEntriesTable, requestStatusHistoryTable, platformSettingsTable, pricingTiersTable, serviceCategoriesTable, arubaAreasTable, requestMediaTable, providerWorkPhotosTable, mediaUploadTokensTable, providerAgreementsTable, antiBypassResponsesTable, providerInvoiceTemplatesTable, jobConversationParticipantsTable, onCallResponsesTable, jobConversationsTable, directAssignmentsTable, directEligibleJobsTable, directInvoicesTable, directInvoiceJobsTable } from "@workspace/db";
 import { AGREEMENT_VERSION } from "../lib/agreement";
 import { eq, and, desc, sql, avg, count, sum, isNull, gt, or } from "drizzle-orm";
 import { requireAuth, type AuthenticatedRequest } from "../lib/auth";
@@ -1576,6 +1576,295 @@ router.post("/invoices/:id/generate", async (req, res) => {
   const updates: Record<string, unknown> = { status: "generated", generatedAt: new Date() };
   const [updated] = await db.update(invoicesTable).set(updates).where(eq(invoicesTable.id, invoice.id)).returning();
   res.json({ ...updated, items: JSON.parse((updated.itemsJson as string) ?? "[]"), message: "Invoice generated." });
+});
+
+// GET /api/provider/earnings — period-filtered and lifetime earnings stats + job drilldown
+router.get("/earnings", async (req, res) => {
+  const pid = providerId(req);
+  if (!pid) { res.status(403).json({ error: "Unauthorized" }); return; }
+
+  const { period = "this_month", year, month } = req.query as { period?: string; year?: string; month?: string };
+
+  // Compute date range
+  const now = new Date();
+  const currentYear = now.getFullYear();
+  const currentMonth = now.getMonth(); // 0-indexed
+
+  let rangeStart: Date | null = null;
+  let rangeEnd: Date | null = null;
+
+  switch (period) {
+    case "this_month":
+      rangeStart = new Date(currentYear, currentMonth, 1);
+      rangeEnd = new Date(currentYear, currentMonth + 1, 0, 23, 59, 59, 999);
+      break;
+    case "last_month": {
+      const y = currentMonth === 0 ? currentYear - 1 : currentYear;
+      const m = currentMonth === 0 ? 11 : currentMonth - 1;
+      rangeStart = new Date(y, m, 1);
+      rangeEnd = new Date(y, m + 1, 0, 23, 59, 59, 999);
+      break;
+    }
+    case "last_3_months":
+      rangeStart = new Date(now.getTime() - 90 * 24 * 60 * 60 * 1000);
+      rangeEnd = now;
+      break;
+    case "this_year":
+      rangeStart = new Date(currentYear, 0, 1);
+      rangeEnd = new Date(currentYear, 11, 31, 23, 59, 59, 999);
+      break;
+    case "last_year":
+      rangeStart = new Date(currentYear - 1, 0, 1);
+      rangeEnd = new Date(currentYear - 1, 11, 31, 23, 59, 59, 999);
+      break;
+    case "custom": {
+      const y = year ? parseInt(year, 10) : currentYear;
+      const m = month ? parseInt(month, 10) - 1 : currentMonth; // convert to 0-indexed
+      rangeStart = new Date(y, m, 1);
+      rangeEnd = new Date(y, m + 1, 0, 23, 59, 59, 999);
+      break;
+    }
+    case "all_time":
+    default:
+      rangeStart = null;
+      rangeEnd = null;
+      break;
+  }
+
+  const dateClauseMarketplace = rangeStart && rangeEnd
+    ? sql`AND j.completed_at >= ${rangeStart.toISOString()} AND j.completed_at <= ${rangeEnd.toISOString()}`
+    : sql``;
+
+  const dateClauseDirect = rangeStart && rangeEnd
+    ? sql`AND COALESCE(da.admin_approved_at, da.completion_submitted_at) >= ${rangeStart.toISOString()} AND COALESCE(da.admin_approved_at, da.completion_submitted_at) <= ${rangeEnd.toISOString()}`
+    : sql``;
+
+  // ── Marketplace jobs query ──────────────────────────────────────────────────
+  // Payment status is tracked via provider_fee_entries (is_billed + statement paid),
+  // NOT via statement_items which are never populated.
+  const marketplaceResult = await db.execute(sql`
+    SELECT
+      j.id,
+      j.job_number,
+      j.completed_at,
+      j.provider_earnings,
+      j.hasi_fee  AS job_hasi_fee,
+      pfe.amount_awg AS fee_amount,
+      pfe.is_billed,
+      ms.status   AS statement_status,
+      ms.paid_at  AS statement_paid_at,
+      sc.name     AS category_name,
+      cr.request_number
+    FROM jobs j
+    LEFT JOIN provider_fee_entries pfe ON pfe.job_id = j.id AND pfe.entry_type = 'hasi_fee'
+    LEFT JOIN monthly_statements ms ON ms.id = pfe.statement_id
+    LEFT JOIN customer_requests cr ON cr.id = j.request_id
+    LEFT JOIN service_categories sc ON sc.id = cr.category_id
+    WHERE j.provider_id = ${pid}
+      AND j.status = 'completed'
+      ${dateClauseMarketplace}
+    ORDER BY j.completed_at DESC
+  `);
+
+  // ── Direct assignment jobs query ────────────────────────────────────────────
+  // approved_amount on direct_eligible_jobs = total (labour + materials).
+  // Materials are tracked in completion_breakdown_json on direct_assignments.
+  // Provider net = (approved_amount - materialsSum) - net_hasi_fee.
+  const directResult = await db.execute(sql`
+    SELECT
+      da.id,
+      da.assignment_number,
+      da.admin_approved_at,
+      da.completion_submitted_at,
+      da.completion_breakdown_json,
+      da.category_id,
+      da.title,
+      dej.approved_amount    AS eligible_approved_amount,
+      di.status              AS invoice_status,
+      di.paid_at             AS invoice_paid_at,
+      sc.name                AS category_name,
+      COALESCE(
+        (SELECT SUM(pfe.amount_awg) FROM provider_fee_entries pfe
+         WHERE pfe.direct_assignment_id = da.id AND pfe.entry_type = 'hasi_fee'),
+        0
+      ) AS raw_hasi_fee,
+      COALESCE(
+        (SELECT SUM(pfe.amount_awg) FROM provider_fee_entries pfe
+         WHERE pfe.direct_assignment_id = da.id AND pfe.entry_type = 'founding_discount'),
+        0
+      ) AS founding_discount
+    FROM direct_assignments da
+    LEFT JOIN direct_eligible_jobs dej ON dej.assignment_id = da.id
+    LEFT JOIN direct_invoice_jobs dij ON dij.eligible_job_id = dej.id
+    LEFT JOIN direct_invoices di ON di.id = dij.invoice_id
+    LEFT JOIN service_categories sc ON sc.id = da.category_id
+    WHERE da.assigned_provider_id = ${pid}
+      AND da.status IN ('admin_approved', 'ready_for_invoice', 'invoiced', 'provider_marked_complete')
+      ${dateClauseDirect}
+    ORDER BY COALESCE(da.admin_approved_at, da.completion_submitted_at) DESC
+  `);
+
+  // ── Lifetime stats ──────────────────────────────────────────────────────────
+  // Marketplace: use provider_fee_entries (is_billed + statement paid) — not statement_items
+  const lifetimeMarketplaceResult = await db.execute(sql`
+    SELECT
+      COALESCE(SUM(COALESCE(j.provider_earnings, 0)), 0) AS total_earned,
+      COUNT(*) AS total_paid_jobs
+    FROM jobs j
+    LEFT JOIN provider_fee_entries pfe ON pfe.job_id = j.id AND pfe.entry_type = 'hasi_fee'
+    LEFT JOIN monthly_statements ms ON ms.id = pfe.statement_id
+    WHERE j.provider_id = ${pid}
+      AND j.status = 'completed'
+      AND pfe.is_billed = true
+      AND ms.status = 'paid'
+  `);
+
+  // Direct: fetch individual rows so TypeScript can parse completion_breakdown_json
+  // for the materials split and compute net provider earnings accurately.
+  const lifetimeDirectResult = await db.execute(sql`
+    SELECT
+      dej.approved_amount    AS eligible_approved_amount,
+      da.completion_breakdown_json,
+      COALESCE(
+        (SELECT SUM(pfe2.amount_awg) FROM provider_fee_entries pfe2
+         WHERE pfe2.direct_assignment_id = da.id AND pfe2.entry_type = 'hasi_fee'),
+        0
+      ) AS raw_hasi_fee,
+      COALESCE(
+        (SELECT SUM(pfe3.amount_awg) FROM provider_fee_entries pfe3
+         WHERE pfe3.direct_assignment_id = da.id AND pfe3.entry_type = 'founding_discount'),
+        0
+      ) AS founding_discount
+    FROM direct_assignments da
+    LEFT JOIN direct_eligible_jobs dej ON dej.assignment_id = da.id
+    LEFT JOIN direct_invoice_jobs dij ON dij.eligible_job_id = dej.id
+    LEFT JOIN direct_invoices di ON di.id = dij.invoice_id
+    WHERE da.assigned_provider_id = ${pid}
+      AND da.status IN ('admin_approved', 'ready_for_invoice', 'invoiced', 'provider_marked_complete')
+      AND di.status = 'paid'
+  `);
+
+  // ── Process results ─────────────────────────────────────────────────────────
+
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const mRows: any[] = Array.isArray(marketplaceResult) ? marketplaceResult : (marketplaceResult as any).rows ?? [];
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const dRows: any[] = Array.isArray(directResult) ? directResult : (directResult as any).rows ?? [];
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const lmRows: any[] = Array.isArray(lifetimeMarketplaceResult) ? lifetimeMarketplaceResult : (lifetimeMarketplaceResult as any).rows ?? [];
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const ldRawRows: any[] = Array.isArray(lifetimeDirectResult) ? lifetimeDirectResult : (lifetimeDirectResult as any).rows ?? [];
+
+  /** Parse completion_breakdown_json and sum material (non-labour) line items */
+  function materialsFromJson(json: unknown): number {
+    try {
+      const breakdown: { type?: string; amount?: number; price?: number }[] = JSON.parse(String(json ?? "[]"));
+      return breakdown
+        .filter(item => item.type !== "labour")
+        .reduce((s, item) => s + (item.amount ?? item.price ?? 0), 0);
+    } catch { return 0; }
+  }
+
+  // Build jobs array
+  interface EarningsJob {
+    id: string;
+    source: "marketplace" | "direct";
+    jobNumber: string;
+    service: string | null;
+    completionDate: string | null;
+    providerAmountAwg: number;
+    hasiFeeAwg: number;
+    paymentStatus: "paid" | "unpaid";
+    paidDate: string | null;
+    category: string | null;
+  }
+
+  const jobs: EarningsJob[] = [];
+
+  for (const r of mRows) {
+    // A marketplace job is paid when its fee entry has been billed (is_billed=true)
+    // and the linked monthly_statement has status='paid'.
+    const isPaid = r.is_billed === true && r.statement_status === "paid";
+    // provider_earnings on the job is the authoritative net amount owed to the provider.
+    const providerAmount = Math.round(Number(r.provider_earnings ?? 0) * 100) / 100;
+    // fee_amount is the HASI fee from provider_fee_entries; fall back to job.hasi_fee.
+    const hasiFee = Math.round(Number(r.fee_amount ?? r.job_hasi_fee ?? 0) * 100) / 100;
+    jobs.push({
+      id: r.id,
+      source: "marketplace",
+      jobNumber: r.request_number ?? r.job_number,
+      service: r.category_name ?? null,
+      completionDate: r.completed_at ? new Date(r.completed_at).toISOString() : null,
+      providerAmountAwg: providerAmount,
+      hasiFeeAwg: hasiFee,
+      paymentStatus: isPaid ? "paid" : "unpaid",
+      paidDate: r.statement_paid_at ? new Date(r.statement_paid_at).toISOString() : null,
+      category: r.category_name ?? null,
+    });
+  }
+
+  for (const r of dRows) {
+    const isPaid = r.invoice_status === "paid";
+    const netHasiFee = Math.round((Number(r.raw_hasi_fee ?? 0) - Number(r.founding_discount ?? 0)) * 100) / 100;
+    // Provider earnings = (approved eligible amount - materials reimbursement) - net HASI fee.
+    // dej.approved_amount is the authoritative invoiced snapshot (labour + materials).
+    // Materials are identified by parsing completion_breakdown_json on the assignment.
+    const eligibleTotal = Number(r.eligible_approved_amount ?? 0);
+    const materialsAmt = materialsFromJson(r.completion_breakdown_json);
+    const labourAmount = Math.max(0, eligibleTotal - materialsAmt);
+    const providerAmount = Math.max(0, Math.round((labourAmount - Math.max(0, netHasiFee)) * 100) / 100);
+    const completionDate = r.admin_approved_at ?? r.completion_submitted_at;
+    jobs.push({
+      id: r.id,
+      source: "direct",
+      jobNumber: r.assignment_number,
+      service: r.category_name ?? r.title ?? null,
+      completionDate: completionDate ? new Date(completionDate).toISOString() : null,
+      providerAmountAwg: providerAmount,
+      hasiFeeAwg: Math.max(0, netHasiFee),
+      paymentStatus: isPaid ? "paid" : "unpaid",
+      paidDate: r.invoice_paid_at ? new Date(r.invoice_paid_at).toISOString() : null,
+      category: r.category_name ?? null,
+    });
+  }
+
+  // Period stats
+  const unpaidJobs = jobs.filter(j => j.paymentStatus === "unpaid");
+  const paidJobs = jobs.filter(j => j.paymentStatus === "paid");
+  const totalToBePaidAwg = Math.round(unpaidJobs.reduce((s, j) => s + j.providerAmountAwg, 0) * 100) / 100;
+  const paidAwg = Math.round(paidJobs.reduce((s, j) => s + j.providerAmountAwg, 0) * 100) / 100;
+
+  // Lifetime stats — aggregate lifetime direct rows in TypeScript using the same
+  // materialsFromJson helper so the materials split is applied consistently.
+  const ltMEarned = Number(lmRows[0]?.total_earned ?? 0);
+  const ltMJobs = Number(lmRows[0]?.total_paid_jobs ?? 0);
+  const ltDEarned = ldRawRows.reduce((sum, r) => {
+    const netHasiFeeRow = Math.max(0, Number(r.raw_hasi_fee ?? 0) - Number(r.founding_discount ?? 0));
+    const totalRow = Number(r.eligible_approved_amount ?? 0);
+    const mats = materialsFromJson(r.completion_breakdown_json);
+    const labour = Math.max(0, totalRow - mats);
+    return sum + Math.max(0, labour - netHasiFeeRow);
+  }, 0);
+  const ltDJobs = ldRawRows.length;
+  const totalEarnedAwg = Math.round((ltMEarned + ltDEarned) * 100) / 100;
+  const totalPaidJobs = ltMJobs + ltDJobs;
+  const averagePerPaidJobAwg = totalPaidJobs > 0
+    ? Math.round((totalEarnedAwg / totalPaidJobs) * 100) / 100
+    : 0;
+
+  res.json({
+    periodStats: {
+      totalToBePaidAwg,
+      paidAwg,
+      jobsCompletedCount: jobs.length,
+    },
+    lifetimeStats: {
+      totalEarnedAwg,
+      totalPaidJobs,
+      averagePerPaidJobAwg,
+    },
+    jobs,
+  });
 });
 
 // GET /api/provider/balance

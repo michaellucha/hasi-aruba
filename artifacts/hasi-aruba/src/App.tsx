@@ -44,6 +44,7 @@ import ProviderResponsesPage from '@/pages/provider/responses';
 import ProviderJobsPage from '@/pages/provider/jobs';
 import ProviderJobDetailPage from '@/pages/provider/job-detail';
 import ProviderInvoicesPage from '@/pages/provider/invoices';
+import ProviderEarningsPage from '@/pages/provider/earnings';
 import ProviderBalancePage from '@/pages/provider/balance';
 import ProviderStatementsPage from '@/pages/provider/statements';
 import ProviderReviewsPage from '@/pages/provider/reviews';
@@ -196,6 +197,11 @@ function Router() {
       <Route path="/provider/invoices">
         <ProtectedRoute requiredRole="provider" redirectTo="/provider/login">
           <ProviderInvoicesPage />
+        </ProtectedRoute>
+      </Route>
+      <Route path="/provider/earnings">
+        <ProtectedRoute requiredRole="provider" redirectTo="/provider/login">
+          <ProviderEarningsPage />
         </ProtectedRoute>
       </Route>
       <Route path="/provider/balance">

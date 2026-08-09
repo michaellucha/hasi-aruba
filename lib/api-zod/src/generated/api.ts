@@ -212,6 +212,7 @@ export const ListProvidersResponse = zod.object({
   "data": zod.array(zod.object({
   "id": zod.string(),
   "userId": zod.string().nullish(),
+  "profileSlug": zod.string().nullish(),
   "isCompany": zod.boolean().optional(),
   "legalName": zod.string().nullish(),
   "displayName": zod.string(),
@@ -258,6 +259,7 @@ export const ListProvidersResponse = zod.object({
   "quotesFromPhotos": zod.boolean().optional(),
   "isFoundingProvider": zod.boolean().optional(),
   "foundingJobsRemaining": zod.number().optional(),
+  "isHiddenFromDirectory": zod.boolean().optional(),
   "workPhotos": zod.array(zod.object({
   "id": zod.string(),
   "url": zod.string(),
@@ -281,6 +283,7 @@ export const GetProviderParams = zod.object({
 export const GetProviderResponse = zod.object({
   "id": zod.string(),
   "userId": zod.string().nullish(),
+  "profileSlug": zod.string().nullish(),
   "isCompany": zod.boolean().optional(),
   "legalName": zod.string().nullish(),
   "displayName": zod.string(),
@@ -327,6 +330,7 @@ export const GetProviderResponse = zod.object({
   "quotesFromPhotos": zod.boolean().optional(),
   "isFoundingProvider": zod.boolean().optional(),
   "foundingJobsRemaining": zod.number().optional(),
+  "isHiddenFromDirectory": zod.boolean().optional(),
   "workPhotos": zod.array(zod.object({
   "id": zod.string(),
   "url": zod.string(),
@@ -359,6 +363,7 @@ export const ApplyAsProviderBody = zod.object({
 export const ApplyAsProviderResponse = zod.object({
   "id": zod.string(),
   "userId": zod.string().nullish(),
+  "profileSlug": zod.string().nullish(),
   "isCompany": zod.boolean().optional(),
   "legalName": zod.string().nullish(),
   "displayName": zod.string(),
@@ -405,6 +410,7 @@ export const ApplyAsProviderResponse = zod.object({
   "quotesFromPhotos": zod.boolean().optional(),
   "isFoundingProvider": zod.boolean().optional(),
   "foundingJobsRemaining": zod.number().optional(),
+  "isHiddenFromDirectory": zod.boolean().optional(),
   "workPhotos": zod.array(zod.object({
   "id": zod.string(),
   "url": zod.string(),
@@ -420,6 +426,7 @@ export const ApplyAsProviderResponse = zod.object({
 export const GetMyProviderProfileResponse = zod.object({
   "id": zod.string(),
   "userId": zod.string().nullish(),
+  "profileSlug": zod.string().nullish(),
   "isCompany": zod.boolean().optional(),
   "legalName": zod.string().nullish(),
   "displayName": zod.string(),
@@ -466,6 +473,7 @@ export const GetMyProviderProfileResponse = zod.object({
   "quotesFromPhotos": zod.boolean().optional(),
   "isFoundingProvider": zod.boolean().optional(),
   "foundingJobsRemaining": zod.number().optional(),
+  "isHiddenFromDirectory": zod.boolean().optional(),
   "workPhotos": zod.array(zod.object({
   "id": zod.string(),
   "url": zod.string(),
@@ -494,6 +502,7 @@ export const UpdateMyProviderProfileBody = zod.object({
 export const UpdateMyProviderProfileResponse = zod.object({
   "id": zod.string(),
   "userId": zod.string().nullish(),
+  "profileSlug": zod.string().nullish(),
   "isCompany": zod.boolean().optional(),
   "legalName": zod.string().nullish(),
   "displayName": zod.string(),
@@ -540,6 +549,7 @@ export const UpdateMyProviderProfileResponse = zod.object({
   "quotesFromPhotos": zod.boolean().optional(),
   "isFoundingProvider": zod.boolean().optional(),
   "foundingJobsRemaining": zod.number().optional(),
+  "isHiddenFromDirectory": zod.boolean().optional(),
   "workPhotos": zod.array(zod.object({
   "id": zod.string(),
   "url": zod.string(),
@@ -560,7 +570,25 @@ export const GetProviderDashboardOverviewResponse = zod.object({
   "averageRating": zod.number().nullish(),
   "pendingBalanceAwg": zod.number(),
   "nextStatementDate": zod.string().nullish(),
-  "newInvites": zod.number()
+  "newInvites": zod.number(),
+  "unreadChatMessages": zod.number().optional()
+})
+
+
+/**
+ * @summary Preview the Hasi fee and provider net earnings for a given amount
+ */
+export const GetProviderFeePreviewQueryParams = zod.object({
+  "amount": zod.coerce.number().describe('The client price (normal) or labour amount (direct) in AWG'),
+  "type": zod.enum(['normal', 'direct']).describe('Fee structure to apply')
+})
+
+export const GetProviderFeePreviewResponse = zod.object({
+  "laborAmount": zod.number().describe('The fee base amount (client price for Normal, labour amount for Direct)'),
+  "hasiFee": zod.number().describe('Hasi platform fee (before any founding-provider discount)'),
+  "providerReceives": zod.number().describe('Net amount the provider receives (laborAmount minus hasiFee, after any discount)'),
+  "foundingDiscount": zod.number().optional().describe('Founding-provider fee waiver amount (0 if not applicable)'),
+  "isFoundingProvider": zod.boolean().optional().describe('Whether the provider\'s founding-provider status is active')
 })
 
 
@@ -700,11 +728,42 @@ export const ListMyJobsResponseItem = zod.object({
   "foundingDiscount": zod.number().nullish(),
   "createdAt": zod.string(),
   "completedAt": zod.string().nullish(),
+  "proposedAppointmentAt": zod.string().nullish(),
+  "appointmentWindowEndAt": zod.string().nullish(),
+  "appointmentConfirmedAt": zod.string().nullish(),
+  "title": zod.string().nullish(),
   "statusHistory": zod.array(zod.object({
   "status": zod.string(),
   "statusLabel": zod.string(),
   "createdAt": zod.string()
-})).optional()
+})).optional(),
+  "request": zod.object({
+  "id": zod.string().optional(),
+  "requestNumber": zod.string().optional(),
+  "title": zod.string().nullish(),
+  "description": zod.string().optional(),
+  "categoryId": zod.string().optional(),
+  "categoryName": zod.string().nullish(),
+  "areaId": zod.string().optional(),
+  "areaName": zod.string().nullish(),
+  "preferredDate": zod.string().nullish(),
+  "isFlexibleDate": zod.boolean().optional(),
+  "isUrgent": zod.boolean().optional(),
+  "address": zod.string().nullish(),
+  "clarificationNotes": zod.string().nullish(),
+  "fullName": zod.string().optional(),
+  "email": zod.string().optional(),
+  "whatsapp": zod.string().optional()
+}).optional(),
+  "provider": zod.object({
+  "id": zod.string().optional(),
+  "displayName": zod.string().optional(),
+  "logoUrl": zod.string().nullish()
+}).optional(),
+  "quote": zod.object({
+  "quotePrice": zod.number().nullish(),
+  "notes": zod.string().nullish()
+}).nullish()
 })
 export const ListMyJobsResponse = zod.array(ListMyJobsResponseItem)
 
@@ -733,11 +792,42 @@ export const GetMyJobResponse = zod.object({
   "foundingDiscount": zod.number().nullish(),
   "createdAt": zod.string(),
   "completedAt": zod.string().nullish(),
+  "proposedAppointmentAt": zod.string().nullish(),
+  "appointmentWindowEndAt": zod.string().nullish(),
+  "appointmentConfirmedAt": zod.string().nullish(),
+  "title": zod.string().nullish(),
   "statusHistory": zod.array(zod.object({
   "status": zod.string(),
   "statusLabel": zod.string(),
   "createdAt": zod.string()
-})).optional()
+})).optional(),
+  "request": zod.object({
+  "id": zod.string().optional(),
+  "requestNumber": zod.string().optional(),
+  "title": zod.string().nullish(),
+  "description": zod.string().optional(),
+  "categoryId": zod.string().optional(),
+  "categoryName": zod.string().nullish(),
+  "areaId": zod.string().optional(),
+  "areaName": zod.string().nullish(),
+  "preferredDate": zod.string().nullish(),
+  "isFlexibleDate": zod.boolean().optional(),
+  "isUrgent": zod.boolean().optional(),
+  "address": zod.string().nullish(),
+  "clarificationNotes": zod.string().nullish(),
+  "fullName": zod.string().optional(),
+  "email": zod.string().optional(),
+  "whatsapp": zod.string().optional()
+}).optional(),
+  "provider": zod.object({
+  "id": zod.string().optional(),
+  "displayName": zod.string().optional(),
+  "logoUrl": zod.string().nullish()
+}).optional(),
+  "quote": zod.object({
+  "quotePrice": zod.number().nullish(),
+  "notes": zod.string().nullish()
+}).nullish()
 })
 
 
@@ -770,11 +860,42 @@ export const UpdateJobStatusResponse = zod.object({
   "foundingDiscount": zod.number().nullish(),
   "createdAt": zod.string(),
   "completedAt": zod.string().nullish(),
+  "proposedAppointmentAt": zod.string().nullish(),
+  "appointmentWindowEndAt": zod.string().nullish(),
+  "appointmentConfirmedAt": zod.string().nullish(),
+  "title": zod.string().nullish(),
   "statusHistory": zod.array(zod.object({
   "status": zod.string(),
   "statusLabel": zod.string(),
   "createdAt": zod.string()
-})).optional()
+})).optional(),
+  "request": zod.object({
+  "id": zod.string().optional(),
+  "requestNumber": zod.string().optional(),
+  "title": zod.string().nullish(),
+  "description": zod.string().optional(),
+  "categoryId": zod.string().optional(),
+  "categoryName": zod.string().nullish(),
+  "areaId": zod.string().optional(),
+  "areaName": zod.string().nullish(),
+  "preferredDate": zod.string().nullish(),
+  "isFlexibleDate": zod.boolean().optional(),
+  "isUrgent": zod.boolean().optional(),
+  "address": zod.string().nullish(),
+  "clarificationNotes": zod.string().nullish(),
+  "fullName": zod.string().optional(),
+  "email": zod.string().optional(),
+  "whatsapp": zod.string().optional()
+}).optional(),
+  "provider": zod.object({
+  "id": zod.string().optional(),
+  "displayName": zod.string().optional(),
+  "logoUrl": zod.string().nullish()
+}).optional(),
+  "quote": zod.object({
+  "quotePrice": zod.number().nullish(),
+  "notes": zod.string().nullish()
+}).nullish()
 })
 
 
@@ -810,11 +931,214 @@ export const MarkJobCompleteResponse = zod.object({
   "foundingDiscount": zod.number().nullish(),
   "createdAt": zod.string(),
   "completedAt": zod.string().nullish(),
+  "proposedAppointmentAt": zod.string().nullish(),
+  "appointmentWindowEndAt": zod.string().nullish(),
+  "appointmentConfirmedAt": zod.string().nullish(),
+  "title": zod.string().nullish(),
   "statusHistory": zod.array(zod.object({
   "status": zod.string(),
   "statusLabel": zod.string(),
   "createdAt": zod.string()
-})).optional()
+})).optional(),
+  "request": zod.object({
+  "id": zod.string().optional(),
+  "requestNumber": zod.string().optional(),
+  "title": zod.string().nullish(),
+  "description": zod.string().optional(),
+  "categoryId": zod.string().optional(),
+  "categoryName": zod.string().nullish(),
+  "areaId": zod.string().optional(),
+  "areaName": zod.string().nullish(),
+  "preferredDate": zod.string().nullish(),
+  "isFlexibleDate": zod.boolean().optional(),
+  "isUrgent": zod.boolean().optional(),
+  "address": zod.string().nullish(),
+  "clarificationNotes": zod.string().nullish(),
+  "fullName": zod.string().optional(),
+  "email": zod.string().optional(),
+  "whatsapp": zod.string().optional()
+}).optional(),
+  "provider": zod.object({
+  "id": zod.string().optional(),
+  "displayName": zod.string().optional(),
+  "logoUrl": zod.string().nullish()
+}).optional(),
+  "quote": zod.object({
+  "quotePrice": zod.number().nullish(),
+  "notes": zod.string().nullish()
+}).nullish()
+})
+
+
+/**
+ * @summary Provider proposes an appointment time
+ */
+export const ProposeAppointmentParams = zod.object({
+  "id": zod.coerce.string()
+})
+
+export const ProposeAppointmentBody = zod.object({
+  "startsAt": zod.string().optional(),
+  "endsAt": zod.string().nullish(),
+  "notes": zod.string().nullish()
+})
+
+export const ProposeAppointmentResponse = zod.object({
+  "id": zod.string(),
+  "jobNumber": zod.string(),
+  "requestId": zod.string(),
+  "requestNumber": zod.string().optional(),
+  "providerId": zod.string(),
+  "providerName": zod.string().optional(),
+  "customerName": zod.string().nullish(),
+  "categoryName": zod.string().optional(),
+  "areaName": zod.string().optional(),
+  "status": zod.string(),
+  "finalPrice": zod.number().nullish(),
+  "hasiFee": zod.number().nullish(),
+  "providerEarnings": zod.number().nullish(),
+  "foundingDiscount": zod.number().nullish(),
+  "createdAt": zod.string(),
+  "completedAt": zod.string().nullish(),
+  "proposedAppointmentAt": zod.string().nullish(),
+  "appointmentWindowEndAt": zod.string().nullish(),
+  "appointmentConfirmedAt": zod.string().nullish(),
+  "title": zod.string().nullish(),
+  "statusHistory": zod.array(zod.object({
+  "status": zod.string(),
+  "statusLabel": zod.string(),
+  "createdAt": zod.string()
+})).optional(),
+  "request": zod.object({
+  "id": zod.string().optional(),
+  "requestNumber": zod.string().optional(),
+  "title": zod.string().nullish(),
+  "description": zod.string().optional(),
+  "categoryId": zod.string().optional(),
+  "categoryName": zod.string().nullish(),
+  "areaId": zod.string().optional(),
+  "areaName": zod.string().nullish(),
+  "preferredDate": zod.string().nullish(),
+  "isFlexibleDate": zod.boolean().optional(),
+  "isUrgent": zod.boolean().optional(),
+  "address": zod.string().nullish(),
+  "clarificationNotes": zod.string().nullish(),
+  "fullName": zod.string().optional(),
+  "email": zod.string().optional(),
+  "whatsapp": zod.string().optional()
+}).optional(),
+  "provider": zod.object({
+  "id": zod.string().optional(),
+  "displayName": zod.string().optional(),
+  "logoUrl": zod.string().nullish()
+}).optional(),
+  "quote": zod.object({
+  "quotePrice": zod.number().nullish(),
+  "notes": zod.string().nullish()
+}).nullish()
+})
+
+
+/**
+ * @summary Provider marks an inspection job as complete
+ */
+export const MarkInspectionCompleteParams = zod.object({
+  "id": zod.coerce.string()
+})
+
+export const MarkInspectionCompleteBody = zod.object({
+  "outcome": zod.string().optional(),
+  "notes": zod.string().nullish()
+})
+
+export const MarkInspectionCompleteResponse = zod.object({
+  "id": zod.string(),
+  "jobNumber": zod.string(),
+  "requestId": zod.string(),
+  "requestNumber": zod.string().optional(),
+  "providerId": zod.string(),
+  "providerName": zod.string().optional(),
+  "customerName": zod.string().nullish(),
+  "categoryName": zod.string().optional(),
+  "areaName": zod.string().optional(),
+  "status": zod.string(),
+  "finalPrice": zod.number().nullish(),
+  "hasiFee": zod.number().nullish(),
+  "providerEarnings": zod.number().nullish(),
+  "foundingDiscount": zod.number().nullish(),
+  "createdAt": zod.string(),
+  "completedAt": zod.string().nullish(),
+  "proposedAppointmentAt": zod.string().nullish(),
+  "appointmentWindowEndAt": zod.string().nullish(),
+  "appointmentConfirmedAt": zod.string().nullish(),
+  "title": zod.string().nullish(),
+  "statusHistory": zod.array(zod.object({
+  "status": zod.string(),
+  "statusLabel": zod.string(),
+  "createdAt": zod.string()
+})).optional(),
+  "request": zod.object({
+  "id": zod.string().optional(),
+  "requestNumber": zod.string().optional(),
+  "title": zod.string().nullish(),
+  "description": zod.string().optional(),
+  "categoryId": zod.string().optional(),
+  "categoryName": zod.string().nullish(),
+  "areaId": zod.string().optional(),
+  "areaName": zod.string().nullish(),
+  "preferredDate": zod.string().nullish(),
+  "isFlexibleDate": zod.boolean().optional(),
+  "isUrgent": zod.boolean().optional(),
+  "address": zod.string().nullish(),
+  "clarificationNotes": zod.string().nullish(),
+  "fullName": zod.string().optional(),
+  "email": zod.string().optional(),
+  "whatsapp": zod.string().optional()
+}).optional(),
+  "provider": zod.object({
+  "id": zod.string().optional(),
+  "displayName": zod.string().optional(),
+  "logoUrl": zod.string().nullish()
+}).optional(),
+  "quote": zod.object({
+  "quotePrice": zod.number().nullish(),
+  "notes": zod.string().nullish()
+}).nullish()
+})
+
+
+/**
+ * @summary Get provider earnings statistics and job drilldown
+ */
+export const GetProviderEarningsQueryParams = zod.object({
+  "period": zod.coerce.string().optional(),
+  "year": zod.coerce.number().optional(),
+  "month": zod.coerce.number().optional()
+})
+
+export const GetProviderEarningsResponse = zod.object({
+  "periodStats": zod.object({
+  "totalToBePaidAwg": zod.number(),
+  "paidAwg": zod.number(),
+  "jobsCompletedCount": zod.number()
+}),
+  "lifetimeStats": zod.object({
+  "totalEarnedAwg": zod.number(),
+  "totalPaidJobs": zod.number(),
+  "averagePerPaidJobAwg": zod.number()
+}),
+  "jobs": zod.array(zod.object({
+  "id": zod.string(),
+  "source": zod.string(),
+  "jobNumber": zod.string(),
+  "service": zod.string().nullish(),
+  "completionDate": zod.string().nullish(),
+  "providerAmountAwg": zod.number(),
+  "hasiFeeAwg": zod.number(),
+  "paymentStatus": zod.string(),
+  "paidDate": zod.string().nullish(),
+  "category": zod.string().nullish()
+}))
 })
 
 
@@ -869,6 +1193,7 @@ export const ListMyReviewsResponseItem = zod.object({
   "id": zod.string(),
   "providerId": zod.string(),
   "jobId": zod.string().optional(),
+  "reviewType": zod.string().optional(),
   "overallRating": zod.number(),
   "qualityRating": zod.number().nullish(),
   "communicationRating": zod.number().nullish(),
@@ -902,6 +1227,7 @@ export const RespondToReviewResponse = zod.object({
   "id": zod.string(),
   "providerId": zod.string(),
   "jobId": zod.string().optional(),
+  "reviewType": zod.string().optional(),
   "overallRating": zod.number(),
   "qualityRating": zod.number().nullish(),
   "communicationRating": zod.number().nullish(),
@@ -1194,6 +1520,7 @@ export const CalculatePricingResponse = zod.object({
  */
 export const submitRequestBodyPreferredLanguageDefault = `en`;
 
+
 export const SubmitRequestBody = zod.object({
   "preferredLanguage": zod.string().default(submitRequestBodyPreferredLanguageDefault),
   "fullName": zod.string(),
@@ -1212,7 +1539,9 @@ export const SubmitRequestBody = zod.object({
   "inspectionAccepted": zod.boolean(),
   "budgetAwg": zod.number().nullish(),
   "uploadTokenIds": zod.array(zod.string()).optional().describe('Server-issued upload token IDs from POST \/api\/storage\/uploads\/request-url. Each token is validated, claimed atomically, and linked as a media row.'),
-  "agreeToTerms": zod.boolean()
+  "agreeToTerms": zod.boolean(),
+  "numAcUnits": zod.number().min(1).optional().describe('Number of air conditioning units. Required when categoryId is the Air Conditioning & Refrigeration category (cat-003). Must be a positive integer.'),
+  "acDetails": zod.string().optional().describe('Optional brand\/model information for AC jobs (e.g. \"LG 12000 BTU\").')
 })
 
 export const SubmitRequestResponse = zod.object({
@@ -1248,7 +1577,9 @@ export const GetRequestStatusResponse = zod.object({
   "whatsappMessage": zod.string().optional(),
   "comparisonAvailable": zod.boolean().optional(),
   "comparisonToken": zod.string().nullish(),
-  "selectedProviderName": zod.string().nullish()
+  "selectedProviderName": zod.string().nullish(),
+  "unreadChatMessages": zod.number().optional(),
+  "requestId": zod.string().optional()
 })
 
 
@@ -1295,6 +1626,58 @@ export const GetComparisonPageResponse = zod.object({
   "providerWhatsapp": zod.string().optional(),
   "providerEmail": zod.string().optional()
 }).optional()
+})
+
+
+/**
+ * @summary Customer confirms a proposed appointment
+ */
+export const ConfirmAppointmentParams = zod.object({
+  "token": zod.coerce.string()
+})
+
+export const ConfirmAppointmentResponse = zod.object({
+  "ok": zod.boolean().optional()
+})
+
+
+/**
+ * @summary Customer requests an appointment change
+ */
+export const RequestAppointmentChangeParams = zod.object({
+  "token": zod.coerce.string()
+})
+
+export const RequestAppointmentChangeBody = zod.object({
+  "message": zod.string().optional()
+})
+
+export const RequestAppointmentChangeResponse = zod.object({
+  "ok": zod.boolean().optional()
+})
+
+
+/**
+ * @summary Customer declines an inspection provider
+ */
+export const DeclineInspectionProviderParams = zod.object({
+  "token": zod.coerce.string()
+})
+
+export const DeclineInspectionProviderResponse = zod.object({
+  "ok": zod.boolean().optional()
+})
+
+
+/**
+ * @summary Customer requests more provider options
+ */
+export const RequestMoreProvidersParams = zod.object({
+  "token": zod.coerce.string()
+})
+
+export const RequestMoreProvidersResponse = zod.object({
+  "ok": zod.boolean().optional()
 })
 
 
@@ -1426,6 +1809,7 @@ export const SubmitReviewResponse = zod.object({
   "id": zod.string(),
   "providerId": zod.string(),
   "jobId": zod.string().optional(),
+  "reviewType": zod.string().optional(),
   "overallRating": zod.number(),
   "qualityRating": zod.number().nullish(),
   "communicationRating": zod.number().nullish(),
@@ -1444,6 +1828,25 @@ export const SubmitReviewResponse = zod.object({
 
 
 /**
+ * @summary Get latest public reviews across all providers for the landing page
+ */
+export const GetRecentReviewsResponse = zod.object({
+  "reviews": zod.array(zod.object({
+  "id": zod.string(),
+  "reviewType": zod.string().optional(),
+  "overallRating": zod.number(),
+  "reviewText": zod.string().nullish(),
+  "reviewerFirstName": zod.string().nullish(),
+  "allowFirstName": zod.boolean().optional(),
+  "createdAt": zod.string().optional(),
+  "providerId": zod.string().optional(),
+  "providerName": zod.string().nullish(),
+  "providerSlug": zod.string().nullish()
+})).optional()
+})
+
+
+/**
  * @summary Get public reviews for a provider
  */
 export const ListProviderReviewsParams = zod.object({
@@ -1455,6 +1858,7 @@ export const ListProviderReviewsResponse = zod.object({
   "id": zod.string(),
   "providerId": zod.string(),
   "jobId": zod.string().optional(),
+  "reviewType": zod.string().optional(),
   "overallRating": zod.number(),
   "qualityRating": zod.number().nullish(),
   "communicationRating": zod.number().nullish(),
@@ -1476,6 +1880,62 @@ export const ListProviderReviewsResponse = zod.object({
 
 
 /**
+ * @summary Get Hasi Assist feature flags / settings
+ */
+export const GetHasiAssistSettingsResponse = zod.object({
+  "assistEnabled": zod.boolean().optional(),
+  "assistJobEnabled": zod.boolean().optional(),
+  "assistProviderEnabled": zod.boolean().optional(),
+  "assistCompletionEnabled": zod.boolean().optional(),
+  "assistTranslationEnabled": zod.boolean().optional()
+})
+
+
+/**
+ * @summary AI-generate a job description draft from raw notes
+ */
+export const HasiAssistJobDraftBody = zod.object({
+  "text": zod.string().optional(),
+  "sanitizedText": zod.string().nullish(),
+  "previewToken": zod.string().nullish(),
+  "relatedRecordId": zod.string().nullish(),
+  "confirmed": zod.boolean().optional()
+})
+
+export const HasiAssistJobDraftResponse = zod.object({
+  "requiresConfirmation": zod.boolean().optional(),
+  "sanitizedText": zod.string().nullish(),
+  "previewToken": zod.string().nullish(),
+  "redactedTypes": zod.array(zod.string()).optional(),
+  "changes": zod.array(zod.string()).optional(),
+  "draft": zod.object({
+  "title": zod.string().optional(),
+  "description": zod.string().optional(),
+  "keyTasks": zod.array(zod.string()).optional(),
+  "propertyName": zod.string().nullish()
+}).nullish(),
+  "title": zod.string().nullish(),
+  "description": zod.string().nullish(),
+  "keyTasks": zod.array(zod.string()).optional(),
+  "propertyName": zod.string().nullish(),
+  "eventId": zod.string().nullish()
+})
+
+
+/**
+ * @summary Record user approval of a Hasi Assist AI output
+ */
+export const HasiAssistRecordApprovalBody = zod.object({
+  "eventId": zod.string(),
+  "finalApprovedText": zod.string()
+})
+
+export const HasiAssistRecordApprovalResponse = zod.object({
+  "ok": zod.boolean().optional()
+})
+
+
+/**
  * @summary Admin dashboard overview metrics
  */
 export const GetAdminOverviewResponse = zod.object({
@@ -1487,6 +1947,8 @@ export const GetAdminOverviewResponse = zod.object({
   "confirmationsPending": zod.number(),
   "disputes": zod.number(),
   "whatsappPending": zod.number(),
+  "directWhatsappPending": zod.number().optional(),
+  "appointmentsThisWeek": zod.number().optional(),
   "pendingProviderBalanceAwg": zod.number(),
   "overdueStatements": zod.number(),
   "completedJobs": zod.number(),
@@ -1733,6 +2195,7 @@ export const GetMatchingSuggestionsResponseItem = zod.object({
   "provider": zod.object({
   "id": zod.string(),
   "userId": zod.string().nullish(),
+  "profileSlug": zod.string().nullish(),
   "isCompany": zod.boolean().optional(),
   "legalName": zod.string().nullish(),
   "displayName": zod.string(),
@@ -1779,6 +2242,7 @@ export const GetMatchingSuggestionsResponseItem = zod.object({
   "quotesFromPhotos": zod.boolean().optional(),
   "isFoundingProvider": zod.boolean().optional(),
   "foundingJobsRemaining": zod.number().optional(),
+  "isHiddenFromDirectory": zod.boolean().optional(),
   "workPhotos": zod.array(zod.object({
   "id": zod.string(),
   "url": zod.string(),
@@ -1974,6 +2438,7 @@ export const AdminListProvidersResponse = zod.object({
   "completedJobsCount": zod.number().optional(),
   "pendingBalanceAwg": zod.number().optional(),
   "isPaused": zod.boolean().optional(),
+  "isHiddenFromDirectory": zod.boolean().optional(),
   "createdAt": zod.string()
 })),
   "total": zod.number(),
@@ -2008,6 +2473,7 @@ export const AdminGetProviderResponse = zod.object({
   "completedJobsCount": zod.number().optional(),
   "pendingBalanceAwg": zod.number().optional(),
   "isPaused": zod.boolean().optional(),
+  "isHiddenFromDirectory": zod.boolean().optional(),
   "createdAt": zod.string()
 })
 
@@ -2044,6 +2510,7 @@ export const AdminUpdateProviderStatusResponse = zod.object({
   "completedJobsCount": zod.number().optional(),
   "pendingBalanceAwg": zod.number().optional(),
   "isPaused": zod.boolean().optional(),
+  "isHiddenFromDirectory": zod.boolean().optional(),
   "createdAt": zod.string()
 })
 
@@ -2084,7 +2551,92 @@ export const AdminUpdateProviderBadgesResponse = zod.object({
   "completedJobsCount": zod.number().optional(),
   "pendingBalanceAwg": zod.number().optional(),
   "isPaused": zod.boolean().optional(),
+  "isHiddenFromDirectory": zod.boolean().optional(),
   "createdAt": zod.string()
+})
+
+
+/**
+ * @summary Admin toggle whether a provider appears in the public directory
+ */
+export const AdminUpdateProviderDirectoryVisibilityParams = zod.object({
+  "id": zod.coerce.string()
+})
+
+export const AdminUpdateProviderDirectoryVisibilityBody = zod.object({
+  "hidden": zod.boolean()
+})
+
+export const AdminUpdateProviderDirectoryVisibilityResponse = zod.object({
+  "isHiddenFromDirectory": zod.boolean().optional()
+})
+
+
+/**
+ * @summary Admin get single job detail
+ */
+export const GetAdminJobParams = zod.object({
+  "id": zod.coerce.string()
+})
+
+export const GetAdminJobResponse = zod.object({
+  "id": zod.string(),
+  "jobNumber": zod.string(),
+  "requestId": zod.string(),
+  "providerId": zod.string(),
+  "status": zod.string(),
+  "finalPrice": zod.number().nullish(),
+  "createdAt": zod.string(),
+  "proposedAppointmentAt": zod.string().nullish(),
+  "appointmentWindowEndAt": zod.string().nullish(),
+  "appointmentConfirmedAt": zod.string().nullish(),
+  "request": zod.object({
+  "id": zod.string(),
+  "requestNumber": zod.string(),
+  "title": zod.string().nullish(),
+  "description": zod.string(),
+  "categoryId": zod.string(),
+  "categoryName": zod.string().nullish(),
+  "areaId": zod.string(),
+  "areaName": zod.string().nullish(),
+  "preferredDate": zod.string().nullish(),
+  "isFlexibleDate": zod.boolean(),
+  "isUrgent": zod.boolean(),
+  "address": zod.string().nullish(),
+  "clarificationNotes": zod.string().nullish(),
+  "fullName": zod.string(),
+  "email": zod.string(),
+  "whatsapp": zod.string()
+}),
+  "provider": zod.object({
+  "id": zod.string(),
+  "displayName": zod.string(),
+  "logoUrl": zod.string().nullish()
+}),
+  "quote": zod.object({
+  "quotePrice": zod.number().nullish(),
+  "notes": zod.string().nullish()
+}).nullish()
+})
+
+
+/**
+ * @summary Get confirmed appointments for the current week
+ */
+export const GetThisWeekAppointmentsResponse = zod.object({
+  "weekStart": zod.string().optional(),
+  "weekEnd": zod.string().optional(),
+  "items": zod.array(zod.object({
+  "id": zod.string(),
+  "jobNumber": zod.string().optional(),
+  "status": zod.string().optional(),
+  "proposedAppointmentAt": zod.string(),
+  "appointmentWindowEndAt": zod.string().nullish(),
+  "providerName": zod.string().optional(),
+  "requestNumber": zod.string().optional(),
+  "title": zod.string().nullish(),
+  "customerName": zod.string().nullish()
+})).optional()
 })
 
 
@@ -2092,13 +2644,16 @@ export const AdminUpdateProviderBadgesResponse = zod.object({
  * @summary Admin list all jobs
  */
 export const adminListJobsQueryPageDefault = 1;
+export const adminListJobsQueryLimitDefault = 25;
 
 export const AdminListJobsQueryParams = zod.object({
   "status": zod.coerce.string().optional(),
-  "page": zod.coerce.number().default(adminListJobsQueryPageDefault)
+  "page": zod.coerce.number().default(adminListJobsQueryPageDefault),
+  "limit": zod.coerce.number().default(adminListJobsQueryLimitDefault)
 })
 
-export const AdminListJobsResponseItem = zod.object({
+export const AdminListJobsResponse = zod.object({
+  "items": zod.array(zod.object({
   "id": zod.string(),
   "jobNumber": zod.string(),
   "requestId": zod.string(),
@@ -2115,13 +2670,47 @@ export const AdminListJobsResponseItem = zod.object({
   "foundingDiscount": zod.number().nullish(),
   "createdAt": zod.string(),
   "completedAt": zod.string().nullish(),
+  "proposedAppointmentAt": zod.string().nullish(),
+  "appointmentWindowEndAt": zod.string().nullish(),
+  "appointmentConfirmedAt": zod.string().nullish(),
+  "title": zod.string().nullish(),
   "statusHistory": zod.array(zod.object({
   "status": zod.string(),
   "statusLabel": zod.string(),
   "createdAt": zod.string()
-})).optional()
+})).optional(),
+  "request": zod.object({
+  "id": zod.string().optional(),
+  "requestNumber": zod.string().optional(),
+  "title": zod.string().nullish(),
+  "description": zod.string().optional(),
+  "categoryId": zod.string().optional(),
+  "categoryName": zod.string().nullish(),
+  "areaId": zod.string().optional(),
+  "areaName": zod.string().nullish(),
+  "preferredDate": zod.string().nullish(),
+  "isFlexibleDate": zod.boolean().optional(),
+  "isUrgent": zod.boolean().optional(),
+  "address": zod.string().nullish(),
+  "clarificationNotes": zod.string().nullish(),
+  "fullName": zod.string().optional(),
+  "email": zod.string().optional(),
+  "whatsapp": zod.string().optional()
+}).optional(),
+  "provider": zod.object({
+  "id": zod.string().optional(),
+  "displayName": zod.string().optional(),
+  "logoUrl": zod.string().nullish()
+}).optional(),
+  "quote": zod.object({
+  "quotePrice": zod.number().nullish(),
+  "notes": zod.string().nullish()
+}).nullish()
+})).optional(),
+  "total": zod.number().optional(),
+  "page": zod.number().optional(),
+  "limit": zod.number().optional()
 })
-export const AdminListJobsResponse = zod.array(AdminListJobsResponseItem)
 
 
 /**
@@ -2153,11 +2742,42 @@ export const AdminConfirmJobResponse = zod.object({
   "foundingDiscount": zod.number().nullish(),
   "createdAt": zod.string(),
   "completedAt": zod.string().nullish(),
+  "proposedAppointmentAt": zod.string().nullish(),
+  "appointmentWindowEndAt": zod.string().nullish(),
+  "appointmentConfirmedAt": zod.string().nullish(),
+  "title": zod.string().nullish(),
   "statusHistory": zod.array(zod.object({
   "status": zod.string(),
   "statusLabel": zod.string(),
   "createdAt": zod.string()
-})).optional()
+})).optional(),
+  "request": zod.object({
+  "id": zod.string().optional(),
+  "requestNumber": zod.string().optional(),
+  "title": zod.string().nullish(),
+  "description": zod.string().optional(),
+  "categoryId": zod.string().optional(),
+  "categoryName": zod.string().nullish(),
+  "areaId": zod.string().optional(),
+  "areaName": zod.string().nullish(),
+  "preferredDate": zod.string().nullish(),
+  "isFlexibleDate": zod.boolean().optional(),
+  "isUrgent": zod.boolean().optional(),
+  "address": zod.string().nullish(),
+  "clarificationNotes": zod.string().nullish(),
+  "fullName": zod.string().optional(),
+  "email": zod.string().optional(),
+  "whatsapp": zod.string().optional()
+}).optional(),
+  "provider": zod.object({
+  "id": zod.string().optional(),
+  "displayName": zod.string().optional(),
+  "logoUrl": zod.string().nullish()
+}).optional(),
+  "quote": zod.object({
+  "quotePrice": zod.number().nullish(),
+  "notes": zod.string().nullish()
+}).nullish()
 })
 
 
@@ -2174,6 +2794,7 @@ export const AdminListReviewsResponseItem = zod.object({
   "id": zod.string(),
   "providerId": zod.string(),
   "jobId": zod.string().optional(),
+  "reviewType": zod.string().optional(),
   "overallRating": zod.number(),
   "qualityRating": zod.number().nullish(),
   "communicationRating": zod.number().nullish(),
@@ -2208,6 +2829,7 @@ export const AdminModerateReviewResponse = zod.object({
   "id": zod.string(),
   "providerId": zod.string(),
   "jobId": zod.string().optional(),
+  "reviewType": zod.string().optional(),
   "overallRating": zod.number(),
   "qualityRating": zod.number().nullish(),
   "communicationRating": zod.number().nullish(),

@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { AdminLayout } from '@/components/admin-layout';
-import { useGetAdminJobs } from '@workspace/api-client-react';
+import { useAdminListJobs as useGetAdminJobs } from '@workspace/api-client-react';
 import { Link } from 'wouter';
 import { Card, CardContent } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
@@ -117,7 +117,7 @@ export default function AdminJobsPage() {
                 <Loader2 className="h-5 w-5 animate-spin" />
                 <span className="text-sm">Loading jobs…</span>
               </div>
-            ) : !data?.items.length ? (
+            ) : !data?.items?.length ? (
               <div className="flex flex-col items-center justify-center py-20 gap-3 text-muted-foreground">
                 <Briefcase className="h-10 w-10 opacity-30" />
                 <p className="text-sm">No jobs found</p>
@@ -163,9 +163,9 @@ export default function AdminJobsPage() {
                         </td>
                         <td className="px-4 py-4">
                           <AppointmentCell
-                            proposedAt={job.proposedAppointmentAt}
-                            windowEndAt={job.appointmentWindowEndAt}
-                            confirmedAt={job.appointmentConfirmedAt}
+                            proposedAt={job.proposedAppointmentAt ?? null}
+                            windowEndAt={job.appointmentWindowEndAt ?? null}
+                            confirmedAt={job.appointmentConfirmedAt ?? null}
                           />
                         </td>
                         <td className="px-4 py-4">

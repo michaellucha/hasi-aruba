@@ -592,14 +592,14 @@ export default function AdminDirectPage() {
                 )}
 
                 {/* Draft approval panel */}
-                {assistStep === 'drafting' && draftResult && (
+                {assistStep === 'drafting' && draftResult && draftResult.draft && (
                   <DraftApprovalPanel
                     draft={{
-                      title: draftResult.draft.title,
-                      description: draftResult.draft.description,
-                      keyTasks: draftResult.draft.keyTasks,
+                      title: draftResult.draft.title ?? '',
+                      description: draftResult.draft.description ?? '',
+                      keyTasks: draftResult.draft.keyTasks ?? [],
                     }}
-                    sanitizedText={draftResult.sanitizedText}
+                    sanitizedText={draftResult.sanitizedText ?? ''}
                     onApprove={handleApprove}
                     onTryAgain={handleOrganize}
                     onDiscard={() => setAssistStep('idle')}
@@ -852,7 +852,7 @@ export default function AdminDirectPage() {
                   value={form.adminNotes}
                   onChange={e => setForm(f => ({ ...f, adminNotes: e.target.value }))}
                 />
-                {assistStep === 'done' && draftResult?.draft.keyTasks.length ? (
+                {assistStep === 'done' && draftResult?.draft?.keyTasks?.length ? (
                   <p className="text-[11px] text-[var(--hasi-turquoise)] mt-0.5 flex items-center gap-1">
                     <Sparkles className="h-3 w-3" /> Technician instructions from Hasi Assist
                   </p>

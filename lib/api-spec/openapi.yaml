@@ -533,6 +533,94 @@ paths:
               schema:
                 $ref: "#/components/schemas/Job"
 
+  /provider/jobs/{id}/appointment/propose:
+    post:
+      operationId: proposeAppointment
+      tags: [providers]
+      summary: Provider proposes an appointment time
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                startsAt:
+                  type: string
+                endsAt:
+                  type: ["string", "null"]
+                notes:
+                  type: ["string", "null"]
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Job"
+
+  /provider/jobs/{id}/mark-inspection-complete:
+    post:
+      operationId: markInspectionComplete
+      tags: [providers]
+      summary: Provider marks an inspection job as complete
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                outcome:
+                  type: string
+                notes:
+                  type: ["string", "null"]
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Job"
+
+  /provider/earnings:
+    get:
+      operationId: getProviderEarnings
+      tags: [providers]
+      summary: Get provider earnings statistics and job drilldown
+      parameters:
+        - name: period
+          in: query
+          schema:
+            type: string
+        - name: year
+          in: query
+          schema:
+            type: number
+        - name: month
+          in: query
+          schema:
+            type: number
+      responses:
+        "200":
+          description: Earnings data
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ProviderEarnings"
+
   /provider/balance:
     get:
       operationId: getMyBalance
@@ -776,6 +864,107 @@ paths:
         "404":
           description: Not found
 
+  /requests/status/{token}/appointment/confirm:
+    post:
+      operationId: confirmAppointment
+      tags: [requests]
+      summary: Customer confirms a proposed appointment
+      parameters:
+        - name: token
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+                additionalProperties: false
+
+  /requests/status/{token}/appointment/request-change:
+    post:
+      operationId: requestAppointmentChange
+      tags: [requests]
+      summary: Customer requests an appointment change
+      parameters:
+        - name: token
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                message:
+                  type: string
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+                additionalProperties: false
+
+  /requests/comparison/{token}/decline-inspection-provider:
+    post:
+      operationId: declineInspectionProvider
+      tags: [requests]
+      summary: Customer declines an inspection provider
+      parameters:
+        - name: token
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+                additionalProperties: false
+
+  /requests/comparison/{token}/request-more-providers:
+    post:
+      operationId: requestMoreProviders
+      tags: [requests]
+      summary: Customer requests more provider options
+      parameters:
+        - name: token
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+                additionalProperties: false
+
   /requests/comparison/{token}/select:
     post:
       operationId: selectProvider
@@ -886,6 +1075,19 @@ paths:
                 $ref: "#/components/schemas/Review"
 
   # ─── PUBLIC REVIEWS ────────────────────────────────────────────
+  /providers/recent-reviews:
+    get:
+      operationId: getRecentReviews
+      tags: [providers, reviews]
+      summary: Get latest public reviews across all providers for the landing page
+      responses:
+        "200":
+          description: Recent reviews
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RecentReviewsResponse"
+
   /providers/{id}/reviews:
     get:
       operationId: listProviderReviews
@@ -904,6 +1106,68 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ReviewListResponse"
+
+  # ─── HASI ASSIST ────────────────────────────────────────────────
+  /hasi-assist/settings:
+    get:
+      operationId: getHasiAssistSettings
+      tags: [hasi-assist]
+      summary: Get Hasi Assist feature flags / settings
+      responses:
+        "200":
+          description: Settings
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/HasiAssistSettings"
+
+  /hasi-assist/job-draft:
+    post:
+      operationId: hasiAssistJobDraft
+      tags: [hasi-assist]
+      summary: AI-generate a job description draft from raw notes
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/HasiAssistJobDraftInput"
+      responses:
+        "200":
+          description: Sanitize preview or final draft result
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/HasiAssistJobDraftResult"
+
+  /hasi-assist/record-approval:
+    post:
+      operationId: hasiAssistRecordApproval
+      tags: [hasi-assist]
+      summary: Record user approval of a Hasi Assist AI output
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [eventId, finalApprovedText]
+              properties:
+                eventId:
+                  type: string
+                finalApprovedText:
+                  type: string
+      responses:
+        "200":
+          description: Approval recorded
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+                additionalProperties: false
 
   # ─── ADMIN ─────────────────────────────────────────────────────
   /admin/overview:
@@ -1186,6 +1450,38 @@ paths:
                   isHiddenFromDirectory:
                     type: boolean
 
+  /admin/jobs/{id}:
+    get:
+      operationId: getAdminJob
+      tags: [admin]
+      summary: Admin get single job detail
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Job detail
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AdminJobDetail"
+
+  /admin/appointments/this-week:
+    get:
+      operationId: getThisWeekAppointments
+      tags: [admin]
+      summary: Get confirmed appointments for the current week
+      responses:
+        "200":
+          description: Appointments
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/WeeklyAppointmentsResponse"
+
   /admin/jobs:
     get:
       operationId: adminListJobs
@@ -1201,15 +1497,18 @@ paths:
           schema:
             type: number
             default: 1
+        - name: limit
+          in: query
+          schema:
+            type: number
+            default: 25
       responses:
         "200":
           description: Jobs
           content:
             application/json:
               schema:
-                type: array
-                items:
-                  $ref: "#/components/schemas/Job"
+                $ref: "#/components/schemas/AdminJobsListResponse"
 
   /admin/jobs/{id}/confirm:
     post:
@@ -1635,6 +1934,8 @@ components:
         id:
           type: string
         userId:
+          type: ["string", "null"]
+        profileSlug:
           type: ["string", "null"]
         isCompany:
           type: boolean
@@ -2161,6 +2462,8 @@ components:
           type: string
         jobId:
           type: string
+        reviewType:
+          type: string
         overallRating:
           type: number
         qualityRating:
@@ -2293,10 +2596,70 @@ components:
           type: string
         completedAt:
           type: ["string", "null"]
+        proposedAppointmentAt:
+          type: ["string", "null"]
+        appointmentWindowEndAt:
+          type: ["string", "null"]
+        appointmentConfirmedAt:
+          type: ["string", "null"]
+        title:
+          type: ["string", "null"]
         statusHistory:
           type: array
           items:
             $ref: "#/components/schemas/StatusHistoryEntry"
+        request:
+          type: object
+          properties:
+            id:
+              type: string
+            requestNumber:
+              type: string
+            title:
+              type: ["string", "null"]
+            description:
+              type: string
+            categoryId:
+              type: string
+            categoryName:
+              type: ["string", "null"]
+            areaId:
+              type: string
+            areaName:
+              type: ["string", "null"]
+            preferredDate:
+              type: ["string", "null"]
+            isFlexibleDate:
+              type: boolean
+            isUrgent:
+              type: boolean
+            address:
+              type: ["string", "null"]
+            clarificationNotes:
+              type: ["string", "null"]
+            fullName:
+              type: string
+            email:
+              type: string
+            whatsapp:
+              type: string
+        provider:
+          type: object
+          properties:
+            id:
+              type: string
+            displayName:
+              type: string
+            logoUrl:
+              type: ["string", "null"]
+        quote:
+          type: object
+          nullable: true
+          properties:
+            quotePrice:
+              type: ["number", "null"]
+            notes:
+              type: ["string", "null"]
 
     JobStatusUpdate:
       type: object
@@ -2530,6 +2893,61 @@ components:
         notes:
           type: string
 
+    # ─── EARNINGS DASHBOARD ───────────────────────────────────────
+    EarningsJob:
+      type: object
+      required: [id, source, jobNumber, providerAmountAwg, hasiFeeAwg, paymentStatus]
+      properties:
+        id:
+          type: string
+        source:
+          type: string
+        jobNumber:
+          type: string
+        service:
+          type: ["string", "null"]
+        completionDate:
+          type: ["string", "null"]
+        providerAmountAwg:
+          type: number
+        hasiFeeAwg:
+          type: number
+        paymentStatus:
+          type: string
+        paidDate:
+          type: ["string", "null"]
+        category:
+          type: ["string", "null"]
+
+    ProviderEarnings:
+      type: object
+      required: [periodStats, lifetimeStats, jobs]
+      properties:
+        periodStats:
+          type: object
+          required: [totalToBePaidAwg, paidAwg, jobsCompletedCount]
+          properties:
+            totalToBePaidAwg:
+              type: number
+            paidAwg:
+              type: number
+            jobsCompletedCount:
+              type: number
+        lifetimeStats:
+          type: object
+          required: [totalEarnedAwg, totalPaidJobs, averagePerPaidJobAwg]
+          properties:
+            totalEarnedAwg:
+              type: number
+            totalPaidJobs:
+              type: number
+            averagePerPaidJobAwg:
+              type: number
+        jobs:
+          type: array
+          items:
+            $ref: "#/components/schemas/EarningsJob"
+
     # ─── BALANCES & STATEMENTS ────────────────────────────────────
     ProviderBalance:
       type: object
@@ -2640,6 +3058,10 @@ components:
         disputes:
           type: number
         whatsappPending:
+          type: number
+        directWhatsappPending:
+          type: number
+        appointmentsThisWeek:
           type: number
         pendingProviderBalanceAwg:
           type: number
@@ -3024,3 +3446,254 @@ components:
           type: string
         createdAt:
           type: string
+
+    AdminJobDetail:
+      type: object
+      required: [id, jobNumber, requestId, providerId, status, createdAt, request, provider]
+      properties:
+        id:
+          type: string
+        jobNumber:
+          type: string
+        requestId:
+          type: string
+        providerId:
+          type: string
+        status:
+          type: string
+        finalPrice:
+          type: ["number", "null"]
+        createdAt:
+          type: string
+        proposedAppointmentAt:
+          type: ["string", "null"]
+        appointmentWindowEndAt:
+          type: ["string", "null"]
+        appointmentConfirmedAt:
+          type: ["string", "null"]
+        request:
+          type: object
+          required: [id, requestNumber, description, categoryId, areaId, isFlexibleDate, isUrgent, fullName, email, whatsapp]
+          properties:
+            id:
+              type: string
+            requestNumber:
+              type: string
+            title:
+              type: ["string", "null"]
+            description:
+              type: string
+            categoryId:
+              type: string
+            categoryName:
+              type: ["string", "null"]
+            areaId:
+              type: string
+            areaName:
+              type: ["string", "null"]
+            preferredDate:
+              type: ["string", "null"]
+            isFlexibleDate:
+              type: boolean
+            isUrgent:
+              type: boolean
+            address:
+              type: ["string", "null"]
+            clarificationNotes:
+              type: ["string", "null"]
+            fullName:
+              type: string
+            email:
+              type: string
+            whatsapp:
+              type: string
+        provider:
+          type: object
+          required: [id, displayName]
+          properties:
+            id:
+              type: string
+            displayName:
+              type: string
+            logoUrl:
+              type: ["string", "null"]
+        quote:
+          type: object
+          nullable: true
+          properties:
+            quotePrice:
+              type: ["number", "null"]
+            notes:
+              type: ["string", "null"]
+
+    WeeklyAppointmentsResponse:
+      type: object
+      properties:
+        weekStart:
+          type: string
+        weekEnd:
+          type: string
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/WeeklyAppointment"
+
+    WeeklyAppointment:
+      type: object
+      required: [id, proposedAppointmentAt]
+      properties:
+        id:
+          type: string
+        jobNumber:
+          type: string
+        status:
+          type: string
+        proposedAppointmentAt:
+          type: string
+        appointmentWindowEndAt:
+          type: ["string", "null"]
+        providerName:
+          type: string
+        requestNumber:
+          type: string
+        title:
+          type: ["string", "null"]
+        customerName:
+          type: ["string", "null"]
+
+    AdminJobsListResponse:
+      type: object
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/Job"
+        total:
+          type: number
+        page:
+          type: number
+        limit:
+          type: number
+
+    RecentReview:
+      type: object
+      required: [id, overallRating]
+      properties:
+        id:
+          type: string
+        reviewType:
+          type: string
+        overallRating:
+          type: number
+        reviewText:
+          type: ["string", "null"]
+        reviewerFirstName:
+          type: ["string", "null"]
+        allowFirstName:
+          type: boolean
+        createdAt:
+          type: string
+        providerId:
+          type: string
+        providerName:
+          type: ["string", "null"]
+        providerSlug:
+          type: ["string", "null"]
+
+    RecentReviewsResponse:
+      type: object
+      properties:
+        reviews:
+          type: array
+          items:
+            $ref: "#/components/schemas/RecentReview"
+
+    HasiAssistSettings:
+      type: object
+      properties:
+        assistEnabled:
+          type: boolean
+        assistJobEnabled:
+          type: boolean
+        assistProviderEnabled:
+          type: boolean
+        assistCompletionEnabled:
+          type: boolean
+        assistTranslationEnabled:
+          type: boolean
+
+    HasiAssistJobDraftInput:
+      type: object
+      properties:
+        text:
+          type: string
+        sanitizedText:
+          type: ["string", "null"]
+        previewToken:
+          type: ["string", "null"]
+        relatedRecordId:
+          type: ["string", "null"]
+        confirmed:
+          type: boolean
+
+    HasiAssistSanitizePreview:
+      type: object
+      properties:
+        requiresConfirmation:
+          type: boolean
+        sanitizedText:
+          type: string
+        previewToken:
+          type: string
+        redactedTypes:
+          type: array
+          items:
+            type: string
+        changes:
+          type: array
+          items:
+            type: string
+
+    HasiAssistJobDraftResult:
+      type: object
+      properties:
+        requiresConfirmation:
+          type: boolean
+        sanitizedText:
+          type: ["string", "null"]
+        previewToken:
+          type: ["string", "null"]
+        redactedTypes:
+          type: array
+          items:
+            type: string
+        changes:
+          type: array
+          items:
+            type: string
+        draft:
+          type: object
+          nullable: true
+          properties:
+            title:
+              type: string
+            description:
+              type: string
+            keyTasks:
+              type: array
+              items:
+                type: string
+            propertyName:
+              type: ["string", "null"]
+        title:
+          type: ["string", "null"]
+        description:
+          type: ["string", "null"]
+        keyTasks:
+          type: array
+          items:
+            type: string
+        propertyName:
+          type: ["string", "null"]
+        eventId:
+          type: ["string", "null"]

@@ -21,6 +21,8 @@ import type {
 
 import type {
   AdminJobConfirmInput,
+  AdminJobDetail,
+  AdminJobsListResponse,
   AdminListJobsParams,
   AdminListProvidersParams,
   AdminListRequestsParams,
@@ -33,6 +35,8 @@ import type {
   AdminRequestDetail,
   AdminRequestListResponse,
   AdminRequestStatusUpdate,
+  AdminUpdateProviderDirectoryVisibility200,
+  AdminUpdateProviderDirectoryVisibilityBody,
   Area,
   AreaInput,
   AuditLogListResponse,
@@ -41,9 +45,19 @@ import type {
   ComparisonPage,
   CompletionConfirmation,
   CompletionConfirmationInput,
+  ConfirmAppointment200,
   CustomerRequestStatus,
+  DeclineInspectionProvider200,
   EmailOutboxEntry,
   ErrorResponse,
+  FeePreviewResponse,
+  GetProviderEarningsParams,
+  GetProviderFeePreviewParams,
+  HasiAssistJobDraftInput,
+  HasiAssistJobDraftResult,
+  HasiAssistRecordApproval200,
+  HasiAssistRecordApprovalBody,
+  HasiAssistSettings,
   HealthStatus,
   Invoice,
   InvoiceInput,
@@ -54,6 +68,7 @@ import type {
   ListAuditLogsParams,
   ListMyJobsParams,
   ListProvidersParams,
+  MarkInspectionCompleteBody,
   MatchSuggestion,
   PlatformSettings,
   PlatformSettingsUpdate,
@@ -61,9 +76,11 @@ import type {
   PricingResult,
   PricingTier,
   PricingTiersInput,
+  ProposeAppointmentBody,
   ProviderApplicationInput,
   ProviderBadgeUpdate,
   ProviderBalance,
+  ProviderEarnings,
   ProviderInvite,
   ProviderInviteInput,
   ProviderListResponse,
@@ -74,6 +91,10 @@ import type {
   ProviderResponseInput,
   ProviderSelectionInput,
   PublishComparisonInput,
+  RecentReviewsResponse,
+  RequestAppointmentChange200,
+  RequestAppointmentChangeBody,
+  RequestMoreProviders200,
   RequestUploadUrlBody,
   RequestUploadUrlResponse,
   Review,
@@ -87,29 +108,9 @@ import type {
   Statement,
   StatementGenerationResult,
   StatementPaidInput,
+  WeeklyAppointmentsResponse,
   WhatsappMarkSentInput,
-  WhatsappQueueItem,
-  HasiAssistSettings,
-  HasiAssistJobDraftInput,
-  HasiAssistJobDraftResult,
-  HasiAssistProviderResponseInput,
-  HasiAssistProviderResponseResult,
-  HasiAssistInspectionResponseInput,
-  HasiAssistInspectionResponseResult,
-  HasiAssistProgressUpdateInput,
-  HasiAssistProgressUpdateResult,
-  HasiAssistDelayUpdateInput,
-  HasiAssistDelayUpdateResult,
-  HasiAssistCompletionDescriptionInput,
-  HasiAssistCompletionDescriptionResult,
-  HasiAssistInvoiceDescriptionInput,
-  HasiAssistInvoiceDescriptionResult,
-  HasiAssistTranslateInput,
-  HasiAssistTranslateResult,
-  HasiAssistRecordApprovalInput,
-  HasiAssistSanitizePreview,
-  GetProviderFeePreviewParams,
-  FeePreviewResponse
+  WhatsappQueueItem
 } from './api.schemas';
 
 import { customFetch } from '../custom-fetch';
@@ -1343,56 +1344,89 @@ export function useGetProviderDashboardOverview<TData = Awaited<ReturnType<typeo
 
 
 
-export const getGetProviderFeePreviewUrl = (params: GetProviderFeePreviewParams) => {
+export const getGetProviderFeePreviewUrl = (params: GetProviderFeePreviewParams,) => {
   const normalizedParams = new URLSearchParams();
-  Object.entries(params).forEach(([key, value]) => {
-    if (value !== undefined && value !== null) {
-      normalizedParams.append(key, String(value));
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : String(value))
     }
   });
+
   const stringifiedParams = normalizedParams.toString();
-  return stringifiedParams.length > 0 ? `/api/provider/fee-preview?${stringifiedParams}` : `/api/provider/fee-preview`;
-};
+
+  return stringifiedParams.length > 0 ? `/api/provider/fee-preview?${stringifiedParams}` : `/api/provider/fee-preview`
+}
 
 /**
  * @summary Preview the Hasi fee and provider net earnings for a given amount
  */
 export const getProviderFeePreview = async (params: GetProviderFeePreviewParams, options?: Parameters<typeof customFetch>[1]): Promise<FeePreviewResponse> => {
-  return customFetch<FeePreviewResponse>(getGetProviderFeePreviewUrl(params), {
+
+  return customFetch<FeePreviewResponse>(getGetProviderFeePreviewUrl(params),
+  {
     ...options,
-    method: 'GET',
-  });
-};
+    method: 'GET'
 
-export const getGetProviderFeePreviewQueryKey = (params: GetProviderFeePreviewParams) => {
-  return [`/api/provider/fee-preview`, params] as const;
-};
 
-export const getGetProviderFeePreviewQueryOptions = <TData = Awaited<ReturnType<typeof getProviderFeePreview>>, TError = ErrorType<unknown>>(
-  params: GetProviderFeePreviewParams,
-  options?: { query?: UseQueryOptions<Awaited<ReturnType<typeof getProviderFeePreview>>, TError, TData>; request?: SecondParameter<typeof customFetch> }
+  }
+);}
+
+
+
+
+
+export const getGetProviderFeePreviewQueryKey = (params?: GetProviderFeePreviewParams,) => {
+    return [
+    `/api/provider/fee-preview`, ...(params ? [params] : [])
+    ] as const;
+    }
+
+
+export const getGetProviderFeePreviewQueryOptions = <TData = Awaited<ReturnType<typeof getProviderFeePreview>>, TError = ErrorType<ErrorResponse>>(params: GetProviderFeePreviewParams, options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof getProviderFeePreview>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
 ) => {
-  const { query: queryOptions, request: requestOptions } = options ?? {};
-  const queryKey = queryOptions?.queryKey ?? getGetProviderFeePreviewQueryKey(params);
-  const queryFn: QueryFunction<Awaited<ReturnType<typeof getProviderFeePreview>>> = ({ signal }) =>
-    getProviderFeePreview(params, { signal, ...requestOptions });
-  return { queryKey, queryFn, ...queryOptions } as UseQueryOptions<Awaited<ReturnType<typeof getProviderFeePreview>>, TError, TData> & { queryKey: QueryKey };
-};
 
-export type GetProviderFeePreviewQueryResult = NonNullable<Awaited<ReturnType<typeof getProviderFeePreview>>>;
-export type GetProviderFeePreviewQueryError = ErrorType<unknown>;
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetProviderFeePreviewQueryKey(params);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getProviderFeePreview>>> = ({ signal }) => getProviderFeePreview(params, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getProviderFeePreview>>, TError, TData> & { queryKey: QueryKey }
+}
+
+export type GetProviderFeePreviewQueryResult = NonNullable<Awaited<ReturnType<typeof getProviderFeePreview>>>
+export type GetProviderFeePreviewQueryError = ErrorType<ErrorResponse>
+
 
 /**
  * @summary Preview the Hasi fee and provider net earnings for a given amount
  */
-export function useGetProviderFeePreview<TData = Awaited<ReturnType<typeof getProviderFeePreview>>, TError = ErrorType<unknown>>(
-  params: GetProviderFeePreviewParams,
-  options?: { query?: UseQueryOptions<Awaited<ReturnType<typeof getProviderFeePreview>>, TError, TData>; request?: SecondParameter<typeof customFetch> }
-): UseQueryResult<TData, TError> & { queryKey: QueryKey } {
-  const queryOptions = getGetProviderFeePreviewQueryOptions(params, options);
-  const query = useQuery(queryOptions) as UseQueryResult<TData, TError> & { queryKey: QueryKey };
+
+export function useGetProviderFeePreview<TData = Awaited<ReturnType<typeof getProviderFeePreview>>, TError = ErrorType<ErrorResponse>>(
+ params: GetProviderFeePreviewParams, options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof getProviderFeePreview>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
+
+ ):  UseQueryResult<TData, TError> & { queryKey: QueryKey } {
+
+  const queryOptions = getGetProviderFeePreviewQueryOptions(params,options)
+
+  const query = useQuery(queryOptions) as  UseQueryResult<TData, TError> & { queryKey: QueryKey };
+
   return withQueryKey(query, queryOptions.queryKey);
 }
+
+
+
+
+
+
 
 export const getListProviderInvitesUrl = () => {
 
@@ -2001,6 +2035,234 @@ export const useMarkJobComplete = <TError = ErrorType<unknown>,
       > => {
       return useMutation(getMarkJobCompleteMutationOptions(options));
     }
+
+export const getProposeAppointmentUrl = (id: string,) => {
+
+
+
+
+  return `/api/provider/jobs/${id}/appointment/propose`
+}
+
+/**
+ * @summary Provider proposes an appointment time
+ */
+export const proposeAppointment = async (id: string,
+    proposeAppointmentBody: ProposeAppointmentBody, options?: Parameters<typeof customFetch>[1]): Promise<Job> => {
+
+  return customFetch<Job>(getProposeAppointmentUrl(id),
+  {
+    ...options,
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...options?.headers },
+    body: JSON.stringify(proposeAppointmentBody)
+  }
+);}
+
+
+
+
+
+export const getProposeAppointmentMutationOptions = <TError = ErrorType<unknown>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof proposeAppointment>>, TError,{id: string;data: BodyType<ProposeAppointmentBody>}, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof proposeAppointment>>, TError,{id: string;data: BodyType<ProposeAppointmentBody>}, TContext> => {
+
+const mutationKey = ['proposeAppointment'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof proposeAppointment>>, {id: string;data: BodyType<ProposeAppointmentBody>}> = (props) => {
+          const {id,data} = props ?? {};
+
+          return  proposeAppointment(id,data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type ProposeAppointmentMutationResult = NonNullable<Awaited<ReturnType<typeof proposeAppointment>>>
+    export type ProposeAppointmentMutationBody = BodyType<ProposeAppointmentBody>
+    export type ProposeAppointmentMutationError = ErrorType<unknown>
+
+    /**
+ * @summary Provider proposes an appointment time
+ */
+export const useProposeAppointment = <TError = ErrorType<unknown>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof proposeAppointment>>, TError,{id: string;data: BodyType<ProposeAppointmentBody>}, TContext>, request?: SecondParameter<typeof customFetch>}
+ ): UseMutationResult<
+        Awaited<ReturnType<typeof proposeAppointment>>,
+        TError,
+        {id: string;data: BodyType<ProposeAppointmentBody>},
+        TContext
+      > => {
+      return useMutation(getProposeAppointmentMutationOptions(options));
+    }
+
+export const getMarkInspectionCompleteUrl = (id: string,) => {
+
+
+
+
+  return `/api/provider/jobs/${id}/mark-inspection-complete`
+}
+
+/**
+ * @summary Provider marks an inspection job as complete
+ */
+export const markInspectionComplete = async (id: string,
+    markInspectionCompleteBody?: MarkInspectionCompleteBody, options?: Parameters<typeof customFetch>[1]): Promise<Job> => {
+
+  return customFetch<Job>(getMarkInspectionCompleteUrl(id),
+  {
+    ...options,
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...options?.headers },
+    body: JSON.stringify(markInspectionCompleteBody)
+  }
+);}
+
+
+
+
+
+export const getMarkInspectionCompleteMutationOptions = <TError = ErrorType<unknown>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof markInspectionComplete>>, TError,{id: string;data?: BodyType<MarkInspectionCompleteBody>}, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof markInspectionComplete>>, TError,{id: string;data?: BodyType<MarkInspectionCompleteBody>}, TContext> => {
+
+const mutationKey = ['markInspectionComplete'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof markInspectionComplete>>, {id: string;data?: BodyType<MarkInspectionCompleteBody>}> = (props) => {
+          const {id,data} = props ?? {};
+
+          return  markInspectionComplete(id,data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type MarkInspectionCompleteMutationResult = NonNullable<Awaited<ReturnType<typeof markInspectionComplete>>>
+    export type MarkInspectionCompleteMutationBody = BodyType<MarkInspectionCompleteBody> | undefined
+    export type MarkInspectionCompleteMutationError = ErrorType<unknown>
+
+    /**
+ * @summary Provider marks an inspection job as complete
+ */
+export const useMarkInspectionComplete = <TError = ErrorType<unknown>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof markInspectionComplete>>, TError,{id: string;data?: BodyType<MarkInspectionCompleteBody>}, TContext>, request?: SecondParameter<typeof customFetch>}
+ ): UseMutationResult<
+        Awaited<ReturnType<typeof markInspectionComplete>>,
+        TError,
+        {id: string;data?: BodyType<MarkInspectionCompleteBody>},
+        TContext
+      > => {
+      return useMutation(getMarkInspectionCompleteMutationOptions(options));
+    }
+
+export const getGetProviderEarningsUrl = (params?: GetProviderEarningsParams,) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : String(value))
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0 ? `/api/provider/earnings?${stringifiedParams}` : `/api/provider/earnings`
+}
+
+/**
+ * @summary Get provider earnings statistics and job drilldown
+ */
+export const getProviderEarnings = async (params?: GetProviderEarningsParams, options?: Parameters<typeof customFetch>[1]): Promise<ProviderEarnings> => {
+
+  return customFetch<ProviderEarnings>(getGetProviderEarningsUrl(params),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getGetProviderEarningsQueryKey = (params?: GetProviderEarningsParams,) => {
+    return [
+    `/api/provider/earnings`, ...(params ? [params] : [])
+    ] as const;
+    }
+
+
+export const getGetProviderEarningsQueryOptions = <TData = Awaited<ReturnType<typeof getProviderEarnings>>, TError = ErrorType<unknown>>(params?: GetProviderEarningsParams, options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof getProviderEarnings>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetProviderEarningsQueryKey(params);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getProviderEarnings>>> = ({ signal }) => getProviderEarnings(params, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getProviderEarnings>>, TError, TData> & { queryKey: QueryKey }
+}
+
+export type GetProviderEarningsQueryResult = NonNullable<Awaited<ReturnType<typeof getProviderEarnings>>>
+export type GetProviderEarningsQueryError = ErrorType<unknown>
+
+
+/**
+ * @summary Get provider earnings statistics and job drilldown
+ */
+
+export function useGetProviderEarnings<TData = Awaited<ReturnType<typeof getProviderEarnings>>, TError = ErrorType<unknown>>(
+ params?: GetProviderEarningsParams, options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof getProviderEarnings>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
+
+ ):  UseQueryResult<TData, TError> & { queryKey: QueryKey } {
+
+  const queryOptions = getGetProviderEarningsQueryOptions(params,options)
+
+  const query = useQuery(queryOptions) as  UseQueryResult<TData, TError> & { queryKey: QueryKey };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
 
 export const getGetMyBalanceUrl = () => {
 
@@ -2969,6 +3231,291 @@ export function useGetComparisonPage<TData = Awaited<ReturnType<typeof getCompar
 
 
 
+export const getConfirmAppointmentUrl = (token: string,) => {
+
+
+
+
+  return `/api/requests/status/${token}/appointment/confirm`
+}
+
+/**
+ * @summary Customer confirms a proposed appointment
+ */
+export const confirmAppointment = async (token: string, options?: Parameters<typeof customFetch>[1]): Promise<ConfirmAppointment200> => {
+
+  return customFetch<ConfirmAppointment200>(getConfirmAppointmentUrl(token),
+  {
+    ...options,
+    method: 'POST'
+
+
+  }
+);}
+
+
+
+
+
+export const getConfirmAppointmentMutationOptions = <TError = ErrorType<unknown>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof confirmAppointment>>, TError,{token: string}, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof confirmAppointment>>, TError,{token: string}, TContext> => {
+
+const mutationKey = ['confirmAppointment'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof confirmAppointment>>, {token: string}> = (props) => {
+          const {token} = props ?? {};
+
+          return  confirmAppointment(token,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type ConfirmAppointmentMutationResult = NonNullable<Awaited<ReturnType<typeof confirmAppointment>>>
+
+    export type ConfirmAppointmentMutationError = ErrorType<unknown>
+
+    /**
+ * @summary Customer confirms a proposed appointment
+ */
+export const useConfirmAppointment = <TError = ErrorType<unknown>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof confirmAppointment>>, TError,{token: string}, TContext>, request?: SecondParameter<typeof customFetch>}
+ ): UseMutationResult<
+        Awaited<ReturnType<typeof confirmAppointment>>,
+        TError,
+        {token: string},
+        TContext
+      > => {
+      return useMutation(getConfirmAppointmentMutationOptions(options));
+    }
+
+export const getRequestAppointmentChangeUrl = (token: string,) => {
+
+
+
+
+  return `/api/requests/status/${token}/appointment/request-change`
+}
+
+/**
+ * @summary Customer requests an appointment change
+ */
+export const requestAppointmentChange = async (token: string,
+    requestAppointmentChangeBody: RequestAppointmentChangeBody, options?: Parameters<typeof customFetch>[1]): Promise<RequestAppointmentChange200> => {
+
+  return customFetch<RequestAppointmentChange200>(getRequestAppointmentChangeUrl(token),
+  {
+    ...options,
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...options?.headers },
+    body: JSON.stringify(requestAppointmentChangeBody)
+  }
+);}
+
+
+
+
+
+export const getRequestAppointmentChangeMutationOptions = <TError = ErrorType<unknown>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof requestAppointmentChange>>, TError,{token: string;data: BodyType<RequestAppointmentChangeBody>}, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof requestAppointmentChange>>, TError,{token: string;data: BodyType<RequestAppointmentChangeBody>}, TContext> => {
+
+const mutationKey = ['requestAppointmentChange'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof requestAppointmentChange>>, {token: string;data: BodyType<RequestAppointmentChangeBody>}> = (props) => {
+          const {token,data} = props ?? {};
+
+          return  requestAppointmentChange(token,data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type RequestAppointmentChangeMutationResult = NonNullable<Awaited<ReturnType<typeof requestAppointmentChange>>>
+    export type RequestAppointmentChangeMutationBody = BodyType<RequestAppointmentChangeBody>
+    export type RequestAppointmentChangeMutationError = ErrorType<unknown>
+
+    /**
+ * @summary Customer requests an appointment change
+ */
+export const useRequestAppointmentChange = <TError = ErrorType<unknown>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof requestAppointmentChange>>, TError,{token: string;data: BodyType<RequestAppointmentChangeBody>}, TContext>, request?: SecondParameter<typeof customFetch>}
+ ): UseMutationResult<
+        Awaited<ReturnType<typeof requestAppointmentChange>>,
+        TError,
+        {token: string;data: BodyType<RequestAppointmentChangeBody>},
+        TContext
+      > => {
+      return useMutation(getRequestAppointmentChangeMutationOptions(options));
+    }
+
+export const getDeclineInspectionProviderUrl = (token: string,) => {
+
+
+
+
+  return `/api/requests/comparison/${token}/decline-inspection-provider`
+}
+
+/**
+ * @summary Customer declines an inspection provider
+ */
+export const declineInspectionProvider = async (token: string, options?: Parameters<typeof customFetch>[1]): Promise<DeclineInspectionProvider200> => {
+
+  return customFetch<DeclineInspectionProvider200>(getDeclineInspectionProviderUrl(token),
+  {
+    ...options,
+    method: 'POST'
+
+
+  }
+);}
+
+
+
+
+
+export const getDeclineInspectionProviderMutationOptions = <TError = ErrorType<unknown>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof declineInspectionProvider>>, TError,{token: string}, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof declineInspectionProvider>>, TError,{token: string}, TContext> => {
+
+const mutationKey = ['declineInspectionProvider'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof declineInspectionProvider>>, {token: string}> = (props) => {
+          const {token} = props ?? {};
+
+          return  declineInspectionProvider(token,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type DeclineInspectionProviderMutationResult = NonNullable<Awaited<ReturnType<typeof declineInspectionProvider>>>
+
+    export type DeclineInspectionProviderMutationError = ErrorType<unknown>
+
+    /**
+ * @summary Customer declines an inspection provider
+ */
+export const useDeclineInspectionProvider = <TError = ErrorType<unknown>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof declineInspectionProvider>>, TError,{token: string}, TContext>, request?: SecondParameter<typeof customFetch>}
+ ): UseMutationResult<
+        Awaited<ReturnType<typeof declineInspectionProvider>>,
+        TError,
+        {token: string},
+        TContext
+      > => {
+      return useMutation(getDeclineInspectionProviderMutationOptions(options));
+    }
+
+export const getRequestMoreProvidersUrl = (token: string,) => {
+
+
+
+
+  return `/api/requests/comparison/${token}/request-more-providers`
+}
+
+/**
+ * @summary Customer requests more provider options
+ */
+export const requestMoreProviders = async (token: string, options?: Parameters<typeof customFetch>[1]): Promise<RequestMoreProviders200> => {
+
+  return customFetch<RequestMoreProviders200>(getRequestMoreProvidersUrl(token),
+  {
+    ...options,
+    method: 'POST'
+
+
+  }
+);}
+
+
+
+
+
+export const getRequestMoreProvidersMutationOptions = <TError = ErrorType<unknown>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof requestMoreProviders>>, TError,{token: string}, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof requestMoreProviders>>, TError,{token: string}, TContext> => {
+
+const mutationKey = ['requestMoreProviders'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof requestMoreProviders>>, {token: string}> = (props) => {
+          const {token} = props ?? {};
+
+          return  requestMoreProviders(token,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type RequestMoreProvidersMutationResult = NonNullable<Awaited<ReturnType<typeof requestMoreProviders>>>
+
+    export type RequestMoreProvidersMutationError = ErrorType<unknown>
+
+    /**
+ * @summary Customer requests more provider options
+ */
+export const useRequestMoreProviders = <TError = ErrorType<unknown>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof requestMoreProviders>>, TError,{token: string}, TContext>, request?: SecondParameter<typeof customFetch>}
+ ): UseMutationResult<
+        Awaited<ReturnType<typeof requestMoreProviders>>,
+        TError,
+        {token: string},
+        TContext
+      > => {
+      return useMutation(getRequestMoreProvidersMutationOptions(options));
+    }
+
 export const getSelectProviderUrl = (token: string,) => {
 
 
@@ -3339,6 +3886,83 @@ export const useSubmitReview = <TError = ErrorType<unknown>,
       return useMutation(getSubmitReviewMutationOptions(options));
     }
 
+export const getGetRecentReviewsUrl = () => {
+
+
+
+
+  return `/api/providers/recent-reviews`
+}
+
+/**
+ * @summary Get latest public reviews across all providers for the landing page
+ */
+export const getRecentReviews = async ( options?: Parameters<typeof customFetch>[1]): Promise<RecentReviewsResponse> => {
+
+  return customFetch<RecentReviewsResponse>(getGetRecentReviewsUrl(),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getGetRecentReviewsQueryKey = () => {
+    return [
+    `/api/providers/recent-reviews`
+    ] as const;
+    }
+
+
+export const getGetRecentReviewsQueryOptions = <TData = Awaited<ReturnType<typeof getRecentReviews>>, TError = ErrorType<unknown>>( options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof getRecentReviews>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetRecentReviewsQueryKey();
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getRecentReviews>>> = ({ signal }) => getRecentReviews({ signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getRecentReviews>>, TError, TData> & { queryKey: QueryKey }
+}
+
+export type GetRecentReviewsQueryResult = NonNullable<Awaited<ReturnType<typeof getRecentReviews>>>
+export type GetRecentReviewsQueryError = ErrorType<unknown>
+
+
+/**
+ * @summary Get latest public reviews across all providers for the landing page
+ */
+
+export function useGetRecentReviews<TData = Awaited<ReturnType<typeof getRecentReviews>>, TError = ErrorType<unknown>>(
+  options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof getRecentReviews>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
+
+ ):  UseQueryResult<TData, TError> & { queryKey: QueryKey } {
+
+  const queryOptions = getGetRecentReviewsQueryOptions(options)
+
+  const query = useQuery(queryOptions) as  UseQueryResult<TData, TError> & { queryKey: QueryKey };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
 export const getListProviderReviewsUrl = (id: string,) => {
 
 
@@ -3415,6 +4039,225 @@ export function useListProviderReviews<TData = Awaited<ReturnType<typeof listPro
 
 
 
+
+export const getGetHasiAssistSettingsUrl = () => {
+
+
+
+
+  return `/api/hasi-assist/settings`
+}
+
+/**
+ * @summary Get Hasi Assist feature flags / settings
+ */
+export const getHasiAssistSettings = async ( options?: Parameters<typeof customFetch>[1]): Promise<HasiAssistSettings> => {
+
+  return customFetch<HasiAssistSettings>(getGetHasiAssistSettingsUrl(),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getGetHasiAssistSettingsQueryKey = () => {
+    return [
+    `/api/hasi-assist/settings`
+    ] as const;
+    }
+
+
+export const getGetHasiAssistSettingsQueryOptions = <TData = Awaited<ReturnType<typeof getHasiAssistSettings>>, TError = ErrorType<unknown>>( options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof getHasiAssistSettings>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetHasiAssistSettingsQueryKey();
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getHasiAssistSettings>>> = ({ signal }) => getHasiAssistSettings({ signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getHasiAssistSettings>>, TError, TData> & { queryKey: QueryKey }
+}
+
+export type GetHasiAssistSettingsQueryResult = NonNullable<Awaited<ReturnType<typeof getHasiAssistSettings>>>
+export type GetHasiAssistSettingsQueryError = ErrorType<unknown>
+
+
+/**
+ * @summary Get Hasi Assist feature flags / settings
+ */
+
+export function useGetHasiAssistSettings<TData = Awaited<ReturnType<typeof getHasiAssistSettings>>, TError = ErrorType<unknown>>(
+  options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof getHasiAssistSettings>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
+
+ ):  UseQueryResult<TData, TError> & { queryKey: QueryKey } {
+
+  const queryOptions = getGetHasiAssistSettingsQueryOptions(options)
+
+  const query = useQuery(queryOptions) as  UseQueryResult<TData, TError> & { queryKey: QueryKey };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export const getHasiAssistJobDraftUrl = () => {
+
+
+
+
+  return `/api/hasi-assist/job-draft`
+}
+
+/**
+ * @summary AI-generate a job description draft from raw notes
+ */
+export const hasiAssistJobDraft = async (hasiAssistJobDraftInput: HasiAssistJobDraftInput, options?: Parameters<typeof customFetch>[1]): Promise<HasiAssistJobDraftResult> => {
+
+  return customFetch<HasiAssistJobDraftResult>(getHasiAssistJobDraftUrl(),
+  {
+    ...options,
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...options?.headers },
+    body: JSON.stringify(hasiAssistJobDraftInput)
+  }
+);}
+
+
+
+
+
+export const getHasiAssistJobDraftMutationOptions = <TError = ErrorType<unknown>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof hasiAssistJobDraft>>, TError,{data: BodyType<HasiAssistJobDraftInput>}, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof hasiAssistJobDraft>>, TError,{data: BodyType<HasiAssistJobDraftInput>}, TContext> => {
+
+const mutationKey = ['hasiAssistJobDraft'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof hasiAssistJobDraft>>, {data: BodyType<HasiAssistJobDraftInput>}> = (props) => {
+          const {data} = props ?? {};
+
+          return  hasiAssistJobDraft(data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type HasiAssistJobDraftMutationResult = NonNullable<Awaited<ReturnType<typeof hasiAssistJobDraft>>>
+    export type HasiAssistJobDraftMutationBody = BodyType<HasiAssistJobDraftInput>
+    export type HasiAssistJobDraftMutationError = ErrorType<unknown>
+
+    /**
+ * @summary AI-generate a job description draft from raw notes
+ */
+export const useHasiAssistJobDraft = <TError = ErrorType<unknown>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof hasiAssistJobDraft>>, TError,{data: BodyType<HasiAssistJobDraftInput>}, TContext>, request?: SecondParameter<typeof customFetch>}
+ ): UseMutationResult<
+        Awaited<ReturnType<typeof hasiAssistJobDraft>>,
+        TError,
+        {data: BodyType<HasiAssistJobDraftInput>},
+        TContext
+      > => {
+      return useMutation(getHasiAssistJobDraftMutationOptions(options));
+    }
+
+export const getHasiAssistRecordApprovalUrl = () => {
+
+
+
+
+  return `/api/hasi-assist/record-approval`
+}
+
+/**
+ * @summary Record user approval of a Hasi Assist AI output
+ */
+export const hasiAssistRecordApproval = async (hasiAssistRecordApprovalBody: HasiAssistRecordApprovalBody, options?: Parameters<typeof customFetch>[1]): Promise<HasiAssistRecordApproval200> => {
+
+  return customFetch<HasiAssistRecordApproval200>(getHasiAssistRecordApprovalUrl(),
+  {
+    ...options,
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...options?.headers },
+    body: JSON.stringify(hasiAssistRecordApprovalBody)
+  }
+);}
+
+
+
+
+
+export const getHasiAssistRecordApprovalMutationOptions = <TError = ErrorType<unknown>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof hasiAssistRecordApproval>>, TError,{data: BodyType<HasiAssistRecordApprovalBody>}, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof hasiAssistRecordApproval>>, TError,{data: BodyType<HasiAssistRecordApprovalBody>}, TContext> => {
+
+const mutationKey = ['hasiAssistRecordApproval'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof hasiAssistRecordApproval>>, {data: BodyType<HasiAssistRecordApprovalBody>}> = (props) => {
+          const {data} = props ?? {};
+
+          return  hasiAssistRecordApproval(data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type HasiAssistRecordApprovalMutationResult = NonNullable<Awaited<ReturnType<typeof hasiAssistRecordApproval>>>
+    export type HasiAssistRecordApprovalMutationBody = BodyType<HasiAssistRecordApprovalBody>
+    export type HasiAssistRecordApprovalMutationError = ErrorType<unknown>
+
+    /**
+ * @summary Record user approval of a Hasi Assist AI output
+ */
+export const useHasiAssistRecordApproval = <TError = ErrorType<unknown>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof hasiAssistRecordApproval>>, TError,{data: BodyType<HasiAssistRecordApprovalBody>}, TContext>, request?: SecondParameter<typeof customFetch>}
+ ): UseMutationResult<
+        Awaited<ReturnType<typeof hasiAssistRecordApproval>>,
+        TError,
+        {data: BodyType<HasiAssistRecordApprovalBody>},
+        TContext
+      > => {
+      return useMutation(getHasiAssistRecordApprovalMutationOptions(options));
+    }
 
 export const getGetAdminOverviewUrl = () => {
 
@@ -4252,34 +5095,231 @@ export const useAdminUpdateProviderBadges = <TError = ErrorType<unknown>,
       return useMutation(getAdminUpdateProviderBadgesMutationOptions(options));
     }
 
-export const adminUpdateProviderDirectoryVisibility = async (id: string, body: { hidden: boolean }, options?: Parameters<typeof customFetch>[1]): Promise<{ isHiddenFromDirectory: boolean }> => {
-  return customFetch<{ isHiddenFromDirectory: boolean }>(`/api/admin/providers/${id}/directory-visibility`, {
-    method: 'PATCH',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(body),
+export const getAdminUpdateProviderDirectoryVisibilityUrl = (id: string,) => {
+
+
+
+
+  return `/api/admin/providers/${id}/directory-visibility`
+}
+
+/**
+ * @summary Admin toggle whether a provider appears in the public directory
+ */
+export const adminUpdateProviderDirectoryVisibility = async (id: string,
+    adminUpdateProviderDirectoryVisibilityBody: AdminUpdateProviderDirectoryVisibilityBody, options?: Parameters<typeof customFetch>[1]): Promise<AdminUpdateProviderDirectoryVisibility200> => {
+
+  return customFetch<AdminUpdateProviderDirectoryVisibility200>(getAdminUpdateProviderDirectoryVisibilityUrl(id),
+  {
     ...options,
-  });
-};
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json', ...options?.headers },
+    body: JSON.stringify(adminUpdateProviderDirectoryVisibilityBody)
+  }
+);}
 
-export type AdminUpdateProviderDirectoryVisibilityMutationResult = NonNullable<Awaited<ReturnType<typeof adminUpdateProviderDirectoryVisibility>>>;
-export type AdminUpdateProviderDirectoryVisibilityMutationError = ErrorType<unknown>;
 
-export const getAdminUpdateProviderDirectoryVisibilityMutationOptions = <TError = ErrorType<unknown>, TContext = unknown>(
-  options?: { mutation?: UseMutationOptions<Awaited<ReturnType<typeof adminUpdateProviderDirectoryVisibility>>, TError, { id: string; data: { hidden: boolean } }, TContext>, request?: SecondParameter<typeof customFetch> }
-): UseMutationOptions<Awaited<ReturnType<typeof adminUpdateProviderDirectoryVisibility>>, TError, { id: string; data: { hidden: boolean } }, TContext> => {
-  const mutationKey = ['adminUpdateProviderDirectoryVisibility'];
-  const { mutation: mutationOptions, request: requestOptions } = options ?? {};
-  const mutationFn: MutationFunction<Awaited<ReturnType<typeof adminUpdateProviderDirectoryVisibility>>, { id: string; data: { hidden: boolean } }> = ({ id, data }) => {
-    return adminUpdateProviderDirectoryVisibility(id, data, requestOptions);
-  };
-  return { mutationKey, mutationFn, ...mutationOptions };
-};
 
-export const useAdminUpdateProviderDirectoryVisibility = <TError = ErrorType<unknown>, TContext = unknown>(
-  options?: { mutation?: UseMutationOptions<Awaited<ReturnType<typeof adminUpdateProviderDirectoryVisibility>>, TError, { id: string; data: { hidden: boolean } }, TContext>, request?: SecondParameter<typeof customFetch> }
-): UseMutationResult<Awaited<ReturnType<typeof adminUpdateProviderDirectoryVisibility>>, TError, { id: string; data: { hidden: boolean } }, TContext> => {
-  return useMutation(getAdminUpdateProviderDirectoryVisibilityMutationOptions(options));
-};
+
+
+export const getAdminUpdateProviderDirectoryVisibilityMutationOptions = <TError = ErrorType<unknown>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof adminUpdateProviderDirectoryVisibility>>, TError,{id: string;data: BodyType<AdminUpdateProviderDirectoryVisibilityBody>}, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof adminUpdateProviderDirectoryVisibility>>, TError,{id: string;data: BodyType<AdminUpdateProviderDirectoryVisibilityBody>}, TContext> => {
+
+const mutationKey = ['adminUpdateProviderDirectoryVisibility'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof adminUpdateProviderDirectoryVisibility>>, {id: string;data: BodyType<AdminUpdateProviderDirectoryVisibilityBody>}> = (props) => {
+          const {id,data} = props ?? {};
+
+          return  adminUpdateProviderDirectoryVisibility(id,data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type AdminUpdateProviderDirectoryVisibilityMutationResult = NonNullable<Awaited<ReturnType<typeof adminUpdateProviderDirectoryVisibility>>>
+    export type AdminUpdateProviderDirectoryVisibilityMutationBody = BodyType<AdminUpdateProviderDirectoryVisibilityBody>
+    export type AdminUpdateProviderDirectoryVisibilityMutationError = ErrorType<unknown>
+
+    /**
+ * @summary Admin toggle whether a provider appears in the public directory
+ */
+export const useAdminUpdateProviderDirectoryVisibility = <TError = ErrorType<unknown>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof adminUpdateProviderDirectoryVisibility>>, TError,{id: string;data: BodyType<AdminUpdateProviderDirectoryVisibilityBody>}, TContext>, request?: SecondParameter<typeof customFetch>}
+ ): UseMutationResult<
+        Awaited<ReturnType<typeof adminUpdateProviderDirectoryVisibility>>,
+        TError,
+        {id: string;data: BodyType<AdminUpdateProviderDirectoryVisibilityBody>},
+        TContext
+      > => {
+      return useMutation(getAdminUpdateProviderDirectoryVisibilityMutationOptions(options));
+    }
+
+export const getGetAdminJobUrl = (id: string,) => {
+
+
+
+
+  return `/api/admin/jobs/${id}`
+}
+
+/**
+ * @summary Admin get single job detail
+ */
+export const getAdminJob = async (id: string, options?: Parameters<typeof customFetch>[1]): Promise<AdminJobDetail> => {
+
+  return customFetch<AdminJobDetail>(getGetAdminJobUrl(id),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getGetAdminJobQueryKey = (id: string,) => {
+    return [
+    `/api/admin/jobs/${id}`
+    ] as const;
+    }
+
+
+export const getGetAdminJobQueryOptions = <TData = Awaited<ReturnType<typeof getAdminJob>>, TError = ErrorType<unknown>>(id: string, options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof getAdminJob>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetAdminJobQueryKey(id);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getAdminJob>>> = ({ signal }) => getAdminJob(id, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: id !== null && id !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getAdminJob>>, TError, TData> & { queryKey: QueryKey }
+}
+
+export type GetAdminJobQueryResult = NonNullable<Awaited<ReturnType<typeof getAdminJob>>>
+export type GetAdminJobQueryError = ErrorType<unknown>
+
+
+/**
+ * @summary Admin get single job detail
+ */
+
+export function useGetAdminJob<TData = Awaited<ReturnType<typeof getAdminJob>>, TError = ErrorType<unknown>>(
+ id: string, options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof getAdminJob>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
+
+ ):  UseQueryResult<TData, TError> & { queryKey: QueryKey } {
+
+  const queryOptions = getGetAdminJobQueryOptions(id,options)
+
+  const query = useQuery(queryOptions) as  UseQueryResult<TData, TError> & { queryKey: QueryKey };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export const getGetThisWeekAppointmentsUrl = () => {
+
+
+
+
+  return `/api/admin/appointments/this-week`
+}
+
+/**
+ * @summary Get confirmed appointments for the current week
+ */
+export const getThisWeekAppointments = async ( options?: Parameters<typeof customFetch>[1]): Promise<WeeklyAppointmentsResponse> => {
+
+  return customFetch<WeeklyAppointmentsResponse>(getGetThisWeekAppointmentsUrl(),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getGetThisWeekAppointmentsQueryKey = () => {
+    return [
+    `/api/admin/appointments/this-week`
+    ] as const;
+    }
+
+
+export const getGetThisWeekAppointmentsQueryOptions = <TData = Awaited<ReturnType<typeof getThisWeekAppointments>>, TError = ErrorType<unknown>>( options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof getThisWeekAppointments>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetThisWeekAppointmentsQueryKey();
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getThisWeekAppointments>>> = ({ signal }) => getThisWeekAppointments({ signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getThisWeekAppointments>>, TError, TData> & { queryKey: QueryKey }
+}
+
+export type GetThisWeekAppointmentsQueryResult = NonNullable<Awaited<ReturnType<typeof getThisWeekAppointments>>>
+export type GetThisWeekAppointmentsQueryError = ErrorType<unknown>
+
+
+/**
+ * @summary Get confirmed appointments for the current week
+ */
+
+export function useGetThisWeekAppointments<TData = Awaited<ReturnType<typeof getThisWeekAppointments>>, TError = ErrorType<unknown>>(
+  options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof getThisWeekAppointments>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
+
+ ):  UseQueryResult<TData, TError> & { queryKey: QueryKey } {
+
+  const queryOptions = getGetThisWeekAppointmentsQueryOptions(options)
+
+  const query = useQuery(queryOptions) as  UseQueryResult<TData, TError> & { queryKey: QueryKey };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
 
 export const getAdminListJobsUrl = (params?: AdminListJobsParams,) => {
   const normalizedParams = new URLSearchParams();
@@ -4299,9 +5339,9 @@ export const getAdminListJobsUrl = (params?: AdminListJobsParams,) => {
 /**
  * @summary Admin list all jobs
  */
-export const adminListJobs = async (params?: AdminListJobsParams, options?: Parameters<typeof customFetch>[1]): Promise<Job[]> => {
+export const adminListJobs = async (params?: AdminListJobsParams, options?: Parameters<typeof customFetch>[1]): Promise<AdminJobsListResponse> => {
 
-  return customFetch<Job[]>(getAdminListJobsUrl(params),
+  return customFetch<AdminJobsListResponse>(getAdminListJobsUrl(params),
   {
     ...options,
     method: 'GET'
@@ -5419,480 +6459,6 @@ export function useListEmailOutbox<TData = Awaited<ReturnType<typeof listEmailOu
 
   return withQueryKey(query, queryOptions.queryKey);
 }
-
-// ── Inspection workflow mutations ────────────────────────────────────────────
-
-/** POST /api/requests/comparison/:token/decline-inspection-provider */
-export const declineInspectionProvider = async (
-  token: string,
-  options?: Parameters<typeof customFetch>[1],
-): Promise<{ message: string; nextStatus: string }> =>
-  customFetch<{ message: string; nextStatus: string }>(
-    `/api/requests/comparison/${token}/decline-inspection-provider`,
-    { ...options, method: 'POST', headers: { 'Content-Type': 'application/json', ...options?.headers } },
-  );
-
-export const useDeclineInspectionProvider = <TError = ErrorType<unknown>, TContext = unknown>(
-  options?: { mutation?: UseMutationOptions<Awaited<ReturnType<typeof declineInspectionProvider>>, TError, { token: string }, TContext> }
-): UseMutationResult<Awaited<ReturnType<typeof declineInspectionProvider>>, TError, { token: string }, TContext> => {
-  const mutationFn: MutationFunction<Awaited<ReturnType<typeof declineInspectionProvider>>, { token: string }> = ({ token }) =>
-    declineInspectionProvider(token);
-  return useMutation({ mutationFn, ...options?.mutation });
-};
-
-/** POST /api/requests/comparison/:token/request-more-providers */
-export const requestMoreProviders = async (
-  token: string,
-  options?: Parameters<typeof customFetch>[1],
-): Promise<{ message: string; invited: number }> =>
-  customFetch<{ message: string; invited: number }>(
-    `/api/requests/comparison/${token}/request-more-providers`,
-    { ...options, method: 'POST', headers: { 'Content-Type': 'application/json', ...options?.headers } },
-  );
-
-export const useRequestMoreProviders = <TError = ErrorType<unknown>, TContext = unknown>(
-  options?: { mutation?: UseMutationOptions<Awaited<ReturnType<typeof requestMoreProviders>>, TError, { token: string }, TContext> }
-): UseMutationResult<Awaited<ReturnType<typeof requestMoreProviders>>, TError, { token: string }, TContext> => {
-  const mutationFn: MutationFunction<Awaited<ReturnType<typeof requestMoreProviders>>, { token: string }> = ({ token }) =>
-    requestMoreProviders(token);
-  return useMutation({ mutationFn, ...options?.mutation });
-};
-
-/** POST /api/provider/jobs/:id/mark-inspection-complete */
-export const markInspectionComplete = async (
-  id: string,
-  options?: Parameters<typeof customFetch>[1],
-): Promise<{ message: string }> =>
-  customFetch<{ message: string }>(
-    `/api/provider/jobs/${id}/mark-inspection-complete`,
-    { ...options, method: 'POST', headers: { 'Content-Type': 'application/json', ...options?.headers } },
-  );
-
-export const useMarkInspectionComplete = <TError = ErrorType<unknown>, TContext = unknown>(
-  options?: { mutation?: UseMutationOptions<Awaited<ReturnType<typeof markInspectionComplete>>, TError, { id: string }, TContext> }
-): UseMutationResult<Awaited<ReturnType<typeof markInspectionComplete>>, TError, { id: string }, TContext> => {
-  const mutationFn: MutationFunction<Awaited<ReturnType<typeof markInspectionComplete>>, { id: string }> = ({ id }) =>
-    markInspectionComplete(id);
-  return useMutation({ mutationFn, ...options?.mutation });
-};
-
-// ─── Hasi Assist ──────────────────────────────────────────────────────────────
-
-/** GET /api/hasi-assist/settings */
-export const getHasiAssistSettings = async (
-  options?: Parameters<typeof customFetch>[1],
-): Promise<HasiAssistSettings> =>
-  customFetch<HasiAssistSettings>('/api/hasi-assist/settings', { ...options, method: 'GET' });
-
-export const getGetHasiAssistSettingsQueryKey = () => ['/api/hasi-assist/settings'] as const;
-
-export const getGetHasiAssistSettingsQueryOptions = <TData = Awaited<ReturnType<typeof getHasiAssistSettings>>, TError = ErrorType<unknown>>(
-  options?: { query?: UseQueryOptions<Awaited<ReturnType<typeof getHasiAssistSettings>>, TError, TData>; request?: SecondParameter<typeof customFetch> },
-) => {
-  const { query: queryOptions, request: requestOptions } = options ?? {};
-  const queryKey = queryOptions?.queryKey ?? getGetHasiAssistSettingsQueryKey();
-  const queryFn: QueryFunction<Awaited<ReturnType<typeof getHasiAssistSettings>>> = ({ signal }) =>
-    getHasiAssistSettings({ signal, ...requestOptions });
-  return { queryKey, queryFn, ...queryOptions } as UseQueryOptions<Awaited<ReturnType<typeof getHasiAssistSettings>>, TError, TData> & { queryKey: QueryKey };
-};
-
-export function useGetHasiAssistSettings<TData = Awaited<ReturnType<typeof getHasiAssistSettings>>, TError = ErrorType<unknown>>(
-  options?: { query?: UseQueryOptions<Awaited<ReturnType<typeof getHasiAssistSettings>>, TError, TData>; request?: SecondParameter<typeof customFetch> },
-): UseQueryResult<TData, TError> & { queryKey: QueryKey } {
-  const queryOptions = getGetHasiAssistSettingsQueryOptions(options);
-  const query = useQuery(queryOptions) as UseQueryResult<TData, TError> & { queryKey: QueryKey };
-  return withQueryKey(query, queryOptions.queryKey);
-}
-
-/** POST /api/hasi-assist/job-draft */
-export const hasiAssistJobDraft = async (
-  data: HasiAssistJobDraftInput,
-  options?: Parameters<typeof customFetch>[1],
-): Promise<HasiAssistJobDraftResult | HasiAssistSanitizePreview> =>
-  customFetch<HasiAssistJobDraftResult | HasiAssistSanitizePreview>('/api/hasi-assist/job-draft', {
-    ...options, method: 'POST', headers: { 'Content-Type': 'application/json', ...options?.headers }, body: JSON.stringify(data),
-  });
-
-export const useHasiAssistJobDraft = <TError = ErrorType<unknown>, TContext = unknown>(
-  options?: { mutation?: UseMutationOptions<Awaited<ReturnType<typeof hasiAssistJobDraft>>, TError, { data: HasiAssistJobDraftInput }, TContext> },
-): UseMutationResult<Awaited<ReturnType<typeof hasiAssistJobDraft>>, TError, { data: HasiAssistJobDraftInput }, TContext> => {
-  const mutationFn: MutationFunction<Awaited<ReturnType<typeof hasiAssistJobDraft>>, { data: HasiAssistJobDraftInput }> = ({ data }) =>
-    hasiAssistJobDraft(data);
-  return useMutation({ mutationFn, ...options?.mutation });
-};
-
-/** POST /api/hasi-assist/provider-response */
-export const hasiAssistProviderResponse = async (
-  data: HasiAssistProviderResponseInput,
-  options?: Parameters<typeof customFetch>[1],
-): Promise<HasiAssistProviderResponseResult | HasiAssistSanitizePreview> =>
-  customFetch<HasiAssistProviderResponseResult | HasiAssistSanitizePreview>('/api/hasi-assist/provider-response', {
-    ...options, method: 'POST', headers: { 'Content-Type': 'application/json', ...options?.headers }, body: JSON.stringify(data),
-  });
-
-export const useHasiAssistProviderResponse = <TError = ErrorType<unknown>, TContext = unknown>(
-  options?: { mutation?: UseMutationOptions<Awaited<ReturnType<typeof hasiAssistProviderResponse>>, TError, { data: HasiAssistProviderResponseInput }, TContext> },
-): UseMutationResult<Awaited<ReturnType<typeof hasiAssistProviderResponse>>, TError, { data: HasiAssistProviderResponseInput }, TContext> => {
-  const mutationFn: MutationFunction<Awaited<ReturnType<typeof hasiAssistProviderResponse>>, { data: HasiAssistProviderResponseInput }> = ({ data }) =>
-    hasiAssistProviderResponse(data);
-  return useMutation({ mutationFn, ...options?.mutation });
-};
-
-/** POST /api/hasi-assist/inspection-response */
-export const hasiAssistInspectionResponse = async (
-  data: HasiAssistInspectionResponseInput,
-  options?: Parameters<typeof customFetch>[1],
-): Promise<HasiAssistInspectionResponseResult | HasiAssistSanitizePreview> =>
-  customFetch<HasiAssistInspectionResponseResult | HasiAssistSanitizePreview>('/api/hasi-assist/inspection-response', {
-    ...options, method: 'POST', headers: { 'Content-Type': 'application/json', ...options?.headers }, body: JSON.stringify(data),
-  });
-
-export const useHasiAssistInspectionResponse = <TError = ErrorType<unknown>, TContext = unknown>(
-  options?: { mutation?: UseMutationOptions<Awaited<ReturnType<typeof hasiAssistInspectionResponse>>, TError, { data: HasiAssistInspectionResponseInput }, TContext> },
-): UseMutationResult<Awaited<ReturnType<typeof hasiAssistInspectionResponse>>, TError, { data: HasiAssistInspectionResponseInput }, TContext> => {
-  const mutationFn: MutationFunction<Awaited<ReturnType<typeof hasiAssistInspectionResponse>>, { data: HasiAssistInspectionResponseInput }> = ({ data }) =>
-    hasiAssistInspectionResponse(data);
-  return useMutation({ mutationFn, ...options?.mutation });
-};
-
-/** POST /api/hasi-assist/progress-update */
-export const hasiAssistProgressUpdate = async (
-  data: HasiAssistProgressUpdateInput,
-  options?: Parameters<typeof customFetch>[1],
-): Promise<HasiAssistProgressUpdateResult | HasiAssistSanitizePreview> =>
-  customFetch<HasiAssistProgressUpdateResult | HasiAssistSanitizePreview>('/api/hasi-assist/progress-update', {
-    ...options, method: 'POST', headers: { 'Content-Type': 'application/json', ...options?.headers }, body: JSON.stringify(data),
-  });
-
-export const useHasiAssistProgressUpdate = <TError = ErrorType<unknown>, TContext = unknown>(
-  options?: { mutation?: UseMutationOptions<Awaited<ReturnType<typeof hasiAssistProgressUpdate>>, TError, { data: HasiAssistProgressUpdateInput }, TContext> },
-): UseMutationResult<Awaited<ReturnType<typeof hasiAssistProgressUpdate>>, TError, { data: HasiAssistProgressUpdateInput }, TContext> => {
-  const mutationFn: MutationFunction<Awaited<ReturnType<typeof hasiAssistProgressUpdate>>, { data: HasiAssistProgressUpdateInput }> = ({ data }) =>
-    hasiAssistProgressUpdate(data);
-  return useMutation({ mutationFn, ...options?.mutation });
-};
-
-/** POST /api/hasi-assist/delay-update */
-export const hasiAssistDelayUpdate = async (
-  data: HasiAssistDelayUpdateInput,
-  options?: Parameters<typeof customFetch>[1],
-): Promise<HasiAssistDelayUpdateResult | HasiAssistSanitizePreview> =>
-  customFetch<HasiAssistDelayUpdateResult | HasiAssistSanitizePreview>('/api/hasi-assist/delay-update', {
-    ...options, method: 'POST', headers: { 'Content-Type': 'application/json', ...options?.headers }, body: JSON.stringify(data),
-  });
-
-export const useHasiAssistDelayUpdate = <TError = ErrorType<unknown>, TContext = unknown>(
-  options?: { mutation?: UseMutationOptions<Awaited<ReturnType<typeof hasiAssistDelayUpdate>>, TError, { data: HasiAssistDelayUpdateInput }, TContext> },
-): UseMutationResult<Awaited<ReturnType<typeof hasiAssistDelayUpdate>>, TError, { data: HasiAssistDelayUpdateInput }, TContext> => {
-  const mutationFn: MutationFunction<Awaited<ReturnType<typeof hasiAssistDelayUpdate>>, { data: HasiAssistDelayUpdateInput }> = ({ data }) =>
-    hasiAssistDelayUpdate(data);
-  return useMutation({ mutationFn, ...options?.mutation });
-};
-
-/** POST /api/hasi-assist/completion-description */
-export const hasiAssistCompletionDescription = async (
-  data: HasiAssistCompletionDescriptionInput,
-  options?: Parameters<typeof customFetch>[1],
-): Promise<HasiAssistCompletionDescriptionResult | HasiAssistSanitizePreview> =>
-  customFetch<HasiAssistCompletionDescriptionResult | HasiAssistSanitizePreview>('/api/hasi-assist/completion-description', {
-    ...options, method: 'POST', headers: { 'Content-Type': 'application/json', ...options?.headers }, body: JSON.stringify(data),
-  });
-
-export const useHasiAssistCompletionDescription = <TError = ErrorType<unknown>, TContext = unknown>(
-  options?: { mutation?: UseMutationOptions<Awaited<ReturnType<typeof hasiAssistCompletionDescription>>, TError, { data: HasiAssistCompletionDescriptionInput }, TContext> },
-): UseMutationResult<Awaited<ReturnType<typeof hasiAssistCompletionDescription>>, TError, { data: HasiAssistCompletionDescriptionInput }, TContext> => {
-  const mutationFn: MutationFunction<Awaited<ReturnType<typeof hasiAssistCompletionDescription>>, { data: HasiAssistCompletionDescriptionInput }> = ({ data }) =>
-    hasiAssistCompletionDescription(data);
-  return useMutation({ mutationFn, ...options?.mutation });
-};
-
-/** POST /api/hasi-assist/invoice-description */
-export const hasiAssistInvoiceDescription = async (
-  data: HasiAssistInvoiceDescriptionInput,
-  options?: Parameters<typeof customFetch>[1],
-): Promise<HasiAssistInvoiceDescriptionResult | HasiAssistSanitizePreview> =>
-  customFetch<HasiAssistInvoiceDescriptionResult | HasiAssistSanitizePreview>('/api/hasi-assist/invoice-description', {
-    ...options, method: 'POST', headers: { 'Content-Type': 'application/json', ...options?.headers }, body: JSON.stringify(data),
-  });
-
-export const useHasiAssistInvoiceDescription = <TError = ErrorType<unknown>, TContext = unknown>(
-  options?: { mutation?: UseMutationOptions<Awaited<ReturnType<typeof hasiAssistInvoiceDescription>>, TError, { data: HasiAssistInvoiceDescriptionInput }, TContext> },
-): UseMutationResult<Awaited<ReturnType<typeof hasiAssistInvoiceDescription>>, TError, { data: HasiAssistInvoiceDescriptionInput }, TContext> => {
-  const mutationFn: MutationFunction<Awaited<ReturnType<typeof hasiAssistInvoiceDescription>>, { data: HasiAssistInvoiceDescriptionInput }> = ({ data }) =>
-    hasiAssistInvoiceDescription(data);
-  return useMutation({ mutationFn, ...options?.mutation });
-};
-
-/** POST /api/hasi-assist/translate */
-export const hasiAssistTranslate = async (
-  data: HasiAssistTranslateInput,
-  options?: Parameters<typeof customFetch>[1],
-): Promise<HasiAssistTranslateResult | HasiAssistSanitizePreview> =>
-  customFetch<HasiAssistTranslateResult | HasiAssistSanitizePreview>('/api/hasi-assist/translate', {
-    ...options, method: 'POST', headers: { 'Content-Type': 'application/json', ...options?.headers }, body: JSON.stringify(data),
-  });
-
-export const useHasiAssistTranslate = <TError = ErrorType<unknown>, TContext = unknown>(
-  options?: { mutation?: UseMutationOptions<Awaited<ReturnType<typeof hasiAssistTranslate>>, TError, { data: HasiAssistTranslateInput }, TContext> },
-): UseMutationResult<Awaited<ReturnType<typeof hasiAssistTranslate>>, TError, { data: HasiAssistTranslateInput }, TContext> => {
-  const mutationFn: MutationFunction<Awaited<ReturnType<typeof hasiAssistTranslate>>, { data: HasiAssistTranslateInput }> = ({ data }) =>
-    hasiAssistTranslate(data);
-  return useMutation({ mutationFn, ...options?.mutation });
-};
-
-/** POST /api/hasi-assist/record-approval */
-export const hasiAssistRecordApproval = async (
-  data: HasiAssistRecordApprovalInput,
-  options?: Parameters<typeof customFetch>[1],
-): Promise<{ ok: boolean }> =>
-  customFetch<{ ok: boolean }>('/api/hasi-assist/record-approval', {
-    ...options, method: 'POST', headers: { 'Content-Type': 'application/json', ...options?.headers }, body: JSON.stringify(data),
-  });
-
-export const useHasiAssistRecordApproval = <TError = ErrorType<unknown>, TContext = unknown>(
-  options?: { mutation?: UseMutationOptions<Awaited<ReturnType<typeof hasiAssistRecordApproval>>, TError, { data: HasiAssistRecordApprovalInput }, TContext> },
-): UseMutationResult<Awaited<ReturnType<typeof hasiAssistRecordApproval>>, TError, { data: HasiAssistRecordApprovalInput }, TContext> => {
-  const mutationFn: MutationFunction<Awaited<ReturnType<typeof hasiAssistRecordApproval>>, { data: HasiAssistRecordApprovalInput }> = ({ data }) =>
-    hasiAssistRecordApproval(data);
-  return useMutation({ mutationFn, ...options?.mutation });
-};
-
-// ─── Appointment scheduling ────────────────────────────────────────────────
-
-/** POST /api/provider/jobs/:id/appointment/propose */
-export const proposeAppointment = async (
-  id: string,
-  data: { startsAt: string; endsAt?: string | null; notes?: string | null },
-  options?: Parameters<typeof customFetch>[1],
-): Promise<{ ok: boolean }> =>
-  customFetch<{ ok: boolean }>(`/api/provider/jobs/${id}/appointment/propose`, {
-    ...options, method: 'POST', headers: { 'Content-Type': 'application/json', ...options?.headers }, body: JSON.stringify(data),
-  });
-
-export const useProposeAppointment = <TError = ErrorType<unknown>, TContext = unknown>(
-  options?: { mutation?: UseMutationOptions<Awaited<ReturnType<typeof proposeAppointment>>, TError, { id: string; data: { startsAt: string; endsAt?: string | null; notes?: string | null } }, TContext> },
-): UseMutationResult<Awaited<ReturnType<typeof proposeAppointment>>, TError, { id: string; data: { startsAt: string; endsAt?: string | null; notes?: string | null } }, TContext> => {
-  const mutationFn: MutationFunction<Awaited<ReturnType<typeof proposeAppointment>>, { id: string; data: { startsAt: string; endsAt?: string | null; notes?: string | null } }> = ({ id, data }) =>
-    proposeAppointment(id, data);
-  return useMutation({ mutationFn, ...options?.mutation });
-};
-
-/** POST /api/requests/status/:token/appointment/confirm */
-export const confirmAppointment = async (
-  token: string,
-  options?: Parameters<typeof customFetch>[1],
-): Promise<{ ok: boolean }> =>
-  customFetch<{ ok: boolean }>(`/api/requests/status/${token}/appointment/confirm`, {
-    ...options, method: 'POST', headers: { 'Content-Type': 'application/json', ...options?.headers },
-  });
-
-export const useConfirmAppointment = <TError = ErrorType<unknown>, TContext = unknown>(
-  options?: { mutation?: UseMutationOptions<Awaited<ReturnType<typeof confirmAppointment>>, TError, { token: string }, TContext> },
-): UseMutationResult<Awaited<ReturnType<typeof confirmAppointment>>, TError, { token: string }, TContext> => {
-  const mutationFn: MutationFunction<Awaited<ReturnType<typeof confirmAppointment>>, { token: string }> = ({ token }) =>
-    confirmAppointment(token);
-  return useMutation({ mutationFn, ...options?.mutation });
-};
-
-/** POST /api/requests/status/:token/appointment/request-change */
-export const requestAppointmentChange = async (
-  token: string,
-  data: { message?: string },
-  options?: Parameters<typeof customFetch>[1],
-): Promise<{ ok: boolean }> =>
-  customFetch<{ ok: boolean }>(`/api/requests/status/${token}/appointment/request-change`, {
-    ...options, method: 'POST', headers: { 'Content-Type': 'application/json', ...options?.headers }, body: JSON.stringify(data),
-  });
-
-export const useRequestAppointmentChange = <TError = ErrorType<unknown>, TContext = unknown>(
-  options?: { mutation?: UseMutationOptions<Awaited<ReturnType<typeof requestAppointmentChange>>, TError, { token: string; data: { message?: string } }, TContext> },
-): UseMutationResult<Awaited<ReturnType<typeof requestAppointmentChange>>, TError, { token: string; data: { message?: string } }, TContext> => {
-  const mutationFn: MutationFunction<Awaited<ReturnType<typeof requestAppointmentChange>>, { token: string; data: { message?: string } }> = ({ token, data }) =>
-    requestAppointmentChange(token, data);
-  return useMutation({ mutationFn, ...options?.mutation });
-};
-
-/** GET /api/admin/jobs */
-export interface AdminJobItem {
-  id: string;
-  jobNumber: string;
-  status: string;
-  finalPrice: number | null;
-  createdAt: string;
-  requestNumber: string;
-  title: string | null;
-  providerName: string;
-  proposedAppointmentAt: string | null;
-  appointmentWindowEndAt: string | null;
-  appointmentConfirmedAt: string | null;
-}
-
-export const getAdminJobs = async (
-  params?: { page?: number; limit?: number; status?: string },
-  options?: Parameters<typeof customFetch>[1],
-): Promise<{ items: AdminJobItem[]; total: number; page: number; limit: number }> => {
-  const qs = params ? new URLSearchParams(
-    Object.fromEntries(Object.entries(params).filter(([, v]) => v !== undefined).map(([k, v]) => [k, String(v)]))
-  ).toString() : '';
-  return customFetch(`/api/admin/jobs${qs ? `?${qs}` : ''}`, { ...options, method: 'GET' });
-};
-
-export const getGetAdminJobsQueryKey = (params?: { page?: number; limit?: number; status?: string }) =>
-  ['getAdminJobs', params] as const;
-
-export const useGetAdminJobs = <TData = Awaited<ReturnType<typeof getAdminJobs>>, TError = ErrorType<unknown>>(
-  params?: { page?: number; limit?: number; status?: string },
-  options?: { query?: UseQueryOptions<Awaited<ReturnType<typeof getAdminJobs>>, TError, TData>; request?: SecondParameter<typeof customFetch> },
-): UseQueryResult<TData, TError> & { queryKey: QueryKey } => {
-  const { query: queryOptions, request: requestOptions } = options ?? {};
-  const queryKey = queryOptions?.queryKey ?? getGetAdminJobsQueryKey(params);
-  const queryFn: QueryFunction<Awaited<ReturnType<typeof getAdminJobs>>> = ({ signal }) =>
-    getAdminJobs(params, { signal, ...requestOptions });
-  const query = useQuery({ queryKey, queryFn, ...queryOptions }) as UseQueryResult<TData, TError> & { queryKey: QueryKey };
-  return withQueryKey(query, queryKey);
-};
-
-/** GET /api/admin/jobs/:id */
-export interface AdminJobDetail {
-  id: string;
-  jobNumber: string;
-  status: string;
-  finalPrice: number | null;
-  createdAt: string;
-  proposedAppointmentAt: string | null;
-  appointmentWindowEndAt: string | null;
-  appointmentConfirmedAt: string | null;
-  request: {
-    id: string;
-    requestNumber: string;
-    title: string | null;
-    description: string;
-    categoryId: string;
-    categoryName: string | null;
-    areaId: string;
-    areaName: string | null;
-    preferredDate: string | null;
-    isFlexibleDate: boolean;
-    isUrgent: boolean;
-    address: string | null;
-    clarificationNotes: string | null;
-    fullName: string;
-    email: string;
-    whatsapp: string;
-  };
-  provider: {
-    id: string;
-    displayName: string;
-    logoUrl: string | null;
-  };
-  quote: { quotePrice: number | null; notes: string | null } | null;
-}
-
-export const getAdminJob = async (
-  id: string,
-  options?: Parameters<typeof customFetch>[1],
-): Promise<AdminJobDetail> =>
-  customFetch(`/api/admin/jobs/${id}`, { ...options, method: 'GET' });
-
-export const getGetAdminJobQueryKey = (id: string) => ['getAdminJob', id] as const;
-
-export const useGetAdminJob = <TData = Awaited<ReturnType<typeof getAdminJob>>, TError = ErrorType<unknown>>(
-  id: string,
-  options?: { query?: UseQueryOptions<Awaited<ReturnType<typeof getAdminJob>>, TError, TData>; request?: SecondParameter<typeof customFetch> },
-): UseQueryResult<TData, TError> & { queryKey: QueryKey } => {
-  const { query: queryOptions, request: requestOptions } = options ?? {};
-  const queryKey = queryOptions?.queryKey ?? getGetAdminJobQueryKey(id);
-  const queryFn: QueryFunction<Awaited<ReturnType<typeof getAdminJob>>> = ({ signal }) =>
-    getAdminJob(id, { signal, ...requestOptions });
-  const query = useQuery({ queryKey, queryFn, enabled: !!id, ...queryOptions }) as UseQueryResult<TData, TError> & { queryKey: QueryKey };
-  return withQueryKey(query, queryKey);
-};
-
-export interface UpdateRequestDetailsBody {
-  title?: string | null;
-  description?: string;
-  categoryId?: string;
-  areaId?: string;
-  preferredDate?: string | null;
-  isFlexibleDate?: boolean;
-  isUrgent?: boolean;
-  address?: string | null;
-  clarificationNotes?: string | null;
-}
-
-export const updateRequestDetails = async (
-  id: string,
-  body: UpdateRequestDetailsBody,
-  options?: Parameters<typeof customFetch>[1],
-): Promise<{ ok: boolean }> =>
-  customFetch(`/api/admin/requests/${id}/details`, {
-    ...options,
-    method: 'PATCH',
-    headers: { 'Content-Type': 'application/json', ...options?.headers },
-    body: JSON.stringify(body),
-  });
-
-/** GET /api/providers/recent-reviews */
-export interface RecentReviewItem {
-  id: string;
-  reviewType: string;
-  overallRating: number;
-  reviewText: string | null;
-  reviewerFirstName: string | null;
-  createdAt: string;
-  providerId: string;
-  providerName: string;
-  providerSlug: string | null;
-}
-
-export const getRecentReviews = async (
-  options?: Parameters<typeof customFetch>[1],
-): Promise<{ reviews: RecentReviewItem[] }> =>
-  customFetch('/api/providers/recent-reviews', { ...options, method: 'GET' });
-
-export const getGetRecentReviewsQueryKey = () => ['getRecentReviews'] as const;
-
-export const useGetRecentReviews = <TData = Awaited<ReturnType<typeof getRecentReviews>>, TError = ErrorType<unknown>>(
-  options?: { query?: UseQueryOptions<Awaited<ReturnType<typeof getRecentReviews>>, TError, TData>; request?: SecondParameter<typeof customFetch> },
-): UseQueryResult<TData, TError> & { queryKey: QueryKey } => {
-  const { query: queryOptions, request: requestOptions } = options ?? {};
-  const queryKey = queryOptions?.queryKey ?? getGetRecentReviewsQueryKey();
-  const queryFn: QueryFunction<Awaited<ReturnType<typeof getRecentReviews>>> = ({ signal }) =>
-    getRecentReviews({ signal, ...requestOptions });
-  const query = useQuery({ queryKey, queryFn, ...queryOptions }) as UseQueryResult<TData, TError> & { queryKey: QueryKey };
-  return withQueryKey(query, queryKey);
-};
-
-/** GET /api/admin/appointments/this-week */
-export interface WeekAppointmentItem {
-  id: string;
-  jobNumber: string;
-  status: string;
-  proposedAppointmentAt: string;
-  appointmentWindowEndAt: string | null;
-  providerName: string;
-  requestNumber: string;
-  title: string | null;
-  customerName: string | null;
-}
-
-export const getThisWeekAppointments = async (
-  options?: Parameters<typeof customFetch>[1],
-): Promise<{ items: WeekAppointmentItem[]; weekStart: string; weekEnd: string }> =>
-  customFetch('/api/admin/appointments/this-week', { ...options, method: 'GET' });
-
-export const getGetThisWeekAppointmentsQueryKey = () => ['getThisWeekAppointments'] as const;
-
-export const useGetThisWeekAppointments = <TData = Awaited<ReturnType<typeof getThisWeekAppointments>>, TError = ErrorType<unknown>>(
-  options?: { query?: UseQueryOptions<Awaited<ReturnType<typeof getThisWeekAppointments>>, TError, TData>; request?: SecondParameter<typeof customFetch> },
-): UseQueryResult<TData, TError> & { queryKey: QueryKey } => {
-  const { query: queryOptions, request: requestOptions } = options ?? {};
-  const queryKey = queryOptions?.queryKey ?? getGetThisWeekAppointmentsQueryKey();
-  const queryFn: QueryFunction<Awaited<ReturnType<typeof getThisWeekAppointments>>> = ({ signal }) =>
-    getThisWeekAppointments({ signal, ...requestOptions });
-  const query = useQuery({ queryKey, queryFn, ...queryOptions }) as UseQueryResult<TData, TError> & { queryKey: QueryKey };
-  return withQueryKey(query, queryKey);
-};
 
 
 

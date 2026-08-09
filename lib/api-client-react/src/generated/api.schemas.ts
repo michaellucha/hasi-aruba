@@ -13,6 +13,19 @@ export interface ErrorResponse {
   error: string;
 }
 
+export interface FeePreviewResponse {
+  /** The fee base amount (client price for Normal, labour amount for Direct) */
+  laborAmount: number;
+  /** Hasi platform fee (before any founding-provider discount) */
+  hasiFee: number;
+  /** Net amount the provider receives (laborAmount minus hasiFee, after any discount) */
+  providerReceives: number;
+  /** Founding-provider fee waiver amount (0 if not applicable) */
+  foundingDiscount?: number;
+  /** Whether the provider's founding-provider status is active */
+  isFoundingProvider?: boolean;
+}
+
 export interface Subcategory {
   id: string;
   categoryId: string;
@@ -66,16 +79,14 @@ export type ProviderProfileWorkPhotosItem = {
   url: string;
   /** @nullable */
   caption?: string | null;
-  /** 'photo' | 'video' — persisted from GCS content type at upload time */
-  mediaType?: string;
 };
 
 export interface ProviderProfile {
   id: string;
-  /** Human-readable URL slug; present after slug backfill runs on first boot. @nullable */
-  profileSlug?: string | null;
   /** @nullable */
   userId?: string | null;
+  /** @nullable */
+  profileSlug?: string | null;
   isCompany?: boolean;
   /** @nullable */
   legalName?: string | null;
@@ -272,12 +283,13 @@ export interface ServiceRequestInput {
   budgetAwg?: number | null;
   /** Server-issued upload token IDs from POST /api/storage/uploads/request-url. Each token is validated, claimed atomically, and linked as a media row. */
   uploadTokenIds?: string[];
-  /** Optional: ID of the provider whose direct booking link the customer used. Server validates the provider is active before recording. */
-  preferredProviderId?: string;
   agreeToTerms: boolean;
-  /** Number of air conditioning units. Required when categoryId is the AC category (cat-003). Must be a positive integer ≥ 1. */
+  /**
+     * Number of air conditioning units. Required when categoryId is the Air Conditioning & Refrigeration category (cat-003). Must be a positive integer.
+     * @minimum 1
+     */
   numAcUnits?: number;
-  /** Optional brand/model info for AC jobs (e.g. "LG 12000 BTU"). */
+  /** Optional brand/model information for AC jobs (e.g. "LG 12000 BTU"). */
   acDetails?: string;
 }
 
@@ -395,9 +407,7 @@ export interface Review {
   id: string;
   providerId: string;
   jobId?: string;
-  /** 'customer' = marketplace review, 'admin_direct' = Hasi Direct admin review */
   reviewType?: string;
-  directAssignmentId?: string | null;
   overallRating: number;
   /** @nullable */
   qualityRating?: number | null;
@@ -408,8 +418,6 @@ export interface Review {
   /** @nullable */
   priceAccuracyRating?: number | null;
   /** @nullable */
-  professionalismRating?: number | null;
-  /** @nullable */
   reviewText?: string | null;
   /** @nullable */
   reviewerFirstName?: string | null;
@@ -418,11 +426,11 @@ export interface Review {
   /** @nullable */
   areaName?: string | null;
   monthYear?: string;
-  createdAt?: string;
   isVerified: boolean;
   isHidden?: boolean;
   /** @nullable */
   providerResponse?: string | null;
+  createdAt: string;
 }
 
 export interface ReviewInput {
@@ -468,6 +476,45 @@ export interface ReviewModerationInput {
   reason: string;
 }
 
+export type JobRequest = {
+  id?: string;
+  requestNumber?: string;
+  /** @nullable */
+  title?: string | null;
+  description?: string;
+  categoryId?: string;
+  /** @nullable */
+  categoryName?: string | null;
+  areaId?: string;
+  /** @nullable */
+  areaName?: string | null;
+  /** @nullable */
+  preferredDate?: string | null;
+  isFlexibleDate?: boolean;
+  isUrgent?: boolean;
+  /** @nullable */
+  address?: string | null;
+  /** @nullable */
+  clarificationNotes?: string | null;
+  fullName?: string;
+  email?: string;
+  whatsapp?: string;
+};
+
+export type JobProvider = {
+  id?: string;
+  displayName?: string;
+  /** @nullable */
+  logoUrl?: string | null;
+};
+
+export type JobQuote = {
+  /** @nullable */
+  quotePrice?: number | null;
+  /** @nullable */
+  notes?: string | null;
+} | null;
+
 export interface Job {
   id: string;
   jobNumber: string;
@@ -491,7 +538,18 @@ export interface Job {
   createdAt: string;
   /** @nullable */
   completedAt?: string | null;
+  /** @nullable */
+  proposedAppointmentAt?: string | null;
+  /** @nullable */
+  appointmentWindowEndAt?: string | null;
+  /** @nullable */
+  appointmentConfirmedAt?: string | null;
+  /** @nullable */
+  title?: string | null;
   statusHistory?: StatusHistoryEntry[];
+  request?: JobRequest;
+  provider?: JobProvider;
+  quote?: JobQuote;
 }
 
 export interface JobStatusUpdate {
@@ -645,6 +703,41 @@ export interface InvoiceUpdate {
   notes?: string;
 }
 
+export interface EarningsJob {
+  id: string;
+  source: string;
+  jobNumber: string;
+  /** @nullable */
+  service?: string | null;
+  /** @nullable */
+  completionDate?: string | null;
+  providerAmountAwg: number;
+  hasiFeeAwg: number;
+  paymentStatus: string;
+  /** @nullable */
+  paidDate?: string | null;
+  /** @nullable */
+  category?: string | null;
+}
+
+export type ProviderEarningsPeriodStats = {
+  totalToBePaidAwg: number;
+  paidAwg: number;
+  jobsCompletedCount: number;
+};
+
+export type ProviderEarningsLifetimeStats = {
+  totalEarnedAwg: number;
+  totalPaidJobs: number;
+  averagePerPaidJobAwg: number;
+};
+
+export interface ProviderEarnings {
+  periodStats: ProviderEarningsPeriodStats;
+  lifetimeStats: ProviderEarningsLifetimeStats;
+  jobs: EarningsJob[];
+}
+
 export interface ProviderBalance {
   providerId: string;
   pendingBalanceAwg: number;
@@ -703,12 +796,12 @@ export interface AdminOverview {
   confirmationsPending: number;
   disputes: number;
   whatsappPending: number;
-  directWhatsappPending: number;
+  directWhatsappPending?: number;
+  appointmentsThisWeek?: number;
   pendingProviderBalanceAwg: number;
   overdueStatements: number;
   completedJobs: number;
   verifiedReviews: number;
-  appointmentsThisWeek: number;
 }
 
 export type AdminRequestDetailMediaItem = {
@@ -942,6 +1035,169 @@ export interface EmailOutboxEntry {
   createdAt: string;
 }
 
+export type AdminJobDetailRequest = {
+  id: string;
+  requestNumber: string;
+  /** @nullable */
+  title?: string | null;
+  description: string;
+  categoryId: string;
+  /** @nullable */
+  categoryName?: string | null;
+  areaId: string;
+  /** @nullable */
+  areaName?: string | null;
+  /** @nullable */
+  preferredDate?: string | null;
+  isFlexibleDate: boolean;
+  isUrgent: boolean;
+  /** @nullable */
+  address?: string | null;
+  /** @nullable */
+  clarificationNotes?: string | null;
+  fullName: string;
+  email: string;
+  whatsapp: string;
+};
+
+export type AdminJobDetailProvider = {
+  id: string;
+  displayName: string;
+  /** @nullable */
+  logoUrl?: string | null;
+};
+
+export type AdminJobDetailQuote = {
+  /** @nullable */
+  quotePrice?: number | null;
+  /** @nullable */
+  notes?: string | null;
+} | null;
+
+export interface AdminJobDetail {
+  id: string;
+  jobNumber: string;
+  requestId: string;
+  providerId: string;
+  status: string;
+  /** @nullable */
+  finalPrice?: number | null;
+  createdAt: string;
+  /** @nullable */
+  proposedAppointmentAt?: string | null;
+  /** @nullable */
+  appointmentWindowEndAt?: string | null;
+  /** @nullable */
+  appointmentConfirmedAt?: string | null;
+  request: AdminJobDetailRequest;
+  provider: AdminJobDetailProvider;
+  quote?: AdminJobDetailQuote;
+}
+
+export interface WeeklyAppointment {
+  id: string;
+  jobNumber?: string;
+  status?: string;
+  proposedAppointmentAt: string;
+  /** @nullable */
+  appointmentWindowEndAt?: string | null;
+  providerName?: string;
+  requestNumber?: string;
+  /** @nullable */
+  title?: string | null;
+  /** @nullable */
+  customerName?: string | null;
+}
+
+export interface WeeklyAppointmentsResponse {
+  weekStart?: string;
+  weekEnd?: string;
+  items?: WeeklyAppointment[];
+}
+
+export interface AdminJobsListResponse {
+  items?: Job[];
+  total?: number;
+  page?: number;
+  limit?: number;
+}
+
+export interface RecentReview {
+  id: string;
+  reviewType?: string;
+  overallRating: number;
+  /** @nullable */
+  reviewText?: string | null;
+  /** @nullable */
+  reviewerFirstName?: string | null;
+  allowFirstName?: boolean;
+  createdAt?: string;
+  providerId?: string;
+  /** @nullable */
+  providerName?: string | null;
+  /** @nullable */
+  providerSlug?: string | null;
+}
+
+export interface RecentReviewsResponse {
+  reviews?: RecentReview[];
+}
+
+export interface HasiAssistSettings {
+  assistEnabled?: boolean;
+  assistJobEnabled?: boolean;
+  assistProviderEnabled?: boolean;
+  assistCompletionEnabled?: boolean;
+  assistTranslationEnabled?: boolean;
+}
+
+export interface HasiAssistJobDraftInput {
+  text?: string;
+  /** @nullable */
+  sanitizedText?: string | null;
+  /** @nullable */
+  previewToken?: string | null;
+  /** @nullable */
+  relatedRecordId?: string | null;
+  confirmed?: boolean;
+}
+
+export interface HasiAssistSanitizePreview {
+  requiresConfirmation?: boolean;
+  sanitizedText?: string;
+  previewToken?: string;
+  redactedTypes?: string[];
+  changes?: string[];
+}
+
+export type HasiAssistJobDraftResultDraft = {
+  title?: string;
+  description?: string;
+  keyTasks?: string[];
+  /** @nullable */
+  propertyName?: string | null;
+} | null;
+
+export interface HasiAssistJobDraftResult {
+  requiresConfirmation?: boolean;
+  /** @nullable */
+  sanitizedText?: string | null;
+  /** @nullable */
+  previewToken?: string | null;
+  redactedTypes?: string[];
+  changes?: string[];
+  draft?: HasiAssistJobDraftResultDraft;
+  /** @nullable */
+  title?: string | null;
+  /** @nullable */
+  description?: string | null;
+  keyTasks?: string[];
+  /** @nullable */
+  propertyName?: string | null;
+  /** @nullable */
+  eventId?: string | null;
+}
+
 export type ListProvidersParams = {
 categoryId?: string;
 areaId?: string;
@@ -949,8 +1205,76 @@ page?: number;
 limit?: number;
 };
 
+export type GetProviderFeePreviewParams = {
+/**
+ * The client price (normal) or labour amount (direct) in AWG
+ */
+amount: number;
+/**
+ * Fee structure to apply
+ */
+type: GetProviderFeePreviewType;
+};
+
+export type GetProviderFeePreviewType = typeof GetProviderFeePreviewType[keyof typeof GetProviderFeePreviewType];
+
+
+export const GetProviderFeePreviewType = {
+  normal: 'normal',
+  direct: 'direct',
+} as const;
+
 export type ListMyJobsParams = {
 status?: string;
+};
+
+export type ProposeAppointmentBody = {
+  startsAt?: string;
+  /** @nullable */
+  endsAt?: string | null;
+  /** @nullable */
+  notes?: string | null;
+};
+
+export type MarkInspectionCompleteBody = {
+  outcome?: string;
+  /** @nullable */
+  notes?: string | null;
+};
+
+export type GetProviderEarningsParams = {
+period?: string;
+year?: number;
+month?: number;
+};
+
+export type ConfirmAppointment200 = {
+  ok?: boolean;
+};
+
+export type RequestAppointmentChangeBody = {
+  message?: string;
+};
+
+export type RequestAppointmentChange200 = {
+  ok?: boolean;
+};
+
+export type DeclineInspectionProvider200 = {
+  ok?: boolean;
+};
+
+export type RequestMoreProviders200 = {
+  ok?: boolean;
+};
+
+export type HasiAssistRecordApprovalBody = {
+  eventId: string;
+  finalApprovedText: string;
+};
+
+export type HasiAssistRecordApproval200 = {
+  ok?: boolean;
 };
 
 export type AdminListRequestsParams = {
@@ -964,9 +1288,18 @@ status?: string;
 page?: number;
 };
 
+export type AdminUpdateProviderDirectoryVisibilityBody = {
+  hidden: boolean;
+};
+
+export type AdminUpdateProviderDirectoryVisibility200 = {
+  isHiddenFromDirectory?: boolean;
+};
+
 export type AdminListJobsParams = {
 status?: string;
 page?: number;
+limit?: number;
 };
 
 export type AdminListReviewsParams = {
@@ -984,172 +1317,4 @@ limit?: number;
 actor?: string;
 action?: string;
 };
-
-// ─── Hasi Assist ──────────────────────────────────────────────────────────────
-
-export interface HasiAssistSettings {
-  assistEnabled: boolean;
-  assistJobEnabled: boolean;
-  assistProviderEnabled: boolean;
-  assistCompletionEnabled: boolean;
-  assistTranslationEnabled: boolean;
-}
-
-export interface HasiAssistSanitizePreview {
-  sanitizedText: string;
-  redactedTypes: string[];
-  /** HMAC signature issued by the server. Must be sent back unchanged on confirmed: true. */
-  previewToken: string;
-  requiresConfirmation: true;
-}
-
-export interface HasiAssistJobDraftInput {
-  text: string;
-  /** The exact sanitizedText returned from the preview step. Required when confirmed is true. */
-  sanitizedText?: string;
-  /** The previewToken issued by the server during preview. Required when confirmed is true. */
-  previewToken?: string;
-  relatedRecordId?: string;
-  confirmed?: boolean;
-}
-
-export interface HasiAssistJobDraftResult {
-  eventId: string;
-  draft: { title: string; description: string; keyTasks: string[]; propertyName?: string };
-  sanitizedText: string;
-  redactedTypes: string[];
-}
-
-export interface HasiAssistProviderResponseInput {
-  text: string;
-  sanitizedText?: string;
-  previewToken?: string;
-  relatedRecordId?: string;
-  confirmed?: boolean;
-}
-
-export interface HasiAssistProviderResponseResult {
-  eventId: string;
-  draft: { subject: string; body: string };
-  sanitizedText: string;
-  redactedTypes: string[];
-}
-
-export interface HasiAssistInspectionResponseInput {
-  text: string;
-  sanitizedText?: string;
-  previewToken?: string;
-  relatedRecordId?: string;
-  confirmed?: boolean;
-}
-
-export interface HasiAssistInspectionResponseResult {
-  eventId: string;
-  draft: { summary: string; findings: string[]; recommendations: string[] };
-  sanitizedText: string;
-  redactedTypes: string[];
-}
-
-export interface HasiAssistProgressUpdateInput {
-  text: string;
-  sanitizedText?: string;
-  previewToken?: string;
-  relatedRecordId?: string;
-  confirmed?: boolean;
-}
-
-export interface HasiAssistProgressUpdateResult {
-  eventId: string;
-  draft: { update: string; completed: string[]; nextSteps: string[] };
-  sanitizedText: string;
-  redactedTypes: string[];
-}
-
-export interface HasiAssistDelayUpdateInput {
-  text: string;
-  sanitizedText?: string;
-  previewToken?: string;
-  relatedRecordId?: string;
-  confirmed?: boolean;
-}
-
-export interface HasiAssistDelayUpdateResult {
-  eventId: string;
-  draft: { subject: string; message: string };
-  sanitizedText: string;
-  redactedTypes: string[];
-}
-
-export interface HasiAssistCompletionDescriptionInput {
-  text: string;
-  sanitizedText?: string;
-  previewToken?: string;
-  relatedRecordId?: string;
-  confirmed?: boolean;
-}
-
-export interface HasiAssistCompletionDescriptionResult {
-  eventId: string;
-  draft: { description: string; workCompleted: string[] };
-  sanitizedText: string;
-  redactedTypes: string[];
-}
-
-export interface HasiAssistInvoiceDescriptionInput {
-  text: string;
-  sanitizedText?: string;
-  previewToken?: string;
-  relatedRecordId?: string;
-  confirmed?: boolean;
-}
-
-export interface HasiAssistInvoiceDescriptionResult {
-  eventId: string;
-  draft: { lineItems: Array<{ description: string }>; notes: string };
-  sanitizedText: string;
-  redactedTypes: string[];
-}
-
-export interface HasiAssistTranslateInput {
-  text: string;
-  sanitizedText?: string;
-  previewToken?: string;
-  targetLanguage?: string;
-  relatedRecordId?: string;
-  confirmed?: boolean;
-}
-
-export interface HasiAssistTranslateResult {
-  eventId: string;
-  draft: { translatedText: string; detectedSourceLanguage: string };
-  sanitizedText: string;
-  redactedTypes: string[];
-  targetLanguage: string;
-}
-
-export interface HasiAssistRecordApprovalInput {
-  eventId: string;
-  finalApprovedText: string;
-}
-
-export interface HasiAssistError {
-  error: string;
-  code?: string;
-  message?: string;
-}
-
-export type GetProviderFeePreviewParams = {
-  /** The client price (normal) or labour amount (direct) in AWG */
-  amount: number;
-  /** Fee structure to apply */
-  type: 'normal' | 'direct';
-};
-
-export interface FeePreviewResponse {
-  laborAmount: number;
-  hasiFee: number;
-  providerReceives: number;
-  foundingDiscount?: number;
-  isFoundingProvider?: boolean;
-}
 
