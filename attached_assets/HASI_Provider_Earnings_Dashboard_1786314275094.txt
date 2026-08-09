@@ -1,0 +1,315 @@
+# HASI Provider Earnings & Statistics Dashboard
+
+Build a clean, mobile-first Provider Earnings & Statistics Dashboard for all HASI providers.
+
+Before making changes, inspect the existing provider accounts, HASI Direct jobs, HASI Public/Marketplace jobs, AC jobs, maintenance jobs, completion statuses, invoice/payment statuses, HASI Service Fee logic, Founding Provider rules, and existing provider dashboard.
+
+Do NOT replace or duplicate existing financial logic. Reuse the existing job, completion, payment and fee data.
+
+## 1. Who Gets This Dashboard
+
+This dashboard must work for ALL providers.
+
+Do NOT require HASI Direct membership.
+
+The logic should be:
+
+- HASI Public-only provider → dashboard uses only that provider’s HASI Public/Marketplace jobs
+- HASI Direct-only provider → dashboard uses only that provider’s HASI Direct jobs
+- Provider using both → combine both into ONE dashboard automatically
+
+Do NOT create separate Direct/Public earnings dashboards.
+
+Do NOT show empty sections such as “HASI Direct AWG 0” to providers who do not use Direct.
+
+All eligible jobs simply contribute to one unified HASI earnings dashboard.
+
+## 2. Main Statistics
+
+At the top of the provider dashboard, show:
+
+### Total to Be Paid
+
+Total provider amount from eligible completed jobs in the selected reporting period that have NOT yet been marked Paid.
+
+This should represent money the provider is still expected to receive.
+
+Do NOT expose internal finance stages such as:
+- Ready to Invoice
+- Awaiting Payment
+- Sent to Finance
+
+Those can remain internal HASI statuses.
+
+When a job becomes Paid, automatically remove its provider amount from Total to Be Paid.
+
+### Paid
+
+Show the total provider amount that has been marked Paid for the selected reporting period.
+
+### Jobs Completed
+
+Show the number of eligible jobs completed during the selected reporting period.
+
+Make the card clickable so the provider can view the jobs included.
+
+## 3. Total Earned on HASI
+
+Add a prominent lifetime statistic:
+
+Total Earned on HASI
+AWG X,XXX.XX
+
+This should represent the provider’s actual lifetime earnings from jobs that have been marked Paid.
+
+Do NOT include:
+- Open jobs
+- Cancelled jobs
+- Quotes
+- Unpaid completed jobs
+
+This should remain a lifetime number even when the provider is viewing a specific month.
+
+Also show:
+- Total Paid Jobs
+- Average per Paid Job, if it can be calculated reliably from existing data
+
+## 4. Period Filters
+
+Providers should be able to go back and review their historical performance.
+
+Add useful filters such as:
+- This Month
+- Last Month
+- Last 3 Months
+- This Year
+- Last Year
+- All Time
+
+Also provide a simple month/year selector so a provider can select a specific month such as March 2026.
+
+Changing the period should update:
+- Total to Be Paid
+- Paid
+- Jobs Completed
+- Job lists/details
+
+Keep Total Earned on HASI clearly identified as lifetime.
+
+## 5. Unified Earnings
+
+Do NOT separate earnings totals into:
+- HASI Direct
+- HASI Public
+- AC
+- Maintenance
+
+All eligible provider earnings should be combined.
+
+The source/job type may still be shown inside the individual job detail for context, but the main earnings cards remain combined.
+
+## 6. AC Jobs
+
+AC jobs must count normally in all provider statistics.
+
+Even if AC currently uses a separate invoice format or workflow, it must still be included in:
+- Total to Be Paid
+- Paid
+- Jobs Completed
+- Total Earned on HASI
+- Total Paid Jobs
+
+Do NOT exclude AC because of its separate invoice format.
+
+## 7. Provider Earnings Amount
+
+Use the provider’s actual amount according to the EXISTING HASI financial logic.
+
+Where applicable:
+Provider earning = amount belonging to provider after HASI Service Fee.
+
+Do NOT count the HASI Service Fee as provider earnings.
+
+Respect the existing Founding Provider fee waiver automatically.
+
+Do NOT create another fee calculator for this dashboard. Reuse the existing authoritative HASI fee logic.
+
+## 8. Materials / Expenses
+
+Reuse the existing HASI accounting structure for materials and expenses.
+
+Do not automatically treat reimbursed materials as provider profit if the current system records them separately.
+
+The dashboard should reflect the actual provider amount that HASI already considers payable/paid to the provider.
+
+Do not invent a new materials calculation.
+
+## 9. Payment Logic
+
+Use the existing payment status/data.
+
+Conceptually:
+
+Completed + not Paid
+→ included in Total to Be Paid
+
+Marked Paid
+→ removed from Total to Be Paid
+→ included in Paid
+→ included in Total Earned on HASI
+
+Do NOT create a second independent payment status just for this dashboard.
+
+If an internal invoice is generated or sent to finance but the job is not yet marked Paid, it should still remain under Total to Be Paid for the provider.
+
+The provider does not need to see internal invoice-processing stages.
+
+## 10. Historical Behavior
+
+Historical statistics must remain useful and accurate.
+
+A provider should be able to go back and see:
+- How many jobs they completed in a month
+- How much was paid
+- Which jobs were involved
+- Their historical earnings activity
+
+Use persisted job/payment data rather than temporary frontend calculations.
+
+## 11. Clickable Details
+
+Each main statistic should be clickable.
+
+Total to Be Paid → show the completed unpaid jobs included in the selected period.
+
+Paid → show the paid jobs included in the selected period.
+
+Jobs Completed → show all completed jobs for that period.
+
+Each job row/detail can show:
+- Job/request number
+- Service
+- Completion date
+- Provider amount
+- HASI Service Fee where provider-visible
+- Payment status
+- Paid date where available
+- Job source/type as secondary information
+
+## 12. Dashboard UI
+
+Suggested structure:
+
+Earnings
+[August 2026 ▼]
+
+Total to Be Paid
+AWG XXX
+
+Paid
+AWG XXX
+
+Jobs Completed
+XX
+
+Then a separate lifetime section:
+
+Total Earned on HASI
+AWG X,XXX.XX
+
+Total Paid Jobs
+XX
+
+Optional:
+Average per Paid Job
+AWG XXX
+
+Then show recent earnings/job history.
+
+Keep it:
+- Mobile-first
+- Clean
+- Motivating
+- Easy to understand
+- Consistent with HASI branding
+- Fast to load
+
+## 13. Provider Eligibility Logic
+
+Public-only Provider:
+Only HASI Public jobs contribute to their totals. No empty Direct section should appear.
+
+Direct-only Provider:
+Only HASI Direct jobs contribute.
+
+Direct + Public Provider:
+Both sources contribute to the same totals.
+
+If the provider later becomes eligible for another HASI job type, those new jobs should automatically contribute to the same dashboard.
+
+## 14. Privacy & Security
+
+Providers can only see THEIR OWN earnings and job statistics.
+
+They must never be able to manipulate a provider ID or URL to view another provider’s:
+- Earnings
+- Payment history
+- Jobs
+- HASI Service Fees
+- Financial statistics
+
+Enforce this server-side.
+
+Do not expose these provider financial statistics to:
+- HASI Public customers
+- Property Operations organization users
+
+Authorized HASI admins can access them according to existing admin permissions.
+
+## 15. Existing Financial Logic Must Stay Intact
+
+Do NOT change:
+- HASI Direct fee rules
+- HASI Public/Marketplace fee rules
+- Founding Provider waiver
+- Existing invoice generation
+- Existing payment marking
+- Existing AC invoice logic
+- Existing completion logic
+
+This dashboard is a reporting/statistics layer on top of the existing system.
+
+Do not create duplicate accounting records.
+
+## 16. Testing
+
+Before calling this complete, verify:
+1. Public-only providers can use the dashboard.
+2. Direct-only providers can use the dashboard.
+3. Providers using both see one combined dashboard.
+4. No separate Direct/Public earnings totals are shown.
+5. Completed unpaid jobs appear in Total to Be Paid.
+6. Marking a job Paid removes it from Total to Be Paid.
+7. Paid total updates correctly.
+8. Jobs Completed count is correct.
+9. AC jobs are included correctly.
+10. Maintenance jobs are included correctly.
+11. Historical month/year filters work.
+12. Total Earned on HASI only includes actual paid provider earnings.
+13. Total Paid Jobs is correct.
+14. Founding Provider waived-fee jobs calculate correctly.
+15. Providers cannot access another provider’s statistics.
+16. Existing fee/invoice/payment logic remains unchanged.
+
+After implementation, give me a concise report explaining:
+- Which existing job/payment fields were used
+- How Total to Be Paid is calculated
+- How Paid is calculated
+- How Jobs Completed is calculated
+- How Total Earned on HASI is calculated
+- How Public-only/Direct-only/both-provider logic works
+- How AC jobs are included
+- What screens were changed
+- What tests were performed
+
+Do not claim anything works unless it was actually implemented and tested.
