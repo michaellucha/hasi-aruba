@@ -50,6 +50,7 @@ import { fanOutSse, serializeMessage } from "../lib/chatService";
 import { logAudit } from "../lib/audit";
 import { logger } from "../lib/logger";
 import { ObjectStorageService, ObjectNotFoundError } from "../lib/objectStorage";
+import { notifyAdmin } from "../lib/notify";
 
 const router = Router();
 
@@ -602,6 +603,15 @@ router.post("/assignments", requireOrgAuth(), async (req, res) => {
     entityType: "direct_assignment",
     entityId: assignmentId,
     description: `${assignmentNumber}: ${title} (org portal submission)`,
+  }).catch(() => {});
+
+  // Notify all admins that a new org portal submission is waiting for review
+  notifyAdmin({
+    eventKey: `org_assignment_submitted:${assignmentId}`,
+    title: "New org portal submission",
+    body: `${assignmentNumber} — ${title} (Property Operations)`,
+    linkPath: `/admin/direct/assignments/${assignmentId}`,
+    type: "quote",
   }).catch(() => {});
 
   res.status(201).json(toOrgSafeAssignment(assignment));

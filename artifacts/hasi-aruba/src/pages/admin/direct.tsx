@@ -59,6 +59,7 @@ interface AssignmentSummary {
   propertyName: string; title: string; priority: string | null;
   labourPrice: number | null; clientOrg: { name: string } | null;
   assignedProvider: { displayName: string } | null;
+  submittedByOrgUserId: string | null;
   createdAt: string;
 }
 
@@ -487,6 +488,9 @@ export default function AdminDirectPage() {
                       <Badge variant={STATUS_VARIANTS[a.status] ?? 'secondary'}>{STATUS_LABELS[a.status] ?? a.status}</Badge>
                       {a.assignmentType === 'private_opportunity' && (
                         <Badge variant="outline" className="text-xs">Multi-bid</Badge>
+                      )}
+                      {a.submittedByOrgUserId && (
+                        <Badge variant="outline" className="text-xs bg-violet-50 text-violet-700 border-violet-200">Org submission</Badge>
                       )}
                       {a.priority && a.priority !== 'normal' && (
                         <Badge variant={a.priority === 'urgent' || a.priority === 'high' ? 'destructive' : 'outline'} className="capitalize text-xs">{a.priority}</Badge>
