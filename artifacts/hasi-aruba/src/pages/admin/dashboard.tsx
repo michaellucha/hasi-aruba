@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { AdminLayout } from '@/components/admin-layout';
 import { useGetAdminOverview, useGetThisWeekAppointments } from '@workspace/api-client-react';
 import { Link } from 'wouter';
@@ -5,9 +6,14 @@ import { format } from 'date-fns';
 import {
   FileText, FileCheck, MessageSquare, Users, Briefcase, Clock,
   AlertTriangle, MessagesSquare, DollarSign, AlertCircle,
-  CheckCircle2, Star, ArrowRight, Calendar, User,
+  CheckCircle2, Star, ArrowRight, Calendar, User, Smartphone, Share,
 } from 'lucide-react';
 import { Card, CardContent } from '@/components/ui/card';
+import { Button } from '@/components/ui/button';
+import { useInstallPrompt } from '@/hooks/use-install-prompt';
+import {
+  Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription,
+} from '@/components/ui/dialog';
 
 interface MetricCard {
   label: string;
@@ -152,6 +158,9 @@ function WeeklyAgenda() {
 
 export default function AdminDashboardPage() {
   const { data: overview, isLoading } = useGetAdminOverview();
+  const [showIosSheet, setShowIosSheet] = useState(false);
+  const { canShow, isIos, isStandalone, triggerInstall, dismiss } =
+    useInstallPrompt('admin-install-dismissed');
 
   if (isLoading) {
     return (
@@ -299,6 +308,77 @@ export default function AdminDashboardPage() {
             />
           </div>
         </section>
+
+        {/* ── Install app ───────────────────────────────────────── */}
+        {canShow && (
+          <section>
+            <Card className="border-primary/30 bg-primary/5">
+              <CardContent className="p-4 flex items-center gap-4">
+                <div className="h-10 w-10 rounded-xl bg-primary flex items-center justify-center shrink-0">
+                  <Smartphone className="h-5 w-5 text-primary-foreground" />
+                </div>
+                <div className="flex-1 min-w-0">
+                  <p className="text-sm font-semibold">Install Admin App</p>
+                  <p className="text-xs text-muted-foreground mt-0.5">
+                    Add the admin portal to your home screen for quick access
+                  </p>
+                </div>
+                <div className="flex items-center gap-2 shrink-0">
+                  <Button
+                    size="sm"
+                    onClick={() => {
+                      if (canShow && !isIos) {
+                        void triggerInstall();
+                      } else {
+                        setShowIosSheet(true);
+                      }
+                    }}
+                  >
+                    Install
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    className="text-muted-foreground"
+                    onClick={() => dismiss()}
+                    aria-label="Dismiss install prompt"
+                  >
+                    ✕
+                  </Button>
+                </div>
+              </CardContent>
+            </Card>
+          </section>
+        )}
+
+        {/* iOS install instructions dialog */}
+        <Dialog open={showIosSheet} onOpenChange={setShowIosSheet}>
+          <DialogContent className="max-w-sm">
+            <DialogHeader>
+              <DialogTitle className="flex items-center gap-2">
+                <Smartphone className="h-5 w-5 text-primary" />
+                Add to Home Screen
+              </DialogTitle>
+              <DialogDescription className="text-left space-y-3 pt-2">
+                <p>To install the admin portal on your iPhone or iPad:</p>
+                <ol className="space-y-2 text-sm">
+                  <li className="flex items-start gap-2">
+                    <span className="flex h-5 w-5 items-center justify-center rounded-full text-xs font-bold text-primary-foreground bg-primary shrink-0 mt-0.5">1</span>
+                    <span>Tap the <Share className="inline h-4 w-4 mx-0.5 align-text-bottom" /> <strong>Share</strong> button in Safari's toolbar</span>
+                  </li>
+                  <li className="flex items-start gap-2">
+                    <span className="flex h-5 w-5 items-center justify-center rounded-full text-xs font-bold text-primary-foreground bg-primary shrink-0 mt-0.5">2</span>
+                    <span>Scroll down and tap <strong>"Add to Home Screen"</strong></span>
+                  </li>
+                  <li className="flex items-start gap-2">
+                    <span className="flex h-5 w-5 items-center justify-center rounded-full text-xs font-bold text-primary-foreground bg-primary shrink-0 mt-0.5">3</span>
+                    <span>Tap <strong>"Add"</strong> — the admin portal will appear on your home screen</span>
+                  </li>
+                </ol>
+              </DialogDescription>
+            </DialogHeader>
+          </DialogContent>
+        </Dialog>
       </div>
     </AdminLayout>
   );
