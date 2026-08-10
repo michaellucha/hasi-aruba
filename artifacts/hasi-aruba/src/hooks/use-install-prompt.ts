@@ -1,88 +1,115 @@
-import { useState, useEffect } from 'react';
-
 /**
- * Detects whether the app is already running in standalone (installed) mode.
- * Works on both Android (display-mode: standalone) and iOS (navigator.standalone).
+ * useInstallPrompt — captures the browser's beforeinstallprompt event.
+ *
+ * Accepts an optional `storageKey` — when provided, the prompt is
+ * suppressed once the user has dismissed it (persisted to localStorage).
+ *
+ * Returned properties:
+ *   canShow       — true when an install prompt is available and not yet dismissed
+ *   canInstall    — alias for canShow (for direct use without a storage key)
+ *   isIos         — true on iOS Safari (beforeinstallprompt not fired; show manual instructions)
+ *   isStandalone  — true when the app is already running in standalone (installed) mode
+ *   triggerInstall — calls the deferred prompt; resolves to the user's choice or null
+ *   dismiss        — marks the prompt dismissed in localStorage under storageKey
  */
-export function isRunningStandalone(): boolean {
-  if (typeof window === 'undefined') return false;
-  // iOS Safari sets navigator.standalone
-  if ((navigator as unknown as { standalone?: boolean }).standalone === true) return true;
-  // All others: check the CSS display-mode media query
-  return window.matchMedia('(display-mode: standalone)').matches;
-}
-
-/**
- * Detects iOS/iPadOS Safari where beforeinstallprompt is not available.
- */
-export function isIosSafari(): boolean {
-  if (typeof window === 'undefined') return false;
-  const ua = navigator.userAgent;
-  const isIos = /iphone|ipad|ipod/i.test(ua);
-  // iOS Chrome and Firefox carry CriOS / FxiOS — only native Safari matters for Add to Home Screen
-  const isSafari = /safari/i.test(ua) && !/chrome|crios|fxios|android/i.test(ua);
-  return isIos && isSafari;
-}
+import { useState, useEffect, useCallback } from 'react';
 
 interface BeforeInstallPromptEvent extends Event {
-  prompt(): Promise<void>;
+  prompt: () => Promise<void>;
   userChoice: Promise<{ outcome: 'accepted' | 'dismissed' }>;
 }
 
 interface UseInstallPromptResult {
-  /** True when we can show something to the user (Android button or iOS instructions). */
+  /** true when an install prompt is available and not yet dismissed */
   canShow: boolean;
-  /** True on iOS Safari — show manual instructions instead of a button. */
+  /** alias for canShow — use when no storage key is needed */
+  canInstall: boolean;
+  /** true on iOS Safari where beforeinstallprompt is not supported */
   isIos: boolean;
-  /** Trigger the native Android install prompt. Resolves when the user responds. */
-  triggerInstall: () => Promise<void>;
-  /** Dismiss and persist the dismissal to localStorage. */
-  dismiss: (storageKey: string) => void;
+  /** true when the app is running in standalone / installed mode */
+  isStandalone: boolean;
+  triggerInstall: () => Promise<'accepted' | 'dismissed' | null>;
+  /** Persist a dismissal under storageKey so the prompt won't show again */
+  dismiss: (storageKey?: string) => void;
 }
 
-/**
- * Hook for PWA install prompt.
- *
- * @param storageKey  localStorage key to store dismissal (e.g. "install-dismissed-provider").
- */
-export function useInstallPrompt(storageKey: string): UseInstallPromptResult {
-  const [deferredPrompt, setDeferredPrompt] = useState<BeforeInstallPromptEvent | null>(null);
+function detectIos(): boolean {
+  if (typeof navigator === 'undefined') return false;
+  return /iphone|ipad|ipod/i.test(navigator.userAgent);
+}
+
+function detectStandalone(): boolean {
+  if (typeof window === 'undefined') return false;
+  return (
+    window.matchMedia('(display-mode: standalone)').matches ||
+    ('standalone' in navigator &&
+      (navigator as { standalone?: boolean }).standalone === true)
+  );
+}
+
+export function useInstallPrompt(storageKey?: string): UseInstallPromptResult {
+  const [deferredPrompt, setDeferredPrompt] =
+    useState<BeforeInstallPromptEvent | null>(null);
   const [dismissed, setDismissed] = useState<boolean>(() => {
-    try { return localStorage.getItem(storageKey) === 'true'; } catch { return false; }
+    if (!storageKey) return false;
+    try {
+      return localStorage.getItem(storageKey) === 'true';
+    } catch {
+      return false;
+    }
   });
 
-  useEffect(() => {
-    // Never show anything if already installed or previously dismissed
-    if (isRunningStandalone() || dismissed) return;
+  const isIos = detectIos();
+  const isStandalone = detectStandalone();
 
+  useEffect(() => {
     const handler = (e: Event) => {
       e.preventDefault();
       setDeferredPrompt(e as BeforeInstallPromptEvent);
     };
-
     window.addEventListener('beforeinstallprompt', handler);
     return () => window.removeEventListener('beforeinstallprompt', handler);
-  }, [dismissed]);
+  }, []);
 
-  const ios = isIosSafari();
-  // Show if: Android has a deferred prompt, OR it's iOS Safari and not standalone
-  const canShow = !dismissed && !isRunningStandalone() && (deferredPrompt !== null || ios);
+  useEffect(() => {
+    const handler = () => {
+      setDeferredPrompt(null);
+    };
+    window.addEventListener('appinstalled', handler);
+    return () => window.removeEventListener('appinstalled', handler);
+  }, []);
 
-  const triggerInstall = async () => {
-    if (!deferredPrompt) return;
+  const triggerInstall = useCallback(async (): Promise<
+    'accepted' | 'dismissed' | null
+  > => {
+    if (!deferredPrompt) return null;
     await deferredPrompt.prompt();
     const { outcome } = await deferredPrompt.userChoice;
-    if (outcome === 'accepted') {
-      try { localStorage.setItem(storageKey, 'true'); } catch { /* ignore */ }
-      setDismissed(true);
-    }
     setDeferredPrompt(null);
-  };
+    return outcome;
+  }, [deferredPrompt]);
 
-  const dismiss = (key: string) => {
-    try { localStorage.setItem(key, 'true'); } catch { /* ignore */ }
+  const dismiss = useCallback((key?: string) => {
+    const k = key ?? storageKey;
+    if (k) {
+      try {
+        localStorage.setItem(k, 'true');
+      } catch {}
+    }
     setDismissed(true);
-  };
+  }, [storageKey]);
 
-  return { canShow, isIos: ios, triggerInstall, dismiss };
+  // canShow: true when there's something to show (native prompt or iOS instructions)
+  // and the user hasn't dismissed it
+  const hasPromptAvailable = !!deferredPrompt || isIos;
+  const canShow = hasPromptAvailable && !dismissed && !isStandalone;
+
+  return {
+    canShow,
+    canInstall: canShow,
+    isIos,
+    isStandalone,
+    triggerInstall,
+    dismiss,
+  };
 }

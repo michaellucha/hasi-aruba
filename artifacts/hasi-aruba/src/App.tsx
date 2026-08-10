@@ -3,8 +3,8 @@ import { Toaster } from '@/components/ui/toaster';
 import { TooltipProvider } from '@/components/ui/tooltip';
 import { I18nProvider } from '@/contexts/i18n-context';
 import { AuthProvider, ProtectedRoute } from '@/contexts/auth-context';
-import { OrgAuthProvider, RequireOrgAuth } from '@/contexts/org-auth-context';
-import { Route, Switch, Router as WouterRouter } from 'wouter';
+import { OrgAuthProvider, RequireOrgAuth, useOrgAuth } from '@/contexts/org-auth-context';
+import { Route, Switch, Router as WouterRouter, Redirect } from 'wouter';
 
 // Public pages
 import LandingPage from '@/pages/landing';
@@ -126,11 +126,29 @@ const queryClient = new QueryClient({
   },
 });
 
+/**
+ * Root route: when the app is launched in standalone (installed) mode
+ * and an org session is active, redirect directly to the org dashboard
+ * so home-screen shortcuts always drop org users into Property Operations.
+ */
+function RootRoute() {
+  const { isAuthenticated } = useOrgAuth();
+  const isStandalone =
+    window.matchMedia('(display-mode: standalone)').matches ||
+    ('standalone' in navigator &&
+      (navigator as { standalone?: boolean }).standalone === true);
+
+  if (isStandalone && isAuthenticated) {
+    return <Redirect to="/org/home" />;
+  }
+  return <LandingPage />;
+}
+
 function Router() {
   return (
     <Switch>
       {/* Public routes */}
-      <Route path="/" component={LandingPage} />
+      <Route path="/" component={RootRoute} />
       <Route path="/request" component={RequestPage} />
       <Route path="/status/:token" component={StatusPage} />
       <Route path="/comparison/:token" component={ComparisonPage} />
@@ -442,6 +460,12 @@ function Router() {
       <Route path="/org/invoices">
         <RequireOrgAuth>
           <OrgInvoicesPage />
+        </RequireOrgAuth>
+      </Route>
+      {/* /org/home is the canonical deep-link for the home-screen shortcut */}
+      <Route path="/org/home">
+        <RequireOrgAuth>
+          <OrgHomePage />
         </RequireOrgAuth>
       </Route>
       <Route path="/org">

@@ -13,8 +13,12 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import {
   Loader2, CheckCircle2, Eye, EyeOff, LogOut,
-  Users, Shield, Building2, AlertCircle,
+  Users, Shield, Building2, AlertCircle, Smartphone, Share,
 } from 'lucide-react';
+import { useInstallPrompt } from '@/hooks/use-install-prompt';
+import {
+  Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription,
+} from '@/components/ui/dialog';
 
 const API = import.meta.env.BASE_URL.replace(/\/$/, '');
 
@@ -45,6 +49,8 @@ export default function OrgAccountPage() {
   const [me, setMe] = useState<OrgMe | null>(null);
   const [orgUsers, setOrgUsers] = useState<OrgUser[]>([]);
   const [loading, setLoading] = useState(true);
+  const [showIosSheet, setShowIosSheet] = useState(false);
+  const { canInstall, isIos, triggerInstall } = useInstallPrompt();
 
   // Profile form state
   const [form, setForm] = useState({ name: '', phone: '' });
@@ -305,6 +311,71 @@ export default function OrgAccountPage() {
             </div>
           </CardContent>
         </Card>
+
+        {/* Add to home screen */}
+        <Card>
+          <CardHeader className="pb-3">
+            <CardTitle className="text-base flex items-center gap-2">
+              <Smartphone className="h-4 w-4" style={{ color: '#10A6A6' }} />
+              Add to Home Screen
+            </CardTitle>
+          </CardHeader>
+          <CardContent className="space-y-3">
+            <p className="text-sm text-muted-foreground">
+              Install HASI on your device for quick one-tap access to Property Operations.
+            </p>
+            <Button
+              variant="outline"
+              className="gap-1.5"
+              onClick={() => {
+                if (canInstall && !isIos) {
+                  triggerInstall();
+                } else {
+                  setShowIosSheet(true);
+                }
+              }}
+            >
+              <Smartphone className="h-4 w-4" />
+              Add HASI to Home Screen
+            </Button>
+          </CardContent>
+        </Card>
+
+        {/* iOS install instructions dialog */}
+        <Dialog open={showIosSheet} onOpenChange={setShowIosSheet}>
+          <DialogContent className="max-w-sm">
+            <DialogHeader>
+              <DialogTitle className="flex items-center gap-2">
+                <Smartphone className="h-5 w-5" style={{ color: '#10A6A6' }} />
+                Add to Home Screen
+              </DialogTitle>
+              <DialogDescription className="text-left space-y-3 pt-2">
+                <p>To install HASI on your iPhone or iPad:</p>
+                <ol className="space-y-2 text-sm">
+                  <li className="flex items-start gap-2">
+                    <span className="flex h-5 w-5 items-center justify-center rounded-full text-xs font-bold text-white shrink-0 mt-0.5" style={{ background: '#10A6A6' }}>1</span>
+                    <span>Tap the <Share className="inline h-4 w-4 mx-0.5 align-text-bottom" /> <strong>Share</strong> button in Safari's toolbar</span>
+                  </li>
+                  <li className="flex items-start gap-2">
+                    <span className="flex h-5 w-5 items-center justify-center rounded-full text-xs font-bold text-white shrink-0 mt-0.5" style={{ background: '#10A6A6' }}>2</span>
+                    <span>Scroll down and tap <strong>"Add to Home Screen"</strong></span>
+                  </li>
+                  <li className="flex items-start gap-2">
+                    <span className="flex h-5 w-5 items-center justify-center rounded-full text-xs font-bold text-white shrink-0 mt-0.5" style={{ background: '#10A6A6' }}>3</span>
+                    <span>Tap <strong>"Add"</strong> — HASI will appear on your home screen</span>
+                  </li>
+                </ol>
+              </DialogDescription>
+            </DialogHeader>
+            <Button
+              onClick={() => setShowIosSheet(false)}
+              style={{ background: '#10A6A6' }}
+              className="w-full mt-2"
+            >
+              Got it
+            </Button>
+          </DialogContent>
+        </Dialog>
 
         {/* Sign out */}
         <Card>
