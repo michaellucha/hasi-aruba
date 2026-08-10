@@ -1861,14 +1861,14 @@ router.get("/invoices", async (req, res) => {
 });
 
 // POST /api/admin/direct/invoices  — admin creates a draft invoice on behalf of a provider
-// Accepts: providerId, clientOrgId, fromDate, toDate (YYYY-MM-DD), invoiceType ('ac'|'general'),
-//          and optional invoiceDate, billingPeriod, language.
+// Accepts: providerId, clientOrgId, and optional fromDate, toDate (YYYY-MM-DD, used only as
+//          billing period label), invoiceDate, billingPeriod, language.
+// All uninvoiced eligible jobs for the provider + org are included regardless of date.
 router.post("/invoices", async (req, res) => {
-  const { providerId, clientOrgId, fromDate, toDate, invoiceType, invoiceDate, billingPeriod, language } = req.body ?? {};
+  const { providerId, clientOrgId, fromDate, toDate, invoiceDate, billingPeriod, language } = req.body ?? {};
 
   if (!providerId) { res.status(400).json({ error: "providerId is required" }); return; }
   if (!clientOrgId) { res.status(400).json({ error: "clientOrgId is required" }); return; }
-  if (!fromDate || !toDate) { res.status(400).json({ error: "fromDate and toDate are required" }); return; }
 
   const resolvedInvoiceType: string = "general_maintenance";
 
@@ -1878,11 +1878,7 @@ router.post("/invoices", async (req, res) => {
   if (!provider) { res.status(404).json({ error: "Provider not found" }); return; }
   if (!provider.hasDirectApproved) { res.status(400).json({ error: "Provider does not have Hasi Direct access" }); return; }
 
-  const from = new Date(fromDate + "T00:00:00.000Z");
-  const toExclusive = new Date(toDate + "T00:00:00.000Z");
-  toExclusive.setDate(toExclusive.getDate() + 1);
-
-  // Find job IDs already claimed by any active invoice
+  // Find job IDs already claimed by any active (non-cancelled) invoice
   const ownedRows = await db
     .select({ eligibleJobId: directInvoiceJobsTable.eligibleJobId })
     .from(directInvoiceJobsTable)
@@ -1890,12 +1886,11 @@ router.post("/invoices", async (req, res) => {
     .where(ne(directInvoicesTable.status, "cancelled"));
   const ownedIds = ownedRows.map(r => r.eligibleJobId);
 
+  // Include ALL uninvoiced eligible jobs for this provider + org (no date restriction)
   const conditions: ReturnType<typeof eq>[] = [
     eq(directEligibleJobsTable.providerId, providerId) as any,
     eq(directEligibleJobsTable.clientOrgId, clientOrgId) as any,
     isNull(directEligibleJobsTable.invoicedAt) as any,
-    gte(directEligibleJobsTable.eligibleAt, from) as any,
-    lt(directEligibleJobsTable.eligibleAt, toExclusive) as any,
     ...(ownedIds.length > 0 ? [notInArray(directEligibleJobsTable.id, ownedIds) as any] : []),
   ];
 
@@ -1906,7 +1901,7 @@ router.post("/invoices", async (req, res) => {
     .where(and(...conditions));
 
   if (jobs.length === 0) {
-    res.status(400).json({ error: "No eligible jobs found in this date range. Jobs may already be invoiced or none exist for this period." });
+    res.status(400).json({ error: "No uninvoiced jobs found for this provider and organisation." });
     return;
   }
 

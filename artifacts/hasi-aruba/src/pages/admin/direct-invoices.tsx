@@ -150,7 +150,7 @@ function GenerateInvoiceModal({
   }, [open, token]);
 
   const handleSubmit = async () => {
-    if (!selectedProviderId || !selectedOrgId || !fromDate || !toDate) return;
+    if (!selectedProviderId || !selectedOrgId) return;
     setSaving(true);
     setError(null);
     try {
@@ -179,7 +179,7 @@ function GenerateInvoiceModal({
     }
   };
 
-  const canSubmit = !!selectedProviderId && !!selectedOrgId && !!fromDate && !!toDate && !saving;
+  const canSubmit = !!selectedProviderId && !!selectedOrgId && !saving;
 
   return (
     <Dialog open={open} onOpenChange={v => { if (!v) onClose(); }}>
@@ -222,11 +222,11 @@ function GenerateInvoiceModal({
           {/* Date range */}
           <div className="grid grid-cols-2 gap-3">
             <div className="space-y-1.5">
-              <Label htmlFor="gen-from">From date</Label>
+              <Label htmlFor="gen-from">Billing period from <span className="text-muted-foreground font-normal">(optional)</span></Label>
               <Input id="gen-from" type="date" value={fromDate} onChange={e => setFromDate(e.target.value)} />
             </div>
             <div className="space-y-1.5">
-              <Label htmlFor="gen-to">To date</Label>
+              <Label htmlFor="gen-to">Billing period to <span className="text-muted-foreground font-normal">(optional)</span></Label>
               <Input id="gen-to" type="date" value={toDate} onChange={e => setToDate(e.target.value)} />
             </div>
           </div>
