@@ -121,7 +121,6 @@ function GenerateInvoiceModal({
   const [selectedProviderId, setSelectedProviderId] = useState('');
   const [clientOrgs, setClientOrgs] = useState<ClientOrg[]>([]);
   const [selectedOrgId, setSelectedOrgId] = useState('');
-  const [invoiceType, setInvoiceType] = useState<'general' | 'ac'>('general');
   const [fromDate, setFromDate] = useState(firstOfMonth);
   const [toDate, setToDate] = useState(today);
   const [invoiceDate, setInvoiceDate] = useState(today);
@@ -134,7 +133,6 @@ function GenerateInvoiceModal({
       setSelectedProviderId('');
       setClientOrgs([]);
       setSelectedOrgId('');
-      setInvoiceType('general');
       setFromDate(firstOfMonth);
       setToDate(today);
       setInvoiceDate(today);
@@ -164,7 +162,6 @@ function GenerateInvoiceModal({
           clientOrgId: selectedOrgId,
           fromDate,
           toDate,
-          invoiceType,
           invoiceDate: invoiceDate || undefined,
         }),
       });
@@ -218,30 +215,6 @@ function GenerateInvoiceModal({
                 {clientOrgs.map(o => (
                   <SelectItem key={o.id} value={o.id}>{o.name}</SelectItem>
                 ))}
-              </SelectContent>
-            </Select>
-          </div>
-
-          {/* Invoice type */}
-          <div className="space-y-1.5">
-            <Label>Invoice Type</Label>
-            <Select value={invoiceType} onValueChange={v => setInvoiceType(v as 'general' | 'ac')}>
-              <SelectTrigger>
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="general">
-                  <span className="flex items-center gap-2">
-                    <Wrench className="h-3.5 w-3.5 text-orange-500" />
-                    General Maintenance
-                  </span>
-                </SelectItem>
-                <SelectItem value="ac">
-                  <span className="flex items-center gap-2">
-                    <Thermometer className="h-3.5 w-3.5 text-sky-500" />
-                    Air Conditioning
-                  </span>
-                </SelectItem>
               </SelectContent>
             </Select>
           </div>

@@ -447,6 +447,18 @@ function InvoiceTypeCard({
     setGenerating(true);
     setGenError(null);
     try {
+      // Replace existing draft when the provider picks new dates
+      if (invoice?.status === 'draft') {
+        const delRes = await fetch(`/api/provider/direct/invoices/${invoice.id}`, {
+          method: 'DELETE',
+          headers: ah(),
+        });
+        if (!delRes.ok) {
+          const err = await delRes.json().catch(() => ({}));
+          setGenError((err as any).error ?? t('direct.invoice.createError'));
+          return;
+        }
+      }
       const res = await fetch('/api/provider/direct/invoices', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', ...ah() },
@@ -611,14 +623,17 @@ function InvoiceTypeCard({
                 </Button>
               )}
 
-              {/* Generate — opens date range form */}
-              {!invoice && !showDateForm && (
+              {/* Generate — opens date range form; also replaces an existing draft */}
+              {(!invoice || invoice.status === 'draft') && !showDateForm && (
                 <Button
                   size="sm"
+                  variant={invoice ? 'outline' : 'default'}
                   onClick={() => setShowDateForm(true)}
                 >
-                  <Plus className="h-3.5 w-3.5 mr-1.5" />
-                  {t('direct.invoice.generateInvoice')}
+                  {invoice
+                    ? <RefreshCw className="h-3.5 w-3.5 mr-1.5" />
+                    : <Plus className="h-3.5 w-3.5 mr-1.5" />}
+                  {invoice ? 'Change dates' : t('direct.invoice.generateInvoice')}
                 </Button>
               )}
 
@@ -635,8 +650,8 @@ function InvoiceTypeCard({
               )}
             </div>
 
-            {/* Inline date range form */}
-            {!invoice && showDateForm && (
+            {/* Inline date range form — also shown when replacing an existing draft */}
+            {(!invoice || invoice.status === 'draft') && showDateForm && (
               <div className="space-y-3 p-3 rounded-lg border bg-muted/30">
                 <div className="grid grid-cols-2 gap-2">
                   <div className="space-y-1">
@@ -671,7 +686,11 @@ function InvoiceTypeCard({
                     onClick={handleGenerate}
                     disabled={generating || !fromDate || !toDate}
                   >
-                    {generating ? t('direct.invoice.generating') : t('direct.invoice.generateInvoice')}
+                    {generating
+                      ? t('direct.invoice.generating')
+                      : invoice
+                        ? 'Replace draft'
+                        : t('direct.invoice.generateInvoice')}
                   </Button>
                   <Button
                     size="sm"

@@ -1870,11 +1870,7 @@ router.post("/invoices", async (req, res) => {
   if (!clientOrgId) { res.status(400).json({ error: "clientOrgId is required" }); return; }
   if (!fromDate || !toDate) { res.status(400).json({ error: "fromDate and toDate are required" }); return; }
 
-  const resolvedInvoiceType: string = invoiceType === "ac" ? "air_conditioning" : "general_maintenance";
-  const isAcInvoice = resolvedInvoiceType === "air_conditioning";
-  if (invoiceType !== undefined && invoiceType !== "ac" && invoiceType !== "general") {
-    res.status(400).json({ error: "invoiceType must be 'ac' or 'general'" }); return;
-  }
+  const resolvedInvoiceType: string = "general_maintenance";
 
   // Verify provider exists and has Direct approval
   const [provider] = await db.select({ id: providerProfilesTable.id, hasDirectApproved: providerProfilesTable.hasDirectApproved })
@@ -1900,9 +1896,6 @@ router.post("/invoices", async (req, res) => {
     isNull(directEligibleJobsTable.invoicedAt) as any,
     gte(directEligibleJobsTable.eligibleAt, from) as any,
     lt(directEligibleJobsTable.eligibleAt, toExclusive) as any,
-    (isAcInvoice
-      ? eq(directAssignmentsTable.categoryId, AC_CATEGORY_ID)
-      : ne(directAssignmentsTable.categoryId, AC_CATEGORY_ID)) as any,
     ...(ownedIds.length > 0 ? [notInArray(directEligibleJobsTable.id, ownedIds) as any] : []),
   ];
 
@@ -2125,6 +2118,355 @@ router.get("/invoices/:id/pdf/proof", async (req, res) => {
 // Rebuilds both the invoice PDF and proof-of-work PDF using the provider's current template.
 // Allowed for: finalized, downloaded, provider_marked_sent, paid.
 // Does NOT change amounts, line items, invoice number, or status.
+// POST /api/admin/direct/invoices/:id/finalize  — finalize a draft invoice on behalf of the provider
+router.post("/invoices/:id/finalize", async (req, res) => {
+  const [inv] = await db.select().from(directInvoicesTable)
+    .where(eq(directInvoicesTable.id, req.params.id)).limit(1);
+  if (!inv) { res.status(404).json({ error: "Invoice not found" }); return; }
+  if (inv.status !== "draft") {
+    res.status(400).json({ error: inv.status === "finalizing" ? "Finalization already in progress" : `Cannot finalize an invoice with status '${inv.status}'` });
+    return;
+  }
+
+  const [template] = await db.select().from(providerInvoiceTemplatesTable)
+    .where(eq(providerInvoiceTemplatesTable.providerId, inv.providerId)).limit(1);
+
+  const [org] = await db.select().from(directClientOrganizationsTable)
+    .where(eq(directClientOrganizationsTable.id, inv.clientOrgId)).limit(1);
+  if (!org) { res.status(422).json({ error: "Client organization not found" }); return; }
+
+  const [profile] = await db.select({
+    displayName: providerProfilesTable.displayName,
+    companyName: providerProfilesTable.companyName,
+    legalFirstName: providerProfilesTable.legalFirstName,
+    legalLastName: providerProfilesTable.legalLastName,
+  }).from(providerProfilesTable).where(eq(providerProfilesTable.id, inv.providerId)).limit(1);
+
+  // ── Lock draft→finalizing and snapshot jobs ────────────────────────────────
+  let jobSnapshot: Awaited<ReturnType<typeof getAdminInvoiceJobs>>;
+  try {
+    jobSnapshot = await db.transaction(async tx => {
+      const [locked] = await tx.update(directInvoicesTable)
+        .set({ status: "finalizing" })
+        .where(and(eq(directInvoicesTable.id, inv.id), eq(directInvoicesTable.status, "draft")))
+        .returning({ id: directInvoicesTable.id });
+      if (!locked) throw Object.assign(new Error("LOCK_FAILED"), { code: "LOCK_FAILED" });
+      return getAdminInvoiceJobs(inv.id);
+    });
+  } catch (err: any) {
+    if (err?.code === "LOCK_FAILED") {
+      res.status(409).json({ error: "Invoice is no longer in draft state. Refresh and try again." });
+    } else {
+      console.error("Admin invoice finalize: lock failed", err);
+      res.status(500).json({ error: "Failed to begin finalization. Please try again." });
+    }
+    return;
+  }
+
+  if (jobSnapshot.length === 0) {
+    await db.update(directInvoicesTable).set({ status: "draft" }).where(eq(directInvoicesTable.id, inv.id)).catch(() => null);
+    res.status(422).json({ error: "Invoice has no jobs" });
+    return;
+  }
+
+  const finalizedAt = new Date();
+  const invoiceDate = inv.invoiceDate ?? finalizedAt.toISOString().slice(0, 10);
+  const prefix = template?.invoicePrefix ?? "INV";
+  const eligibleIds = jobSnapshot.map(r => r.job.eligibleJobId);
+  const assignmentIds = jobSnapshot.map(r => r.job.assignmentId);
+
+  const revertToDraft = () =>
+    db.update(directInvoicesTable).set({ status: "draft" }).where(eq(directInvoicesTable.id, inv.id)).catch(() => null);
+
+  // ── Allocate invoice number ────────────────────────────────────────────────
+  let invoiceNumber: string;
+  try {
+    invoiceNumber = await db.transaction(async tx => {
+      const locked = await tx.execute(
+        sql`INSERT INTO invoice_sequence (id, last_number) VALUES (${inv.providerId}, 1)
+            ON CONFLICT (id) DO UPDATE SET last_number = invoice_sequence.last_number + 1
+            RETURNING last_number`
+      );
+      const nextNum = (locked.rows[0] as { last_number: number }).last_number;
+      return `${prefix}-${String(nextNum).padStart(4, "0")}`;
+    });
+  } catch (err) {
+    console.error("Admin invoice finalize: sequence failed", err);
+    await revertToDraft();
+    res.status(500).json({ error: "Failed to allocate invoice number. Please try again." });
+    return;
+  }
+
+  // ── Generate PDFs ──────────────────────────────────────────────────────────
+  const kvkDisplay = template?.kvkNumber
+    ? `KVK: ${template.kvkNumber}`
+    : template?.persoonsnummer
+      ? `Persoonsnummer: ${template.persoonsnummer}`
+      : undefined;
+
+  const adminFinalizeLineItems = jobSnapshot.map(r => {
+    const breakdownMaterials: { label: string; amount: number }[] = (() => {
+      try { return JSON.parse(r.completionBreakdownJson ?? "[]"); } catch { return []; }
+    })();
+    const materialsAmount = breakdownMaterials.reduce((s, m) => s + (m.amount ?? 0), 0);
+    const labourAmount = Math.max(0, r.job.approvedAmount - materialsAmount);
+    return {
+      assignmentNumber: r.assignmentNumber ?? "",
+      propertyName: r.propertyName ?? "",
+      serviceDate: r.completionDate ?? invoiceDate,
+      serviceCategory: r.categoryName ?? undefined,
+      description: r.completionDescription ?? "",
+      labourAmount,
+      materialsAmount,
+      amount: r.job.approvedAmount,
+      materials: breakdownMaterials.length > 0 ? breakdownMaterials : undefined,
+    };
+  });
+  const adminFinalizeLabourSubtotal = adminFinalizeLineItems.reduce((s, l) => s + l.labourAmount, 0);
+  const adminFinalizeMaterialsSubtotal = adminFinalizeLineItems.reduce((s, l) => s + l.materialsAmount, 0);
+
+  let invoicePdfBuffer: Buffer;
+  let proofPdfBuffer: Buffer;
+  try {
+    async function adminFinalizeFetchPhotos(urls: string[], max = 6): Promise<{ buffer: Buffer; mimeType: string }[]> {
+      const out: { buffer: Buffer; mimeType: string }[] = [];
+      for (const u of urls.slice(0, max)) {
+        const norm = adminObjectStorage.normalizeObjectEntityPath(u);
+        if (!norm.startsWith("/objects/")) continue;
+        try {
+          const file = await adminObjectStorage.getObjectEntityFile(norm);
+          const [dl] = await file.download();
+          out.push({ buffer: await sharp(dl as unknown as Buffer).jpeg({ quality: 85 }).toBuffer(), mimeType: "image/jpeg" });
+        } catch { /* skip */ }
+      }
+      return out;
+    }
+    function adminFinalizeExtractUrls(json: string | null | undefined): string[] {
+      const parsed: unknown[] = (() => { try { return JSON.parse(json ?? "[]"); } catch { return []; } })();
+      return parsed.flatMap((e): string[] => typeof e === "string" ? [e] : (e && typeof (e as Record<string, unknown>).url === "string" ? [(e as Record<string, unknown>).url as string] : []));
+    }
+
+    const proofJobs = await Promise.all(jobSnapshot.map(async r => {
+      const breakdownRaw: { label: string; amount: number }[] = (() => { try { return JSON.parse(r.completionBreakdownJson ?? "[]"); } catch { return []; } })();
+      const beforeUrls = adminFinalizeExtractUrls(r.mediaJson).filter(u => !u.includes("document"));
+      const progressNotes: Array<{ imagesJson?: Array<{ url: string; mediaType?: string } | string> }> = (() => { try { return JSON.parse(r.progressNotesJson ?? "[]"); } catch { return []; } })();
+      const progressUrls = progressNotes.flatMap(n => (n.imagesJson ?? []).flatMap(e => typeof e === "string" ? [e] : e.mediaType === "video" ? [] : [e.url]));
+      const completionRaw: unknown[] = (() => { try { return JSON.parse(r.completionImagesJson ?? "[]"); } catch { return []; } })();
+      const completionUrls = completionRaw.flatMap((e): string[] => {
+        if (typeof e === "string") return [e];
+        if (e && typeof (e as Record<string, unknown>).url === "string" && (e as Record<string, unknown>).mediaType !== "video") return [(e as Record<string, unknown>).url as string];
+        return [];
+      });
+
+      const [beforePhotoBuffers, progressPhotoBuffers, completionPhotoBuffers] = await Promise.all([
+        adminFinalizeFetchPhotos(beforeUrls, 4),
+        adminFinalizeFetchPhotos(progressUrls, 6),
+        adminFinalizeFetchPhotos(completionUrls, 6),
+      ]);
+
+      let receiptPhotoBuffer: { buffer: Buffer; mimeType: string } | undefined;
+      if (r.completionReceiptUrl) {
+        const norm = adminObjectStorage.normalizeObjectEntityPath(r.completionReceiptUrl);
+        if (norm.startsWith("/objects/")) {
+          try {
+            const file = await adminObjectStorage.getObjectEntityFile(norm);
+            const [dl] = await file.download();
+            receiptPhotoBuffer = { buffer: await sharp(dl as unknown as Buffer).jpeg({ quality: 85 }).toBuffer(), mimeType: "image/jpeg" };
+          } catch { /* skip */ }
+        }
+      }
+
+      const dbReceipts = await db.select().from(directJobReceiptsTable)
+        .where(eq(directJobReceiptsTable.assignmentId, r.job.assignmentId))
+        .orderBy(directJobReceiptsTable.createdAt);
+      const jobReceiptBuffers: { buffer: Buffer; mimeType: string; filename: string }[] = [];
+      for (const receipt of dbReceipts) {
+        if (receipt.mimeType.startsWith("image/")) {
+          const norm = adminObjectStorage.normalizeObjectEntityPath(receipt.storageKey);
+          if (norm.startsWith("/objects/")) {
+            try {
+              const file = await adminObjectStorage.getObjectEntityFile(norm);
+              const [dl] = await file.download();
+              jobReceiptBuffers.push({ buffer: await sharp(dl as unknown as Buffer).jpeg({ quality: 85 }).toBuffer(), mimeType: "image/jpeg", filename: receipt.supplier ? `${receipt.supplier} receipt` : `Receipt ${jobReceiptBuffers.length + 1}` });
+            } catch { /* skip */ }
+          }
+        } else {
+          jobReceiptBuffers.push({ buffer: Buffer.alloc(0), mimeType: "application/pdf", filename: receipt.supplier ? `${receipt.supplier} (PDF)` : `Receipt ${jobReceiptBuffers.length + 1} (PDF)` });
+        }
+      }
+
+      const videoCount = adminCountVideosInJson(r.completionImagesJson);
+      let proofPageUrl: string | undefined;
+      if (videoCount > 0) {
+        const tok = await adminEnsureProofToken(r.job.assignmentId);
+        proofPageUrl = `${process.env.PUBLIC_APP_URL ?? "https://hasiaruba.com"}/proof/${tok}`;
+      }
+
+      return {
+        assignmentNumber: r.assignmentNumber ?? "",
+        propertyName: r.propertyName ?? "",
+        serviceDate: r.completionDate ?? invoiceDate,
+        serviceCategory: r.categoryName ?? undefined,
+        description: r.completionDescription ?? "",
+        breakdownItems: breakdownRaw,
+        beforePhotoBuffers,
+        progressPhotoBuffers,
+        completionPhotoBuffers,
+        receiptPhotoBuffer,
+        jobReceiptBuffers: jobReceiptBuffers.length > 0 ? jobReceiptBuffers : undefined,
+        videoCount: videoCount > 0 ? videoCount : undefined,
+        proofPageUrl,
+      };
+    }));
+
+    let logoBuffer: Buffer | undefined;
+    const rawLogoUrl = (template as unknown as { logoUrl?: string | null })?.logoUrl;
+    if (rawLogoUrl) {
+      try {
+        const logoFile = await adminObjectStorage.getObjectEntityFile(rawLogoUrl);
+        const [dl] = await logoFile.download();
+        logoBuffer = await sharp(dl as unknown as Buffer).flatten({ background: { r: 255, g: 255, b: 255 } }).jpeg({ quality: 90 }).toBuffer();
+      } catch { /* non-fatal */ }
+    }
+
+    const companyName = profile?.companyName || profile?.displayName || "Provider";
+    const legalName = profile?.legalFirstName ? [profile.legalFirstName, profile.legalLastName].filter(Boolean).join(" ") : undefined;
+    const proofJobsWithProvider = proofJobs.map(pj => ({ ...pj, providerCompanyName: companyName, providerLegalName: legalName }));
+
+    [invoicePdfBuffer, proofPdfBuffer] = await Promise.all([
+      generateInvoicePdf({
+        invoiceType: inv.invoiceType,
+        companyName,
+        contactPerson: legalName,
+        kvkOrPersoonsnummer: kvkDisplay,
+        businessAddress: template?.businessAddress ?? undefined,
+        invoiceEmail: template?.invoiceEmail ?? undefined,
+        invoicePhone: template?.invoicePhone ?? undefined,
+        accountHolderName: template?.accountHolderName ?? undefined,
+        bankName: template?.bankName ?? undefined,
+        bankAccountNumber: template?.bankAccountNumber ?? undefined,
+        paymentInstructions: template?.paymentInstructions ?? undefined,
+        invoiceNotes: template?.invoiceNotes ?? undefined,
+        invoiceColor: (template as unknown as { invoiceColor?: string })?.invoiceColor ?? "#1a56db",
+        logoBuffer,
+        invoiceNumber,
+        invoiceDate,
+        billingPeriod: inv.billingPeriod ?? undefined,
+        currency: inv.currency,
+        language: inv.language,
+        clientOrgName: org.name,
+        clientOrgAddress: org.billingAddress ?? undefined,
+        clientFinanceEmail: org.financeEmail,
+        lineItems: adminFinalizeLineItems,
+        labourSubtotal: adminFinalizeLabourSubtotal,
+        materialsSubtotal: adminFinalizeMaterialsSubtotal,
+        subtotal: inv.subtotal,
+        taxAmount: 0,
+        taxDescription: undefined,
+        totalAmount: inv.subtotal,
+      }),
+      generateWorkReportPdf({
+        invoiceType: inv.invoiceType,
+        providerCompanyName: companyName,
+        providerLegalName: legalName,
+        clientOrgName: org.name,
+        invoiceNumber,
+        invoiceDate,
+        currency: inv.currency,
+        jobs: proofJobsWithProvider,
+      }),
+    ]);
+  } catch (err) {
+    console.error("Admin invoice finalize: PDF generation failed", err);
+    await revertToDraft();
+    res.status(500).json({ error: "Failed to generate invoice PDFs. Please try again." });
+    return;
+  }
+
+  // ── Upload PDFs ────────────────────────────────────────────────────────────
+  let invoicePdfKey: string;
+  let proofPdfKey: string;
+  try {
+    const uuid1 = generateId();
+    const uuid2 = generateId();
+    [invoicePdfKey, proofPdfKey] = await Promise.all([
+      adminObjectStorage.saveBufferAsPrivateObject(invoicePdfBuffer, `direct-invoices/${inv.id}/${uuid1}-invoice.pdf`, "application/pdf"),
+      adminObjectStorage.saveBufferAsPrivateObject(proofPdfBuffer, `direct-invoices/${inv.id}/${uuid2}-proof.pdf`, "application/pdf"),
+    ]);
+  } catch (err) {
+    console.error("Admin invoice finalize: PDF upload failed", err);
+    await revertToDraft();
+    res.status(500).json({ error: "Failed to store invoice PDFs. Please try again." });
+    return;
+  }
+
+  // ── Commit: stamp eligible jobs, mark assignments invoiced, finalize record ─
+  let finalized: typeof directInvoicesTable.$inferSelect;
+  try {
+    finalized = await db.transaction(async tx => {
+      if (eligibleIds.length > 0) {
+        await tx.execute(
+          sql`SELECT id FROM direct_eligible_jobs WHERE id = ANY(ARRAY[${sql.raw(eligibleIds.map(id => `'${id.replace(/'/g, "''")}'`).join(","))}]::text[]) FOR UPDATE NOWAIT`
+        );
+      }
+      const alreadyInvoiced = await tx.select({ id: directEligibleJobsTable.id })
+        .from(directEligibleJobsTable)
+        .where(and(inArray(directEligibleJobsTable.id, eligibleIds), sql`invoiced_at IS NOT NULL`));
+      if (alreadyInvoiced.length > 0) throw Object.assign(new Error("ALREADY_INVOICED"), { code: "ALREADY_INVOICED" });
+
+      await tx.update(directEligibleJobsTable)
+        .set({ invoicedAt: finalizedAt, invoiceId: inv.id })
+        .where(inArray(directEligibleJobsTable.id, eligibleIds));
+
+      await tx.update(directAssignmentsTable)
+        .set({ status: "invoiced" })
+        .where(inArray(directAssignmentsTable.id, assignmentIds));
+
+      if (assignmentIds.length > 0) {
+        await tx.update(directJobReceiptsTable)
+          .set({ invoiceId: inv.id })
+          .where(inArray(directJobReceiptsTable.assignmentId, assignmentIds));
+      }
+
+      const snapshotCompanyName = profile?.companyName || profile?.displayName || null;
+      const [result] = await tx.update(directInvoicesTable).set({
+        invoiceNumber,
+        invoiceDate,
+        status: "finalized",
+        finalizedAt,
+        pdfStorageKey: invoicePdfKey,
+        proofOfWorkPdfStorageKey: proofPdfKey,
+        snapshotCompanyName,
+        snapshotLegalFirstName: profile?.legalFirstName || null,
+        snapshotLegalLastName: profile?.legalLastName || null,
+        taxAmount: 0,
+        totalAmount: inv.subtotal,
+      }).where(and(
+        eq(directInvoicesTable.id, inv.id),
+        eq(directInvoicesTable.status, "finalizing"),
+      )).returning();
+
+      if (!result) throw Object.assign(new Error("LOCK_LOST"), { code: "LOCK_LOST" });
+      return result;
+    });
+  } catch (err: any) {
+    try {
+      const f1 = await adminObjectStorage.getObjectEntityFile(invoicePdfKey).catch(() => null);
+      const f2 = await adminObjectStorage.getObjectEntityFile(proofPdfKey).catch(() => null);
+      await Promise.all([f1?.delete().catch(() => null), f2?.delete().catch(() => null)]);
+    } catch { /* best-effort */ }
+    await revertToDraft();
+    if (err?.code === "ALREADY_INVOICED") { res.status(409).json({ error: "One or more jobs have already been invoiced. Refresh and try again." }); return; }
+    if (err?.code === "LOCK_LOST") { res.status(409).json({ error: "Finalization state was unexpectedly modified. Please try again." }); return; }
+    console.error("Admin invoice finalize: commit failed", err);
+    res.status(500).json({ error: "Failed to finalize invoice. Please try again." });
+    return;
+  }
+
+  await logAudit({ actor: actorEmail(req), actorRole: "admin", action: "finalize_direct_invoice", entityType: "direct_invoice", entityId: inv.id, description: `Admin finalized invoice ${invoiceNumber} for provider ${inv.providerId}` });
+  res.json(finalized);
+});
+
 router.post("/invoices/:id/regenerate-pdf", async (req, res) => {
   const [inv] = await db.select().from(directInvoicesTable)
     .where(eq(directInvoicesTable.id, req.params.id)).limit(1);

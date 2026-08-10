@@ -328,6 +328,46 @@ function JobReceiptsPanel({
   );
 }
 
+// ─── Finalize Button ──────────────────────────────────────────────────────────
+
+function FinalizeButton({ invoiceId, onDone }: { invoiceId: string; onDone: () => void }) {
+  const { token } = useAuth();
+  const { toast } = useToast();
+  const [busy, setBusy] = useState(false);
+
+  const handleClick = async () => {
+    if (busy) return;
+    setBusy(true);
+    try {
+      const res = await fetch(`/api/admin/direct/invoices/${invoiceId}/finalize`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        throw new Error((data as { error?: string }).error ?? 'Finalization failed');
+      }
+      toast({ title: 'Invoice finalized', description: 'PDFs have been generated successfully.' });
+      onDone();
+    } catch (err) {
+      toast({
+        title: 'Finalization failed',
+        description: err instanceof Error ? err.message : 'Could not finalize invoice.',
+        variant: 'destructive',
+      });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Button onClick={handleClick} disabled={busy} className="gap-2 bg-green-600 hover:bg-green-700 text-white">
+      {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <CheckCircle className="h-4 w-4" />}
+      {busy ? 'Finalizing…' : 'Finalize Invoice'}
+    </Button>
+  );
+}
+
 // ─── Page ─────────────────────────────────────────────────────────────────────
 
 export default function AdminDirectInvoiceDetailPage() {
@@ -448,6 +488,9 @@ export default function AdminDirectInvoiceDetailPage() {
 
             {/* ── Actions ── */}
             <div className="flex flex-wrap items-center gap-3">
+              {data.status === 'draft' && (
+                <FinalizeButton invoiceId={data.id} onDone={load} />
+              )}
               {hasPdf && (
                 <PdfDownloadButton
                   label="Download Invoice PDF"
