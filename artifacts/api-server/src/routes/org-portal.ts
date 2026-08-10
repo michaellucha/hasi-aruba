@@ -38,13 +38,16 @@ import {
   luchaPropertiesTable,
   directAssignmentSequenceTable,
   directAssignmentAuditTable,
+  directInvoicesTable,
+  directInvoiceJobsTable,
 } from "@workspace/db";
-import { eq, desc, and, sql, ilike, or, inArray } from "drizzle-orm";
+import { eq, desc, and, sql, ilike, or, inArray, sum, count, isNotNull } from "drizzle-orm";
 import { requireOrgAuth, type AuthenticatedRequest } from "../lib/auth";
 import { generateId } from "../lib/tokens";
 import { fanOutSse, serializeMessage } from "../lib/chatService";
 import { logAudit } from "../lib/audit";
 import { logger } from "../lib/logger";
+import { ObjectStorageService } from "../lib/objectStorage";
 
 const router = Router();
 
@@ -841,6 +844,234 @@ router.get("/notifications", requireOrgAuth(), async (req, res) => {
     .limit(100);
 
   res.json(notifications);
+});
+
+// ─── Org Invoice helpers ──────────────────────────────────────────────────────
+
+/**
+ * Serialize an invoice row into the org-safe shape.
+ * NEVER returns: providerId, subtotal, taxAmount, snapshotCompanyName,
+ * snapshotLegalFirstName, snapshotLegalLastName, pdfStorageKey (raw),
+ * paidBy, markedSentAt, markedSentBy, downloadedAt, finalizedAt,
+ * proofOfWorkPdfStorageKey.
+ */
+function toOrgSafeInvoice(inv: typeof directInvoicesTable.$inferSelect) {
+  // Map internal status → org-facing status (unpaid / paid)
+  const isPaid = !!inv.paidAt;
+  const orgStatus: "paid" | "unpaid" = isPaid ? "paid" : "unpaid";
+
+  return {
+    id: inv.id,
+    invoiceNumber: inv.invoiceNumber,
+    invoiceType: inv.invoiceType,
+    billingPeriod: inv.billingPeriod,
+    invoiceDate: inv.invoiceDate,
+    orgStatus,
+    totalAmount: inv.totalAmount,
+    currency: inv.currency,
+    paidAt: inv.paidAt,
+    hasPdf: !!inv.pdfStorageKey,
+    createdAt: inv.createdAt,
+  };
+}
+
+/** Statuses that are visible to the org (finalized and beyond, excludes draft/finalizing). */
+const ORG_VISIBLE_INVOICE_STATUSES = ["finalized", "downloaded", "provider_marked_sent", "paid", "corrected"];
+
+// ─── GET /api/org/invoices/summary ───────────────────────────────────────────
+// Returns monthly financial summary for the org dashboard.
+// Query: ?month=8&year=2026 (defaults to current calendar month/year)
+
+router.get("/invoices/summary", requireOrgAuth(), async (req, res) => {
+  const auth = (req as unknown as AuthenticatedRequest).auth;
+  const now = new Date();
+  const month = parseInt(String(req.query.month ?? now.getMonth() + 1));
+  const year = parseInt(String(req.query.year ?? now.getFullYear()));
+  if (isNaN(month) || isNaN(year) || month < 1 || month > 12) {
+    res.status(400).json({ error: "Invalid month or year" });
+    return;
+  }
+  // billingPeriod format: YYYY-MM
+  const periodKey = `${year}-${String(month).padStart(2, "0")}`;
+
+  const rows = await db
+    .select({
+      totalAmount: directInvoicesTable.totalAmount,
+      paidAt: directInvoicesTable.paidAt,
+    })
+    .from(directInvoicesTable)
+    .where(
+      and(
+        eq(directInvoicesTable.clientOrgId, auth.orgId!),
+        sql`${directInvoicesTable.billingPeriod} = ${periodKey}`,
+        sql`${directInvoicesTable.status} = ANY(ARRAY[${sql.raw(ORG_VISIBLE_INVOICE_STATUSES.map(s => `'${s}'`).join(","))}])`,
+      ),
+    );
+
+  let amountToBePaid = 0;
+  let paidThisMonth = 0;
+  let activeInvoicesCount = 0;
+  for (const r of rows) {
+    if (r.paidAt) {
+      paidThisMonth += r.totalAmount ?? 0;
+    } else {
+      amountToBePaid += r.totalAmount ?? 0;
+      activeInvoicesCount++;
+    }
+  }
+
+  res.json({
+    month,
+    year,
+    billingPeriod: periodKey,
+    amountToBePaid: Math.round(amountToBePaid * 100) / 100,
+    paidThisMonth: Math.round(paidThisMonth * 100) / 100,
+    activeInvoicesCount,
+  });
+});
+
+// ─── GET /api/org/invoices ────────────────────────────────────────────────────
+// Lists invoices for the authenticated org in the given month, with job details.
+// Query: ?month=8&year=2026&status=unpaid|paid
+
+router.get("/invoices", requireOrgAuth(), async (req, res) => {
+  const auth = (req as unknown as AuthenticatedRequest).auth;
+  const now = new Date();
+  const month = parseInt(String(req.query.month ?? now.getMonth() + 1));
+  const year = parseInt(String(req.query.year ?? now.getFullYear()));
+  const statusFilter = String(req.query.status ?? "");
+  if (isNaN(month) || isNaN(year) || month < 1 || month > 12) {
+    res.status(400).json({ error: "Invalid month or year" });
+    return;
+  }
+  const periodKey = `${year}-${String(month).padStart(2, "0")}`;
+
+  const conditions: ReturnType<typeof eq>[] = [
+    eq(directInvoicesTable.clientOrgId, auth.orgId!),
+    sql`${directInvoicesTable.billingPeriod} = ${periodKey}`,
+    sql`${directInvoicesTable.status} = ANY(ARRAY[${sql.raw(ORG_VISIBLE_INVOICE_STATUSES.map(s => `'${s}'`).join(","))}])`,
+  ] as any;
+
+  if (statusFilter === "unpaid") {
+    conditions.push(sql`${directInvoicesTable.paidAt} IS NULL` as any);
+  } else if (statusFilter === "paid") {
+    conditions.push(isNotNull(directInvoicesTable.paidAt) as any);
+  }
+
+  const invoices = await db
+    .select()
+    .from(directInvoicesTable)
+    .where(and(...conditions))
+    .orderBy(desc(directInvoicesTable.invoiceDate), desc(directInvoicesTable.createdAt));
+
+  if (invoices.length === 0) {
+    res.json([]);
+    return;
+  }
+
+  // Fetch jobs for all invoices in one query
+  const invoiceIds = invoices.map(i => i.id);
+  const jobRows = await db
+    .select({
+      invoiceId: directInvoiceJobsTable.invoiceId,
+      assignmentId: directInvoiceJobsTable.assignmentId,
+      approvedAmount: directInvoiceJobsTable.approvedAmount,
+      assignmentNumber: directAssignmentsTable.assignmentNumber,
+      propertyName: directAssignmentsTable.propertyName,
+      title: directAssignmentsTable.title,
+      categoryId: directAssignmentsTable.categoryId,
+    })
+    .from(directInvoiceJobsTable)
+    .leftJoin(directAssignmentsTable, eq(directInvoiceJobsTable.assignmentId, directAssignmentsTable.id))
+    .where(inArray(directInvoiceJobsTable.invoiceId, invoiceIds));
+
+  const jobsByInvoice: Record<string, typeof jobRows> = {};
+  for (const j of jobRows) {
+    if (!jobsByInvoice[j.invoiceId]) jobsByInvoice[j.invoiceId] = [];
+    jobsByInvoice[j.invoiceId].push(j);
+  }
+
+  const result = invoices.map(inv => ({
+    ...toOrgSafeInvoice(inv),
+    jobs: (jobsByInvoice[inv.id] ?? []).map(j => ({
+      assignmentId: j.assignmentId,
+      assignmentNumber: j.assignmentNumber,
+      propertyName: j.propertyName,
+      title: j.title,
+      categoryId: j.categoryId,
+      amount: j.approvedAmount,
+    })),
+  }));
+
+  res.json(result);
+});
+
+// ─── GET /api/org/invoices/:id ────────────────────────────────────────────────
+// Invoice detail — org-safe fields only. Includes signed PDF URL if PDF exists.
+
+router.get("/invoices/:id", requireOrgAuth(), async (req, res) => {
+  const auth = (req as unknown as AuthenticatedRequest).auth;
+  const invoiceId = String(req.params.id);
+
+  const [inv] = await db
+    .select()
+    .from(directInvoicesTable)
+    .where(
+      and(
+        eq(directInvoicesTable.id, invoiceId),
+        // ORG ISOLATION: hard-scope to JWT orgId
+        eq(directInvoicesTable.clientOrgId, auth.orgId!),
+        sql`${directInvoicesTable.status} = ANY(ARRAY[${sql.raw(ORG_VISIBLE_INVOICE_STATUSES.map(s => `'${s}'`).join(","))}])`,
+      ),
+    )
+    .limit(1);
+
+  if (!inv) {
+    res.status(404).json({ error: "Invoice not found" });
+    return;
+  }
+
+  // Fetch associated jobs with assignment details
+  const jobRows = await db
+    .select({
+      assignmentId: directInvoiceJobsTable.assignmentId,
+      approvedAmount: directInvoiceJobsTable.approvedAmount,
+      assignmentNumber: directAssignmentsTable.assignmentNumber,
+      propertyName: directAssignmentsTable.propertyName,
+      title: directAssignmentsTable.title,
+      categoryId: directAssignmentsTable.categoryId,
+      completionDate: directAssignmentsTable.completionDate,
+      completionDescription: directAssignmentsTable.completionDescription,
+    })
+    .from(directInvoiceJobsTable)
+    .leftJoin(directAssignmentsTable, eq(directInvoiceJobsTable.assignmentId, directAssignmentsTable.id))
+    .where(eq(directInvoiceJobsTable.invoiceId, invoiceId));
+
+  // Generate a short-lived signed URL for the PDF if one exists
+  let pdfUrl: string | null = null;
+  if (inv.pdfStorageKey) {
+    try {
+      const storage = new ObjectStorageService();
+      pdfUrl = await storage.getSignedDownloadURL(inv.pdfStorageKey, 300);
+    } catch (err) {
+      logger.warn({ err }, "Failed to generate signed PDF URL for org invoice");
+    }
+  }
+
+  res.json({
+    ...toOrgSafeInvoice(inv),
+    pdfUrl,
+    jobs: jobRows.map(j => ({
+      assignmentId: j.assignmentId,
+      assignmentNumber: j.assignmentNumber,
+      propertyName: j.propertyName,
+      title: j.title,
+      categoryId: j.categoryId,
+      completionDate: j.completionDate,
+      completionDescription: j.completionDescription,
+      amount: j.approvedAmount,
+    })),
+  });
 });
 
 // ─── PATCH /api/org/notifications/:id/read ───────────────────────────────────

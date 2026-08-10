@@ -95,6 +95,8 @@ import OrgMessagesPage from '@/pages/org/messages';
 import OrgPropertiesPage from '@/pages/org/properties';
 import OrgNotificationsPage from '@/pages/org/notifications';
 import OrgAccountPage from '@/pages/org/account';
+import OrgInvoicesPage from '@/pages/org/invoices';
+import OrgInvoiceDetailPage from '@/pages/org/invoice-detail';
 
 import MyRequestsPage from '@/pages/my-requests';
 import FindRequestPage from '@/pages/find-request';
@@ -430,6 +432,16 @@ function Router() {
       <Route path="/org/account">
         <RequireOrgAuth>
           <OrgAccountPage />
+        </RequireOrgAuth>
+      </Route>
+      <Route path="/org/invoices/:id">
+        <RequireOrgAuth>
+          <OrgInvoiceDetailPage />
+        </RequireOrgAuth>
+      </Route>
+      <Route path="/org/invoices">
+        <RequireOrgAuth>
+          <OrgInvoicesPage />
         </RequireOrgAuth>
       </Route>
       <Route path="/org">

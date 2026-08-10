@@ -13,7 +13,7 @@ import { Card, CardContent } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import {
   Loader2, ClipboardList, MessageSquare, Plus, CheckCircle2,
-  Clock, Zap, AlertCircle, Building2,
+  Clock, Zap, AlertCircle, Building2, Receipt,
 } from 'lucide-react';
 import { format } from 'date-fns';
 
@@ -43,6 +43,15 @@ interface OrgAssignment {
 interface OrgConversation {
   id: string;
   unreadCount: number;
+}
+
+interface InvoiceSummary {
+  month: number;
+  year: number;
+  billingPeriod: string;
+  amountToBePaid: number;
+  paidThisMonth: number;
+  activeInvoicesCount: number;
 }
 
 const STATUS_COLORS: Record<string, string> = {
@@ -90,23 +99,29 @@ export default function OrgHomePage() {
   const [me, setMe] = useState<OrgMe | null>(null);
   const [assignments, setAssignments] = useState<OrgAssignment[]>([]);
   const [unreadMessages, setUnreadMessages] = useState(0);
+  const [invoiceSummary, setInvoiceSummary] = useState<InvoiceSummary | null>(null);
   const [loading, setLoading] = useState(true);
 
   const authHeaders = { Authorization: `Bearer ${token}` };
 
   useEffect(() => {
     if (!token) return;
+    const now = new Date();
+    const month = now.getMonth() + 1;
+    const year = now.getFullYear();
     Promise.all([
       fetch(`${API}/api/org/me`, { headers: authHeaders }).then(r => r.ok ? r.json() : null),
       // Fetch a generous page so we can compute counts client-side
       fetch(`${API}/api/org/assignments?limit=100`, { headers: authHeaders }).then(r => r.ok ? r.json() : []),
       fetch(`${API}/api/org/conversations`, { headers: authHeaders }).then(r => r.ok ? r.json() : []),
-    ]).then(([meData, asgData, convData]) => {
+      fetch(`${API}/api/org/invoices/summary?month=${month}&year=${year}`, { headers: authHeaders }).then(r => r.ok ? r.json() : null),
+    ]).then(([meData, asgData, convData, summaryData]) => {
       if (meData) setMe(meData as OrgMe);
       const asgList = Array.isArray(asgData) ? asgData as OrgAssignment[] : [];
       setAssignments(asgList);
       const convList = Array.isArray(convData) ? convData as OrgConversation[] : [];
       setUnreadMessages(convList.reduce((sum, c) => sum + (c.unreadCount ?? 0), 0));
+      if (summaryData) setInvoiceSummary(summaryData as InvoiceSummary);
     }).finally(() => setLoading(false));
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [token]);
@@ -193,6 +208,61 @@ export default function OrgHomePage() {
                 </Card>
               </Link>
             </div>
+
+            {/* Monthly invoice summary card */}
+            {invoiceSummary && (
+              <section>
+                <div className="flex items-center justify-between mb-2">
+                  <h2 className="font-semibold text-sm flex items-center gap-1.5" style={{ color: '#062B4F' }}>
+                    <Receipt className="h-4 w-4" />
+                    {format(new Date(), 'MMMM yyyy')} · Invoices
+                  </h2>
+                  <Link href="/org/invoices">
+                    <Button variant="ghost" size="sm" className="text-xs h-7" style={{ color: '#10A6A6' }}>
+                      View all →
+                    </Button>
+                  </Link>
+                </div>
+                <div className="grid grid-cols-3 gap-2">
+                  <Link href="/org/invoices?status=unpaid">
+                    <Card className="hover:shadow-sm transition-shadow cursor-pointer">
+                      <CardContent className="p-3 text-center">
+                        <div className="text-lg font-bold text-orange-600">
+                          {invoiceSummary.amountToBePaid.toFixed(0)}
+                        </div>
+                        <div className="text-[10px] text-muted-foreground mt-0.5 leading-tight">
+                          AWG to pay
+                        </div>
+                      </CardContent>
+                    </Card>
+                  </Link>
+                  <Link href="/org/invoices?status=paid">
+                    <Card className="hover:shadow-sm transition-shadow cursor-pointer">
+                      <CardContent className="p-3 text-center">
+                        <div className="text-lg font-bold text-green-600">
+                          {invoiceSummary.paidThisMonth.toFixed(0)}
+                        </div>
+                        <div className="text-[10px] text-muted-foreground mt-0.5 leading-tight">
+                          AWG paid
+                        </div>
+                      </CardContent>
+                    </Card>
+                  </Link>
+                  <Link href="/org/invoices">
+                    <Card className="hover:shadow-sm transition-shadow cursor-pointer">
+                      <CardContent className="p-3 text-center">
+                        <div className="text-lg font-bold" style={{ color: '#062B4F' }}>
+                          {invoiceSummary.activeInvoicesCount}
+                        </div>
+                        <div className="text-[10px] text-muted-foreground mt-0.5 leading-tight">
+                          Active invoice{invoiceSummary.activeInvoicesCount !== 1 ? 's' : ''}
+                        </div>
+                      </CardContent>
+                    </Card>
+                  </Link>
+                </div>
+              </section>
+            )}
 
             {/* Recent requests */}
             <section>
