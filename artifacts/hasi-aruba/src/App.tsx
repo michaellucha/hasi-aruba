@@ -102,6 +102,7 @@ import ConfirmPage from '@/pages/confirm';
 import AntiBypassPage from '@/pages/anti-bypass';
 import GoogleCallbackPage from '@/pages/provider/google-callback';
 import DesignSystemPage from '@/pages/design-system';
+import ProofPage from '@/pages/proof';
 import NotFound from '@/pages/not-found';
 
 // Customer portal
@@ -155,6 +156,8 @@ function Router() {
       <Route path="/find-request" component={FindRequestPage} />
       <Route path="/confirm/:token" component={ConfirmPage} />
       <Route path="/anti-bypass/:token" component={AntiBypassPage} />
+      {/* Video proof page — public, no login required */}
+      <Route path="/proof/:token" component={ProofPage} />
       <Route path="/provider/google-callback" component={GoogleCallbackPage} />
       {/* Private design-system preview — not linked in any nav */}
       <Route path="/design-system" component={DesignSystemPage} />

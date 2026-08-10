@@ -4,7 +4,8 @@
  * Additional guard: requires hasDirectApproved = true on the provider profile.
  */
 import { Router } from "express";
-import { db, directAssignmentsTable, directAssignmentInvitesTable, directAssignmentAuditTable, directAssignmentMediaTable, directClientOrganizationsTable, providerProfilesTable, directEligibleJobsTable, directInvoicesTable, directInvoiceJobsTable, invoiceSequenceTable, providerInvoiceTemplatesTable, mediaUploadTokensTable, directLabourPriceRequestsTable, serviceCategoriesTable, directJobReceiptsTable, orgAccountsTable } from "@workspace/db";
+import { db, directAssignmentsTable, directAssignmentInvitesTable, directAssignmentAuditTable, directAssignmentMediaTable, directClientOrganizationsTable, providerProfilesTable, directEligibleJobsTable, directInvoicesTable, directInvoiceJobsTable, invoiceSequenceTable, providerInvoiceTemplatesTable, mediaUploadTokensTable, directLabourPriceRequestsTable, serviceCategoriesTable, directJobReceiptsTable, orgAccountsTable, directProofTokensTable } from "@workspace/db";
+import { randomBytes } from "crypto";
 import { eq, desc, and, isNull, inArray, sql, or, ne, gte, lt, notInArray } from "drizzle-orm";
 import { requireAuth, type AuthenticatedRequest } from "../lib/auth";
 import { generateId } from "../lib/tokens";
@@ -1148,6 +1149,41 @@ router.get("/eligible-jobs", async (req, res) => {
 
 const objectStorageService = new ObjectStorageService();
 
+// ── Proof token helper ────────────────────────────────────────────────────────
+// Ensures a stable proof token exists for an assignment.
+// Re-uses the existing non-revoked token; creates (or refreshes a revoked one) otherwise.
+async function ensureProofToken(assignmentId: string): Promise<string> {
+  const [existing] = await db
+    .select({ token: directProofTokensTable.token })
+    .from(directProofTokensTable)
+    .where(and(
+      eq(directProofTokensTable.assignmentId, assignmentId),
+      isNull(directProofTokensTable.revokedAt),
+    ))
+    .limit(1);
+  if (existing) return existing.token;
+
+  // No valid token — create one (or refresh a revoked row via upsert)
+  const newToken = randomBytes(32).toString("hex");
+  const newId = randomBytes(8).toString("hex"); // short random id
+  await db.execute(sql`
+    INSERT INTO direct_proof_tokens (id, assignment_id, token, created_at)
+    VALUES (${newId}, ${assignmentId}, ${newToken}, NOW())
+    ON CONFLICT (assignment_id) DO UPDATE
+    SET id = ${newId}, token = ${newToken}, revoked_at = NULL, revoked_by = NULL, created_at = NOW()
+  `);
+  return newToken;
+}
+
+/** Count video entries in a completionImagesJson string. */
+function countVideosInJson(jsonStr: string | null | undefined): number {
+  const parsed: unknown[] = (() => { try { return JSON.parse(jsonStr ?? "[]"); } catch { return []; } })();
+  return parsed.filter(entry => {
+    if (entry && typeof entry === "object" && (entry as Record<string, unknown>).mediaType === "video") return true;
+    return false;
+  }).length;
+}
+
 // Helper: load an invoice that belongs to the calling provider
 async function getProviderInvoice(id: string, pid: string) {
   const [inv] = await db.select().from(directInvoicesTable)
@@ -1818,6 +1854,14 @@ router.post("/invoices/:id/finalize", async (req, res) => {
         }
       }
 
+      // Proof token for video proof section in PDF
+      const videoCount = countVideosInJson(r.completionImagesJson);
+      let proofPageUrl: string | undefined;
+      if (videoCount > 0) {
+        const proofToken = await ensureProofToken(r.job.assignmentId);
+        proofPageUrl = `${process.env.PUBLIC_APP_URL ?? "https://hasiaruba.com"}/proof/${proofToken}`;
+      }
+
       return {
         assignmentNumber: r.assignmentNumber ?? "",
         propertyName: r.propertyName ?? "",
@@ -1832,6 +1876,8 @@ router.post("/invoices/:id/finalize", async (req, res) => {
         completionPhotoBuffers,
         receiptPhotoBuffer,
         jobReceiptBuffers: jobReceiptBuffers.length > 0 ? jobReceiptBuffers : undefined,
+        videoCount: videoCount > 0 ? videoCount : undefined,
+        proofPageUrl,
       };
     }));
 
@@ -2247,6 +2293,14 @@ router.post("/invoices/:id/regenerate-pdf", async (req, res) => {
         }
       }
 
+      // Proof token for video proof section in PDF
+      const regenVideoCount = countVideosInJson(r.completionImagesJson);
+      let regenProofPageUrl: string | undefined;
+      if (regenVideoCount > 0) {
+        const regenProofToken = await ensureProofToken(r.job.assignmentId);
+        regenProofPageUrl = `${process.env.PUBLIC_APP_URL ?? "https://hasiaruba.com"}/proof/${regenProofToken}`;
+      }
+
       return {
         assignmentNumber: r.assignmentNumber ?? "",
         propertyName: r.propertyName ?? "",
@@ -2259,6 +2313,8 @@ router.post("/invoices/:id/regenerate-pdf", async (req, res) => {
         completionPhotoBuffers,
         receiptPhotoBuffer,
         jobReceiptBuffers: jobReceiptBuffers.length > 0 ? jobReceiptBuffers : undefined,
+        videoCount: regenVideoCount > 0 ? regenVideoCount : undefined,
+        proofPageUrl: regenProofPageUrl,
       };
     }));
 

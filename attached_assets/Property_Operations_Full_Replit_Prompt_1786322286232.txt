@@ -1,0 +1,562 @@
+# Property Operations Dashboard — Full Replit Build Prompt
+
+Build/update the existing Property Operations organization dashboard so organization managers and authorized agents can submit HASI Direct jobs, track active work, view monthly invoices, access proof media, message HASI, and install HASI as an app/PWA.
+
+IMPORTANT:
+- Property Operations is NOT a separate job system.
+- It must reuse the existing HASI Direct workflow, jobs, invoices, payments, properties, Property Sheets, messages, attachments, proof media, permissions and financial logic.
+- Do not duplicate existing records or create second versions of existing workflows.
+- Organization names must remain data-driven and not hardcoded.
+- Keep organization data isolated server-side.
+
+--------------------------------------------------
+1. PROPERTY OPERATIONS HOME
+--------------------------------------------------
+
+Keep the organization dashboard simple and practical.
+
+Main dashboard actions/cards should include:
+- + Submit Job
+- Active Jobs
+- This Month Invoices / Amount to Be Paid
+- Paid This Month
+- Recent Requests
+- Messages
+- Install App
+
+The manager should immediately be able to answer:
+- What jobs are active?
+- What needs to be paid this month?
+- What has already been paid?
+- How do I submit another job?
+- How do I open an invoice?
+- How do I message HASI?
+
+Keep the design mobile-first and easy to use.
+
+--------------------------------------------------
+2. JOB SUBMISSION — REUSE THE CURRENT HASI DIRECT ADMIN FORM
+--------------------------------------------------
+
+Do NOT create a new simplified Property Operations job request form.
+
+Reuse the SAME HASI Direct job assignment form/questions and workflow that the HASI Admin currently uses to create and assign Direct jobs.
+
+Property Operations submission should use the same existing fields, validations, pricing/labor logic, database fields and job creation flow.
+
+This includes the existing labor amount / amount to be paid field and all other questions already used in the current HASI Direct admin assignment form.
+
+Do NOT create:
+- a duplicate labor field
+- a separate organization budget field
+- a second Direct job format
+- a second pricing workflow
+
+The organization manager/authorized agent should complete the same existing Direct questions that admin currently uses.
+
+The only submission enhancement requested here is:
+
+ADD PHOTO + VIDEO UPLOAD
+
+The organization user should be able to upload photos and videos when submitting the HASI Direct job.
+
+Those uploads must stay attached to the exact job that is created.
+
+In short:
+
+Property Operations Submit Job
+=
+Existing HASI Direct Admin Assignment Form
++
+Photo Upload
++
+Video Upload
+
+Keep the existing HASI Direct workflow as the source of truth.
+
+Automatically record:
+- organization
+- specific manager/agent who submitted
+- property
+- submission date/time
+- resulting HASI Direct job/request ID
+
+After submission show a simple confirmation such as:
+
+Request Submitted ✓
+HASI #XXXX
+Property
+Service
+Status: Submitted
+
+Include:
+Submit Another Job
+
+--------------------------------------------------
+3. EXISTING LABOR / FINANCIAL LOGIC
+--------------------------------------------------
+
+Use the same existing HASI Direct labor field and Direct fee logic.
+
+If the organization enters the labor amount they are agreeing to pay, save it into the same existing Direct labor field currently used by admin-created Direct jobs.
+
+Do not expose internal provider financial calculations to the organization.
+
+Organization users may see the organization-facing amount they approved or owe.
+
+They must NOT see:
+- provider payout
+- provider net earnings
+- HASI Service Fee
+- HASI margin/profit
+- commission
+- internal provider labor rate
+- internal financial notes
+
+Do not change any HASI Direct fee rules or provider payout logic.
+
+--------------------------------------------------
+4. PHOTO + VIDEO SUBMISSION
+--------------------------------------------------
+
+Every photo and video uploaded during job submission must be associated with the exact HASI Direct job.
+
+A job may contain:
+- photos only
+- videos only
+- photos and videos
+
+Do not use filenames to determine ownership.
+
+Reuse the existing job/media/attachment relationships and storage system.
+
+Never mix media between jobs.
+
+--------------------------------------------------
+5. ACTIVE JOBS
+--------------------------------------------------
+
+Show a clean active job list for the organization.
+
+Each row/card can show:
+- Job number
+- Property
+- Service
+- Date submitted
+- Scheduled date if available
+- Organization-safe status
+- Organization-facing amount where appropriate
+- View Job
+
+Do not show internal HASI/provider financial information.
+
+--------------------------------------------------
+6. ORGANIZATION INVOICES
+--------------------------------------------------
+
+Add a clear Invoices section in Property Operations.
+
+Reuse the EXISTING HASI invoice records and invoice workflows.
+
+Do NOT create a new organization invoice system.
+
+Organize organization-facing invoices by:
+- existing invoice/service type
+- month
+
+For example:
+
+Maintenance
+August 2026
+
+Invoice / Job 1048
+Mesa Vista 17
+AWG 175
+To Be Paid
+
+Invoice / Job 1053
+Bakval 7B
+AWG 240
+To Be Paid
+
+Total to Be Paid
+AWG 415
+
+If AC currently uses a separate invoice workflow, keep that workflow separate internally but show it in the same Property Operations invoice area.
+
+Example:
+
+AC Service
+August 2026
+
+Invoice 1055
+AWG 275
+To Be Paid
+
+Do not merge AC and Maintenance invoice logic if the current system intentionally keeps them separate.
+
+But both must be visible from the same organization dashboard.
+
+--------------------------------------------------
+7. MONTHLY INVOICE BEHAVIOR
+--------------------------------------------------
+
+Default the invoice dashboard to the CURRENT MONTH.
+
+When a new month begins, default to the new month, but previous months must remain accessible.
+
+Provide a month/year selector or month navigation.
+
+Do NOT delete old invoices when a new month begins.
+
+Historical invoices must remain available.
+
+--------------------------------------------------
+8. TO BE PAID / PAID
+--------------------------------------------------
+
+Keep organization-facing invoice status simple.
+
+Use:
+To Be Paid
+Paid
+
+Do not expose internal finance-processing statuses.
+
+If invoice is not marked Paid:
+→ To Be Paid
+
+If invoice is marked Paid:
+→ Paid ✓
+
+When an invoice becomes Paid:
+- keep it visible in the original month
+- do NOT delete it
+- do NOT move it into the next month
+- show Paid status
+- allow View / Download Invoice
+
+--------------------------------------------------
+9. ADDITIONAL INVOICES IN THE SAME MONTH
+--------------------------------------------------
+
+Do NOT assume the month is closed because one invoice was paid.
+
+If an August invoice is paid and another invoice is created later in August, the new invoice still belongs to August.
+
+Use the actual existing invoice/job billing date to determine the month.
+
+Do not automatically move later invoices into the next month because an earlier invoice was already paid.
+
+--------------------------------------------------
+10. DASHBOARD MONTH SUMMARY
+--------------------------------------------------
+
+On the Property Operations home dashboard, show a simple current-month financial summary.
+
+Example:
+
+August 2026
+
+Amount to Be Paid
+AWG 690
+
+Paid This Month
+AWG 415
+
+Active Invoices
+3
+
+Make Amount to Be Paid clickable.
+
+Clicking it should open outstanding invoices for that month.
+
+Paid This Month should open the paid invoices for that month.
+
+--------------------------------------------------
+11. SERVICE / INVOICE GROUPING
+--------------------------------------------------
+
+Where the existing system has different invoice groups such as Maintenance and AC, keep those groups clear.
+
+Example:
+
+This Month Invoices
+
+Maintenance
+2 invoices
+AWG 415 to be paid
+
+AC Service
+1 invoice
+AWG 275 to be paid
+
+Follow the existing invoice architecture rather than inventing new invoice categories.
+
+--------------------------------------------------
+12. INVOICE DETAILS
+--------------------------------------------------
+
+When the organization opens an invoice, show organization-safe information such as:
+- Invoice number
+- Month/date
+- Property
+- Service
+- Included jobs
+- Organization-facing amounts
+- Total
+- Payment status
+- Paid date if available
+- View / Download PDF
+
+If one invoice contains multiple jobs, show one invoice with the included job list.
+
+Do not falsely create separate invoice records for each job if the current system groups them together.
+
+--------------------------------------------------
+13. JOB PROOF — PHOTOS + VIDEOS
+--------------------------------------------------
+
+Reuse the existing HASI job proof/media system.
+
+Photos:
+- Continue embedding proof photos directly inside the proof PDF as currently done.
+
+Videos:
+- Do NOT embed playable video files directly inside the PDF.
+- Use a secure HASI-hosted proof/video link.
+
+The PDF should use a HASI-controlled URL, not a raw storage/database/CDN URL.
+
+Conceptually:
+
+hasiaruba.com/proof/[secure-token]
+
+Use the actual production HASI domain/configuration and existing architecture.
+
+Prefer one secure HASI proof page per job that groups all videos belonging to that job.
+
+If a job contains 4 photos and 2 videos, the proof PDF should contain:
+- the 4 photos
+- a Video Proof section
+- a View Video on HASI link/button
+- a QR code
+- optionally individual video deep-links if useful
+
+All media must remain associated with the exact job.
+
+Never expose proof from another job.
+
+The token must be long, random and unguessable.
+
+The proof page must NOT expose:
+- admin dashboard
+- provider private data
+- customer private data
+- organization internal data
+- HASI financial information
+- unrelated attachments
+- other jobs
+
+Do not expose raw storage URLs.
+
+Previously generated proof PDFs should continue to work later through the HASI-controlled proof route unless access is intentionally revoked.
+
+If unavailable/revoked, show a controlled HASI "Video proof unavailable" page rather than a broken storage error.
+
+--------------------------------------------------
+14. PROPERTY SHEET CONNECTION
+--------------------------------------------------
+
+If the organization submits a job for a property that already has a Property Sheet, automatically associate the existing Property Sheet with the resulting HASI Direct job.
+
+Do NOT create a duplicate Property Sheet.
+
+Reuse the existing Property Sheet security and permissions.
+
+Assigned providers only receive access according to the existing protected provider-access rules.
+
+--------------------------------------------------
+15. MESSAGES
+--------------------------------------------------
+
+Each organization request/job should reuse the existing Organization ↔ HASI job conversation.
+
+Do not create a group chat with the provider.
+
+Organization users must not see Provider ↔ HASI internal conversations.
+
+Multiple authorized organization users can collaborate in the organization-side conversation.
+
+Record internally which organization user sent each message.
+
+--------------------------------------------------
+16. INSTALL HASI APP / PWA
+--------------------------------------------------
+
+Add app/PWA installation support directly inside Property Operations.
+
+Show organization users:
+Install App
+or
+Add HASI to Home Screen
+
+Requirements:
+- reuse the existing HASI PWA/app shell
+- do NOT create a separate organization app/codebase
+- when installed, organization users should launch into Property Operations
+- preserve organization/account/role permissions
+- if already installed, hide the main install prompt
+- keep an install option under Account/Settings
+- where native PWA install is supported, use it
+- where it is not supported, show appropriate Add to Home Screen instructions
+
+Test mobile and standalone launch behavior.
+
+--------------------------------------------------
+17. ORGANIZATION PERMISSIONS
+--------------------------------------------------
+
+Use the existing organization roles/permissions already implemented.
+
+Record which user:
+- submitted request
+- sent message
+- uploaded media/document
+- performed organization-side actions
+
+Do not rely only on organization name.
+
+--------------------------------------------------
+18. SECURITY / TENANT ISOLATION
+--------------------------------------------------
+
+All organization data must remain isolated server-side.
+
+Changing IDs or URLs must never allow one organization to access another organization's:
+- jobs
+- properties
+- invoices
+- attachments
+- messages
+- proof media
+- financial information
+
+Do not return restricted internal financial fields through the API and merely hide them in the frontend.
+
+Organization users must not receive:
+- provider payout
+- HASI Service Fee
+- HASI margin/profit
+- commission
+- provider internal labor rate
+- internal financial notes
+- provider earnings dashboard information
+
+Only return organization-facing financial data they are intended to see.
+
+--------------------------------------------------
+19. KEEP EXISTING SYSTEMS INTACT
+--------------------------------------------------
+
+Do NOT replace or duplicate:
+- HASI Direct job assignment form/workflow
+- HASI Direct fee logic
+- HASI Public workflow
+- provider assignment logic
+- invoice generation
+- AC invoice logic
+- Maintenance invoice logic
+- payment logic
+- Property Sheet system
+- messaging system
+- proof/media system
+
+Property Operations should be an organization-facing layer over the existing HASI architecture.
+
+--------------------------------------------------
+20. MOBILE UX
+--------------------------------------------------
+
+Optimize Property Operations heavily for phone use.
+
+Managers should be able to quickly:
+- Submit Job
+- Enter the existing Direct labor amount
+- Upload Photo/Video
+- View Active Jobs
+- See Amount to Be Paid
+- Open Invoice
+- Download Invoice
+- Send Message
+- Install App
+
+without navigating complicated admin screens.
+
+--------------------------------------------------
+21. TESTING
+--------------------------------------------------
+
+Before calling this complete, verify:
+
+1. Property Operations Submit Job reuses the existing HASI Direct admin assignment fields/questions.
+2. No duplicate labor/budget field was created.
+3. Existing Direct labor amount is saved correctly.
+4. Organization Manager can submit a job.
+5. Authorized Organization Agent can submit according to permissions.
+6. Submitted request enters the existing HASI Direct workflow.
+7. Correct organization is associated.
+8. Correct submitting user is recorded.
+9. Correct property is associated.
+10. Photo upload works.
+11. Video upload works.
+12. Photos/videos remain attached to the correct job.
+13. Existing Property Sheet is reused when available.
+14. Active jobs display correctly.
+15. Current month invoice list is correct.
+16. Maintenance invoices display correctly.
+17. AC invoices display correctly.
+18. Paid invoice remains in its original month.
+19. A later invoice in the same month remains in that month.
+20. New calendar month becomes the default view.
+21. Previous months remain accessible.
+22. Amount to Be Paid total is correct.
+23. Paid This Month total is correct.
+24. Invoice PDF can be viewed/downloaded.
+25. Multi-job invoices are not duplicated.
+26. Photo proof still renders in PDF.
+27. Video proof link opens the correct HASI-hosted proof page.
+28. QR code opens the correct proof page.
+29. Media from Job A never appears in Job B.
+30. Raw storage URLs are not exposed.
+31. Provider/HASI internal financial data does not leak to organization users.
+32. Organization A cannot access Organization B data.
+33. PWA installation works where supported.
+34. Installed organization user launches into Property Operations.
+35. Existing HASI Direct/invoice/payment logic remains intact.
+
+--------------------------------------------------
+22. AFTER IMPLEMENTATION
+--------------------------------------------------
+
+Give me a concise implementation report explaining:
+- which existing HASI Direct form/components/fields were reused
+- how organization submission connects to the existing HASI Direct workflow
+- how the existing labor amount field is reused
+- how photo/video uploads are attached to the job
+- what existing media/storage tables were reused
+- how properties/Property Sheets are connected
+- how current-month invoices are determined
+- how Amount to Be Paid is calculated
+- how Paid invoices are handled
+- how AC and Maintenance invoices are grouped
+- how historical months work
+- how multi-job invoices are handled
+- how the HASI proof/video route works
+- how proof tokens and QR codes work
+- how organization financial privacy is enforced
+- how PWA installation works
+- which screens/components were changed
+- which tests were completed
+
+Do not claim something works unless it was actually implemented and tested.

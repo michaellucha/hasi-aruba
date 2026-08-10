@@ -324,6 +324,20 @@ export const directJobReceiptsTable = pgTable("direct_job_receipts", {
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow().$onUpdate(() => new Date()),
 });
 
+// ─── Video Proof Tokens ───────────────────────────────────────────────────────
+// One token per direct assignment, created at invoice finalization.
+// Used to generate a stable, unguessable public URL for the video proof page.
+// Admins can revoke a token; revoked tokens show a controlled "Proof unavailable" page.
+
+export const directProofTokensTable = pgTable("direct_proof_tokens", {
+  id: text("id").primaryKey(),
+  assignmentId: text("assignment_id").notNull().unique().references(() => directAssignmentsTable.id, { onDelete: "cascade" }),
+  token: text("token").notNull().unique(),   // 32-byte hex random, unguessable
+  revokedAt: timestamp("revoked_at", { withTimezone: true }),
+  revokedBy: text("revoked_by"),             // admin email
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
 // ─── Types ───────────────────────────────────────────────────────────────────
 
 export type LuchaProperty = typeof luchaPropertiesTable.$inferSelect;
@@ -337,3 +351,4 @@ export type DirectInvoice = typeof directInvoicesTable.$inferSelect;
 export type DirectInvoiceJob = typeof directInvoiceJobsTable.$inferSelect;
 export type DirectLabourPriceRequest = typeof directLabourPriceRequestsTable.$inferSelect;
 export type DirectJobReceipt = typeof directJobReceiptsTable.$inferSelect;
+export type DirectProofToken = typeof directProofTokensTable.$inferSelect;

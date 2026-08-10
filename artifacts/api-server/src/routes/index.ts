@@ -20,6 +20,7 @@ import chatRouter from "./chat";
 import customerRouter from "./customer";
 import adminOrgUsersRouter from "./admin-org-users";
 import orgPortalRouter from "./org-portal";
+import proofRouter from "./proof";
 import { requireAuth } from "../lib/auth";
 
 const router: IRouter = Router();
@@ -46,5 +47,7 @@ router.use("/jobs", chatRouter);
 router.use("/customer", customerRouter);
 router.use("/admin/org/users", adminOrgUsersRouter);
 router.use("/org", orgPortalRouter);
+// Public video proof page — no auth required
+router.use("/proof", proofRouter);
 
 export default router;

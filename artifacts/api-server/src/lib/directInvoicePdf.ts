@@ -8,6 +8,7 @@
  */
 import PDFDocument from "pdfkit";
 import sharp from "sharp";
+import QRCode from "qrcode";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -84,6 +85,10 @@ export interface ProofJobData {
   receiptPhotoBuffer?: { buffer: Buffer; mimeType: string };
   /** Multiple receipt images/PDFs from directJobReceiptsTable */
   jobReceiptBuffers?: Array<{ buffer: Buffer; mimeType: string; filename: string }>;
+  /** HASI-hosted URL for the video proof page — included when job has ≥1 video */
+  proofPageUrl?: string;
+  /** Count of videos attached to this job */
+  videoCount?: number;
 }
 
 export interface WorkReportPdfData {
@@ -687,6 +692,60 @@ export async function generateWorkReportPdf(data: WorkReportPdfData): Promise<Bu
             y += 14;
           }
         }
+      }
+
+      // Video proof section — only when the job has videos and a proof page URL
+      if (job.proofPageUrl && job.videoCount && job.videoCount > 0) {
+        const VIDEO_SECTION_MIN = 180;
+        if (y + VIDEO_SECTION_MIN > doc.page.height - PAGE_MARGIN * 2) { doc.addPage(); y = PAGE_MARGIN; }
+
+        // Section heading
+        doc.font(FONT_BOLD).fontSize(9).fillColor(COLORS.darkGray)
+          .text("VIDEO PROOF", PAGE_MARGIN, y);
+        y += 14;
+
+        // Divider
+        doc.moveTo(PAGE_MARGIN, y).lineTo(pageWidth - PAGE_MARGIN, y)
+          .strokeColor(COLORS.lightGray).lineWidth(0.5).stroke();
+        y += 10;
+
+        // Left column: thumbnail placeholders + links
+        const linkColW = contentWidth - 120;
+        const QR_SIZE = 100;
+
+        // Per-video placeholder row
+        for (let i = 0; i < job.videoCount; i++) {
+          if (y + 20 > doc.page.height - PAGE_MARGIN * 2) { doc.addPage(); y = PAGE_MARGIN; }
+          // Camera icon placeholder
+          doc.rect(PAGE_MARGIN, y, 18, 14).fillAndStroke(COLORS.veryLightGray, COLORS.lightGray);
+          doc.font(FONT_REGULAR).fontSize(6.5).fillColor(COLORS.medGray)
+            .text("▶", PAGE_MARGIN + 5, y + 3, { width: 10 });
+          doc.font(FONT_REGULAR).fontSize(8).fillColor(COLORS.black)
+            .text(`Video ${i + 1}`, PAGE_MARGIN + 24, y + 2, { width: linkColW - 24 });
+          y += 18;
+        }
+
+        y += 8;
+
+        // "View on HASI" link
+        doc.font(FONT_BOLD).fontSize(8).fillColor(COLORS.black)
+          .text("View video proof on HASI:", PAGE_MARGIN, y);
+        y += 13;
+        doc.font(FONT_REGULAR).fontSize(7.5).fillColor("#1a56db")
+          .text(job.proofPageUrl, PAGE_MARGIN, y, { width: linkColW, link: job.proofPageUrl, underline: true });
+        y += 12;
+
+        // QR code — generated from the proof URL
+        try {
+          const qrBuffer = await QRCode.toBuffer(job.proofPageUrl, { type: "png", width: QR_SIZE * 2, margin: 1 });
+          const qrX = pageWidth - PAGE_MARGIN - QR_SIZE;
+          const qrY = y - 55; // position alongside the link rows
+          doc.image(qrBuffer, qrX, Math.max(PAGE_MARGIN, qrY), { width: QR_SIZE, height: QR_SIZE });
+          doc.font(FONT_REGULAR).fontSize(6.5).fillColor(COLORS.medGray)
+            .text("Scan to view", qrX, qrY + QR_SIZE + 2, { width: QR_SIZE, align: "center" });
+        } catch { /* QR generation is best-effort */ }
+
+        y += 14;
       }
     }
   }

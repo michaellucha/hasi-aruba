@@ -13,7 +13,7 @@ import {
   ArrowLeft, Building2, CalendarDays, User, AlertCircle, Clock,
   CheckCircle2, AlertTriangle, XCircle, ImageIcon, FileText, Star,
   X, UserPlus, Download, Pencil, Lock, ImagePlus, Loader2, Plus, Trash2,
-  MessageCircle, Home,
+  MessageCircle, Home, ExternalLink, ShieldOff, Video,
 } from 'lucide-react';
 import { useToast } from '@/hooks/use-toast';
 import { useAuth } from '@/contexts/auth-context';
@@ -66,6 +66,15 @@ interface AdminReceipt {
   createdAt: string;
 }
 
+interface ProofToken {
+  id: string;
+  token: string;
+  revokedAt: string | null;
+  revokedBy: string | null;
+  createdAt: string;
+  proofPageUrl: string;
+}
+
 interface Detail {
   id: string; assignmentNumber: string; assignmentType: string; status: string;
   propertyName: string; title: string; description: string;
@@ -102,6 +111,8 @@ interface Detail {
   originalLabourPrice: number | null;
   approvedLabourPrice: number | null;
   activePriceChangeRequest: PriceChangeRequest | null;
+  // Video proof token (set after invoice finalization)
+  proofToken: ProofToken | null;
 }
 
 /** Downloads a protected storage object with the admin auth token. */
@@ -270,6 +281,9 @@ export default function AdminDirectAssignmentDetailPage() {
   const authHeaders = token ? { Authorization: `Bearer ${token}` } : undefined;
   const [data, setData] = useState<Detail | null>(null);
   const [loading, setLoading] = useState(true);
+
+  // Proof token revocation
+  const [revoking, setRevoking] = useState(false);
 
   // Property Operations — link-to-org
   const [allClientOrgs, setAllClientOrgs] = useState<{ id: string; name: string; isActive: boolean }[]>([]);
@@ -1981,6 +1995,79 @@ export default function AdminDirectAssignmentDetailPage() {
                       <span className="text-muted-foreground w-36 shrink-0">Approved by:</span>
                       <span>{data.adminApprovedBy} · {data.adminApprovedAt ? new Date(data.adminApprovedAt).toLocaleString() : ''}</span>
                     </div>
+                  )}
+                </CardContent>
+              </Card>
+            )}
+
+            {/* ── Video Proof Token ── */}
+            {data.proofToken && (
+              <Card className="border-violet-200 bg-violet-50/30">
+                <CardHeader className="pb-2">
+                  <CardTitle className="text-sm flex items-center gap-1.5 text-violet-800">
+                    <Video className="h-4 w-4" />
+                    Video Proof Access
+                  </CardTitle>
+                </CardHeader>
+                <CardContent className="space-y-3 text-sm">
+                  {data.proofToken.revokedAt ? (
+                    <div className="flex items-center gap-2 text-red-600">
+                      <ShieldOff className="h-4 w-4 shrink-0" />
+                      <span>Access revoked on {new Date(data.proofToken.revokedAt).toLocaleString()}
+                        {data.proofToken.revokedBy ? ` by ${data.proofToken.revokedBy}` : ''}</span>
+                    </div>
+                  ) : (
+                    <>
+                      <div className="flex items-center gap-2 text-emerald-700 font-medium">
+                        <CheckCircle2 className="h-4 w-4" />
+                        Active — proof page is publicly accessible
+                      </div>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <a
+                          href={data.proofToken.proofPageUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="flex items-center gap-1 text-violet-700 underline text-xs break-all"
+                        >
+                          <ExternalLink className="h-3.5 w-3.5 shrink-0" />
+                          {data.proofToken.proofPageUrl}
+                        </a>
+                      </div>
+                      <div>
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          className="border-red-300 text-red-600 hover:bg-red-50 text-xs"
+                          disabled={revoking}
+                          onClick={async () => {
+                            if (!confirm('Revoke proof access? The public proof page will immediately show "unavailable". This cannot be undone.')) return;
+                            setRevoking(true);
+                            try {
+                              const res = await fetch(`/api/admin/direct/assignments/${data.id}/proof-token/revoke`, {
+                                method: 'POST',
+                                headers: ah(),
+                              });
+                              if (!res.ok) {
+                                const body = await res.json().catch(() => ({}));
+                                toast({ title: 'Revoke failed', description: (body as { error?: string }).error ?? 'Unknown error', variant: 'destructive' });
+                                return;
+                              }
+                              toast({ title: 'Proof access revoked' });
+                              // Refresh data
+                              const updated = await fetch(`/api/admin/direct/assignments/${data.id}`, { headers: ah() });
+                              if (updated.ok) setData(await updated.json());
+                            } catch {
+                              toast({ title: 'Revoke failed', variant: 'destructive' });
+                            } finally {
+                              setRevoking(false);
+                            }
+                          }}
+                        >
+                          {revoking ? <Loader2 className="h-3.5 w-3.5 animate-spin mr-1.5" /> : <ShieldOff className="h-3.5 w-3.5 mr-1.5" />}
+                          Revoke proof access
+                        </Button>
+                      </div>
+                    </>
                   )}
                 </CardContent>
               </Card>

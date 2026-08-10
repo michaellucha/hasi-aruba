@@ -3,7 +3,7 @@
  * Mounted at /api/admin/direct (inside the admin router which already guards admin/staff)
  */
 import { Router } from "express";
-import { db, directClientOrganizationsTable, directAssignmentsTable, directAssignmentInvitesTable, directAssignmentAuditTable, directAssignmentSequenceTable, directAssignmentMediaTable, providerProfilesTable, providerAccountsTable, providerFeeEntriesTable, pricingTiersTable, platformSettingsTable, directEligibleJobsTable, directInvoicesTable, directInvoiceJobsTable, providerInvoiceTemplatesTable, reviewsTable, directLabourPriceRequestsTable, directJobReceiptsTable, mediaUploadTokensTable, serviceCategoriesTable, luchaPropertiesTable, jobPropertyAccessGrantsTable } from "@workspace/db";
+import { db, directClientOrganizationsTable, directAssignmentsTable, directAssignmentInvitesTable, directAssignmentAuditTable, directAssignmentSequenceTable, directAssignmentMediaTable, providerProfilesTable, providerAccountsTable, providerFeeEntriesTable, pricingTiersTable, platformSettingsTable, directEligibleJobsTable, directInvoicesTable, directInvoiceJobsTable, providerInvoiceTemplatesTable, reviewsTable, directLabourPriceRequestsTable, directJobReceiptsTable, mediaUploadTokensTable, serviceCategoriesTable, luchaPropertiesTable, jobPropertyAccessGrantsTable, directProofTokensTable } from "@workspace/db";
 import { eq, desc, and, inArray, not, sql, isNull, count, avg, sum, ne, gte, lt, notInArray } from "drizzle-orm";
 import { ObjectStorageService } from "../lib/objectStorage";
 import { generateProofOfWorkPdf, generateInvoicePdf, generateWorkReportPdf } from "../lib/directInvoicePdf";
@@ -17,6 +17,7 @@ import { logger } from "../lib/logger";
 import { publishJobEvent, fanOutSse } from "../lib/chatService";
 import { sendEmail, directAssignmentInviteEmail, directChangesRequestedEmail, directCompletionApprovedEmail, directCompletionRejectedEmail, directAssignmentCancelledEmail } from "../lib/email";
 import type { Request } from "express";
+import { randomBytes } from "crypto";
 
 const router = Router();
 
@@ -364,7 +365,7 @@ router.get("/assignments/:id", async (req, res) => {
 
   if (!row) { res.status(404).json({ error: "Not found" }); return; }
 
-  const [invites, audit, labourPriceRequests] = await Promise.all([
+  const [invites, audit, labourPriceRequests, proofTokenRows] = await Promise.all([
     db
       .select({
         invite: directAssignmentInvitesTable,
@@ -384,6 +385,18 @@ router.get("/assignments/:id", async (req, res) => {
       .from(directLabourPriceRequestsTable)
       .where(eq(directLabourPriceRequestsTable.assignmentId, req.params.id))
       .orderBy(desc(directLabourPriceRequestsTable.createdAt)),
+    // Fetch proof token (if any) — shown in admin detail so admin can see proof page URL and revoke
+    db
+      .select({
+        id: directProofTokensTable.id,
+        token: directProofTokensTable.token,
+        revokedAt: directProofTokensTable.revokedAt,
+        revokedBy: directProofTokensTable.revokedBy,
+        createdAt: directProofTokensTable.createdAt,
+      })
+      .from(directProofTokensTable)
+      .where(eq(directProofTokensTable.assignmentId, req.params.id))
+      .limit(1),
   ]);
 
   const activePriceChangeRequest =
@@ -408,6 +421,9 @@ router.get("/assignments/:id", async (req, res) => {
     luchaProperty = lp ?? null;
   }
 
+  const proofToken = proofTokenRows[0] ?? null;
+  const publicAppUrl = process.env.PUBLIC_APP_URL ?? "https://hasiaruba.com";
+
   res.json({
     ...row.assignment,
     clientOrg: row.org,
@@ -417,7 +433,45 @@ router.get("/assignments/:id", async (req, res) => {
     labourPriceRequests,
     activePriceChangeRequest,
     luchaProperty,
+    proofToken: proofToken ? {
+      ...proofToken,
+      proofPageUrl: `${publicAppUrl}/proof/${proofToken.token}`,
+    } : null,
   });
+});
+
+// POST /api/admin/direct/assignments/:id/proof-token/revoke
+// Revokes the video proof token for an assignment. The proof page immediately shows "unavailable".
+router.post("/assignments/:id/proof-token/revoke", async (req, res) => {
+  const [tokenRow] = await db
+    .select({ id: directProofTokensTable.id, revokedAt: directProofTokensTable.revokedAt })
+    .from(directProofTokensTable)
+    .where(eq(directProofTokensTable.assignmentId, req.params.id))
+    .limit(1);
+
+  if (!tokenRow) {
+    res.status(404).json({ error: "No proof token found for this assignment" });
+    return;
+  }
+  if (tokenRow.revokedAt) {
+    res.status(409).json({ error: "Proof token is already revoked" });
+    return;
+  }
+
+  const [updated] = await db
+    .update(directProofTokensTable)
+    .set({ revokedAt: new Date(), revokedBy: actorEmail(req) })
+    .where(eq(directProofTokensTable.id, tokenRow.id))
+    .returning();
+
+  await logAudit({
+    actor: actorEmail(req), actorRole: "admin",
+    action: "revoke_proof_token",
+    entityType: "direct_assignment", entityId: req.params.id,
+    description: `Revoked video proof token for assignment ${req.params.id}`,
+  });
+
+  res.json({ ok: true, revokedAt: updated.revokedAt });
 });
 
 // GET /api/admin/direct/assignments/:id/pdf/proof
@@ -1756,6 +1810,35 @@ router.get("/providers", async (req, res) => {
 
 const adminObjectStorage = new ObjectStorageService();
 
+// ── Proof token helpers (mirrored from provider-direct) ───────────────────────
+async function adminEnsureProofToken(assignmentId: string): Promise<string> {
+  const [existing] = await db
+    .select({ token: directProofTokensTable.token })
+    .from(directProofTokensTable)
+    .where(and(
+      eq(directProofTokensTable.assignmentId, assignmentId),
+      isNull(directProofTokensTable.revokedAt),
+    ))
+    .limit(1);
+  if (existing) return existing.token;
+  const newToken = randomBytes(32).toString("hex");
+  const newId = randomBytes(8).toString("hex");
+  await db.execute(sql`
+    INSERT INTO direct_proof_tokens (id, assignment_id, token, created_at)
+    VALUES (${newId}, ${assignmentId}, ${newToken}, NOW())
+    ON CONFLICT (assignment_id) DO UPDATE
+    SET id = ${newId}, token = ${newToken}, revoked_at = NULL, revoked_by = NULL, created_at = NOW()
+  `);
+  return newToken;
+}
+
+function adminCountVideosInJson(jsonStr: string | null | undefined): number {
+  const parsed: unknown[] = (() => { try { return JSON.parse(jsonStr ?? "[]"); } catch { return []; } })();
+  return parsed.filter(entry =>
+    entry && typeof entry === "object" && (entry as Record<string, unknown>).mediaType === "video"
+  ).length;
+}
+
 const AC_CATEGORY_ID = "cat-003";
 
 // GET /api/admin/direct/invoices  — list all finalized direct invoices
@@ -2207,6 +2290,14 @@ router.post("/invoices/:id/regenerate-pdf", async (req, res) => {
         }
       }
 
+      // Proof token — ensure a stable token exists for jobs with completion videos
+      const adminRegenVideoCount = adminCountVideosInJson(r.completionImagesJson);
+      let adminRegenProofPageUrl: string | undefined;
+      if (adminRegenVideoCount > 0) {
+        const adminRegenToken = await adminEnsureProofToken(r.job.assignmentId);
+        adminRegenProofPageUrl = `${process.env.PUBLIC_APP_URL ?? "https://hasiaruba.com"}/proof/${adminRegenToken}`;
+      }
+
       return {
         assignmentNumber: r.assignmentNumber ?? "",
         propertyName: r.propertyName ?? "",
@@ -2219,6 +2310,8 @@ router.post("/invoices/:id/regenerate-pdf", async (req, res) => {
         completionPhotoBuffers,
         receiptPhotoBuffer,
         jobReceiptBuffers: jobReceiptBuffers.length > 0 ? jobReceiptBuffers : undefined,
+        videoCount: adminRegenVideoCount > 0 ? adminRegenVideoCount : undefined,
+        proofPageUrl: adminRegenProofPageUrl,
       };
     }));
 

@@ -741,6 +741,20 @@ async function runSchemaMigrations(): Promise<void> {
       WHERE rn > 1
     )
   `);
+
+  // Migration: Video proof tokens — stable public-facing proof page tokens per direct assignment
+  await db.execute(sql`
+    CREATE TABLE IF NOT EXISTS direct_proof_tokens (
+      id text PRIMARY KEY,
+      assignment_id text NOT NULL UNIQUE REFERENCES direct_assignments(id) ON DELETE CASCADE,
+      token text NOT NULL UNIQUE,
+      revoked_at timestamptz,
+      revoked_by text,
+      created_at timestamptz NOT NULL DEFAULT now()
+    )
+  `);
+  await db.execute(sql`CREATE UNIQUE INDEX IF NOT EXISTS direct_proof_tokens_token_idx ON direct_proof_tokens(token)`);
+  logger.info("Schema migration applied: direct_proof_tokens table");
 }
 
 const SALT = process.env.PASSWORD_SALT ?? "hasi-aruba-salt";
