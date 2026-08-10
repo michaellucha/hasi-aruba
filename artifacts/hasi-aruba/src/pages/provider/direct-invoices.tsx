@@ -151,21 +151,19 @@ interface FilterBarProps {
   filterMonth: number;
   filterYear: number;
   filterProperty: string;
-  filterType: string;
   filterStatus: string;
   onChangeOrg: (v: string) => void;
   onChangeMonth: (v: number) => void;
   onChangeYear: (v: number) => void;
   onChangeProperty: (v: string) => void;
-  onChangeType: (v: string) => void;
   onChangeStatus: (v: string) => void;
   t: (k: string) => string;
 }
 
 function FilterBar({
   orgs, properties,
-  filterOrg, filterMonth, filterYear, filterProperty, filterType, filterStatus,
-  onChangeOrg, onChangeMonth, onChangeYear, onChangeProperty, onChangeType, onChangeStatus,
+  filterOrg, filterMonth, filterYear, filterProperty, filterStatus,
+  onChangeOrg, onChangeMonth, onChangeYear, onChangeProperty, onChangeStatus,
   t,
 }: FilterBarProps) {
   const now = new Date();
@@ -232,21 +230,6 @@ function FilterBar({
               {properties.map(p => (
                 <SelectItem key={p} value={p}>{p}</SelectItem>
               ))}
-            </SelectContent>
-          </Select>
-        </div>
-
-        {/* Invoice Type */}
-        <div className="space-y-1">
-          <Label className="text-xs">{t('direct.invoice.filterType')}</Label>
-          <Select value={filterType} onValueChange={onChangeType}>
-            <SelectTrigger className="h-8 text-xs">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="all">{t('direct.invoice.filterAll')}</SelectItem>
-              <SelectItem value="general">{t('direct.invoice.typeGeneral')}</SelectItem>
-              <SelectItem value="ac">{t('direct.invoice.typeAC')}</SelectItem>
             </SelectContent>
           </Select>
         </div>
@@ -473,7 +456,6 @@ function InvoiceTypeCard({
           toDate,
           billingPeriod: period,
           invoiceDate: new Date().toISOString().slice(0, 10),
-          invoiceType,
         }),
       });
       if (!res.ok) {
@@ -563,9 +545,7 @@ function InvoiceTypeCard({
         </CardHeader>
         <CardContent className="py-6 text-center">
           <p className="text-sm text-muted-foreground">
-            {invoiceType === 'ac'
-              ? t('direct.invoice.noEligibleAC')
-              : t('direct.invoice.noEligibleJobsCard')}
+            {t('direct.invoice.noEligibleJobsCard')}
           </p>
         </CardContent>
       </Card>
@@ -990,7 +970,6 @@ function InvoiceBuilder({
   const [selectedOrgId, setSelectedOrgId] = useState<string>(orgs[0]?.id ?? '');
   const [fromDate, setFromDate] = useState(firstOfMonth);
   const [toDate, setToDate] = useState(today);
-  const [invoiceType, setInvoiceType] = useState<'general' | 'ac'>('general');
   const [invoiceDate, setInvoiceDate] = useState(today);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -1007,7 +986,6 @@ function InvoiceBuilder({
           clientOrgId: selectedOrgId,
           fromDate,
           toDate,
-          invoiceType,
           invoiceDate: invoiceDate || undefined,
         }),
       });
@@ -1076,28 +1054,6 @@ function InvoiceBuilder({
       <Card>
         <CardHeader><CardTitle className="text-base">{t('direct.invoice.invoiceDetails')}</CardTitle></CardHeader>
         <CardContent className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-          <div className="space-y-1">
-            <Label htmlFor="builderInvoiceType">{t('direct.invoice.invoiceType')}</Label>
-            <Select value={invoiceType} onValueChange={v => setInvoiceType(v as 'general' | 'ac')}>
-              <SelectTrigger id="builderInvoiceType">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="general">
-                  <span className="flex items-center gap-2">
-                    <Wrench className="h-3.5 w-3.5 text-orange-500" />
-                    {t('direct.invoice.typeGeneral')}
-                  </span>
-                </SelectItem>
-                <SelectItem value="ac">
-                  <span className="flex items-center gap-2">
-                    <Wind className="h-3.5 w-3.5 text-cyan-500" />
-                    {t('direct.invoice.typeAC')}
-                  </span>
-                </SelectItem>
-              </SelectContent>
-            </Select>
-          </div>
           <div className="space-y-1">
             <Label htmlFor="builderInvoiceDate">{t('direct.invoice.invoiceDate')}</Label>
             <Input id="builderInvoiceDate" type="date" value={invoiceDate} onChange={e => setInvoiceDate(e.target.value)} />
@@ -1484,7 +1440,6 @@ export default function ProviderDirectInvoicesPage() {
   const [filterMonth, setFilterMonth] = useState(now.month);
   const [filterYear, setFilterYear] = useState(now.year);
   const [filterProperty, setFilterProperty] = useState('');
-  const [filterType, setFilterType] = useState('all');
   const [filterStatus, setFilterStatus] = useState('all');
 
   // Data state
@@ -1576,28 +1531,19 @@ export default function ProviderDirectInvoicesPage() {
     if (j.billingPeriod !== period) return false;
     if (resolvedOrgId && j.clientOrgId !== resolvedOrgId) return false;
     if (filterProperty && j.propertyName !== filterProperty) return false;
-    if (filterType !== 'all' && j.invoiceType !== filterType) return false;
     return true;
   });
 
-  const generalEligible = periodEligible.filter(j => j.invoiceType === 'general');
-  const acEligible = periodEligible.filter(j => j.invoiceType === 'ac');
-
   // Invoices for this period scoped to the resolved org — intentionally ignores filterStatus
-  // so the cards always show the real invoice for this type/period regardless of the status
-  // filter (which only applies to the legacy history list below).
+  // so the card always shows the real invoice for this period regardless of the status filter.
   const periodInvoices = invoices.filter(inv => {
     if (inv.billingPeriod !== period) return false;
     if (resolvedOrgId && inv.clientOrgId !== resolvedOrgId) return false;
     return true;
   });
 
-  const generalInvoice = (filterType === 'all' || filterType === 'general')
-    ? periodInvoices.find(inv => inv.invoiceType === 'general_maintenance') ?? null
-    : null;
-  const acInvoice = (filterType === 'all' || filterType === 'ac')
-    ? periodInvoices.find(inv => inv.invoiceType === 'air_conditioning') ?? null
-    : null;
+  // Single invoice for the period (AC and maintenance are now combined)
+  const periodInvoice = periodInvoices[0] ?? null;
 
   const activeOrgId = resolvedOrgId ?? '';
 
@@ -1681,13 +1627,11 @@ export default function ProviderDirectInvoicesPage() {
           filterMonth={filterMonth}
           filterYear={filterYear}
           filterProperty={filterProperty}
-          filterType={filterType}
           filterStatus={filterStatus}
           onChangeOrg={setFilterOrg}
           onChangeMonth={setFilterMonth}
           onChangeYear={setFilterYear}
           onChangeProperty={setFilterProperty}
-          onChangeType={setFilterType}
           onChangeStatus={setFilterStatus}
           t={t}
         />
@@ -1715,46 +1659,18 @@ export default function ProviderDirectInvoicesPage() {
           </div>
         ) : (
           <>
-            {/* Two invoice type cards */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              {(filterType === 'all' || filterType === 'general') && (
-                <InvoiceTypeCard
-                  invoiceType="general"
-                  eligibleJobs={generalEligible}
-                  invoice={generalInvoice}
-                  period={period}
-                  orgId={activeOrgId}
-                  token={token ?? ''}
-                  onRefresh={loadData}
-                  onViewDetail={id => { setSelectedInvoiceId(id); setView('detail'); }}
-                  t={t}
-                />
-              )}
-              {(filterType === 'all' || filterType === 'ac') && (
-                <InvoiceTypeCard
-                  invoiceType="ac"
-                  eligibleJobs={acEligible}
-                  invoice={acInvoice}
-                  period={period}
-                  orgId={activeOrgId}
-                  token={token ?? ''}
-                  onRefresh={loadData}
-                  onViewDetail={id => { setSelectedInvoiceId(id); setView('detail'); }}
-                  t={t}
-                />
-              )}
-            </div>
-
-            {/* Send Both — only when both are in sendable state */}
-            {filterType === 'all' && (
-              <SendBothButton
-                generalInvoice={generalInvoice}
-                acInvoice={acInvoice}
-                token={token ?? ''}
-                onDone={loadData}
-                t={t}
-              />
-            )}
+            {/* Single invoice card — AC and maintenance are now combined */}
+            <InvoiceTypeCard
+              invoiceType="general"
+              eligibleJobs={periodEligible}
+              invoice={periodInvoice}
+              period={period}
+              orgId={activeOrgId}
+              token={token ?? ''}
+              onRefresh={loadData}
+              onViewDetail={id => { setSelectedInvoiceId(id); setView('detail'); }}
+              t={t}
+            />
           </>
         )}
 

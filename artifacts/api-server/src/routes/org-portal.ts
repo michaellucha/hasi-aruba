@@ -38,12 +38,13 @@ import {
   luchaPropertiesTable,
   directAssignmentSequenceTable,
   directAssignmentAuditTable,
+  directEligibleJobsTable,
   directInvoicesTable,
   directInvoiceJobsTable,
   directAssignmentMediaTable,
   mediaUploadTokensTable,
 } from "@workspace/db";
-import { eq, desc, and, sql, ilike, or, inArray, sum, count, isNotNull } from "drizzle-orm";
+import { eq, desc, and, sql, ilike, or, inArray, sum, count, isNotNull, isNull } from "drizzle-orm";
 import { requireOrgAuth, type AuthenticatedRequest } from "../lib/auth";
 import { generateId } from "../lib/tokens";
 import { fanOutSse, serializeMessage } from "../lib/chatService";
@@ -983,6 +984,9 @@ const ORG_VISIBLE_INVOICE_STATUSES = ["finalized", "downloaded", "provider_marke
 
 // ─── GET /api/org/invoices/summary ───────────────────────────────────────────
 // Returns monthly financial summary for the org dashboard.
+// Financial figures (To Be Paid, Paid This Month, Jobs Completed) are driven by
+// COMPLETED JOBS — invoice generation is NOT required to appear in the totals.
+// Active Invoices count is still invoice-based (real generated invoices only).
 // Query: ?month=8&year=2026 (defaults to current calendar month/year)
 
 router.get("/invoices/summary", requireOrgAuth(), async (req, res) => {
@@ -994,32 +998,61 @@ router.get("/invoices/summary", requireOrgAuth(), async (req, res) => {
     res.status(400).json({ error: "Invalid month or year" });
     return;
   }
-  // billingPeriod format: YYYY-MM
   const periodKey = `${year}-${String(month).padStart(2, "0")}`;
+  const rangeStart = new Date(year, month - 1, 1).toISOString();
+  const rangeEnd   = new Date(year, month, 0, 23, 59, 59, 999).toISOString();
 
-  const rows = await db
-    .select({
-      totalAmount: directInvoicesTable.totalAmount,
-      paidAt: directInvoicesTable.paidAt,
-    })
+  // ── Job-based financial stats ─────────────────────────────────────────────
+  // Source of truth: completed direct assignments for this org in the period.
+  // Amount = COALESCE(eligible approved_amount, admin_approved_amount,
+  //                   approved_labour_price, labour_price).
+  // Paid  = the linked invoice has paid_at set; no invoice → unpaid, but still counted.
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const jobRowsRaw = await db.execute(sql`
+    SELECT
+      COALESCE(
+        dej.approved_amount,
+        da.admin_approved_amount,
+        da.approved_labour_price,
+        da.labour_price
+      ) AS payable_amount,
+      di.paid_at AS invoice_paid_at
+    FROM direct_assignments da
+    LEFT JOIN direct_eligible_jobs dej ON dej.assignment_id = da.id
+    LEFT JOIN direct_invoice_jobs dij ON dij.eligible_job_id = dej.id
+    LEFT JOIN direct_invoices di ON di.id = dij.invoice_id
+    WHERE da.client_org_id = ${auth.orgId}
+      AND da.status IN ('admin_approved', 'ready_for_invoice', 'invoiced', 'provider_marked_complete')
+      AND COALESCE(da.admin_approved_at, da.completion_submitted_at) >= ${rangeStart}
+      AND COALESCE(da.admin_approved_at, da.completion_submitted_at) <= ${rangeEnd}
+  `);
+
+  // ── Active-invoice count ──────────────────────────────────────────────────
+  // Only real, generated, unpaid invoices for this billing period.
+  const activeInvoiceRows = await db
+    .select({ id: directInvoicesTable.id })
     .from(directInvoicesTable)
     .where(
       and(
         eq(directInvoicesTable.clientOrgId, auth.orgId!),
         sql`${directInvoicesTable.billingPeriod} = ${periodKey}`,
         sql`${directInvoicesTable.status} = ANY(ARRAY[${sql.raw(ORG_VISIBLE_INVOICE_STATUSES.map(s => `'${s}'`).join(","))}])`,
+        isNull(directInvoicesTable.paidAt),
       ),
     );
 
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const jobRows: any[] = Array.isArray(jobRowsRaw) ? jobRowsRaw : (jobRowsRaw as any).rows ?? [];
   let amountToBePaid = 0;
   let paidThisMonth = 0;
-  let activeInvoicesCount = 0;
-  for (const r of rows) {
-    if (r.paidAt) {
-      paidThisMonth += r.totalAmount ?? 0;
+  let jobsCompleted = 0;
+  for (const r of jobRows) {
+    const amount = Number(r.payable_amount ?? 0);
+    jobsCompleted++;
+    if (r.invoice_paid_at) {
+      paidThisMonth += amount;
     } else {
-      amountToBePaid += r.totalAmount ?? 0;
-      activeInvoicesCount++;
+      amountToBePaid += amount;
     }
   }
 
@@ -1029,7 +1062,8 @@ router.get("/invoices/summary", requireOrgAuth(), async (req, res) => {
     billingPeriod: periodKey,
     amountToBePaid: Math.round(amountToBePaid * 100) / 100,
     paidThisMonth: Math.round(paidThisMonth * 100) / 100,
-    activeInvoicesCount,
+    activeInvoicesCount: activeInvoiceRows.length,
+    jobsCompleted,
   });
 });
 

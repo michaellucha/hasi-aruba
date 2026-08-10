@@ -718,6 +718,8 @@ export interface EarningsJob {
   paidDate?: string | null;
   /** @nullable */
   category?: string | null;
+  /** True when amount is based on agreed price — no admin-approved eligible record yet. */
+  isEstimated?: boolean;
 }
 
 export type ProviderEarningsPeriodStats = {

@@ -1667,9 +1667,10 @@ router.get("/earnings", async (req, res) => {
   `);
 
   // ── Direct assignment jobs query ────────────────────────────────────────────
-  // approved_amount on direct_eligible_jobs = total (labour + materials).
-  // Materials are tracked in completion_breakdown_json on direct_assignments.
-  // Provider net = (approved_amount - materialsSum) - net_hasi_fee.
+  // approved_amount on direct_eligible_jobs = total (labour + materials) when present.
+  // Falls back to admin_approved_amount → approved_labour_price → labour_price when
+  // the eligible-job record doesn't exist yet (e.g. provider_marked_complete stage).
+  // Invoice existence is NOT required for a completed job to appear in stats.
   const directResult = await db.execute(sql`
     SELECT
       da.id,
@@ -1679,6 +1680,9 @@ router.get("/earnings", async (req, res) => {
       da.completion_breakdown_json,
       da.category_id,
       da.title,
+      da.admin_approved_amount,
+      da.approved_labour_price,
+      da.labour_price,
       dej.approved_amount    AS eligible_approved_amount,
       di.status              AS invoice_status,
       di.paid_at             AS invoice_paid_at,
@@ -1777,6 +1781,8 @@ router.get("/earnings", async (req, res) => {
     paymentStatus: "paid" | "unpaid";
     paidDate: string | null;
     category: string | null;
+    /** True when amount is based on agreed price — no admin-approved eligible record yet. */
+    isEstimated: boolean;
   }
 
   const jobs: EarningsJob[] = [];
@@ -1800,18 +1806,33 @@ router.get("/earnings", async (req, res) => {
       paymentStatus: isPaid ? "paid" : "unpaid",
       paidDate: r.statement_paid_at ? new Date(r.statement_paid_at).toISOString() : null,
       category: r.category_name ?? null,
+      isEstimated: false,
     });
   }
 
   for (const r of dRows) {
+    // A direct job is paid only when its linked invoice is marked paid by admin.
+    // Jobs without an invoice (provider_marked_complete, admin_approved pre-invoice)
+    // are unpaid but must still appear with a real amount.
     const isPaid = r.invoice_status === "paid";
     const netHasiFee = Math.round((Number(r.raw_hasi_fee ?? 0) - Number(r.founding_discount ?? 0)) * 100) / 100;
-    // Provider earnings = (approved eligible amount - materials reimbursement) - net HASI fee.
-    // dej.approved_amount is the authoritative invoiced snapshot (labour + materials).
-    // Materials are identified by parsing completion_breakdown_json on the assignment.
-    const eligibleTotal = Number(r.eligible_approved_amount ?? 0);
-    const materialsAmt = materialsFromJson(r.completion_breakdown_json);
-    const labourAmount = Math.max(0, eligibleTotal - materialsAmt);
+
+    let labourAmount: number;
+    let isEstimated = false;
+    if (r.eligible_approved_amount != null) {
+      // Admin has created an eligible-job record — use it as the authoritative amount.
+      // dej.approved_amount = labour + materials; subtract materials for the labour net.
+      const eligibleTotal = Number(r.eligible_approved_amount);
+      const materialsAmt = materialsFromJson(r.completion_breakdown_json);
+      labourAmount = Math.max(0, eligibleTotal - materialsAmt);
+    } else {
+      // No eligible-job record yet (awaiting admin approval / pre-invoice).
+      // Fall back to the agreed labour price — already excludes materials.
+      const agreedAmount = Number(r.admin_approved_amount ?? r.approved_labour_price ?? r.labour_price ?? 0);
+      labourAmount = Math.max(0, agreedAmount);
+      isEstimated = true;
+    }
+
     const providerAmount = Math.max(0, Math.round((labourAmount - Math.max(0, netHasiFee)) * 100) / 100);
     const completionDate = r.admin_approved_at ?? r.completion_submitted_at;
     jobs.push({
@@ -1825,6 +1846,7 @@ router.get("/earnings", async (req, res) => {
       paymentStatus: isPaid ? "paid" : "unpaid",
       paidDate: r.invoice_paid_at ? new Date(r.invoice_paid_at).toISOString() : null,
       category: r.category_name ?? null,
+      isEstimated,
     });
   }
 

@@ -56,6 +56,7 @@ interface InvoiceSummary {
   amountToBePaid: number;
   paidThisMonth: number;
   activeInvoicesCount: number;
+  jobsCompleted: number;
 }
 
 const STATUS_COLORS: Record<string, string> = {
@@ -215,29 +216,29 @@ export default function OrgHomePage() {
               </Link>
             </div>
 
-            {/* Monthly invoice summary card */}
+            {/* Monthly financial summary card */}
             {invoiceSummary && (
               <section>
                 <div className="flex items-center justify-between mb-2">
                   <h2 className="font-semibold text-sm flex items-center gap-1.5" style={{ color: '#062B4F' }}>
                     <Receipt className="h-4 w-4" />
-                    {format(new Date(), 'MMMM yyyy')} · Invoices
+                    {format(new Date(), 'MMMM yyyy')} · Finances
                   </h2>
                   <Link href="/org/invoices">
                     <Button variant="ghost" size="sm" className="text-xs h-7" style={{ color: '#10A6A6' }}>
-                      View all →
+                      View invoices →
                     </Button>
                   </Link>
                 </div>
-                <div className="grid grid-cols-3 gap-2">
+                <div className="grid grid-cols-2 gap-2">
                   <Link href="/org/invoices?status=unpaid">
                     <Card className="hover:shadow-sm transition-shadow cursor-pointer">
                       <CardContent className="p-3 text-center">
                         <div className="text-lg font-bold text-orange-600">
-                          {invoiceSummary.amountToBePaid.toFixed(0)}
+                          AWG {invoiceSummary.amountToBePaid.toFixed(0)}
                         </div>
                         <div className="text-[10px] text-muted-foreground mt-0.5 leading-tight">
-                          AWG to pay
+                          To be paid
                         </div>
                       </CardContent>
                     </Card>
@@ -246,10 +247,22 @@ export default function OrgHomePage() {
                     <Card className="hover:shadow-sm transition-shadow cursor-pointer">
                       <CardContent className="p-3 text-center">
                         <div className="text-lg font-bold text-green-600">
-                          {invoiceSummary.paidThisMonth.toFixed(0)}
+                          AWG {invoiceSummary.paidThisMonth.toFixed(0)}
                         </div>
                         <div className="text-[10px] text-muted-foreground mt-0.5 leading-tight">
-                          AWG paid
+                          Paid this month
+                        </div>
+                      </CardContent>
+                    </Card>
+                  </Link>
+                  <Link href="/org/requests">
+                    <Card className="hover:shadow-sm transition-shadow cursor-pointer">
+                      <CardContent className="p-3 text-center">
+                        <div className="text-lg font-bold" style={{ color: '#062B4F' }}>
+                          {invoiceSummary.jobsCompleted ?? 0}
+                        </div>
+                        <div className="text-[10px] text-muted-foreground mt-0.5 leading-tight">
+                          Jobs completed
                         </div>
                       </CardContent>
                     </Card>

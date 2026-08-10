@@ -1246,13 +1246,9 @@ router.post("/invoices", async (req, res) => {
     return;
   }
 
-  // Validate invoiceType
-  const resolvedInvoiceType: string = invoiceType === "ac" ? "air_conditioning" : "general_maintenance";
-  const isAcInvoice = resolvedInvoiceType === "air_conditioning";
-  if (invoiceType !== undefined && invoiceType !== "ac" && invoiceType !== "general") {
-    res.status(400).json({ error: "invoiceType must be 'ac' or 'general'" });
-    return;
-  }
+  // invoiceType is accepted for backward-compatibility but no longer enforced —
+  // AC and general maintenance jobs can appear on the same invoice.
+  const resolvedInvoiceType: string = "general_maintenance";
 
   let jobs: Array<{ eligibleJob: typeof directEligibleJobsTable.$inferSelect; categoryId: string | null }>;
 
@@ -1278,10 +1274,6 @@ router.post("/invoices", async (req, res) => {
       isNull(directEligibleJobsTable.invoicedAt) as any,
       gte(directEligibleJobsTable.eligibleAt, from) as any,
       lt(directEligibleJobsTable.eligibleAt, toExclusive) as any,
-      // Filter by invoice type so mixed-type jobs don't end up on one invoice
-      (isAcInvoice
-        ? eq(directAssignmentsTable.categoryId, AC_CATEGORY_ID)
-        : ne(directAssignmentsTable.categoryId, AC_CATEGORY_ID)) as any,
       ...(ownedIds.length > 0 ? [notInArray(directEligibleJobsTable.id, ownedIds) as any] : []),
     ];
 
@@ -1311,19 +1303,6 @@ router.post("/invoices", async (req, res) => {
 
     if (jobs.length !== eligibleJobIds.length) {
       res.status(400).json({ error: "One or more jobs are invalid, already invoiced, or belong to a different client" });
-      return;
-    }
-
-    // Validate that every job matches the declared invoice type
-    const mismatchedJobs = jobs.filter(r => {
-      const isAcJob = r.categoryId === AC_CATEGORY_ID;
-      return isAcInvoice ? !isAcJob : isAcJob;
-    });
-    if (mismatchedJobs.length > 0) {
-      const expected = isAcInvoice ? "Air Conditioning & Refrigeration" : "General Maintenance";
-      res.status(400).json({
-        error: `All jobs in an ${isAcInvoice ? "Air Conditioning" : "General Maintenance"} invoice must be ${expected} jobs. ${mismatchedJobs.length} job(s) do not match.`,
-      });
       return;
     }
 
@@ -1489,23 +1468,6 @@ router.patch("/invoices/:id", async (req, res) => {
       ));
     if (jobs.length !== newJobIds.length) {
       res.status(400).json({ error: "One or more jobs are invalid, already invoiced, or belong to a different client" }); return;
-    }
-
-    // Enforce invoiceType consistency: every replacement job must match the invoice's type.
-    // An Air Conditioning invoice can only contain AC jobs (categoryId === AC_CATEGORY_ID)
-    // and a General Maintenance invoice can only contain non-AC jobs.
-    const expectedAc = inv.invoiceType === "air_conditioning";
-    const mismatch = jobs.find(j => {
-      const isAc = j.categoryId === AC_CATEGORY_ID;
-      return isAc !== expectedAc;
-    });
-    if (mismatch) {
-      const label = expectedAc ? "Air Conditioning" : "General Maintenance";
-      res.status(400).json({
-        error: `All replacement jobs must match the invoice type (${label}). ` +
-               `Job ${mismatch.id} belongs to a different service category.`,
-      });
-      return;
     }
 
     // Guard: reject any replacement job already owned by another non-cancelled invoice.
