@@ -40,6 +40,8 @@ import {
   directAssignmentAuditTable,
   directInvoicesTable,
   directInvoiceJobsTable,
+  directAssignmentMediaTable,
+  mediaUploadTokensTable,
 } from "@workspace/db";
 import { eq, desc, and, sql, ilike, or, inArray, sum, count, isNotNull } from "drizzle-orm";
 import { requireOrgAuth, type AuthenticatedRequest } from "../lib/auth";
@@ -47,7 +49,7 @@ import { generateId } from "../lib/tokens";
 import { fanOutSse, serializeMessage } from "../lib/chatService";
 import { logAudit } from "../lib/audit";
 import { logger } from "../lib/logger";
-import { ObjectStorageService } from "../lib/objectStorage";
+import { ObjectStorageService, ObjectNotFoundError } from "../lib/objectStorage";
 
 const router = Router();
 
@@ -92,7 +94,9 @@ function toOrgSafeAssignment(row: typeof directAssignmentsTable.$inferSelect) {
     // AC-specific fields
     numAcUnits: row.numAcUnits,
     acDetails: row.acDetails,
-    // Brief media (assignment photos/documents uploaded by admin)
+    // Agreed amount — visible to org because they submitted it (not an internal HASI price)
+    agreedAmount: row.labourPrice,
+    // Brief media (assignment photos/documents uploaded by admin or org)
     mediaJson: row.mediaJson,
     // Progress (provider-submitted updates — org-visible)
     progressNotesJson: row.progressNotesJson,
@@ -389,6 +393,13 @@ router.get("/assignments", requireOrgAuth(), async (req, res) => {
 // - No internal pricing is set; all financial fields remain null
 // - source is encoded in created_by to avoid a schema change
 
+// Allowed MIME types for org media uploads (must match /storage/uploads/request-url)
+const ORG_ALLOWED_MEDIA_TYPES = new Set([
+  'image/jpeg', 'image/jpg', 'image/png', 'image/webp', 'image/gif', 'image/heic', 'image/heif',
+  'video/mp4', 'video/quicktime', 'video/webm', 'video/x-m4v',
+]);
+const ORG_MAX_FILE_SIZE_BYTES = 100 * 1024 * 1024; // 100 MB
+
 router.post("/assignments", requireOrgAuth(), async (req, res) => {
   const auth = (req as unknown as AuthenticatedRequest).auth;
   const {
@@ -398,12 +409,15 @@ router.post("/assignments", requireOrgAuth(), async (req, res) => {
     categoryId,
     areaId,
     priority,
+    labourPrice,
     requestedCompletionDate,
     appointmentDatetime,
     mapLink,
     locationNote,
     numAcUnits,
     acDetails,
+    luchaPropertyId,
+    uploadTokenIds, // array of server-issued upload token IDs for media files
   } = req.body as Record<string, any>;
 
   if (!propertyName || !title || !description) {
@@ -421,11 +435,33 @@ router.post("/assignments", requireOrgAuth(), async (req, res) => {
     res.status(400).json({ error: "locationNote must be 150 characters or less" }); return;
   }
 
+  // Validate labour price (agreed amount from org)
+  let parsedLabourPrice: number | null = null;
+  if (labourPrice !== undefined && labourPrice !== null && labourPrice !== "") {
+    parsedLabourPrice = parseFloat(String(labourPrice));
+    if (!Number.isFinite(parsedLabourPrice) || parsedLabourPrice < 0) {
+      res.status(400).json({ error: "labourPrice must be a non-negative number" }); return;
+    }
+  }
+
   // AC-specific validation
   if (categoryId === "cat-003") {
     if (typeof numAcUnits !== "number" || !Number.isInteger(numAcUnits) || numAcUnits < 1) {
       res.status(400).json({ error: "numAcUnits is required for Air Conditioning & Refrigeration assignments and must be a positive integer" });
       return;
+    }
+  }
+
+  // Validate luchaPropertyId if provided — must belong to this org's known properties
+  let resolvedLuchaPropertyId: string | null = null;
+  if (luchaPropertyId && typeof luchaPropertyId === "string" && luchaPropertyId.trim()) {
+    const [prop] = await db
+      .select({ id: luchaPropertiesTable.id, isActive: luchaPropertiesTable.isActive })
+      .from(luchaPropertiesTable)
+      .where(eq(luchaPropertiesTable.id, luchaPropertyId.trim()))
+      .limit(1);
+    if (prop && prop.isActive) {
+      resolvedLuchaPropertyId = prop.id;
     }
   }
 
@@ -457,12 +493,13 @@ router.post("/assignments", requireOrgAuth(), async (req, res) => {
       categoryId: categoryId ?? null,
       areaId: areaId ?? null,
       priority: priority ?? null,
-      // Financial fields intentionally not set by org users
-      labourPrice: null,
+      // Agreed amount set by org user
+      labourPrice: parsedLabourPrice,
       requestedCompletionDate: requestedCompletionDate ?? null,
       appointmentDatetime: appointmentDatetime ?? null,
       mapLink: (mapLink && typeof mapLink === "string" && mapLink.trim()) ? mapLink.trim() : null,
       locationNote: (locationNote && typeof locationNote === "string" && locationNote.trim()) ? locationNote.trim() : null,
+      luchaPropertyId: resolvedLuchaPropertyId,
       adminNotes: null,
       mediaJson: "[]",
       assignedProviderId: null,
@@ -470,8 +507,83 @@ router.post("/assignments", requireOrgAuth(), async (req, res) => {
       acDetails: categoryId === "cat-003" && typeof acDetails === "string" && acDetails.trim() ? acDetails.trim() : null,
       // Source traceability: admin detail pages can see this was org-submitted
       createdBy: submitterLabel,
-    })
+      // Record which org user submitted this assignment
+      submittedByOrgUserId: auth.sub,
+    } as any)
     .returning();
+
+  // ── Process media upload tokens ────────────────────────────────────────────
+  // Validate, claim, and register media files attached to this submission.
+  const claimedMedia: { url: string; mediaType: string }[] = [];
+  if (Array.isArray(uploadTokenIds) && uploadTokenIds.length > 0) {
+    const tokenIds = (uploadTokenIds as string[]).slice(0, 20); // cap at 20 files
+    const now = new Date();
+    const objectStorageService = new ObjectStorageService();
+
+    for (const tokenId of tokenIds) {
+      const [token] = await db
+        .select()
+        .from(mediaUploadTokensTable)
+        .where(eq(mediaUploadTokensTable.id, tokenId))
+        .limit(1);
+      if (!token || token.expiresAt < now) continue;
+
+      // Verify the GCS object actually exists and check its MIME type
+      let actualContentType: string;
+      let actualSize: number;
+      try {
+        const meta = await objectStorageService.getObjectEntityMetadata(token.objectPath);
+        actualContentType = meta.contentType.split(';')[0].trim().toLowerCase();
+        actualSize = meta.size;
+      } catch (err) {
+        if (err instanceof ObjectNotFoundError) continue;
+        throw err;
+      }
+      if (!ORG_ALLOWED_MEDIA_TYPES.has(actualContentType)) continue;
+      if (actualSize > ORG_MAX_FILE_SIZE_BYTES) continue;
+
+      // Atomic claim: only succeeds if not already used
+      const claimed = await db
+        .update(mediaUploadTokensTable)
+        .set({ usedAt: now })
+        .where(
+          and(
+            eq(mediaUploadTokensTable.id, tokenId),
+            sql`${mediaUploadTokensTable.usedAt} IS NULL`,
+            sql`${mediaUploadTokensTable.expiresAt} > NOW()`,
+          )
+        )
+        .returning({ objectPath: mediaUploadTokensTable.objectPath });
+
+      if (claimed.length > 0) {
+        claimedMedia.push({
+          url: claimed[0].objectPath,
+          mediaType: actualContentType.startsWith('video/') ? 'video' : 'photo',
+        });
+      }
+    }
+
+    if (claimedMedia.length > 0) {
+      // Insert into direct_assignment_media for storage-auth authorization
+      await db.insert(directAssignmentMediaTable).values(
+        claimedMedia.map(m => ({
+          id: generateId(),
+          assignmentId,
+          url: m.url,
+          mediaType: m.mediaType,
+        }))
+      ).onConflictDoNothing();
+
+      // Update mediaJson on the assignment row
+      await db
+        .update(directAssignmentsTable)
+        .set({ mediaJson: JSON.stringify(claimedMedia) })
+        .where(eq(directAssignmentsTable.id, assignmentId));
+
+      // Reflect in the returned object
+      (assignment as any).mediaJson = JSON.stringify(claimedMedia);
+    }
+  }
 
   // Audit trail
   await db.insert(directAssignmentAuditTable).values({
@@ -480,7 +592,7 @@ router.post("/assignments", requireOrgAuth(), async (req, res) => {
     actor: account?.email ?? auth.email,
     actorRole: "org_user",
     action: "create_assignment",
-    description: `Assignment ${assignmentNumber} submitted via Property Operations by ${account?.name ?? auth.email}`,
+    description: `Assignment ${assignmentNumber} submitted via Property Operations by ${account?.name ?? auth.email}${claimedMedia.length > 0 ? ` with ${claimedMedia.length} media file(s)` : ""}`,
   }).catch(() => {});
 
   await logAudit({

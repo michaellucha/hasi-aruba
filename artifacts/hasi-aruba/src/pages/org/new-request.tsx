@@ -2,15 +2,10 @@
  * /org/requests/new — multi-step new request form for org users.
  * Calls POST /api/org/assignments on submit.
  *
- * POST /api/org/assignments accepts:
- *   propertyName (required), title (required), description (required),
- *   categoryId, areaId, priority, requestedCompletionDate, appointmentDatetime,
- *   mapLink, locationNote (≤150 chars), numAcUnits (required for cat-003, integer ≥1),
- *   acDetails (optional, for cat-003)
- *
- * Fields NOT accepted by the API are excluded from the payload.
+ * Supports all Hasi Direct fields plus photo/video upload.
+ * Media files are uploaded via signed PUT URLs, then token IDs are passed to the assignment API.
  */
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { Link, useLocation } from 'wouter';
 import { useForm, useWatch } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
@@ -23,7 +18,7 @@ import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Form, FormControl, FormField, FormItem, FormLabel, FormMessage } from '@/components/ui/form';
-import { Loader2, ArrowLeft, CheckCircle2 } from 'lucide-react';
+import { Loader2, ArrowLeft, CheckCircle2, Upload, X, ImageIcon, Video, AlertCircle } from 'lucide-react';
 import { useListCategories } from '@workspace/api-client-react';
 import { format } from 'date-fns';
 
@@ -32,22 +27,38 @@ const API = import.meta.env.BASE_URL.replace(/\/$/, '');
 interface OrgProperty {
   id: string;
   name: string;
-  /** API returns 'address' (not 'addressLine') */
   address: string | null;
 }
 
+interface UploadedFile {
+  file: File;
+  objectPath: string;
+  uploadTokenId: string;
+  previewUrl?: string; // local blob URL for image thumbnails
+  mediaType: 'photo' | 'video';
+  uploading: boolean;
+  error?: string;
+}
+
+interface ConfirmationData {
+  id: string;
+  assignmentNumber: string;
+  propertyName: string;
+  categoryId: string | null;
+  status: string;
+}
+
 const schema = z.object({
-  /** ID of a saved property — used to resolve propertyName */
   propertyId: z.string().optional(),
-  /** Free-text property name (used when no propertyId is selected) */
   propertyName: z.string().optional(),
   categoryId: z.string().optional(),
   title: z.string().min(3, 'Title is required (min 3 characters)'),
   description: z.string().min(10, 'Please describe the work needed (min 10 characters)'),
   priority: z.enum(['low', 'normal', 'high', 'urgent']).default('normal'),
+  labourPrice: z.string().optional(),
   requestedCompletionDate: z.string().optional(),
+  mapLink: z.string().optional(),
   locationNote: z.string().max(150, 'Location note must be 150 characters or less').optional(),
-  /** Required for Air Conditioning category (cat-003) */
   numAcUnits: z.string().optional(),
   acDetails: z.string().optional(),
 });
@@ -63,6 +74,10 @@ const PRIORITIES = [
 
 const AC_CATEGORY_ID = 'cat-003';
 
+const ALLOWED_IMAGE_TYPES = ['image/jpeg', 'image/jpg', 'image/png', 'image/webp', 'image/gif', 'image/heic', 'image/heif'];
+const ALLOWED_VIDEO_TYPES = ['video/mp4', 'video/quicktime', 'video/webm', 'video/x-m4v'];
+const MAX_FILE_SIZE_MB = 100;
+
 export default function OrgNewRequestPage() {
   const { token } = useOrgAuth();
   const [, setLocation] = useLocation();
@@ -70,8 +85,13 @@ export default function OrgNewRequestPage() {
 
   const [properties, setProperties] = useState<OrgProperty[]>([]);
   const [submitting, setSubmitting] = useState(false);
-  const [done, setDone] = useState<string | null>(null); // assignment ID on success
+  const [confirmation, setConfirmation] = useState<ConfirmationData | null>(null);
   const [serverError, setServerError] = useState<string | null>(null);
+  const [uploadedFiles, setUploadedFiles] = useState<UploadedFile[]>([]);
+  const [mediaError, setMediaError] = useState<string | null>(null);
+
+  const photoInputRef = useRef<HTMLInputElement>(null);
+  const videoInputRef = useRef<HTMLInputElement>(null);
 
   const authHeaders = { Authorization: `Bearer ${token}` };
 
@@ -91,6 +111,95 @@ export default function OrgNewRequestPage() {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [token]);
 
+  // ── Media upload helpers ────────────────────────────────────────────────────
+
+  const uploadFile = async (file: File): Promise<void> => {
+    const mimeBase = file.type.split(';')[0].trim().toLowerCase();
+    const isPhoto = ALLOWED_IMAGE_TYPES.includes(mimeBase);
+    const isVideo = ALLOWED_VIDEO_TYPES.includes(mimeBase);
+
+    if (!isPhoto && !isVideo) {
+      setMediaError(`"${file.name}" is not an accepted file type (JPEG, PNG, WebP, GIF, HEIC, MP4, MOV, WebM).`);
+      return;
+    }
+    if (file.size > MAX_FILE_SIZE_MB * 1024 * 1024) {
+      setMediaError(`"${file.name}" exceeds the ${MAX_FILE_SIZE_MB} MB limit.`);
+      return;
+    }
+
+    const localId = `${Date.now()}-${Math.random()}`;
+    const previewUrl = isPhoto ? URL.createObjectURL(file) : undefined;
+    const placeholder: UploadedFile = {
+      file,
+      objectPath: '',
+      uploadTokenId: localId,
+      previewUrl,
+      mediaType: isPhoto ? 'photo' : 'video',
+      uploading: true,
+    };
+    setUploadedFiles(prev => [...prev, placeholder]);
+
+    try {
+      // Step 1: Request a signed upload URL from the server
+      const tokenRes = await fetch(`${API}/storage/uploads/request-url`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name: file.name, size: file.size, contentType: mimeBase }),
+      });
+      if (!tokenRes.ok) {
+        const err = await tokenRes.json().catch(() => ({})) as { error?: string };
+        throw new Error(err.error ?? 'Failed to get upload URL');
+      }
+      const { uploadURL, objectPath, uploadTokenId } = await tokenRes.json() as {
+        uploadURL: string;
+        objectPath: string;
+        uploadTokenId: string;
+      };
+
+      // Step 2: PUT the file directly to GCS
+      const putRes = await fetch(uploadURL, {
+        method: 'PUT',
+        headers: { 'Content-Type': mimeBase },
+        body: file,
+      });
+      if (!putRes.ok) throw new Error('Upload to storage failed');
+
+      // Step 3: Mark as done
+      setUploadedFiles(prev =>
+        prev.map(f =>
+          f.uploadTokenId === localId
+            ? { ...f, objectPath, uploadTokenId, uploading: false }
+            : f
+        )
+      );
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Upload failed';
+      setUploadedFiles(prev =>
+        prev.map(f =>
+          f.uploadTokenId === localId
+            ? { ...f, uploading: false, error: msg }
+            : f
+        )
+      );
+    }
+  };
+
+  const handleFileSelect = (files: FileList | null) => {
+    if (!files) return;
+    setMediaError(null);
+    Array.from(files).forEach(uploadFile);
+  };
+
+  const removeFile = (tokenId: string) => {
+    setUploadedFiles(prev => {
+      const removed = prev.find(f => f.uploadTokenId === tokenId);
+      if (removed?.previewUrl) URL.revokeObjectURL(removed.previewUrl);
+      return prev.filter(f => f.uploadTokenId !== tokenId);
+    });
+  };
+
+  // ── Form submit ─────────────────────────────────────────────────────────────
+
   const onSubmit = async (data: FormData) => {
     setServerError(null);
 
@@ -103,29 +212,54 @@ export default function OrgNewRequestPage() {
       }
     }
 
+    // Validate mapLink if provided
+    if (data.mapLink?.trim()) {
+      try { new URL(data.mapLink.trim()); } catch {
+        form.setError('mapLink', { message: 'Map link must be a valid URL (e.g. https://maps.google.com/…)' });
+        return;
+      }
+    }
+
+    // Check all uploads are done
+    const pendingUploads = uploadedFiles.filter(f => f.uploading);
+    if (pendingUploads.length > 0) {
+      setServerError('Please wait for all uploads to finish before submitting.');
+      return;
+    }
+
     setSubmitting(true);
     try {
       // Resolve property name: saved property takes precedence over free text
       let propertyName = (data.propertyName ?? '').trim();
+      let luchaPropertyId: string | undefined;
       if (data.propertyId) {
         const found = properties.find(p => p.id === data.propertyId);
-        if (found) propertyName = found.name;
+        if (found) {
+          propertyName = found.name;
+          luchaPropertyId = found.id; // auto-link the property sheet
+        }
       }
-      // propertyName is required by the API — fall back to 'General' if blank
       if (!propertyName) propertyName = 'General';
 
-      // Build payload with only the fields the API handler accepts
+      // Collect successfully uploaded token IDs
+      const uploadTokenIds = uploadedFiles
+        .filter(f => !f.uploading && !f.error && f.uploadTokenId && f.objectPath)
+        .map(f => f.uploadTokenId);
+
       const payload: Record<string, unknown> = {
         propertyName,
+        luchaPropertyId,
         title: data.title,
         description: data.description,
         categoryId: data.categoryId || undefined,
         priority: data.priority,
+        labourPrice: data.labourPrice ? parseFloat(data.labourPrice) : undefined,
         requestedCompletionDate: data.requestedCompletionDate || undefined,
+        mapLink: data.mapLink?.trim() || undefined,
         locationNote: data.locationNote?.trim() || undefined,
+        uploadTokenIds: uploadTokenIds.length > 0 ? uploadTokenIds : undefined,
       };
 
-      // AC-specific fields (required for cat-003, ignored otherwise)
       if (isAcCategory && data.numAcUnits) {
         payload.numAcUnits = parseInt(data.numAcUnits, 10);
         if (data.acDetails?.trim()) payload.acDetails = data.acDetails.trim();
@@ -136,12 +270,25 @@ export default function OrgNewRequestPage() {
         headers: { ...authHeaders, 'Content-Type': 'application/json' },
         body: JSON.stringify(payload),
       });
-      const json = await res.json() as { id?: string; error?: string };
+      const json = await res.json() as {
+        id?: string;
+        assignmentNumber?: string;
+        propertyName?: string;
+        categoryId?: string | null;
+        status?: string;
+        error?: string;
+      };
       if (!res.ok) {
         setServerError(json.error ?? 'Submission failed');
         return;
       }
-      setDone(json.id!);
+      setConfirmation({
+        id: json.id!,
+        assignmentNumber: json.assignmentNumber ?? '',
+        propertyName: json.propertyName ?? propertyName,
+        categoryId: json.categoryId ?? null,
+        status: json.status ?? 'draft',
+      });
     } catch {
       setServerError('Connection error — please try again');
     } finally {
@@ -149,33 +296,68 @@ export default function OrgNewRequestPage() {
     }
   };
 
-  if (done) {
+  const resetForm = () => {
+    // Revoke any blob URLs
+    uploadedFiles.forEach(f => { if (f.previewUrl) URL.revokeObjectURL(f.previewUrl); });
+    setUploadedFiles([]);
+    setMediaError(null);
+    setServerError(null);
+    setConfirmation(null);
+    form.reset({ priority: 'normal' });
+  };
+
+  // ── Category display name ───────────────────────────────────────────────────
+  const getCategoryName = (id: string | null) => {
+    if (!id || !categories) return null;
+    return categories.find(c => c.id === id)?.name ?? null;
+  };
+
+  // ── Confirmation screen ─────────────────────────────────────────────────────
+  if (confirmation) {
     return (
       <OrgLayout title="Request Submitted">
         <div className="container mx-auto px-4 max-w-md py-12">
           <Card>
             <CardContent className="py-10 text-center">
               <CheckCircle2 className="h-12 w-12 mx-auto mb-4" style={{ color: '#10A6A6' }} />
-              <h2 className="font-display text-xl font-bold mb-2" style={{ color: '#062B4F' }}>
-                Request submitted!
+              <h2 className="font-display text-xl font-bold mb-1" style={{ color: '#062B4F' }}>
+                Request Submitted ✓
               </h2>
-              <p className="text-sm text-muted-foreground mb-6">
-                Your request has been received. You'll be notified as it progresses.
+              <p className="text-xs font-mono text-muted-foreground mb-4">
+                {confirmation.assignmentNumber}
               </p>
+
+              <div className="text-sm text-left bg-muted/40 rounded-lg px-4 py-3 mb-6 space-y-1.5">
+                <div className="flex justify-between gap-2">
+                  <span className="text-muted-foreground">Property</span>
+                  <span className="font-medium text-right">{confirmation.propertyName}</span>
+                </div>
+                {confirmation.categoryId && getCategoryName(confirmation.categoryId) && (
+                  <div className="flex justify-between gap-2">
+                    <span className="text-muted-foreground">Service</span>
+                    <span className="font-medium text-right">{getCategoryName(confirmation.categoryId)}</span>
+                  </div>
+                )}
+                <div className="flex justify-between gap-2">
+                  <span className="text-muted-foreground">Status</span>
+                  <span className="font-medium text-right capitalize">Submitted</span>
+                </div>
+              </div>
+
               <div className="flex flex-col gap-2">
                 <Button
                   className="w-full"
                   style={{ background: '#10A6A6' }}
-                  onClick={() => setLocation(`/org/requests/${done}`)}
+                  onClick={() => setLocation(`/org/requests/${confirmation.id}`)}
                 >
-                  View request
+                  View Request
                 </Button>
                 <Button
                   variant="outline"
                   className="w-full"
-                  onClick={() => setLocation('/org/requests')}
+                  onClick={resetForm}
                 >
-                  Back to requests
+                  Submit Another Job
                 </Button>
               </div>
             </CardContent>
@@ -185,6 +367,7 @@ export default function OrgNewRequestPage() {
     );
   }
 
+  // ── Form ────────────────────────────────────────────────────────────────────
   return (
     <OrgLayout title="New Request">
       <div className="container mx-auto px-4 sm:px-6 max-w-xl py-6">
@@ -199,6 +382,7 @@ export default function OrgNewRequestPage() {
 
         <Form {...form}>
           <form onSubmit={form.handleSubmit(onSubmit)} className="space-y-5">
+
             {/* Property */}
             <Card>
               <CardContent className="p-4 space-y-4">
@@ -311,7 +495,7 @@ export default function OrgNewRequestPage() {
                   )}
                 />
 
-                {/* AC-specific fields — shown only when Air Conditioning category is selected */}
+                {/* AC-specific fields */}
                 {isAcCategory && (
                   <>
                     <FormField
@@ -353,6 +537,39 @@ export default function OrgNewRequestPage() {
                     />
                   </>
                 )}
+              </CardContent>
+            </Card>
+
+            {/* Agreed amount */}
+            <Card>
+              <CardContent className="p-4 space-y-4">
+                <h2 className="font-semibold text-sm" style={{ color: '#062B4F' }}>Agreed amount</h2>
+                <FormField
+                  control={form.control}
+                  name="labourPrice"
+                  render={({ field }) => (
+                    <FormItem>
+                      <FormLabel>
+                        Agreed amount (AWG) <span className="text-muted-foreground text-xs">(optional)</span>
+                      </FormLabel>
+                      <FormControl>
+                        <div className="relative">
+                          <span className="absolute left-3 top-1/2 -translate-y-1/2 text-sm text-muted-foreground">ƒ</span>
+                          <Input
+                            {...field}
+                            type="number"
+                            min="0"
+                            step="0.01"
+                            className="h-11 pl-7"
+                            placeholder="0.00"
+                          />
+                        </div>
+                      </FormControl>
+                      <p className="text-xs text-muted-foreground">The agreed service amount in Aruban florins.</p>
+                      <FormMessage />
+                    </FormItem>
+                  )}
+                />
               </CardContent>
             </Card>
 
@@ -405,12 +622,32 @@ export default function OrgNewRequestPage() {
               </CardContent>
             </Card>
 
-            {/* Location note */}
+            {/* Access & location */}
             <Card>
               <CardContent className="p-4 space-y-4">
                 <h2 className="font-semibold text-sm" style={{ color: '#062B4F' }}>
                   Access & location <span className="font-normal text-muted-foreground text-xs">(optional)</span>
                 </h2>
+
+                <FormField
+                  control={form.control}
+                  name="mapLink"
+                  render={({ field }) => (
+                    <FormItem>
+                      <FormLabel>Map link <span className="text-muted-foreground text-xs">(optional)</span></FormLabel>
+                      <FormControl>
+                        <Input
+                          {...field}
+                          className="h-11"
+                          placeholder="https://maps.google.com/…"
+                          type="url"
+                        />
+                      </FormControl>
+                      <FormMessage />
+                    </FormItem>
+                  )}
+                />
+
                 <FormField
                   control={form.control}
                   name="locationNote"
@@ -433,17 +670,152 @@ export default function OrgNewRequestPage() {
               </CardContent>
             </Card>
 
+            {/* Media upload */}
+            <Card>
+              <CardContent className="p-4 space-y-4">
+                <h2 className="font-semibold text-sm" style={{ color: '#062B4F' }}>
+                  Photos & videos <span className="font-normal text-muted-foreground text-xs">(optional)</span>
+                </h2>
+
+                {/* Hidden file inputs */}
+                <input
+                  ref={photoInputRef}
+                  type="file"
+                  accept="image/jpeg,image/jpg,image/png,image/webp,image/gif,image/heic,image/heif"
+                  multiple
+                  className="hidden"
+                  onChange={e => handleFileSelect(e.target.files)}
+                />
+                <input
+                  ref={videoInputRef}
+                  type="file"
+                  accept="video/mp4,video/quicktime,video/webm,video/x-m4v"
+                  multiple
+                  className="hidden"
+                  onChange={e => handleFileSelect(e.target.files)}
+                />
+
+                <div className="flex gap-2 flex-wrap">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => photoInputRef.current?.click()}
+                  >
+                    <ImageIcon className="h-4 w-4 mr-1.5" />
+                    Add photos
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => videoInputRef.current?.click()}
+                  >
+                    <Video className="h-4 w-4 mr-1.5" />
+                    Add videos
+                  </Button>
+                </div>
+
+                {mediaError && (
+                  <div className="flex items-start gap-2 text-sm text-destructive">
+                    <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" />
+                    {mediaError}
+                  </div>
+                )}
+
+                {uploadedFiles.length > 0 && (
+                  <div className="space-y-2">
+                    {/* Photo thumbnails */}
+                    {uploadedFiles.filter(f => f.mediaType === 'photo').length > 0 && (
+                      <div className="flex flex-wrap gap-2">
+                        {uploadedFiles.filter(f => f.mediaType === 'photo').map(f => (
+                          <div key={f.uploadTokenId} className="relative group w-20 h-20 rounded-lg overflow-hidden border bg-muted">
+                            {f.previewUrl ? (
+                              <img
+                                src={f.previewUrl}
+                                alt={f.file.name}
+                                className="w-full h-full object-cover"
+                              />
+                            ) : (
+                              <div className="flex items-center justify-center w-full h-full">
+                                <ImageIcon className="h-8 w-8 text-muted-foreground" />
+                              </div>
+                            )}
+                            {f.uploading && (
+                              <div className="absolute inset-0 bg-black/40 flex items-center justify-center">
+                                <Loader2 className="h-5 w-5 text-white animate-spin" />
+                              </div>
+                            )}
+                            {f.error && (
+                              <div className="absolute inset-0 bg-destructive/80 flex items-center justify-center p-1">
+                                <AlertCircle className="h-5 w-5 text-white" />
+                              </div>
+                            )}
+                            {!f.uploading && (
+                              <button
+                                type="button"
+                                className="absolute top-0.5 right-0.5 bg-black/60 rounded-full p-0.5 opacity-0 group-hover:opacity-100 transition-opacity"
+                                onClick={() => removeFile(f.uploadTokenId)}
+                              >
+                                <X className="h-3 w-3 text-white" />
+                              </button>
+                            )}
+                          </div>
+                        ))}
+                      </div>
+                    )}
+
+                    {/* Video list */}
+                    {uploadedFiles.filter(f => f.mediaType === 'video').map(f => (
+                      <div
+                        key={f.uploadTokenId}
+                        className="flex items-center gap-2 text-sm p-2 rounded-lg border bg-muted/40"
+                      >
+                        <Video className="h-4 w-4 shrink-0 text-muted-foreground" />
+                        <span className="flex-1 truncate min-w-0">{f.file.name}</span>
+                        <span className="text-xs text-muted-foreground shrink-0">
+                          {(f.file.size / 1024 / 1024).toFixed(1)} MB
+                        </span>
+                        {f.uploading ? (
+                          <Loader2 className="h-4 w-4 animate-spin text-muted-foreground shrink-0" />
+                        ) : f.error ? (
+                          <span title={f.error}><AlertCircle className="h-4 w-4 text-destructive shrink-0" /></span>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => removeFile(f.uploadTokenId)}
+                            className="text-muted-foreground hover:text-foreground shrink-0"
+                          >
+                            <X className="h-4 w-4" />
+                          </button>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                <p className="text-xs text-muted-foreground">
+                  Accepted: JPEG, PNG, WebP, GIF, HEIC, MP4, MOV, WebM — max {MAX_FILE_SIZE_MB} MB per file.
+                </p>
+              </CardContent>
+            </Card>
+
             {serverError && (
               <p className="text-sm text-destructive px-1">{serverError}</p>
             )}
 
             <Button
               type="submit"
-              disabled={submitting}
+              disabled={submitting || uploadedFiles.some(f => f.uploading)}
               className="w-full h-12 font-semibold text-base"
               style={{ background: '#10A6A6' }}
             >
-              {submitting ? <Loader2 className="h-5 w-5 animate-spin" /> : 'Submit request'}
+              {submitting
+                ? <Loader2 className="h-5 w-5 animate-spin" />
+                : uploadedFiles.some(f => f.uploading)
+                  ? <><Loader2 className="h-5 w-5 animate-spin mr-2" /> Uploading…</>
+                  : 'Submit request'
+              }
             </Button>
           </form>
         </Form>

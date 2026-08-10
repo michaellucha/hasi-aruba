@@ -1556,6 +1556,11 @@ export async function runSeed(): Promise<void> {
   `);
   logger.info("Schema migration applied: duration_seconds on job_message_attachments");
 
+  // Migration: org submission fields on direct_assignments
+  // submitted_by_org_user_id — the org account that submitted the assignment via the portal
+  await db.execute(sql`ALTER TABLE direct_assignments ADD COLUMN IF NOT EXISTS submitted_by_org_user_id text REFERENCES org_accounts(id) ON DELETE SET NULL`);
+  logger.info("Schema migration applied: submitted_by_org_user_id on direct_assignments");
+
   // ── Seed: Lucha property directory ───────────────────────────────────────────
   // Idempotent: only runs when the table is completely empty.
   // Access codes are AES-256-GCM encrypted via encryptCredential() before storage.

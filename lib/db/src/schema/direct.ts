@@ -2,6 +2,7 @@ import { pgTable, text, boolean, timestamp, real, integer, uniqueIndex } from "d
 import { providerProfilesTable } from "./providers";
 import { serviceCategoriesTable } from "./categories";
 import { arubaAreasTable } from "./areas";
+import { orgAccountsTable } from "./org-accounts";
 
 // ─── Lucha Property Directory ─────────────────────────────────────────────────
 // Admin-managed directory of Lucha-owned properties with sensitive credentials
@@ -131,6 +132,10 @@ export const directAssignmentsTable = pgTable("direct_assignments", {
   numAcUnits: integer("num_ac_units"),
   /** AC-specific: brand/model info (optional, set when categoryId === 'cat-003') */
   acDetails: text("ac_details"),
+
+  // Org portal submission fields
+  /** Org user who submitted this assignment via the Property Operations portal */
+  submittedByOrgUserId: text("submitted_by_org_user_id").references(() => orgAccountsTable.id, { onDelete: "set null" }),
 
   // Audit
   createdBy: text("created_by").notNull(), // admin email
