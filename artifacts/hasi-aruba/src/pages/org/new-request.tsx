@@ -28,6 +28,8 @@ interface OrgProperty {
   id: string;
   name: string;
   address: string | null;
+  mapLink: string | null;
+  accessInstructions: string | null;
 }
 
 interface UploadedFile {
@@ -101,6 +103,7 @@ export default function OrgNewRequestPage() {
   });
 
   const categoryId = useWatch({ control: form.control, name: 'categoryId' });
+  const propertyId = useWatch({ control: form.control, name: 'propertyId' });
   const isAcCategory = categoryId === AC_CATEGORY_ID;
 
   useEffect(() => {
@@ -110,6 +113,16 @@ export default function OrgNewRequestPage() {
       .then((data: unknown) => setProperties(Array.isArray(data) ? data as OrgProperty[] : []));
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [token]);
+
+  // Autofill map link and location note when a saved property is selected
+  useEffect(() => {
+    if (!propertyId) return;
+    const prop = properties.find(p => p.id === propertyId);
+    if (!prop) return;
+    if (prop.mapLink) form.setValue('mapLink', prop.mapLink, { shouldDirty: true });
+    if (prop.accessInstructions) form.setValue('locationNote', prop.accessInstructions, { shouldDirty: true });
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [propertyId]);
 
   // ── Media upload helpers ────────────────────────────────────────────────────
 

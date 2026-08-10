@@ -899,29 +899,9 @@ router.post("/conversations/:conversationId/messages", requireOrgAuth(), async (
 // Lists Lucha properties that appear in this org's assignments.
 // Credentials (smartLockCode, keyboxCode, alarmCode) are never returned.
 
-router.get("/properties", requireOrgAuth(), async (req, res) => {
-  const auth = (req as unknown as AuthenticatedRequest).auth;
-
-  // Find all distinct luchaPropertyId values on this org's assignments
-  const assignmentRows = await db
-    .select({ luchaPropertyId: directAssignmentsTable.luchaPropertyId })
-    .from(directAssignmentsTable)
-    .where(
-      and(
-        eq(directAssignmentsTable.clientOrgId, auth.orgId!),
-        sql`${directAssignmentsTable.luchaPropertyId} IS NOT NULL`,
-      ),
-    );
-
-  const propertyIds = [
-    ...new Set(assignmentRows.map((r) => r.luchaPropertyId).filter(Boolean) as string[]),
-  ];
-
-  if (propertyIds.length === 0) {
-    res.json([]);
-    return;
-  }
-
+router.get("/properties", requireOrgAuth(), async (_req, res) => {
+  // Return all active Lucha properties so org users can select any property
+  // when submitting a job — not just those already used in past assignments.
   const properties = await db
     .select({
       id: luchaPropertiesTable.id,
@@ -932,7 +912,8 @@ router.get("/properties", requireOrgAuth(), async (req, res) => {
       isActive: luchaPropertiesTable.isActive,
     })
     .from(luchaPropertiesTable)
-    .where(inArray(luchaPropertiesTable.id, propertyIds));
+    .where(eq(luchaPropertiesTable.isActive, true))
+    .orderBy(luchaPropertiesTable.name);
 
   res.json(properties);
 });
