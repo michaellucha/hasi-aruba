@@ -447,18 +447,8 @@ function InvoiceTypeCard({
     setGenerating(true);
     setGenError(null);
     try {
-      // Replace existing draft when the provider picks new dates
-      if (invoice?.status === 'draft') {
-        const delRes = await fetch(`/api/provider/direct/invoices/${invoice.id}`, {
-          method: 'DELETE',
-          headers: ah(),
-        });
-        if (!delRes.ok) {
-          const err = await delRes.json().catch(() => ({}));
-          setGenError((err as any).error ?? t('direct.invoice.createError'));
-          return;
-        }
-      }
+      // The backend now consolidates all open invoices automatically —
+      // no need to manually delete the existing draft first.
       const res = await fetch('/api/provider/direct/invoices', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', ...ah() },
@@ -623,8 +613,8 @@ function InvoiceTypeCard({
                 </Button>
               )}
 
-              {/* Generate — opens date range form; also replaces an existing draft */}
-              {(!invoice || invoice.status === 'draft') && !showDateForm && (
+              {/* Generate — opens date range form; replaces draft or consolidates open invoices */}
+              {(!invoice || !['paid', 'cancelled', 'corrected'].includes(invoice.status)) && !showDateForm && (
                 <Button
                   size="sm"
                   variant={invoice ? 'outline' : 'default'}
@@ -633,7 +623,7 @@ function InvoiceTypeCard({
                   {invoice
                     ? <RefreshCw className="h-3.5 w-3.5 mr-1.5" />
                     : <Plus className="h-3.5 w-3.5 mr-1.5" />}
-                  {invoice ? 'Change dates' : t('direct.invoice.generateInvoice')}
+                  {invoice?.status === 'draft' ? 'Change dates' : invoice ? 'Regenerate' : t('direct.invoice.generateInvoice')}
                 </Button>
               )}
 
@@ -650,8 +640,8 @@ function InvoiceTypeCard({
               )}
             </div>
 
-            {/* Inline date range form — also shown when replacing an existing draft */}
-            {(!invoice || invoice.status === 'draft') && showDateForm && (
+            {/* Inline date range form — replaces draft or consolidates open invoices */}
+            {(!invoice || !['paid', 'cancelled', 'corrected'].includes(invoice.status)) && showDateForm && (
               <div className="space-y-3 p-3 rounded-lg border bg-muted/30">
                 <div className="grid grid-cols-2 gap-2">
                   <div className="space-y-1">
@@ -674,6 +664,12 @@ function InvoiceTypeCard({
                   </div>
                 </div>
                 <p className="text-xs text-muted-foreground">{t('direct.invoice.dateRangeHint')}</p>
+                {invoice && invoice.status !== 'draft' && (
+                  <div className="flex items-start gap-2 text-xs text-amber-800 rounded-lg bg-amber-50 border border-amber-200 p-2">
+                    <AlertCircle className="h-3 w-3 shrink-0 mt-0.5" />
+                    This invoice will be cancelled and all its jobs consolidated into a new draft.
+                  </div>
+                )}
                 {genError && (
                   <div className="flex items-center gap-2 text-xs text-destructive">
                     <AlertCircle className="h-3 w-3 shrink-0" />
@@ -688,9 +684,11 @@ function InvoiceTypeCard({
                   >
                     {generating
                       ? t('direct.invoice.generating')
-                      : invoice
+                      : invoice?.status === 'draft'
                         ? 'Replace draft'
-                        : t('direct.invoice.generateInvoice')}
+                        : invoice
+                          ? 'Regenerate invoice'
+                          : t('direct.invoice.generateInvoice')}
                   </Button>
                   <Button
                     size="sm"

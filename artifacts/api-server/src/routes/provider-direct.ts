@@ -12,6 +12,7 @@ import { generateId } from "../lib/tokens";
 import { notify, notifyAdmin } from "../lib/notify";
 import { openJobConversation, postSystemMessage, publishJobEvent } from "../lib/chatService";
 import { logger } from "../lib/logger";
+import { logAudit } from "../lib/audit";
 import { sendEmail, sendEmailWithAttachments, directChangesRequestedEmail, directCompletionApprovedEmail, directCompletionRejectedEmail } from "../lib/email";
 import { ObjectStorageService } from "../lib/objectStorage";
 import { generateInvoicePdf, generateWorkReportPdf } from "../lib/directInvoicePdf";
@@ -1256,6 +1257,41 @@ router.post("/invoices", async (req, res) => {
     // ── Date-range mode ──────────────────────────────────────────────────────
     // Auto-select all eligible uninvoiced jobs in the given date range that are not
     // already claimed by an active (non-cancelled) invoice.
+
+    // Consolidate: cancel all open invoices for this provider+org so their jobs
+    // become available for inclusion in the new draft — mirrors the admin behaviour.
+    const OPEN_STATUSES = ["draft", "finalizing", "finalized", "downloaded", "provider_marked_sent"];
+    const openInvoices = await db
+      .select({ id: directInvoicesTable.id, status: directInvoicesTable.status })
+      .from(directInvoicesTable)
+      .where(and(
+        eq(directInvoicesTable.providerId, pid),
+        eq(directInvoicesTable.clientOrgId, clientOrgId),
+        inArray(directInvoicesTable.status, OPEN_STATUSES),
+      ));
+
+    if (openInvoices.length > 0) {
+      const draftIds = openInvoices.filter(i => i.status === "draft").map(i => i.id);
+      const nonDraftOpenIds = openInvoices.filter(i => i.status !== "draft").map(i => i.id);
+
+      await db.transaction(async tx => {
+        if (draftIds.length > 0) {
+          await tx.delete(directInvoiceJobsTable).where(inArray(directInvoiceJobsTable.invoiceId, draftIds));
+          await tx.delete(directInvoicesTable).where(inArray(directInvoicesTable.id, draftIds));
+        }
+        if (nonDraftOpenIds.length > 0) {
+          await tx.delete(directInvoiceJobsTable).where(inArray(directInvoiceJobsTable.invoiceId, nonDraftOpenIds));
+          await tx.update(directInvoicesTable)
+            .set({ status: "cancelled" })
+            .where(inArray(directInvoicesTable.id, nonDraftOpenIds));
+        }
+      });
+
+      for (const inv of openInvoices.filter(i => i.status !== "draft")) {
+        await logAudit({ actor: pid, actorRole: "provider", action: "cancel_direct_invoice", entityType: "direct_invoice", entityId: inv.id, description: `Invoice consolidated into new draft by provider ${pid}, org ${clientOrgId}` });
+      }
+    }
+
     const from = new Date(fromDate + "T00:00:00.000Z");
     const toExclusive = new Date(toDate + "T00:00:00.000Z");
     toExclusive.setDate(toExclusive.getDate() + 1); // inclusive upper bound
