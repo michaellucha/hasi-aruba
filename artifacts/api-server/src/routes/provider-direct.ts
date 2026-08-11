@@ -1425,22 +1425,40 @@ router.post("/invoices", async (req, res) => {
   // The DB-level unique index on eligible_job_id is then the race-safe last-line guard:
   // a concurrent draft that races past the application-level pre-check above will fail
   // on the unique index, which we translate to 409.
+  // Check how many of the selected jobs have previously appeared on a paid/corrected invoice.
+  // This is informational only — providers can still proceed; the count is returned as a warning.
+  const PAID_STATUSES = ["paid", "corrected"];
+  const reInvoicedRows = eligibleIds.length > 0
+    ? await db
+        .select({ eligibleJobId: directInvoiceJobsTable.eligibleJobId })
+        .from(directInvoiceJobsTable)
+        .innerJoin(directInvoicesTable, eq(directInvoiceJobsTable.invoiceId, directInvoicesTable.id))
+        .where(and(
+          inArray(directInvoiceJobsTable.eligibleJobId, eligibleIds),
+          inArray(directInvoicesTable.status, PAID_STATUSES),
+        ))
+    : [];
+  const reInvoicedJobCount = reInvoicedRows.length;
+
   let invoice: typeof directInvoicesTable.$inferSelect;
   try {
     const invoiceId = generateId();
     const result = await db.transaction(async (tx) => {
-      // Release eligible jobs from any cancelled invoice junction rows before claiming them
-      const cancelledJunctionIds = await tx
+      // Release eligible jobs from any cancelled OR paid/corrected invoice junction rows
+      // before claiming them. Paid/corrected invoices are terminal — their row (amount,
+      // date, status, PDF) is preserved; only the junction rows are freed so the unique
+      // index does not block re-invoicing the same jobs on a new draft.
+      const releasedJunctionIds = await tx
         .select({ id: directInvoiceJobsTable.id })
         .from(directInvoiceJobsTable)
         .innerJoin(directInvoicesTable, eq(directInvoiceJobsTable.invoiceId, directInvoicesTable.id))
         .where(and(
           inArray(directInvoiceJobsTable.eligibleJobId, eligibleIds),
-          eq(directInvoicesTable.status, "cancelled"),
+          inArray(directInvoicesTable.status, ["cancelled", "paid", "corrected"]),
         ));
-      if (cancelledJunctionIds.length > 0) {
+      if (releasedJunctionIds.length > 0) {
         await tx.delete(directInvoiceJobsTable)
-          .where(inArray(directInvoiceJobsTable.id, cancelledJunctionIds.map(r => r.id)));
+          .where(inArray(directInvoiceJobsTable.id, releasedJunctionIds.map(r => r.id)));
       }
 
       const [inv] = await tx.insert(directInvoicesTable).values({
@@ -1480,7 +1498,7 @@ router.post("/invoices", async (req, res) => {
     throw err;
   }
 
-  res.status(201).json(invoice);
+  res.status(201).json({ ...invoice, reInvoicedJobCount });
 });
 
 // GET /api/provider/direct/invoices/:id  — get invoice with job details

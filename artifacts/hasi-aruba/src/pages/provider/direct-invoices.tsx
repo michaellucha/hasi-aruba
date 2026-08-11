@@ -391,6 +391,7 @@ function InvoiceTypeCard({
   const [generating, setGenerating] = useState(false);
   const [genError, setGenError] = useState<string | null>(null);
   const [showDateForm, setShowDateForm] = useState(false);
+  const [reInvoicedJobCount, setReInvoicedJobCount] = useState(0);
   const [previewOpen, setPreviewOpen] = useState(false);
   const [invoiceJobs, setInvoiceJobs] = useState<Array<{
     id: string;
@@ -446,6 +447,7 @@ function InvoiceTypeCard({
     if (!fromDate || !toDate) return;
     setGenerating(true);
     setGenError(null);
+    setReInvoicedJobCount(0);
     try {
       // The backend now consolidates all open invoices automatically —
       // no need to manually delete the existing draft first.
@@ -464,6 +466,10 @@ function InvoiceTypeCard({
         const err = await res.json().catch(() => ({}));
         setGenError((err as any).error ?? t('direct.invoice.createError'));
         return;
+      }
+      const data = await res.json().catch(() => ({}));
+      if ((data as any).reInvoicedJobCount > 0) {
+        setReInvoicedJobCount((data as any).reInvoicedJobCount);
       }
       setShowDateForm(false);
       onRefresh();
@@ -701,6 +707,17 @@ function InvoiceTypeCard({
               </div>
             )}
           </div>
+
+          {/* Re-invoice warning — shown when newly generated draft includes previously paid jobs */}
+          {reInvoicedJobCount > 0 && (
+            <div className="flex items-start gap-2 text-sm text-amber-800 rounded-lg bg-amber-50 border border-amber-200 p-3 mt-1">
+              <AlertCircle className="h-4 w-4 shrink-0 mt-0.5 text-amber-600" />
+              <span>
+                <strong>{reInvoicedJobCount} {reInvoicedJobCount === 1 ? 'job' : 'jobs'}</strong> in this range{' '}
+                {reInvoicedJobCount === 1 ? 'was' : 'were'} previously invoiced and paid — confirm you intend to re-invoice {reInvoicedJobCount === 1 ? 'it' : 'them'}.
+              </span>
+            </div>
+          )}
 
           {/* Locked hint */}
           {isLocked && (
