@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useLocation } from 'wouter';
 import { AdminLayout } from '@/components/admin-layout';
 import { Card, CardContent } from '@/components/ui/card';
@@ -12,7 +12,7 @@ import {
 import {
   Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter,
 } from '@/components/ui/dialog';
-import { Handshake, Plus, Search, Building2, ChevronRight, AlertCircle, Sparkles, MessageSquare, Home } from 'lucide-react';
+import { Handshake, Plus, Search, Building2, ChevronRight, AlertCircle, Sparkles, MessageSquare, Home, ImageIcon, Video, X, Loader2 } from 'lucide-react';
 
 import { useToast } from '@/hooks/use-toast';
 import { useAuth } from '@/contexts/auth-context';
@@ -54,6 +54,21 @@ function isValidUrl(value: string): boolean {
 
 interface ClientOrg { id: string; name: string; isActive: boolean; }
 interface Provider { id: string; displayName: string; hasDirectApproved: boolean; }
+
+interface UploadedFile {
+  file: File;
+  objectPath: string;
+  uploadTokenId: string;
+  previewUrl?: string;
+  mediaType: 'photo' | 'video';
+  uploading: boolean;
+  error?: string;
+}
+
+const ALLOWED_IMAGE_TYPES = ['image/jpeg', 'image/jpg', 'image/png', 'image/webp', 'image/gif', 'image/heic', 'image/heif'];
+const ALLOWED_VIDEO_TYPES = ['video/mp4', 'video/quicktime', 'video/webm', 'video/x-m4v'];
+const MAX_FILE_SIZE_MB = 100;
+
 interface AssignmentSummary {
   id: string; assignmentNumber: string; assignmentType: string; status: string;
   propertyName: string; title: string; priority: string | null;
@@ -114,6 +129,12 @@ export default function AdminDirectPage() {
   const [luchaProperties, setLuchaProperties] = useState<{ id: string; name: string; address: string; mapLink: string | null; accessInstructions: string | null }[]>([]);
   const [saving, setSaving] = useState(false);
 
+  // ── Media upload state ─────────────────────────────────────────────────────
+  const [uploadedFiles, setUploadedFiles] = useState<UploadedFile[]>([]);
+  const [mediaError, setMediaError] = useState<string | null>(null);
+  const photoInputRef = useRef<HTMLInputElement>(null);
+  const videoInputRef = useRef<HTMLInputElement>(null);
+
   // ── Hasi Assist state ──────────────────────────────────────────────────────
   const [assistEnabled, setAssistEnabled] = useState(false);
   const [pasteText, setPasteText] = useState('');
@@ -129,6 +150,56 @@ export default function AdminDirectPage() {
   const [approvedEventId, setApprovedEventId] = useState<string | null>(null);
 
   const authHeaders = { Authorization: `Bearer ${token}` };
+  const BASE = import.meta.env.BASE_URL.replace(/\/$/, '');
+
+  // ── Media upload helpers ───────────────────────────────────────────────────
+  const uploadFile = async (file: File): Promise<void> => {
+    const mimeBase = file.type.split(';')[0].trim().toLowerCase();
+    const isPhoto = ALLOWED_IMAGE_TYPES.includes(mimeBase);
+    const isVideo = ALLOWED_VIDEO_TYPES.includes(mimeBase);
+    if (!isPhoto && !isVideo) {
+      setMediaError(`"${file.name}" is not an accepted file type (JPEG, PNG, WebP, GIF, HEIC, MP4, MOV, WebM).`);
+      return;
+    }
+    if (file.size > MAX_FILE_SIZE_MB * 1024 * 1024) {
+      setMediaError(`"${file.name}" exceeds the ${MAX_FILE_SIZE_MB} MB limit.`);
+      return;
+    }
+    const localId = `${Date.now()}-${Math.random()}`;
+    const previewUrl = isPhoto ? URL.createObjectURL(file) : undefined;
+    setUploadedFiles(prev => [...prev, { file, objectPath: '', uploadTokenId: localId, previewUrl, mediaType: isPhoto ? 'photo' : 'video', uploading: true }]);
+    try {
+      const tokenRes = await fetch(`${BASE}/storage/uploads/request-url`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name: file.name, size: file.size, contentType: mimeBase }),
+      });
+      if (!tokenRes.ok) {
+        const err = await tokenRes.json().catch(() => ({})) as { error?: string };
+        throw new Error(err.error ?? 'Failed to get upload URL');
+      }
+      const { uploadURL, objectPath, uploadTokenId } = await tokenRes.json() as { uploadURL: string; objectPath: string; uploadTokenId: string };
+      await fetch(uploadURL, { method: 'PUT', headers: { 'Content-Type': mimeBase }, body: file });
+      setUploadedFiles(prev => prev.map(f => f.uploadTokenId === localId ? { ...f, objectPath, uploadTokenId, uploading: false } : f));
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Upload failed';
+      setUploadedFiles(prev => prev.map(f => f.uploadTokenId === localId ? { ...f, uploading: false, error: msg } : f));
+    }
+  };
+
+  const handleFileSelect = (files: FileList | null) => {
+    if (!files) return;
+    setMediaError(null);
+    Array.from(files).forEach(uploadFile);
+  };
+
+  const removeFile = (tokenId: string) => {
+    setUploadedFiles(prev => {
+      const removed = prev.find(f => f.uploadTokenId === tokenId);
+      if (removed?.previewUrl) URL.revokeObjectURL(removed.previewUrl);
+      return prev.filter(f => f.uploadTokenId !== tokenId);
+    });
+  };
 
   // ── Data loading ───────────────────────────────────────────────────────────
   const loadData = () => {
@@ -176,6 +247,9 @@ export default function AdminDirectPage() {
       mapLink: '', locationNote: '', adminNotes: '', providerIds: [], sendToAll: false,
       categoryId: '', numAcUnits: '', acDetails: '', luchaPropertyId: '',
     });
+    uploadedFiles.forEach(f => { if (f.previewUrl) URL.revokeObjectURL(f.previewUrl); });
+    setUploadedFiles([]);
+    setMediaError(null);
     resetAssist();
     setShowCreateDialog(false);
   };
@@ -353,6 +427,13 @@ export default function AdminDirectPage() {
       });
       return;
     }
+    if (uploadedFiles.some(f => f.uploading)) {
+      toast({ title: 'Uploads in progress', description: 'Please wait for all uploads to finish.', variant: 'destructive' });
+      return;
+    }
+    const uploadTokenIds = uploadedFiles
+      .filter(f => !f.uploading && !f.error && f.uploadTokenId && f.objectPath)
+      .map(f => f.uploadTokenId);
     setSaving(true);
     try {
       const res = await fetch('/api/admin/direct/assignments', {
@@ -367,6 +448,7 @@ export default function AdminDirectPage() {
           numAcUnits: form.categoryId === 'cat-003' && form.numAcUnits ? Number(form.numAcUnits) : null,
           acDetails: form.categoryId === 'cat-003' && form.acDetails ? form.acDetails : null,
           luchaPropertyId: form.luchaPropertyId || null,
+          uploadTokenIds: uploadTokenIds.length > 0 ? uploadTokenIds : undefined,
         }),
       });
       if (!res.ok) throw new Error(await res.text());
@@ -861,6 +943,103 @@ export default function AdminDirectPage() {
                     <Sparkles className="h-3 w-3" /> Technician instructions from Hasi Assist
                   </p>
                 ) : null}
+              </div>
+
+              {/* ── Media upload ──────────────────────────────────────── */}
+              <div className="sm:col-span-2 space-y-3">
+                <Label>Photos &amp; Videos <span className="text-muted-foreground font-normal">(optional — visible to the assigned provider)</span></Label>
+
+                {/* Hidden file inputs */}
+                <input
+                  ref={photoInputRef}
+                  type="file"
+                  accept="image/jpeg,image/jpg,image/png,image/webp,image/gif,image/heic,image/heif"
+                  multiple
+                  className="hidden"
+                  onChange={e => handleFileSelect(e.target.files)}
+                />
+                <input
+                  ref={videoInputRef}
+                  type="file"
+                  accept="video/mp4,video/quicktime,video/webm,video/x-m4v"
+                  multiple
+                  className="hidden"
+                  onChange={e => handleFileSelect(e.target.files)}
+                />
+
+                <div className="flex gap-2 flex-wrap">
+                  <Button type="button" variant="outline" size="sm" onClick={() => photoInputRef.current?.click()}>
+                    <ImageIcon className="h-4 w-4 mr-1.5" />Add photos
+                  </Button>
+                  <Button type="button" variant="outline" size="sm" onClick={() => videoInputRef.current?.click()}>
+                    <Video className="h-4 w-4 mr-1.5" />Add videos
+                  </Button>
+                </div>
+
+                {mediaError && (
+                  <div className="flex items-start gap-2 text-sm text-destructive">
+                    <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" />
+                    {mediaError}
+                  </div>
+                )}
+
+                {uploadedFiles.length > 0 && (
+                  <div className="space-y-2">
+                    {/* Photo thumbnails */}
+                    {uploadedFiles.filter(f => f.mediaType === 'photo').length > 0 && (
+                      <div className="flex flex-wrap gap-2">
+                        {uploadedFiles.filter(f => f.mediaType === 'photo').map(f => (
+                          <div key={f.uploadTokenId} className="relative group w-16 h-16 rounded-lg overflow-hidden border bg-muted">
+                            {f.previewUrl ? (
+                              <img src={f.previewUrl} alt={f.file.name} className="w-full h-full object-cover" />
+                            ) : (
+                              <div className="flex items-center justify-center w-full h-full">
+                                <ImageIcon className="h-6 w-6 text-muted-foreground" />
+                              </div>
+                            )}
+                            {f.uploading && (
+                              <div className="absolute inset-0 bg-black/40 flex items-center justify-center">
+                                <Loader2 className="h-4 w-4 text-white animate-spin" />
+                              </div>
+                            )}
+                            {f.error && (
+                              <div className="absolute inset-0 bg-destructive/80 flex items-center justify-center p-1">
+                                <AlertCircle className="h-4 w-4 text-white" />
+                              </div>
+                            )}
+                            {!f.uploading && (
+                              <button
+                                type="button"
+                                className="absolute top-0.5 right-0.5 bg-black/60 rounded-full p-0.5 opacity-0 group-hover:opacity-100 transition-opacity"
+                                onClick={() => removeFile(f.uploadTokenId)}
+                              >
+                                <X className="h-3 w-3 text-white" />
+                              </button>
+                            )}
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                    {/* Video list */}
+                    {uploadedFiles.filter(f => f.mediaType === 'video').map(f => (
+                      <div key={f.uploadTokenId} className="flex items-center gap-2 text-sm p-2 rounded-lg border bg-muted/40">
+                        <Video className="h-4 w-4 shrink-0 text-muted-foreground" />
+                        <span className="flex-1 truncate min-w-0">{f.file.name}</span>
+                        <span className="text-xs text-muted-foreground shrink-0">{(f.file.size / 1024 / 1024).toFixed(1)} MB</span>
+                        {f.uploading ? (
+                          <Loader2 className="h-4 w-4 animate-spin text-muted-foreground shrink-0" />
+                        ) : f.error ? (
+                          <span title={f.error}><AlertCircle className="h-4 w-4 text-destructive shrink-0" /></span>
+                        ) : (
+                          <button type="button" onClick={() => removeFile(f.uploadTokenId)} className="text-muted-foreground hover:text-foreground shrink-0">
+                            <X className="h-4 w-4" />
+                          </button>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                )}
+                <p className="text-xs text-muted-foreground">JPEG, PNG, WebP, GIF, HEIC, MP4, MOV, WebM — max {MAX_FILE_SIZE_MB} MB each.</p>
               </div>
 
               {/* Provider selection */}

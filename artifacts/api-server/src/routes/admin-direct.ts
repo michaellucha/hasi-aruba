@@ -5,7 +5,7 @@
 import { Router } from "express";
 import { db, directClientOrganizationsTable, directAssignmentsTable, directAssignmentInvitesTable, directAssignmentAuditTable, directAssignmentSequenceTable, directAssignmentMediaTable, providerProfilesTable, providerAccountsTable, providerFeeEntriesTable, pricingTiersTable, platformSettingsTable, directEligibleJobsTable, directInvoicesTable, directInvoiceJobsTable, providerInvoiceTemplatesTable, reviewsTable, directLabourPriceRequestsTable, directJobReceiptsTable, mediaUploadTokensTable, serviceCategoriesTable, luchaPropertiesTable, jobPropertyAccessGrantsTable, directProofTokensTable } from "@workspace/db";
 import { eq, desc, and, inArray, not, sql, isNull, count, avg, sum, ne, gte, lt, notInArray } from "drizzle-orm";
-import { ObjectStorageService } from "../lib/objectStorage";
+import { ObjectStorageService, ObjectNotFoundError } from "../lib/objectStorage";
 import { generateProofOfWorkPdf, generateInvoicePdf, generateWorkReportPdf } from "../lib/directInvoicePdf";
 import sharp from "sharp";
 import { calculateDirectBreakdown } from "../lib/pricing";
@@ -228,6 +228,7 @@ router.post("/assignments", async (req, res) => {
     numAcUnits,  // AC-specific: number of units
     acDetails,   // AC-specific: brand/model info
     luchaPropertyId, // optional FK to lucha_properties
+    uploadTokenIds,  // optional: pre-uploaded media token IDs
   } = req.body as Record<string, any>;
 
   // Validate optional URL field
@@ -320,7 +321,7 @@ router.post("/assignments", async (req, res) => {
     );
   }
 
-  // Register any brief media so the storage auth route can serve them to providers
+  // ── Register pre-built mediaJson paths (legacy / API-direct callers) ──────
   const parsedMedia: Array<{ url: string; mediaType: string }> = (() => {
     try { return Array.isArray(mediaJson) ? mediaJson : JSON.parse(typeof mediaJson === "string" ? mediaJson : "[]"); }
     catch { return []; }
@@ -330,6 +331,74 @@ router.post("/assignments", async (req, res) => {
     await db.insert(directAssignmentMediaTable).values(
       photoMedia.map(m => ({ id: generateId(), assignmentId, url: m.url, mediaType: m.mediaType ?? 'photo' }))
     ).onConflictDoNothing();
+  }
+
+  // ── Process upload tokens from the admin create form ────────────────────
+  const ADMIN_ALLOWED_MEDIA_TYPES = new Set([
+    'image/jpeg', 'image/jpg', 'image/png', 'image/webp', 'image/gif', 'image/heic', 'image/heif',
+    'video/mp4', 'video/quicktime', 'video/webm', 'video/x-m4v',
+  ]);
+  const ADMIN_MAX_FILE_SIZE_BYTES = 100 * 1024 * 1024; // 100 MB
+
+  if (Array.isArray(uploadTokenIds) && uploadTokenIds.length > 0) {
+    const tokenIds = (uploadTokenIds as string[]).slice(0, 20);
+    const now = new Date();
+    const objectStorage = new ObjectStorageService();
+    const claimedMedia: { url: string; mediaType: string }[] = [];
+
+    for (const tokenId of tokenIds) {
+      const [token] = await db
+        .select()
+        .from(mediaUploadTokensTable)
+        .where(eq(mediaUploadTokensTable.id, tokenId))
+        .limit(1);
+      if (!token || token.expiresAt < now) continue;
+
+      // Verify object exists in storage and check MIME / size
+      let actualContentType: string;
+      let actualSize: number;
+      try {
+        const meta = await objectStorage.getObjectEntityMetadata(token.objectPath);
+        actualContentType = meta.contentType.split(';')[0].trim().toLowerCase();
+        actualSize = meta.size;
+      } catch (err) {
+        if (err instanceof ObjectNotFoundError) continue;
+        throw err;
+      }
+      if (!ADMIN_ALLOWED_MEDIA_TYPES.has(actualContentType)) continue;
+      if (actualSize > ADMIN_MAX_FILE_SIZE_BYTES) continue;
+
+      // Atomic claim
+      const claimed = await db
+        .update(mediaUploadTokensTable)
+        .set({ usedAt: now })
+        .where(and(
+          eq(mediaUploadTokensTable.id, tokenId),
+          sql`${mediaUploadTokensTable.usedAt} IS NULL`,
+          sql`${mediaUploadTokensTable.expiresAt} > NOW()`,
+        ))
+        .returning({ objectPath: mediaUploadTokensTable.objectPath });
+
+      if (claimed.length > 0) {
+        claimedMedia.push({
+          url: claimed[0].objectPath,
+          mediaType: actualContentType.startsWith('video/') ? 'video' : 'photo',
+        });
+      }
+    }
+
+    if (claimedMedia.length > 0) {
+      await db.insert(directAssignmentMediaTable).values(
+        claimedMedia.map(m => ({ id: generateId(), assignmentId, url: m.url, mediaType: m.mediaType }))
+      ).onConflictDoNothing();
+
+      await db
+        .update(directAssignmentsTable)
+        .set({ mediaJson: JSON.stringify(claimedMedia) })
+        .where(eq(directAssignmentsTable.id, assignmentId));
+
+      (assignment as any).mediaJson = JSON.stringify(claimedMedia);
+    }
   }
 
   // Audit
