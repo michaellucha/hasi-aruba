@@ -2050,12 +2050,14 @@ router.post("/invoices", async (req, res) => {
     }
   }
 
-  // Find job IDs already claimed by any active (non-cancelled) invoice
+  // Find job IDs already claimed by any OPEN (unpaid) invoice so we can exclude them.
+  // Paid/corrected invoices do not block re-invoicing the same jobs in a new draft.
+  const OPEN_INVOICE_STATUSES_ADMIN = ["draft", "finalizing", "finalized", "downloaded", "provider_marked_sent"];
   const ownedRows = await db
     .select({ eligibleJobId: directInvoiceJobsTable.eligibleJobId })
     .from(directInvoiceJobsTable)
     .innerJoin(directInvoicesTable, eq(directInvoiceJobsTable.invoiceId, directInvoicesTable.id))
-    .where(ne(directInvoicesTable.status, "cancelled"));
+    .where(inArray(directInvoicesTable.status, OPEN_INVOICE_STATUSES_ADMIN));
   const ownedIds = ownedRows.map(r => r.eligibleJobId);
 
   // Include ALL eligible jobs for this provider + org (no date restriction).
@@ -2578,8 +2580,10 @@ router.post("/invoices/:id/finalize", async (req, res) => {
           sql`SELECT id FROM direct_eligible_jobs WHERE id = ANY(ARRAY[${sql.raw(eligibleIds.map(id => `'${id.replace(/'/g, "''")}'`).join(","))}]::text[]) FOR UPDATE NOWAIT`
         );
       }
-      // Reject only if a job is currently locked in a DIFFERENT active invoice.
+      // Reject only if a job is currently locked in a DIFFERENT open (unpaid) invoice.
       // invoiced_at IS NOT NULL is not the right guard — it blocks jobs from cancelled invoices.
+      // Paid invoices do not block re-finalization of the same jobs in a new draft.
+      const OPEN_INVOICE_STATUSES_ADMIN_FINALIZE = ["draft", "finalizing", "finalized", "downloaded", "provider_marked_sent"];
       const alreadyInvoiced = await tx
         .select({ ejId: directInvoiceJobsTable.eligibleJobId })
         .from(directInvoiceJobsTable)
@@ -2587,7 +2591,7 @@ router.post("/invoices/:id/finalize", async (req, res) => {
         .where(and(
           inArray(directInvoiceJobsTable.eligibleJobId, eligibleIds),
           ne(directInvoicesTable.id, inv.id),
-          ne(directInvoicesTable.status, "cancelled"),
+          inArray(directInvoicesTable.status, OPEN_INVOICE_STATUSES_ADMIN_FINALIZE),
         ));
       if (alreadyInvoiced.length > 0) throw Object.assign(new Error("ALREADY_INVOICED"), { code: "ALREADY_INVOICED" });
 

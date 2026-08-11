@@ -1328,12 +1328,14 @@ router.post("/invoices", async (req, res) => {
     const toExclusive = new Date(toDate + "T00:00:00.000Z");
     toExclusive.setDate(toExclusive.getDate() + 1); // inclusive upper bound
 
-    // Find job IDs already claimed by any active invoice so we can exclude them
+    // Find job IDs already claimed by any OPEN (unpaid) invoice so we can exclude them.
+    // Paid/corrected invoices do not block re-invoicing the same jobs in a new date-range draft.
+    const OPEN_INVOICE_STATUSES = ["draft", "finalizing", "finalized", "downloaded", "provider_marked_sent"];
     const ownedRows = await db
       .select({ eligibleJobId: directInvoiceJobsTable.eligibleJobId })
       .from(directInvoiceJobsTable)
       .innerJoin(directInvoicesTable, eq(directInvoiceJobsTable.invoiceId, directInvoicesTable.id))
-      .where(ne(directInvoicesTable.status, "cancelled"));
+      .where(inArray(directInvoicesTable.status, OPEN_INVOICE_STATUSES));
     const ownedIds = ownedRows.map(r => r.eligibleJobId);
 
     const conditions: ReturnType<typeof eq>[] = [
@@ -1378,14 +1380,15 @@ router.post("/invoices", async (req, res) => {
       return;
     }
 
-    // Guard against duplicate active invoices
+    // Guard against duplicate open invoices (paid invoices do not block re-invoicing)
+    const OPEN_INVOICE_STATUSES_EXPLICIT = ["draft", "finalizing", "finalized", "downloaded", "provider_marked_sent"];
     const alreadyOwned = await db
       .select({ eligibleJobId: directInvoiceJobsTable.eligibleJobId })
       .from(directInvoiceJobsTable)
       .innerJoin(directInvoicesTable, eq(directInvoiceJobsTable.invoiceId, directInvoicesTable.id))
       .where(and(
         inArray(directInvoiceJobsTable.eligibleJobId, jobs.map(r => r.eligibleJob.id)),
-        ne(directInvoicesTable.status, "cancelled"),
+        inArray(directInvoicesTable.status, OPEN_INVOICE_STATUSES_EXPLICIT),
       ))
       .limit(1);
     if (alreadyOwned.length > 0) {
@@ -1542,9 +1545,11 @@ router.patch("/invoices/:id", async (req, res) => {
       res.status(400).json({ error: "One or more jobs are invalid, already invoiced, or belong to a different client" }); return;
     }
 
-    // Guard: reject any replacement job already owned by another non-cancelled invoice.
+    // Guard: reject any replacement job already owned by another open (unpaid) invoice.
     // This is the same invariant enforced at creation time; we exclude the current invoice
     // because its own junction rows will be deleted before the new ones are inserted.
+    // Paid invoices do not block re-use of their jobs.
+    const OPEN_INVOICE_STATUSES_UPDATE = ["draft", "finalizing", "finalized", "downloaded", "provider_marked_sent"];
     const alreadyOwnedByOther = await db
       .select({ eligibleJobId: directInvoiceJobsTable.eligibleJobId })
       .from(directInvoiceJobsTable)
@@ -1552,7 +1557,7 @@ router.patch("/invoices/:id", async (req, res) => {
       .where(and(
         inArray(directInvoiceJobsTable.eligibleJobId, jobs.map(j => j.id)),
         ne(directInvoicesTable.id, inv.id),             // exclude this invoice's own rows
-        ne(directInvoicesTable.status, "cancelled"),
+        inArray(directInvoicesTable.status, OPEN_INVOICE_STATUSES_UPDATE),
       ))
       .limit(1);
     if (alreadyOwnedByOther.length > 0) {
@@ -2027,9 +2032,11 @@ router.post("/invoices/:id/finalize", async (req, res) => {
         );
       }
 
-      // Idempotency: reject if any job is currently locked in a DIFFERENT active invoice.
+      // Idempotency: reject if any job is currently locked in a DIFFERENT open invoice.
       // We check the junction table rather than invoiced_at IS NOT NULL because invoiced_at
       // can be non-null for jobs whose previous invoice was cancelled — those are re-eligible.
+      // Paid invoices do not block re-finalization of the same jobs in a new draft.
+      const OPEN_INVOICE_STATUSES_FINALIZE = ["draft", "finalizing", "finalized", "downloaded", "provider_marked_sent"];
       const alreadyInvoiced = await tx
         .select({ ejId: directInvoiceJobsTable.eligibleJobId })
         .from(directInvoiceJobsTable)
@@ -2037,7 +2044,7 @@ router.post("/invoices/:id/finalize", async (req, res) => {
         .where(and(
           inArray(directInvoiceJobsTable.eligibleJobId, eligibleIds),
           ne(directInvoicesTable.id, inv.id),
-          ne(directInvoicesTable.status, "cancelled"),
+          inArray(directInvoicesTable.status, OPEN_INVOICE_STATUSES_FINALIZE),
         ));
       if (alreadyInvoiced.length > 0) {
         throw Object.assign(new Error("ALREADY_INVOICED"), { code: "ALREADY_INVOICED" });
