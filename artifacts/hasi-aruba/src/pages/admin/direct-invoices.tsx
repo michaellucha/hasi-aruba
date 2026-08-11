@@ -29,6 +29,7 @@ interface AdminDirectInvoice {
   paidAt: string | null;
   createdAt: string;
   providerId: string;
+  clientOrgId: string;
   providerName: string | null;
   clientOrgName: string | null;
 }
@@ -106,12 +107,14 @@ function GenerateInvoiceModal({
   open,
   onClose,
   providers,
+  invoices,
   token,
   onCreated,
 }: {
   open: boolean;
   onClose: () => void;
   providers: Provider[];
+  invoices: AdminDirectInvoice[];
   token: string | null;
   onCreated: (invoiceId: string) => void;
 }) {
@@ -179,6 +182,11 @@ function GenerateInvoiceModal({
     }
   };
 
+  // Detect an existing draft for this provider+org so we can warn before replacing
+  const existingDraft = selectedProviderId && selectedOrgId
+    ? invoices.find(inv => inv.providerId === selectedProviderId && inv.clientOrgId === selectedOrgId && inv.status === 'draft')
+    : undefined;
+
   const canSubmit = !!selectedProviderId && !!selectedOrgId && !saving;
 
   return (
@@ -237,6 +245,12 @@ function GenerateInvoiceModal({
             <Input id="gen-inv-date" type="date" value={invoiceDate} onChange={e => setInvoiceDate(e.target.value)} />
           </div>
 
+          {existingDraft && !error && (
+            <div className="flex items-start gap-2 text-sm text-amber-800 rounded-lg bg-amber-50 border border-amber-200 p-3">
+              <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" />
+              A draft invoice already exists for this provider and organisation. Generating will replace it.
+            </div>
+          )}
           {error && (
             <div className="flex items-start gap-2 text-sm text-destructive rounded-lg bg-destructive/5 border border-destructive/20 p-3">
               <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" />
@@ -324,6 +338,7 @@ export default function AdminDirectInvoicesPage() {
           open={showGenerate}
           onClose={() => setShowGenerate(false)}
           providers={providers}
+          invoices={invoices}
           token={token}
           onCreated={(invoiceId) => {
             setShowGenerate(false);
