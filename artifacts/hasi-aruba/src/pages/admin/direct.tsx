@@ -150,7 +150,6 @@ export default function AdminDirectPage() {
   const [approvedEventId, setApprovedEventId] = useState<string | null>(null);
 
   const authHeaders = { Authorization: `Bearer ${token}` };
-  const BASE = import.meta.env.BASE_URL.replace(/\/$/, '');
 
   // ── Media upload helpers ───────────────────────────────────────────────────
   const uploadFile = async (file: File): Promise<void> => {
@@ -169,7 +168,7 @@ export default function AdminDirectPage() {
     const previewUrl = isPhoto ? URL.createObjectURL(file) : undefined;
     setUploadedFiles(prev => [...prev, { file, objectPath: '', uploadTokenId: localId, previewUrl, mediaType: isPhoto ? 'photo' : 'video', uploading: true }]);
     try {
-      const tokenRes = await fetch(`${BASE}/storage/uploads/request-url`, {
+      const tokenRes = await fetch(`/storage/uploads/request-url`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ name: file.name, size: file.size, contentType: mimeBase }),
