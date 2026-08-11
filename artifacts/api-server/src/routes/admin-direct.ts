@@ -2578,9 +2578,17 @@ router.post("/invoices/:id/finalize", async (req, res) => {
           sql`SELECT id FROM direct_eligible_jobs WHERE id = ANY(ARRAY[${sql.raw(eligibleIds.map(id => `'${id.replace(/'/g, "''")}'`).join(","))}]::text[]) FOR UPDATE NOWAIT`
         );
       }
-      const alreadyInvoiced = await tx.select({ id: directEligibleJobsTable.id })
-        .from(directEligibleJobsTable)
-        .where(and(inArray(directEligibleJobsTable.id, eligibleIds), sql`invoiced_at IS NOT NULL`));
+      // Reject only if a job is currently locked in a DIFFERENT active invoice.
+      // invoiced_at IS NOT NULL is not the right guard — it blocks jobs from cancelled invoices.
+      const alreadyInvoiced = await tx
+        .select({ ejId: directInvoiceJobsTable.eligibleJobId })
+        .from(directInvoiceJobsTable)
+        .innerJoin(directInvoicesTable, eq(directInvoiceJobsTable.invoiceId, directInvoicesTable.id))
+        .where(and(
+          inArray(directInvoiceJobsTable.eligibleJobId, eligibleIds),
+          ne(directInvoicesTable.id, inv.id),
+          ne(directInvoicesTable.status, "cancelled"),
+        ));
       if (alreadyInvoiced.length > 0) throw Object.assign(new Error("ALREADY_INVOICED"), { code: "ALREADY_INVOICED" });
 
       await tx.update(directEligibleJobsTable)

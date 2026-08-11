@@ -2027,12 +2027,17 @@ router.post("/invoices/:id/finalize", async (req, res) => {
         );
       }
 
-      // Idempotency: reject if any job was invoiced since the status-lock snapshot
-      const alreadyInvoiced = await tx.select({ id: directEligibleJobsTable.id })
-        .from(directEligibleJobsTable)
+      // Idempotency: reject if any job is currently locked in a DIFFERENT active invoice.
+      // We check the junction table rather than invoiced_at IS NOT NULL because invoiced_at
+      // can be non-null for jobs whose previous invoice was cancelled — those are re-eligible.
+      const alreadyInvoiced = await tx
+        .select({ ejId: directInvoiceJobsTable.eligibleJobId })
+        .from(directInvoiceJobsTable)
+        .innerJoin(directInvoicesTable, eq(directInvoiceJobsTable.invoiceId, directInvoicesTable.id))
         .where(and(
-          inArray(directEligibleJobsTable.id, eligibleIds),
-          sql`invoiced_at IS NOT NULL`,
+          inArray(directInvoiceJobsTable.eligibleJobId, eligibleIds),
+          ne(directInvoicesTable.id, inv.id),
+          ne(directInvoicesTable.status, "cancelled"),
         ));
       if (alreadyInvoiced.length > 0) {
         throw Object.assign(new Error("ALREADY_INVOICED"), { code: "ALREADY_INVOICED" });
