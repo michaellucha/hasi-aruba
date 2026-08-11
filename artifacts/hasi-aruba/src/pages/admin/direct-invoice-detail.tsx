@@ -523,67 +523,71 @@ export default function AdminDirectInvoiceDetailPage() {
                   </CardTitle>
                 </CardHeader>
                 <CardContent className="p-0">
-                  <table className="w-full text-sm">
-                    <thead>
-                      <tr className="border-b bg-muted/30">
-                        <th className="px-4 py-2 text-left font-medium text-muted-foreground">Assignment</th>
-                        <th className="px-4 py-2 text-left font-medium text-muted-foreground">Property</th>
-                        <th className="px-4 py-2 text-left font-medium text-muted-foreground">Completion Date</th>
-                        <th className="px-4 py-2 text-right font-medium text-muted-foreground">Amount</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y">
-                      {data.jobs.map(job => (
-                        <>
-                          <tr key={job.id} className="hover:bg-muted/10">
-                            <td className="px-4 py-3">
-                              {job.assignmentNumber
-                                ? <code className="text-xs bg-muted px-1.5 py-0.5 rounded">{job.assignmentNumber}</code>
-                                : <span className="text-xs text-muted-foreground">—</span>}
-                            </td>
-                            <td className="px-4 py-3 text-sm">{job.propertyName ?? '—'}</td>
-                            <td className="px-4 py-3 text-sm text-muted-foreground">{job.completionDate ?? '—'}</td>
-                            <td className="px-4 py-3 text-right font-semibold tabular-nums">
-                              {currency} {job.approvedAmount.toFixed(2)}
-                            </td>
-                          </tr>
-                          {job.receipts && job.receipts.length > 0 && (
-                            <tr key={`${job.id}-receipts`} className="bg-muted/5">
-                              <td colSpan={4} className="px-4 pb-3">
-                                <JobReceiptsPanel receipts={job.receipts} currency={currency} token={token} />
+                  <div className="overflow-x-auto">
+                    <table className="w-full min-w-[480px] text-sm">
+                      <thead>
+                        <tr className="border-b bg-muted/30">
+                          <th className="px-4 py-2 text-left font-medium text-muted-foreground w-[90px] shrink-0">Assignment</th>
+                          <th className="px-4 py-2 text-left font-medium text-muted-foreground">Property</th>
+                          <th className="px-4 py-2 text-left font-medium text-muted-foreground whitespace-nowrap">
+                            <span className="hidden sm:inline">Completion </span>Date
+                          </th>
+                          <th className="px-4 py-2 text-right font-medium text-muted-foreground whitespace-nowrap">Amount</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y">
+                        {data.jobs.map(job => (
+                          <>
+                            <tr key={job.id} className="hover:bg-muted/10">
+                              <td className="px-4 py-3 w-[90px] shrink-0">
+                                {job.assignmentNumber
+                                  ? <code className="text-xs bg-muted px-1.5 py-0.5 rounded whitespace-nowrap">{job.assignmentNumber}</code>
+                                  : <span className="text-xs text-muted-foreground">—</span>}
+                              </td>
+                              <td className="px-4 py-3 text-sm max-w-[120px] truncate" title={job.propertyName ?? undefined}>
+                                {job.propertyName ?? '—'}
+                              </td>
+                              <td className="px-4 py-3 text-sm text-muted-foreground whitespace-nowrap">{job.completionDate ?? '—'}</td>
+                              <td className="px-4 py-3 text-right font-semibold tabular-nums whitespace-nowrap">
+                                {currency} {job.approvedAmount.toFixed(2)}
                               </td>
                             </tr>
-                          )}
-                        </>
-                      ))}
-                    </tbody>
-                    <tfoot>
-                      <tr className="border-t bg-muted/30">
-                        <td colSpan={3} className="px-4 py-3 text-sm font-semibold text-right">
-                          {data.taxAmount > 0
-                            ? <>Subtotal</>
-                            : <>Total</>}
-                        </td>
-                        <td className="px-4 py-3 text-right font-semibold tabular-nums">
-                          {currency} {data.subtotal.toFixed(2)}
-                        </td>
-                      </tr>
-                      {data.taxAmount > 0 && (
-                        <>
-                          <tr>
-                            <td colSpan={3} className="px-4 py-2 text-sm text-muted-foreground text-right">Tax</td>
-                            <td className="px-4 py-2 text-right text-sm tabular-nums">{currency} {data.taxAmount.toFixed(2)}</td>
-                          </tr>
-                          <tr className="border-t">
-                            <td colSpan={3} className="px-4 py-3 text-sm font-bold text-right">Total</td>
-                            <td className="px-4 py-3 text-right font-bold tabular-nums">
-                              {currency} {data.totalAmount.toFixed(2)}
-                            </td>
-                          </tr>
-                        </>
-                      )}
-                    </tfoot>
-                  </table>
+                            {job.receipts && job.receipts.length > 0 && (
+                              <tr key={`${job.id}-receipts`} className="bg-muted/5">
+                                <td colSpan={4} className="px-4 pb-3">
+                                  <JobReceiptsPanel receipts={job.receipts} currency={currency} token={token} />
+                                </td>
+                              </tr>
+                            )}
+                          </>
+                        ))}
+                      </tbody>
+                      <tfoot>
+                        <tr className="border-t bg-muted/30">
+                          <td colSpan={3} className="px-4 py-3 text-sm font-semibold text-right">
+                            {data.taxAmount > 0 ? <>Subtotal</> : <>Total</>}
+                          </td>
+                          <td className="px-4 py-3 text-right font-semibold tabular-nums whitespace-nowrap">
+                            {currency} {data.subtotal.toFixed(2)}
+                          </td>
+                        </tr>
+                        {data.taxAmount > 0 && (
+                          <>
+                            <tr>
+                              <td colSpan={3} className="px-4 py-2 text-sm text-muted-foreground text-right">Tax</td>
+                              <td className="px-4 py-2 text-right text-sm tabular-nums whitespace-nowrap">{currency} {data.taxAmount.toFixed(2)}</td>
+                            </tr>
+                            <tr className="border-t">
+                              <td colSpan={3} className="px-4 py-3 text-sm font-bold text-right">Total</td>
+                              <td className="px-4 py-3 text-right font-bold tabular-nums whitespace-nowrap">
+                                {currency} {data.totalAmount.toFixed(2)}
+                              </td>
+                            </tr>
+                          </>
+                        )}
+                      </tfoot>
+                    </table>
+                  </div>
                 </CardContent>
               </Card>
             )}
