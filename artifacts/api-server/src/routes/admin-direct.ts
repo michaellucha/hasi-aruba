@@ -2297,7 +2297,7 @@ router.post("/invoices/:id/finalize", async (req, res) => {
   try {
     invoiceNumber = await db.transaction(async tx => {
       const locked = await tx.execute(
-        sql`INSERT INTO invoice_sequence (id, last_number) VALUES (${inv.providerId}, 1)
+        sql`INSERT INTO invoice_sequence (id, last_number) VALUES ('global', 1)
             ON CONFLICT (id) DO UPDATE SET last_number = invoice_sequence.last_number + 1
             RETURNING last_number`
       );

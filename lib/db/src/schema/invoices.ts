@@ -87,7 +87,7 @@ export const invoiceDeliveryRequestsTable = pgTable("invoice_delivery_requests",
 });
 
 export const invoiceSequenceTable = pgTable("invoice_sequence", {
-  id: text("id").primaryKey(), // providerId
+  id: text("id").primaryKey(), // always 'global' — one shared counter across all providers
   lastNumber: integer("last_number").notNull().default(0),
 });
 
