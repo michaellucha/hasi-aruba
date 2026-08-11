@@ -1979,20 +1979,21 @@ router.post("/invoices", async (req, res) => {
   if (!provider) { res.status(404).json({ error: "Provider not found" }); return; }
   if (!provider.hasDirectApproved) { res.status(400).json({ error: "Provider does not have Hasi Direct access" }); return; }
 
-  // Auto-replace any existing draft for this provider+org so its jobs become available
-  const [existingDraft] = await db
+  // Auto-replace ALL existing drafts for this provider+org so every job becomes available.
+  // Using a single query without LIMIT so multiple accumulated drafts are all removed.
+  const existingDrafts = await db
     .select({ id: directInvoicesTable.id })
     .from(directInvoicesTable)
     .where(and(
       eq(directInvoicesTable.providerId, providerId),
       eq(directInvoicesTable.clientOrgId, clientOrgId),
       eq(directInvoicesTable.status, "draft"),
-    ))
-    .limit(1);
-  if (existingDraft) {
+    ));
+  if (existingDrafts.length > 0) {
+    const draftIds = existingDrafts.map(d => d.id);
     await db.transaction(async tx => {
-      await tx.delete(directInvoiceJobsTable).where(eq(directInvoiceJobsTable.invoiceId, existingDraft.id));
-      await tx.delete(directInvoicesTable).where(eq(directInvoicesTable.id, existingDraft.id));
+      await tx.delete(directInvoiceJobsTable).where(inArray(directInvoiceJobsTable.invoiceId, draftIds));
+      await tx.delete(directInvoicesTable).where(inArray(directInvoicesTable.id, draftIds));
     });
   }
 
