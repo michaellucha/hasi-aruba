@@ -1275,6 +1275,15 @@ router.post("/invoices", async (req, res) => {
       const nonDraftOpenIds = openInvoices.filter(i => i.status !== "draft").map(i => i.id);
 
       await db.transaction(async tx => {
+        const allCancelledIds = [...draftIds, ...nonDraftOpenIds];
+
+        // Collect eligible-job IDs being freed BEFORE deleting junction rows
+        const freedEjRows = await tx
+          .select({ ejId: directInvoiceJobsTable.eligibleJobId })
+          .from(directInvoiceJobsTable)
+          .where(inArray(directInvoiceJobsTable.invoiceId, allCancelledIds));
+        const freedEjIds = freedEjRows.map(r => r.ejId);
+
         if (draftIds.length > 0) {
           await tx.delete(directInvoiceJobsTable).where(inArray(directInvoiceJobsTable.invoiceId, draftIds));
           await tx.delete(directInvoicesTable).where(inArray(directInvoicesTable.id, draftIds));
@@ -1284,6 +1293,29 @@ router.post("/invoices", async (req, res) => {
           await tx.update(directInvoicesTable)
             .set({ status: "cancelled" })
             .where(inArray(directInvoicesTable.id, nonDraftOpenIds));
+        }
+
+        // Clear invoiced_at on freed eligible-jobs so they re-enter the eligible pool,
+        // and reset assignment status from "invoiced" back to "admin_approved".
+        if (freedEjIds.length > 0) {
+          await tx.update(directEligibleJobsTable)
+            .set({ invoicedAt: null })
+            .where(inArray(directEligibleJobsTable.id, freedEjIds));
+
+          const freedAssignmentRows = await tx
+            .select({ assignmentId: directEligibleJobsTable.assignmentId })
+            .from(directEligibleJobsTable)
+            .where(inArray(directEligibleJobsTable.id, freedEjIds));
+          const freedAssignmentIds = freedAssignmentRows.map(r => r.assignmentId);
+
+          if (freedAssignmentIds.length > 0) {
+            await tx.update(directAssignmentsTable)
+              .set({ status: "admin_approved" })
+              .where(and(
+                inArray(directAssignmentsTable.id, freedAssignmentIds),
+                eq(directAssignmentsTable.status, "invoiced"),
+              ));
+          }
         }
       });
 
@@ -1307,7 +1339,11 @@ router.post("/invoices", async (req, res) => {
     const conditions: ReturnType<typeof eq>[] = [
       eq(directEligibleJobsTable.providerId, pid) as any,
       eq(directEligibleJobsTable.clientOrgId, clientOrgId) as any,
-      isNull(directEligibleJobsTable.invoicedAt) as any,
+      // Note: we intentionally do NOT filter isNull(invoicedAt) here.
+      // Double-booking is prevented by the ownedIds exclusion above.
+      // Filtering on invoicedAt would silently drop jobs whose invoice was
+      // cancelled without clearing invoiced_at (e.g. consolidation of a
+      // finalized invoice where invoiced_at was not reset).
       gte(directEligibleJobsTable.eligibleAt, from) as any,
       lt(directEligibleJobsTable.eligibleAt, toExclusive) as any,
       ...(ownedIds.length > 0 ? [notInArray(directEligibleJobsTable.id, ownedIds) as any] : []),
@@ -1334,7 +1370,7 @@ router.post("/invoices", async (req, res) => {
         inArray(directEligibleJobsTable.id, eligibleJobIds),
         eq(directEligibleJobsTable.providerId, pid),
         eq(directEligibleJobsTable.clientOrgId, clientOrgId),
-        isNull(directEligibleJobsTable.invoicedAt),
+        // No isNull(invoicedAt) — double-booking is checked via the ownedIds guard below
       ));
 
     if (jobs.length !== eligibleJobIds.length) {
@@ -1500,7 +1536,7 @@ router.patch("/invoices/:id", async (req, res) => {
         inArray(directEligibleJobsTable.id, newJobIds),
         eq(directEligibleJobsTable.providerId, pid),
         eq(directEligibleJobsTable.clientOrgId, inv.clientOrgId), // enforce same client
-        isNull(directEligibleJobsTable.invoicedAt),
+        // No isNull(invoicedAt) — the ownedIds guard below handles double-booking
       ));
     if (jobs.length !== newJobIds.length) {
       res.status(400).json({ error: "One or more jobs are invalid, already invoiced, or belong to a different client" }); return;

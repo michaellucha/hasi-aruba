@@ -1998,6 +1998,15 @@ router.post("/invoices", async (req, res) => {
     const nonDraftOpenIds = openInvoices.filter(i => i.status !== "draft").map(i => i.id);
 
     await db.transaction(async tx => {
+      const allCancelledIds = [...draftIds, ...nonDraftOpenIds];
+
+      // Collect eligible-job IDs being freed BEFORE deleting junction rows
+      const freedEjRows = await tx
+        .select({ ejId: directInvoiceJobsTable.eligibleJobId })
+        .from(directInvoiceJobsTable)
+        .where(inArray(directInvoiceJobsTable.invoiceId, allCancelledIds));
+      const freedEjIds = freedEjRows.map(r => r.ejId);
+
       // Delete draft invoices entirely (no PDF to preserve)
       if (draftIds.length > 0) {
         await tx.delete(directInvoiceJobsTable).where(inArray(directInvoiceJobsTable.invoiceId, draftIds));
@@ -2009,6 +2018,29 @@ router.post("/invoices", async (req, res) => {
         await tx.update(directInvoicesTable)
           .set({ status: "cancelled" })
           .where(inArray(directInvoicesTable.id, nonDraftOpenIds));
+      }
+
+      // Clear invoiced_at on freed eligible-jobs so they re-enter the eligible pool,
+      // and reset assignment status from "invoiced" back to "admin_approved".
+      if (freedEjIds.length > 0) {
+        await tx.update(directEligibleJobsTable)
+          .set({ invoicedAt: null })
+          .where(inArray(directEligibleJobsTable.id, freedEjIds));
+
+        const freedAssignmentRows = await tx
+          .select({ assignmentId: directEligibleJobsTable.assignmentId })
+          .from(directEligibleJobsTable)
+          .where(inArray(directEligibleJobsTable.id, freedEjIds));
+        const freedAssignmentIds = freedAssignmentRows.map(r => r.assignmentId);
+
+        if (freedAssignmentIds.length > 0) {
+          await tx.update(directAssignmentsTable)
+            .set({ status: "admin_approved" })
+            .where(and(
+              inArray(directAssignmentsTable.id, freedAssignmentIds),
+              eq(directAssignmentsTable.status, "invoiced"),
+            ));
+        }
       }
     });
 
@@ -2026,11 +2058,13 @@ router.post("/invoices", async (req, res) => {
     .where(ne(directInvoicesTable.status, "cancelled"));
   const ownedIds = ownedRows.map(r => r.eligibleJobId);
 
-  // Include ALL uninvoiced eligible jobs for this provider + org (no date restriction)
+  // Include ALL eligible jobs for this provider + org (no date restriction).
+  // We do NOT filter isNull(invoicedAt) — ownedIds already prevents double-booking.
+  // Filtering on invoicedAt would silently drop jobs whose previous invoice was
+  // cancelled without clearing invoiced_at (e.g. a finalized invoice consolidated away).
   const conditions: ReturnType<typeof eq>[] = [
     eq(directEligibleJobsTable.providerId, providerId) as any,
     eq(directEligibleJobsTable.clientOrgId, clientOrgId) as any,
-    isNull(directEligibleJobsTable.invoicedAt) as any,
     ...(ownedIds.length > 0 ? [notInArray(directEligibleJobsTable.id, ownedIds) as any] : []),
   ];
 
