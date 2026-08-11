@@ -113,6 +113,8 @@ interface Detail {
   activePriceChangeRequest: PriceChangeRequest | null;
   // Video proof token (set after invoice finalization)
   proofToken: ProofToken | null;
+  // Whether a direct_eligible_jobs record exists for this assignment
+  hasEligibleJob: boolean;
 }
 
 /** Downloads a protected storage object with the admin auth token. */
@@ -178,6 +180,54 @@ interface AccessAuditGrant {
   createdAt: string;
   viewCount: number;
   lastViewedAt: string | null;
+}
+
+function MissingEligibleJobBanner({ assignmentId, onFixed }: { assignmentId: string; onFixed: () => void }) {
+  const { token } = useAuth();
+  const { toast } = useToast();
+  const [busy, setBusy] = useState(false);
+
+  const handleFix = async () => {
+    if (busy) return;
+    setBusy(true);
+    try {
+      const res = await fetch(`/api/admin/direct/assignments/${assignmentId}/create-eligible-job`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      const body = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        toast({ title: 'Repair failed', description: (body as { error?: string }).error ?? 'Unknown error', variant: 'destructive' });
+        return;
+      }
+      toast({ title: 'Invoice record created', description: 'This job will now appear on the next invoice.' });
+      onFixed();
+    } catch {
+      toast({ title: 'Repair failed', variant: 'destructive' });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="flex items-start gap-3 rounded-lg border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-900">
+      <AlertCircle className="h-4 w-4 shrink-0 mt-0.5 text-amber-600" />
+      <div className="flex-1">
+        <p className="font-medium">Missing invoice record</p>
+        <p className="text-amber-800 mt-0.5">This job was approved but has no eligible-job record — it won't appear on an invoice until this is fixed.</p>
+      </div>
+      <Button
+        size="sm"
+        variant="outline"
+        className="shrink-0 border-amber-400 text-amber-900 hover:bg-amber-100"
+        disabled={busy}
+        onClick={handleFix}
+      >
+        {busy ? <Loader2 className="h-3.5 w-3.5 animate-spin mr-1" /> : null}
+        Fix it
+      </Button>
+    </div>
+  );
 }
 
 function AccessAuditSection({ assignmentId, authHeaders }: { assignmentId: string; authHeaders?: Record<string, string> }) {
@@ -1998,6 +2048,11 @@ export default function AdminDirectAssignmentDetailPage() {
                   )}
                 </CardContent>
               </Card>
+            )}
+
+            {/* ── Missing eligible-job repair banner ── */}
+            {['admin_approved', 'ready_for_invoice'].includes(data.status) && data.hasEligibleJob === false && (
+              <MissingEligibleJobBanner assignmentId={data.id} onFixed={load} />
             )}
 
             {/* ── Video Proof Token ── */}

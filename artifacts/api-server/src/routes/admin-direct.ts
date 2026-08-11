@@ -365,6 +365,13 @@ router.get("/assignments/:id", async (req, res) => {
 
   if (!row) { res.status(404).json({ error: "Not found" }); return; }
 
+  // Check whether an eligible-job record exists for this assignment
+  const [eligibleJobRow] = await db
+    .select({ id: directEligibleJobsTable.id })
+    .from(directEligibleJobsTable)
+    .where(eq(directEligibleJobsTable.assignmentId, req.params.id))
+    .limit(1);
+
   const [invites, audit, labourPriceRequests, proofTokenRows] = await Promise.all([
     db
       .select({
@@ -433,11 +440,86 @@ router.get("/assignments/:id", async (req, res) => {
     labourPriceRequests,
     activePriceChangeRequest,
     luchaProperty,
+    hasEligibleJob: !!eligibleJobRow,
     proofToken: proofToken ? {
       ...proofToken,
       proofPageUrl: `${publicAppUrl}/proof/${proofToken.token}`,
     } : null,
   });
+});
+
+// POST /api/admin/direct/assignments/:id/create-eligible-job
+// Retroactive repair: creates the missing eligible-job record for an already-approved
+// assignment that somehow ended up without one (e.g. all price fields were null at approval time).
+router.post("/assignments/:id/create-eligible-job", async (req, res) => {
+  const [row] = await db
+    .select({
+      assignment: directAssignmentsTable,
+      org: { id: directClientOrganizationsTable.id, name: directClientOrganizationsTable.name },
+    })
+    .from(directAssignmentsTable)
+    .leftJoin(directClientOrganizationsTable, eq(directAssignmentsTable.clientOrgId, directClientOrganizationsTable.id))
+    .where(eq(directAssignmentsTable.id, req.params.id))
+    .limit(1);
+
+  if (!row) { res.status(404).json({ error: "Assignment not found" }); return; }
+
+  const { assignment } = row;
+  const APPROVED_STATUSES = ["admin_approved", "ready_for_invoice", "invoiced"];
+  if (!APPROVED_STATUSES.includes(assignment.status)) {
+    res.status(409).json({ error: "Assignment must be in admin_approved, ready_for_invoice, or invoiced status to create a missing eligible-job record" });
+    return;
+  }
+  if (!assignment.assignedProviderId) {
+    res.status(409).json({ error: "Assignment has no assigned provider" });
+    return;
+  }
+  if (!assignment.clientOrgId) {
+    res.status(409).json({ error: "Assignment has no client organisation" });
+    return;
+  }
+
+  // Check if one already exists — idempotent
+  const [existing] = await db
+    .select({ id: directEligibleJobsTable.id })
+    .from(directEligibleJobsTable)
+    .where(eq(directEligibleJobsTable.assignmentId, req.params.id))
+    .limit(1);
+  if (existing) {
+    res.json({ ok: true, eligibleJobId: existing.id, created: false, message: "Eligible job record already exists" });
+    return;
+  }
+
+  // Compute amount: prefer adminApprovedAmount, fall back to labourPrice
+  const approvedAmount = assignment.adminApprovedAmount ?? assignment.labourPrice;
+  if (!approvedAmount || approvedAmount <= 0) {
+    res.status(422).json({ error: "Cannot create eligible-job record: no approved amount or labour price is set on this assignment. Set a labour price first." });
+    return;
+  }
+
+  // Derive billing period from adminApprovedAt if available, otherwise now
+  const billingDate = assignment.adminApprovedAt ?? new Date();
+  const billingPeriod = `${billingDate.getFullYear()}-${String(billingDate.getMonth() + 1).padStart(2, "0")}`;
+
+  const newId = generateId();
+  await db.insert(directEligibleJobsTable).values({
+    id: newId,
+    assignmentId: req.params.id,
+    providerId: assignment.assignedProviderId,
+    clientOrgId: assignment.clientOrgId,
+    approvedAmount,
+    billingPeriod,
+    eligibleAt: billingDate,
+  }).onConflictDoNothing();
+
+  await logAudit({
+    actor: actorEmail(req), actorRole: "admin",
+    action: "create_eligible_job_repair",
+    entityType: "direct_assignment", entityId: req.params.id,
+    description: `Retroactively created missing eligible-job record (amount: ${approvedAmount}) for ${assignment.assignmentNumber ?? req.params.id}`,
+  });
+
+  res.status(201).json({ ok: true, eligibleJobId: newId, created: true, approvedAmount });
 });
 
 // POST /api/admin/direct/assignments/:id/proof-token/revoke
@@ -1474,6 +1556,7 @@ router.post("/assignments/:id/approve", async (req, res) => {
   class ApprovalConflictError extends Error {}
   class PendingPcrConflictError extends Error {}
   class OverrideBlockedError extends Error {}
+  class NoPriceDataError extends Error {}
 
   // Declared in outer scope; assigned inside the tx callback for post-tx use.
   let finalApprovedAmount: number | null = null;
@@ -1534,11 +1617,19 @@ router.post("/assignments/:id/approve", async (req, res) => {
         // Prefer approvedLabourPrice from an approved price-change request.
         // This enforces the economic contract so fee, eligible-job, and invoice
         // always reflect the agreed amount regardless of completionFinalAmount.
-        const baseLabour = current.approvedLabourPrice ?? current.completionFinalAmount;
+        // Final fallback: labourPrice is the original agreed price — always set at creation.
+        const baseLabour = current.approvedLabourPrice ?? current.completionFinalAmount ?? current.labourPrice;
         labourForFee = baseLabour ?? null;
         finalApprovedAmount = baseLabour != null || materialsTotal > 0
           ? (baseLabour ?? 0) + materialsTotal
           : null;
+      }
+
+      // Guard: if every price source is null/zero AND there are no materials, the
+      // eligible-job record cannot be created and the approval is ambiguous. Surface
+      // a clear error rather than silently approving with no invoiceable record.
+      if (!labourForFee && materialsTotal === 0 && current.assignedProviderId) {
+        throw new NoPriceDataError();
       }
 
       const feeBreakdown: ReturnType<typeof calculateDirectBreakdown> | null =
@@ -1572,7 +1663,24 @@ router.post("/assignments/:id/approve", async (req, res) => {
           : `Completion approved. Amount: ${finalApprovedAmount}`,
       });
 
-      // ── Step 5: Fee entry + eligible invoice item + founding-jobs counter ──────
+      // ── Step 5: Eligible invoice item ─────────────────────────────────────────
+      // Created unconditionally whenever there is a positive approved total and an
+      // assigned provider — covers labour-only, materials-only, and mixed completions.
+      if (finalApprovedAmount && finalApprovedAmount > 0 && current.assignedProviderId && current.clientOrgId) {
+        await tx.insert(directEligibleJobsTable).values({
+          id: generateId(),
+          assignmentId,
+          providerId: current.assignedProviderId,
+          clientOrgId: current.clientOrgId,
+          approvedAmount: finalApprovedAmount,
+          billingPeriod,
+          eligibleAt: now,
+        }).onConflictDoNothing();
+      }
+
+      // ── Step 6: Fee entry + founding-jobs counter (labour-based only) ──────────
+      // Fee is calculated on the labour portion only. Materials-only completions
+      // (labourForFee null) produce no fee entry but do produce an eligible-job record above.
       if (feeBreakdown && finalApprovedAmount && current.assignedProviderId) {
         await tx.insert(providerFeeEntriesTable).values({
           id: generateId(),
@@ -1583,16 +1691,6 @@ router.post("/assignments/:id/approve", async (req, res) => {
           description: `Hasi Direct fee — ${current.assignmentNumber} (${row.org?.name ?? "direct"}) ${billingPeriod}`,
           isBilled: false,
         });
-
-        await tx.insert(directEligibleJobsTable).values({
-          id: generateId(),
-          assignmentId,
-          providerId: current.assignedProviderId,
-          clientOrgId: current.clientOrgId!,
-          approvedAmount: finalApprovedAmount,
-          billingPeriod,
-          eligibleAt: now,
-        }).onConflictDoNothing();
 
         // Increment founding-jobs counter if a founding discount was applied.
         if (feeBreakdown.foundingDiscount > 0) {
@@ -1611,6 +1709,9 @@ router.post("/assignments/:id/approve", async (req, res) => {
     }
     if (e instanceof ApprovalConflictError) {
       res.status(409).json({ error: "Assignment is no longer awaiting completion review" }); return;
+    }
+    if (e instanceof NoPriceDataError) {
+      res.status(422).json({ error: "Cannot approve: no labour price is set on this assignment. Set a labour price before approving the completion." }); return;
     }
     throw e;
   }
