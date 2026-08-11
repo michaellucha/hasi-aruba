@@ -1979,22 +1979,43 @@ router.post("/invoices", async (req, res) => {
   if (!provider) { res.status(404).json({ error: "Provider not found" }); return; }
   if (!provider.hasDirectApproved) { res.status(400).json({ error: "Provider does not have Hasi Direct access" }); return; }
 
-  // Auto-replace ALL existing drafts for this provider+org so every job becomes available.
-  // Using a single query without LIMIT so multiple accumulated drafts are all removed.
-  const existingDrafts = await db
-    .select({ id: directInvoicesTable.id })
+  // Auto-replace ALL open invoices for this provider+org so every eligible job is consolidated
+  // into the new draft. "Open" = anything that isn't already paid or cancelled.
+  // Drafts are deleted entirely; finalized/downloaded/sent invoices are cancelled (preserving
+  // their PDF and audit history) and their junction rows are freed so the jobs reappear.
+  const OPEN_STATUSES = ["draft", "finalizing", "finalized", "downloaded", "provider_marked_sent"];
+  const openInvoices = await db
+    .select({ id: directInvoicesTable.id, status: directInvoicesTable.status })
     .from(directInvoicesTable)
     .where(and(
       eq(directInvoicesTable.providerId, providerId),
       eq(directInvoicesTable.clientOrgId, clientOrgId),
-      eq(directInvoicesTable.status, "draft"),
+      inArray(directInvoicesTable.status, OPEN_STATUSES),
     ));
-  if (existingDrafts.length > 0) {
-    const draftIds = existingDrafts.map(d => d.id);
+
+  if (openInvoices.length > 0) {
+    const draftIds = openInvoices.filter(i => i.status === "draft").map(i => i.id);
+    const nonDraftOpenIds = openInvoices.filter(i => i.status !== "draft").map(i => i.id);
+
     await db.transaction(async tx => {
-      await tx.delete(directInvoiceJobsTable).where(inArray(directInvoiceJobsTable.invoiceId, draftIds));
-      await tx.delete(directInvoicesTable).where(inArray(directInvoicesTable.id, draftIds));
+      // Delete draft invoices entirely (no PDF to preserve)
+      if (draftIds.length > 0) {
+        await tx.delete(directInvoiceJobsTable).where(inArray(directInvoiceJobsTable.invoiceId, draftIds));
+        await tx.delete(directInvoicesTable).where(inArray(directInvoicesTable.id, draftIds));
+      }
+      // Cancel non-draft open invoices: free their jobs but preserve the invoice row + PDF
+      if (nonDraftOpenIds.length > 0) {
+        await tx.delete(directInvoiceJobsTable).where(inArray(directInvoiceJobsTable.invoiceId, nonDraftOpenIds));
+        await tx.update(directInvoicesTable)
+          .set({ status: "cancelled" })
+          .where(inArray(directInvoicesTable.id, nonDraftOpenIds));
+      }
     });
+
+    // Audit each cancelled non-draft invoice
+    for (const inv of openInvoices.filter(i => i.status !== "draft")) {
+      await logAudit({ actor: actorEmail(req), actorRole: "admin", action: "cancel_direct_invoice", entityType: "direct_invoice", entityId: inv.id, description: `Invoice consolidated into new draft for provider ${providerId}, org ${clientOrgId}` });
+    }
   }
 
   // Find job IDs already claimed by any active (non-cancelled) invoice

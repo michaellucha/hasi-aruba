@@ -182,10 +182,13 @@ function GenerateInvoiceModal({
     }
   };
 
-  // Detect an existing draft for this provider+org so we can warn before replacing
-  const existingDraft = selectedProviderId && selectedOrgId
-    ? invoices.find(inv => inv.providerId === selectedProviderId && inv.clientOrgId === selectedOrgId && inv.status === 'draft')
-    : undefined;
+  // Detect any open invoices for this provider+org so we can warn before consolidating.
+  // "Open" = anything not yet paid or cancelled.
+  const OPEN_STATUSES = ['draft', 'finalizing', 'finalized', 'downloaded', 'provider_marked_sent'];
+  const openInvoices = selectedProviderId && selectedOrgId
+    ? invoices.filter(inv => inv.providerId === selectedProviderId && inv.clientOrgId === selectedOrgId && OPEN_STATUSES.includes(inv.status))
+    : [];
+  const hasNonDraftOpen = openInvoices.some(inv => inv.status !== 'draft');
 
   const canSubmit = !!selectedProviderId && !!selectedOrgId && !saving;
 
@@ -245,10 +248,13 @@ function GenerateInvoiceModal({
             <Input id="gen-inv-date" type="date" value={invoiceDate} onChange={e => setInvoiceDate(e.target.value)} />
           </div>
 
-          {existingDraft && !error && (
+          {openInvoices.length > 0 && !error && (
             <div className="flex items-start gap-2 text-sm text-amber-800 rounded-lg bg-amber-50 border border-amber-200 p-3">
               <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" />
-              A draft invoice already exists for this provider and organisation. Generating will replace it.
+              {hasNonDraftOpen
+                ? `${openInvoices.length} open invoice${openInvoices.length !== 1 ? 's' : ''} exist for this provider and organisation — generating will consolidate all of them into a new draft.`
+                : 'A draft invoice already exists for this provider and organisation. Generating will replace it.'
+              }
             </div>
           )}
           {error && (
