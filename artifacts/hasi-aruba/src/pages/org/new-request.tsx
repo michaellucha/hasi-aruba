@@ -154,7 +154,7 @@ export default function OrgNewRequestPage() {
 
     try {
       // Step 1: Request a signed upload URL from the server
-      const tokenRes = await fetch(`${API}/storage/uploads/request-url`, {
+      const tokenRes = await fetch(`/api/storage/uploads/request-url`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ name: file.name, size: file.size, contentType: mimeBase }),

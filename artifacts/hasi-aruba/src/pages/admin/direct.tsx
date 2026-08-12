@@ -168,7 +168,7 @@ export default function AdminDirectPage() {
     const previewUrl = isPhoto ? URL.createObjectURL(file) : undefined;
     setUploadedFiles(prev => [...prev, { file, objectPath: '', uploadTokenId: localId, previewUrl, mediaType: isPhoto ? 'photo' : 'video', uploading: true }]);
     try {
-      const tokenRes = await fetch(`/storage/uploads/request-url`, {
+      const tokenRes = await fetch(`/api/storage/uploads/request-url`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ name: file.name, size: file.size, contentType: mimeBase }),
