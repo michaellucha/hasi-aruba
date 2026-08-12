@@ -2129,15 +2129,23 @@ router.post("/invoices", async (req, res) => {
     .where(inArray(directInvoicesTable.status, OPEN_INVOICE_STATUSES_ADMIN));
   const ownedIds = ownedRows.map(r => r.eligibleJobId);
 
-  // Include ALL eligible jobs for this provider + org (no date restriction).
+  // Build eligible-job conditions.
+  // When fromDate + toDate are supplied, restrict to jobs whose eligible_at falls
+  // within the chosen range (inclusive upper bound via +1 day trick, UTC midnight).
+  // When no dates are supplied, include ALL uninvoiced jobs (original behaviour).
   // We do NOT filter isNull(invoicedAt) — ownedIds already prevents double-booking.
-  // Filtering on invoicedAt would silently drop jobs whose previous invoice was
-  // cancelled without clearing invoiced_at (e.g. a finalized invoice consolidated away).
   const conditions: ReturnType<typeof eq>[] = [
     eq(directEligibleJobsTable.providerId, providerId) as any,
     eq(directEligibleJobsTable.clientOrgId, clientOrgId) as any,
     ...(ownedIds.length > 0 ? [notInArray(directEligibleJobsTable.id, ownedIds) as any] : []),
   ];
+  if (fromDate && toDate) {
+    const from = new Date(fromDate + "T00:00:00.000Z");
+    const toExclusive = new Date(toDate + "T00:00:00.000Z");
+    toExclusive.setDate(toExclusive.getDate() + 1); // inclusive upper bound
+    conditions.push(gte(directEligibleJobsTable.eligibleAt, from) as any);
+    conditions.push(lt(directEligibleJobsTable.eligibleAt, toExclusive) as any);
+  }
 
   const jobs = await db
     .select({ eligibleJob: directEligibleJobsTable, categoryId: directAssignmentsTable.categoryId })
