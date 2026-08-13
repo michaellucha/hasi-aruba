@@ -193,6 +193,27 @@ router.get("/assignments/:id", async (req, res) => {
     activePriceChangeRequest = pcr ?? null;
   }
 
+  // Proof page URL — only for the assigned provider, only when token exists and not revoked
+  let proofPageUrl: string | null = null;
+  if (isAssigned && showWorkflowData) {
+    try {
+      const [pt] = await db
+        .select({ token: directProofTokensTable.token })
+        .from(directProofTokensTable)
+        .where(and(
+          eq(directProofTokensTable.assignmentId, req.params.id),
+          isNull(directProofTokensTable.revokedAt),
+        ))
+        .limit(1);
+      if (pt?.token) {
+        const appUrl = process.env.PUBLIC_APP_URL ?? "https://hasiaruba.com";
+        proofPageUrl = `${appUrl}/proof/${pt.token}`;
+      }
+    } catch {
+      proofPageUrl = null;
+    }
+  }
+
   res.json({
     inviteId: row.invite.id,
     inviteStatus: row.invite.status,
@@ -234,6 +255,8 @@ router.get("/assignments/:id", async (req, res) => {
     originalLabourPrice: showWorkflowData ? a.originalLabourPrice : null,
     approvedLabourPrice: showWorkflowData ? a.approvedLabourPrice : null,
     activePriceChangeRequest: showWorkflowData ? activePriceChangeRequest : null,
+    // Proof page — null until invoice is finalized
+    proofPageUrl: showWorkflowData ? proofPageUrl : null,
     createdAt: a.createdAt,
     updatedAt: a.updatedAt,
   });

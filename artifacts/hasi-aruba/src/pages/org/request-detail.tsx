@@ -366,11 +366,14 @@ export default function OrgRequestDetailPage() {
                   href={assignment.proofPageUrl}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="flex items-center gap-2 w-full rounded-lg border px-4 py-2.5 text-sm font-medium transition-colors hover:bg-muted/50"
-                  style={{ borderColor: '#10A6A6', color: '#10A6A6' }}
+                  className="flex items-center justify-between w-full rounded-xl px-4 py-3.5 text-sm font-semibold transition-colors"
+                  style={{ background: '#f0fdfc', border: '1.5px solid #10A6A6', color: '#0a7272' }}
                 >
-                  <ExternalLink className="h-4 w-4 shrink-0" />
-                  View completion proof — before &amp; after photos
+                  <span className="flex items-center gap-2.5">
+                    <ExternalLink className="h-4 w-4 shrink-0" />
+                    View Completion Proof
+                  </span>
+                  <span className="text-xs font-normal opacity-70">Before &amp; after photos →</span>
                 </a>
               )}
             </CardContent>

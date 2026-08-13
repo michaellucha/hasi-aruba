@@ -1223,6 +1223,19 @@ export default function AdminDirectAssignmentDetailPage() {
                     Assigned: <span className="font-medium text-foreground">{data.assignedProvider.displayName}</span>
                   </div>
                 )}
+                {data.proofToken && !data.proofToken.revokedAt && data.proofToken.proofPageUrl && (
+                  <div className="flex items-center gap-2 pt-2 mt-1 border-t">
+                    <ExternalLink className="h-3.5 w-3.5 shrink-0 text-violet-600" />
+                    <a
+                      href={data.proofToken.proofPageUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="text-sm font-medium text-violet-700 underline underline-offset-2 hover:text-violet-900 transition-colors"
+                    >
+                      View Completion Proof page
+                    </a>
+                  </div>
+                )}
               </CardContent>
             </Card>
 

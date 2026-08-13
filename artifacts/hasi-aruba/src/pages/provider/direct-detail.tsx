@@ -114,6 +114,8 @@ interface DirectAssignmentDetail {
   originalLabourPrice: number | null;
   approvedLabourPrice: number | null;
   activePriceChangeRequest: PriceChangeRequest | null;
+  // Proof page (available once invoice is finalized)
+  proofPageUrl: string | null;
 }
 
 function statusBadge(status: string) {
@@ -1539,6 +1541,27 @@ export default function ProviderDirectDetailPage() {
                       </div>
                     );
                   })()}
+                </CardContent>
+              </Card>
+            )}
+
+            {/* ── Proof page link ── */}
+            {data.proofPageUrl && (
+              <Card>
+                <CardContent className="p-4">
+                  <a
+                    href={data.proofPageUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="flex items-center justify-between w-full rounded-xl px-4 py-3.5 text-sm font-semibold transition-colors"
+                    style={{ background: '#f0fdfc', border: '1.5px solid #10A6A6', color: '#0a7272' }}
+                  >
+                    <span className="flex items-center gap-2.5">
+                      <ExternalLink className="h-4 w-4 shrink-0" />
+                      View Completion Proof
+                    </span>
+                    <span className="text-xs font-normal opacity-70">Before &amp; after photos →</span>
+                  </a>
                 </CardContent>
               </Card>
             )}
