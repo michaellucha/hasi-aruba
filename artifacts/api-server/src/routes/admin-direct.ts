@@ -4,7 +4,7 @@
  */
 import { Router } from "express";
 import { db, directClientOrganizationsTable, directAssignmentsTable, directAssignmentInvitesTable, directAssignmentAuditTable, directAssignmentSequenceTable, directAssignmentMediaTable, providerProfilesTable, providerAccountsTable, providerFeeEntriesTable, pricingTiersTable, platformSettingsTable, directEligibleJobsTable, directInvoicesTable, directInvoiceJobsTable, providerInvoiceTemplatesTable, reviewsTable, directLabourPriceRequestsTable, directJobReceiptsTable, mediaUploadTokensTable, serviceCategoriesTable, luchaPropertiesTable, jobPropertyAccessGrantsTable, directProofTokensTable } from "@workspace/db";
-import { eq, desc, and, inArray, not, sql, isNull, count, avg, sum, ne, gte, lt, notInArray } from "drizzle-orm";
+import { eq, desc, and, inArray, not, sql, isNull, count, avg, sum, ne, gte, lt, lte, notInArray } from "drizzle-orm";
 import { ObjectStorageService, ObjectNotFoundError } from "../lib/objectStorage";
 import { generateProofOfWorkPdf, generateInvoicePdf, generateWorkReportPdf } from "../lib/directInvoicePdf";
 import sharp from "sharp";
@@ -2140,11 +2140,13 @@ router.post("/invoices", async (req, res) => {
     ...(ownedIds.length > 0 ? [notInArray(directEligibleJobsTable.id, ownedIds) as any] : []),
   ];
   if (fromDate && toDate) {
-    const from = new Date(fromDate + "T00:00:00.000Z");
-    const toExclusive = new Date(toDate + "T00:00:00.000Z");
-    toExclusive.setDate(toExclusive.getDate() + 1); // inclusive upper bound
-    conditions.push(gte(directEligibleJobsTable.eligibleAt, from) as any);
-    conditions.push(lt(directEligibleJobsTable.eligibleAt, toExclusive) as any);
+    // Filter by the assignment's completion date (the service date shown on the invoice),
+    // not the eligibleAt approval timestamp. eligibleAt is a UTC timestamp set when admin
+    // approves completion — in Aruba (UTC-4) this can roll into the next UTC day for
+    // evening approvals, causing jobs to appear in the wrong date bucket.
+    // completionDate is stored as "YYYY-MM-DD" so string comparison is correct and timezone-safe.
+    conditions.push(gte(directAssignmentsTable.completionDate, fromDate as string) as any);
+    conditions.push(lte(directAssignmentsTable.completionDate, toDate as string) as any);
   }
 
   const jobs = await db
@@ -2470,12 +2472,31 @@ router.post("/invoices/:id/finalize", async (req, res) => {
       ? `Persoonsnummer: ${template.persoonsnummer}`
       : undefined;
 
+  // Batch-fetch receipts for all jobs so their amounts appear in the materials column
+  // and the invoice total. Receipts are stored in directJobReceiptsTable and were
+  // previously shown only as proof attachments, not included in financial totals.
+  const adminFinalizeAssignmentIds = jobSnapshot.map(r => r.job.assignmentId).filter(Boolean) as string[];
+  const adminFinalizeReceiptRows = adminFinalizeAssignmentIds.length > 0
+    ? await db.select({ assignmentId: directJobReceiptsTable.assignmentId, amountLocal: directJobReceiptsTable.amountLocal })
+        .from(directJobReceiptsTable)
+        .where(inArray(directJobReceiptsTable.assignmentId, adminFinalizeAssignmentIds))
+    : [];
+  const adminFinalizeReceiptsByAssignment = new Map<string, number>();
+  for (const row of adminFinalizeReceiptRows) {
+    if (row.assignmentId) {
+      adminFinalizeReceiptsByAssignment.set(row.assignmentId, (adminFinalizeReceiptsByAssignment.get(row.assignmentId) ?? 0) + (row.amountLocal ?? 0));
+    }
+  }
+
   const adminFinalizeLineItems = jobSnapshot.map(r => {
     const breakdownMaterials: { label: string; amount: number }[] = (() => {
       try { return JSON.parse(r.completionBreakdownJson ?? "[]"); } catch { return []; }
     })();
-    const materialsAmount = breakdownMaterials.reduce((s, m) => s + (m.amount ?? 0), 0);
-    const labourAmount = Math.max(0, r.job.approvedAmount - materialsAmount);
+    const breakdownMaterialsAmount = breakdownMaterials.reduce((s, m) => s + (m.amount ?? 0), 0);
+    const receiptsAmount = adminFinalizeReceiptsByAssignment.get(r.job.assignmentId ?? "") ?? 0;
+    const materialsAmount = breakdownMaterialsAmount + receiptsAmount;
+    // Labour = approvedAmount minus breakdown materials only; receipts are added on top.
+    const labourAmount = Math.max(0, r.job.approvedAmount - breakdownMaterialsAmount);
     return {
       assignmentNumber: r.assignmentNumber ?? "",
       propertyName: r.propertyName ?? "",
@@ -2484,12 +2505,13 @@ router.post("/invoices/:id/finalize", async (req, res) => {
       description: r.completionDescription ?? "",
       labourAmount,
       materialsAmount,
-      amount: r.job.approvedAmount,
+      amount: labourAmount + materialsAmount,
       materials: breakdownMaterials.length > 0 ? breakdownMaterials : undefined,
     };
   });
   const adminFinalizeLabourSubtotal = adminFinalizeLineItems.reduce((s, l) => s + l.labourAmount, 0);
   const adminFinalizeMaterialsSubtotal = adminFinalizeLineItems.reduce((s, l) => s + l.materialsAmount, 0);
+  const adminFinalizeTotalAmount = adminFinalizeLabourSubtotal + adminFinalizeMaterialsSubtotal;
 
   let invoicePdfBuffer: Buffer;
   let proofPdfBuffer: Buffer;
@@ -2626,10 +2648,10 @@ router.post("/invoices/:id/finalize", async (req, res) => {
         lineItems: adminFinalizeLineItems,
         labourSubtotal: adminFinalizeLabourSubtotal,
         materialsSubtotal: adminFinalizeMaterialsSubtotal,
-        subtotal: inv.subtotal,
+        subtotal: adminFinalizeTotalAmount,
         taxAmount: 0,
         taxDescription: undefined,
-        totalAmount: inv.subtotal,
+        totalAmount: adminFinalizeTotalAmount,
       }),
       generateWorkReportPdf({
         invoiceType: inv.invoiceType,
@@ -2716,7 +2738,7 @@ router.post("/invoices/:id/finalize", async (req, res) => {
         snapshotLegalFirstName: profile?.legalFirstName || null,
         snapshotLegalLastName: profile?.legalLastName || null,
         taxAmount: 0,
-        totalAmount: inv.subtotal,
+        totalAmount: adminFinalizeTotalAmount,
       }).where(and(
         eq(directInvoicesTable.id, inv.id),
         eq(directInvoicesTable.status, "finalizing"),
@@ -2792,13 +2814,28 @@ router.post("/invoices/:id/regenerate-pdf", async (req, res) => {
       ? `Persoonsnummer: ${template.persoonsnummer}`
       : undefined;
 
-  // Build line items
+  // Build line items — batch-fetch receipts so their amounts are included in totals
+  const regenAssignmentIds = jobSnapshot.map(r => r.job.assignmentId).filter(Boolean) as string[];
+  const regenReceiptRows = regenAssignmentIds.length > 0
+    ? await db.select({ assignmentId: directJobReceiptsTable.assignmentId, amountLocal: directJobReceiptsTable.amountLocal })
+        .from(directJobReceiptsTable)
+        .where(inArray(directJobReceiptsTable.assignmentId, regenAssignmentIds))
+    : [];
+  const regenReceiptsByAssignment = new Map<string, number>();
+  for (const row of regenReceiptRows) {
+    if (row.assignmentId) {
+      regenReceiptsByAssignment.set(row.assignmentId, (regenReceiptsByAssignment.get(row.assignmentId) ?? 0) + (row.amountLocal ?? 0));
+    }
+  }
+
   const lineItems = jobSnapshot.map(r => {
     const breakdownMaterials: { label: string; amount: number }[] = (() => {
       try { return JSON.parse(r.completionBreakdownJson ?? "[]"); } catch { return []; }
     })();
-    const materialsAmount = breakdownMaterials.reduce((s, m) => s + (m.amount ?? 0), 0);
-    const labourAmount = Math.max(0, r.job.approvedAmount - materialsAmount);
+    const breakdownMaterialsAmount = breakdownMaterials.reduce((s, m) => s + (m.amount ?? 0), 0);
+    const receiptsAmount = regenReceiptsByAssignment.get(r.job.assignmentId ?? "") ?? 0;
+    const materialsAmount = breakdownMaterialsAmount + receiptsAmount;
+    const labourAmount = Math.max(0, r.job.approvedAmount - breakdownMaterialsAmount);
     return {
       assignmentNumber: r.assignmentNumber ?? "",
       propertyName: r.propertyName ?? "",
@@ -2807,12 +2844,13 @@ router.post("/invoices/:id/regenerate-pdf", async (req, res) => {
       description: r.completionDescription ?? "",
       labourAmount,
       materialsAmount,
-      amount: r.job.approvedAmount,
+      amount: labourAmount + materialsAmount,
       materials: breakdownMaterials.length > 0 ? breakdownMaterials : undefined,
     };
   });
   const regenLabourSubtotal = lineItems.reduce((s, l) => s + l.labourAmount, 0);
   const regenMaterialsSubtotal = lineItems.reduce((s, l) => s + l.materialsAmount, 0);
+  const regenTotalAmountWithReceipts = regenLabourSubtotal + regenMaterialsSubtotal;
 
   // Generate PDFs
   let invoicePdfBuffer: Buffer;
@@ -2986,10 +3024,10 @@ router.post("/invoices/:id/regenerate-pdf", async (req, res) => {
         lineItems,
         labourSubtotal: regenLabourSubtotal,
         materialsSubtotal: regenMaterialsSubtotal,
-        subtotal: inv.subtotal,
+        subtotal: regenTotalAmountWithReceipts,
         taxAmount: 0,
         taxDescription: undefined,
-        totalAmount: inv.subtotal,
+        totalAmount: regenTotalAmountWithReceipts,
       }),
       generateWorkReportPdf({
         invoiceType: inv.invoiceType,
@@ -3031,7 +3069,7 @@ router.post("/invoices/:id/regenerate-pdf", async (req, res) => {
   // Conditionally update — guard against concurrent status change
   const REGEN_ALLOWED = ["finalized", "downloaded", "provider_marked_sent", "paid"];
   const [updated] = await db.update(directInvoicesTable)
-    .set({ pdfStorageKey: invoicePdfKey, proofOfWorkPdfStorageKey: proofPdfKey })
+    .set({ pdfStorageKey: invoicePdfKey, proofOfWorkPdfStorageKey: proofPdfKey, totalAmount: regenTotalAmountWithReceipts })
     .where(and(
       eq(directInvoicesTable.id, inv.id),
       inArray(directInvoicesTable.status, REGEN_ALLOWED),
