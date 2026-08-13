@@ -162,15 +162,21 @@ router.get("/:token", async (req, res) => {
 
   if (!row) { res.status(404).json({ error: "Proof not found" }); return; }
 
-  // Check whether a proof-of-work PDF exists for this assignment's invoice
-  const [invoiceRow] = await db
-    .select({ proofOfWorkPdfStorageKey: directInvoicesTable.proofOfWorkPdfStorageKey })
-    .from(directInvoiceJobsTable)
-    .innerJoin(directInvoicesTable, eq(directInvoiceJobsTable.invoiceId, directInvoicesTable.id))
-    .where(eq(directInvoiceJobsTable.assignmentId, assignmentId))
-    .limit(1);
-
-  const hasPdf = !!(invoiceRow?.proofOfWorkPdfStorageKey);
+  // Check whether a proof-of-work PDF exists for this assignment's invoice.
+  // Wrapped in try/catch: a query failure must never crash the proof page — the
+  // PDF download button is optional and is simply hidden when unavailable.
+  let hasPdf = false;
+  try {
+    const [invoiceRow] = await db
+      .select({ proofOfWorkPdfStorageKey: directInvoicesTable.proofOfWorkPdfStorageKey })
+      .from(directInvoiceJobsTable)
+      .innerJoin(directInvoicesTable, eq(directInvoiceJobsTable.invoiceId, directInvoicesTable.id))
+      .where(eq(directInvoiceJobsTable.assignmentId, assignmentId))
+      .limit(1);
+    hasPdf = !!(invoiceRow?.proofOfWorkPdfStorageKey);
+  } catch {
+    hasPdf = false;
+  }
 
   // Resolve all three media lists in parallel
   const [beforePhotoUrls, afterPhotoUrls, videoUrls] = await Promise.all([
