@@ -444,6 +444,7 @@ export default function AdminDirectAssignmentDetailPage() {
   const [adminReceipts, setAdminReceipts] = useState<AdminReceipt[]>([]);
   const [adminReceiptsLocked, setAdminReceiptsLocked] = useState(false);
   const [adminReceiptUploading, setAdminReceiptUploading] = useState(false);
+  const [adminReceiptParsing, setAdminReceiptParsing] = useState(false);
   const [adminReceiptUploadForm, setAdminReceiptUploadForm] = useState<{
     tokenId: string;
     localPreviewUrl: string | null;
@@ -866,6 +867,30 @@ export default function AdminDirectAssignmentDetailPage() {
         currency: 'AWG',
         description: '',
       });
+
+      // Fire-and-forget AI parse for image receipts — pre-fills form fields, admin reviews before saving
+      if (file.type.startsWith('image/')) {
+        setAdminReceiptParsing(true);
+        fetch('/api/admin/direct/receipts/parse', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', ...ah() },
+          body: JSON.stringify({ uploadTokenId }),
+        })
+          .then(r => r.ok ? r.json() : null)
+          .then((parsed: { supplier: string | null; amountLocal: number | null; currency: string | null; receiptDate: string | null; description: string | null } | null) => {
+            if (!parsed) return;
+            setAdminReceiptUploadForm(f => f ? {
+              ...f,
+              supplier: parsed.supplier ?? f.supplier,
+              amountLocal: parsed.amountLocal != null ? String(parsed.amountLocal) : f.amountLocal,
+              currency: parsed.currency ?? f.currency,
+              receiptDate: parsed.receiptDate ?? f.receiptDate,
+              description: parsed.description ?? f.description,
+            } : f);
+          })
+          .catch(() => { /* non-fatal */ })
+          .finally(() => setAdminReceiptParsing(false));
+      }
     } catch {
       toast({ title: 'Upload failed', variant: 'destructive' });
     } finally {
@@ -2747,6 +2772,12 @@ export default function AdminDirectAssignmentDetailPage() {
                         <div className="h-12 flex items-center gap-2 text-sm text-muted-foreground">
                           <FileText className="h-5 w-5" /> {adminReceiptUploadForm.fileName}
                         </div>
+                      )}
+                      {adminReceiptParsing && (
+                        <p className="text-xs text-muted-foreground flex items-center gap-1">
+                          <Loader2 className="h-3 w-3 animate-spin" />
+                          Reading receipt…
+                        </p>
                       )}
                       <div className="grid grid-cols-2 gap-2">
                         <div className="space-y-1">

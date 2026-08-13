@@ -3752,6 +3752,63 @@ router.post("/assignments/:id/complete", async (req, res) => {
   res.json({ ok: true });
 });
 
+// POST /api/admin/direct/receipts/parse
+// Analyze an uploaded receipt image with AI to extract supplier, amount, date, description.
+// Always responds 200 — returns nulls on failure so the form still opens normally.
+router.post("/receipts/parse", async (req, res) => {
+  const { uploadTokenId } = req.body as { uploadTokenId?: string };
+  const empty = { supplier: null, amountLocal: null, currency: null, receiptDate: null, description: null };
+  if (!uploadTokenId?.trim()) { res.json(empty); return; }
+
+  const [token] = await db.select()
+    .from(mediaUploadTokensTable)
+    .where(eq(mediaUploadTokensTable.id, uploadTokenId.trim()))
+    .limit(1);
+
+  if (!token || !token.contentType.startsWith("image/")) {
+    res.json(empty); return;
+  }
+
+  try {
+    const normalized = adminObjectStorage.normalizeObjectEntityPath(token.objectPath);
+    const file = await adminObjectStorage.getObjectEntityFile(normalized);
+    const [rawBuffer] = await file.download();
+    const b64 = (rawBuffer as Buffer).toString("base64");
+    const dataUrl = `data:${token.contentType};base64,${b64}`;
+
+    const { default: OpenAI } = await import("openai");
+    const client = new OpenAI({ apiKey: process.env.OPENAI_API_KEY });
+
+    const response = await client.chat.completions.create({
+      model: "gpt-5.6-luna",
+      max_completion_tokens: 256,
+      messages: [{
+        role: "user",
+        content: [
+          {
+            type: "text",
+            text: `Extract receipt details and respond ONLY with a JSON object — no markdown, no explanation.\nFields:\n- supplier: store or vendor name (string or null)\n- amountLocal: total amount as a number like 26.30 (number or null)\n- currency: currency code like AWG or USD (string or null)\n- receiptDate: date as YYYY-MM-DD (string or null)\n- description: brief description of what was purchased, max 100 chars (string or null)\nExample: {"supplier":"Home Depot","amountLocal":45.99,"currency":"AWG","receiptDate":"2026-08-12","description":"Plumbing supplies"}`,
+          },
+          { type: "image_url", image_url: { url: dataUrl, detail: "low" } },
+        ],
+      }],
+    });
+
+    const raw = response.choices[0]?.message?.content ?? "{}";
+    const parsed = JSON.parse(raw.replace(/```json\n?|\n?```/g, "").trim());
+    res.json({
+      supplier:    typeof parsed.supplier    === "string" ? parsed.supplier.slice(0, 255)   : null,
+      amountLocal: typeof parsed.amountLocal === "number" ? parsed.amountLocal               : null,
+      currency:    typeof parsed.currency    === "string" ? parsed.currency.slice(0, 10)     : null,
+      receiptDate: typeof parsed.receiptDate === "string" && /^\d{4}-\d{2}-\d{2}$/.test(parsed.receiptDate) ? parsed.receiptDate : null,
+      description: typeof parsed.description === "string" ? parsed.description.slice(0, 100) : null,
+    });
+  } catch (err) {
+    console.warn("Admin receipt parse: AI extraction failed", err);
+    res.json(empty);
+  }
+});
+
 // POST /api/admin/direct/receipts/upload-url
 // Returns a presigned PUT URL + token for a receipt file (image or PDF).
 router.post("/receipts/upload-url", async (req, res) => {
