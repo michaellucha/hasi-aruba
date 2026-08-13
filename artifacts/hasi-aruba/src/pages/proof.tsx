@@ -1,19 +1,189 @@
 /**
- * Public video proof page — /proof/:token
+ * Public completion proof page — /proof/:token
  * No login required. Accessible to anyone with the unguessable link or QR code.
- * Shows job context + signed video links. Handles revoked / not-found states.
+ * Shows before photos, after photos, and completion videos.
+ * Handles revoked / not-found states gracefully.
  */
 import { useParams } from 'wouter';
-import { useEffect, useState } from 'react';
-import { PlayCircle, AlertCircle, ShieldOff, CalendarDays, Building2, Hash } from 'lucide-react';
+import { useEffect, useState, useCallback } from 'react';
+import {
+  PlayCircle, AlertCircle, ShieldOff, CalendarDays, Building2, Hash,
+  Download, X, ImageIcon, ChevronLeft, ChevronRight,
+} from 'lucide-react';
+
+// ─── Types ────────────────────────────────────────────────────────────────────
+
+interface ProofMedia {
+  label: string;
+  proxyUrl: string;
+}
 
 interface ProofData {
   assignmentNumber: string;
   propertyName: string;
   serviceDate: string | null;
   orgName: string | null;
-  videos: { label: string; proxyUrl: string }[];
+  beforePhotos: ProofMedia[];
+  afterPhotos: ProofMedia[];
+  videos: ProofMedia[];
 }
+
+interface LightboxState {
+  items: ProofMedia[];
+  index: number;
+}
+
+// ─── Download helper ──────────────────────────────────────────────────────────
+// Fetches through the proxy (so revocation is enforced), then saves as a file.
+
+async function triggerDownload(proxyUrl: string, filename: string) {
+  try {
+    const res = await fetch(proxyUrl);
+    if (!res.ok) throw new Error('fetch failed');
+    const blob = await res.blob();
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    setTimeout(() => URL.revokeObjectURL(url), 10_000);
+  } catch {
+    // Fallback: open in new tab
+    window.open(proxyUrl, '_blank', 'noopener,noreferrer');
+  }
+}
+
+// ─── Lightbox ─────────────────────────────────────────────────────────────────
+
+function Lightbox({ state, onClose }: { state: LightboxState; onClose: () => void }) {
+  const [current, setCurrent] = useState(state.index);
+  const item = state.items[current];
+  const hasPrev = current > 0;
+  const hasNext = current < state.items.length - 1;
+
+  const prev = useCallback(() => hasPrev && setCurrent(c => c - 1), [hasPrev]);
+  const next = useCallback(() => hasNext && setCurrent(c => c + 1), [hasNext]);
+
+  useEffect(() => {
+    const handler = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+      if (e.key === 'ArrowLeft') prev();
+      if (e.key === 'ArrowRight') next();
+    };
+    window.addEventListener('keydown', handler);
+    return () => window.removeEventListener('keydown', handler);
+  }, [onClose, prev, next]);
+
+  if (!item) return null;
+
+  return (
+    <div
+      className="fixed inset-0 z-50 bg-black/90 flex items-center justify-center"
+      onClick={onClose}
+    >
+      {/* Close */}
+      <button
+        className="absolute top-4 right-4 text-white/80 hover:text-white p-2 rounded-full bg-black/40"
+        onClick={onClose}
+      >
+        <X className="h-6 w-6" />
+      </button>
+
+      {/* Label */}
+      <span className="absolute top-4 left-4 text-white/70 text-sm font-medium">
+        {item.label} · {current + 1} / {state.items.length}
+      </span>
+
+      {/* Prev */}
+      {hasPrev && (
+        <button
+          className="absolute left-3 text-white/80 hover:text-white p-3 rounded-full bg-black/40"
+          onClick={e => { e.stopPropagation(); prev(); }}
+        >
+          <ChevronLeft className="h-6 w-6" />
+        </button>
+      )}
+
+      {/* Image */}
+      <img
+        src={item.proxyUrl}
+        alt={item.label}
+        className="max-h-[85vh] max-w-[92vw] object-contain rounded-lg shadow-2xl"
+        onClick={e => e.stopPropagation()}
+      />
+
+      {/* Next */}
+      {hasNext && (
+        <button
+          className="absolute right-3 text-white/80 hover:text-white p-3 rounded-full bg-black/40"
+          onClick={e => { e.stopPropagation(); next(); }}
+        >
+          <ChevronRight className="h-6 w-6" />
+        </button>
+      )}
+
+      {/* Download */}
+      <button
+        className="absolute bottom-4 right-4 flex items-center gap-2 text-white/80 hover:text-white text-sm px-3 py-2 rounded-full bg-black/40 hover:bg-black/60 transition-colors"
+        onClick={e => { e.stopPropagation(); triggerDownload(item.proxyUrl, `${item.label}.jpg`); }}
+      >
+        <Download className="h-4 w-4" />
+        Download
+      </button>
+    </div>
+  );
+}
+
+// ─── Photo grid section ───────────────────────────────────────────────────────
+
+function PhotoGrid({
+  title,
+  items,
+  onOpenLightbox,
+}: {
+  title: string;
+  items: ProofMedia[];
+  onOpenLightbox: (items: ProofMedia[], index: number) => void;
+}) {
+  if (items.length === 0) return null;
+  return (
+    <section>
+      <h2 className="text-xs font-semibold text-gray-500 uppercase tracking-widest px-1 mb-2">{title}</h2>
+      <div className="grid grid-cols-2 gap-2">
+        {items.map((item, i) => (
+          <div
+            key={i}
+            className="relative group cursor-pointer rounded-xl overflow-hidden border border-gray-200 bg-gray-100 aspect-[4/3]"
+            onClick={() => onOpenLightbox(items, i)}
+          >
+            <img
+              src={item.proxyUrl}
+              alt={item.label}
+              className="w-full h-full object-cover transition-transform duration-200 group-hover:scale-[1.03]"
+              loading="lazy"
+            />
+            <div className="absolute inset-0 bg-black/0 group-hover:bg-black/10 transition-colors" />
+            {/* Download button on hover */}
+            <button
+              className="absolute bottom-1.5 right-1.5 opacity-0 group-hover:opacity-100 transition-opacity bg-black/50 text-white rounded-full p-1.5"
+              onClick={e => {
+                e.stopPropagation();
+                triggerDownload(item.proxyUrl, `${item.label}.jpg`);
+              }}
+              title="Download"
+            >
+              <Download className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        ))}
+      </div>
+    </section>
+  );
+}
+
+// ─── Main component ───────────────────────────────────────────────────────────
 
 export default function ProofPage() {
   const params = useParams<{ token: string }>();
@@ -21,16 +191,23 @@ export default function ProofPage() {
   const [error, setError] = useState<string | null>(null);
   const [revoked, setRevoked] = useState(false);
   const [loading, setLoading] = useState(true);
+  const [lightbox, setLightbox] = useState<LightboxState | null>(null);
 
   useEffect(() => {
     const token = params.token;
     if (!token) { setError('Invalid link'); setLoading(false); return; }
     fetch(`/api/proof/${token}`)
-      .then(async (res) => {
+      .then(async res => {
         if (res.status === 410) { setRevoked(true); return; }
         if (!res.ok) { setError('Proof not found'); return; }
-        const d = await res.json();
-        setData(d);
+        const d = await res.json() as ProofData;
+        // Normalize: older API responses may not have the photo arrays
+        setData({
+          ...d,
+          beforePhotos: d.beforePhotos ?? [],
+          afterPhotos: d.afterPhotos ?? [],
+          videos: d.videos ?? [],
+        });
       })
       .catch(() => setError('Failed to load proof'))
       .finally(() => setLoading(false));
@@ -51,7 +228,7 @@ export default function ProofPage() {
           <ShieldOff className="mx-auto h-12 w-12 text-gray-400 mb-4" />
           <h1 className="text-xl font-semibold text-gray-900 mb-2">Proof unavailable</h1>
           <p className="text-sm text-gray-500">
-            Access to this video proof has been revoked by the property manager.
+            Access to this proof has been revoked by the property manager.
           </p>
         </div>
       </div>
@@ -72,94 +249,125 @@ export default function ProofPage() {
     );
   }
 
-  return (
-    <div className="min-h-screen bg-gray-50 py-10 px-4">
-      <div className="max-w-lg mx-auto space-y-6">
+  const hasAfterContent = data.afterPhotos.length > 0 || data.videos.length > 0;
 
-        {/* HASI branding header */}
-        <div className="flex items-center gap-2 mb-2">
+  return (
+    <div className="min-h-screen bg-gray-50 py-8 px-4">
+      {lightbox && (
+        <Lightbox state={lightbox} onClose={() => setLightbox(null)} />
+      )}
+
+      <div className="max-w-lg mx-auto space-y-5">
+
+        {/* Header */}
+        <div className="flex items-center gap-2">
           <span className="font-bold text-lg text-blue-700 tracking-tight">HASI</span>
-          <span className="text-gray-400 text-sm">· Video Proof</span>
+          <span className="text-gray-400 text-sm">· Completion Proof</span>
         </div>
 
         {/* Job metadata card */}
-        <div className="bg-white rounded-xl shadow-sm border p-5 space-y-3">
-          <h1 className="text-base font-semibold text-gray-900">Completion Video Proof</h1>
-          <div className="grid grid-cols-1 gap-2">
-            <div className="flex items-start gap-2 text-sm">
-              <Hash className="h-4 w-4 text-gray-400 mt-0.5 shrink-0" />
-              <span className="text-gray-700">
-                <span className="font-medium">Job:</span> {data.assignmentNumber}
-              </span>
+        <div className="bg-white rounded-xl shadow-sm border p-5 space-y-2.5">
+          <h1 className="text-base font-semibold text-gray-900">Job Completion Record</h1>
+          <div className="space-y-2">
+            <div className="flex items-center gap-2 text-sm">
+              <Hash className="h-4 w-4 text-gray-400 shrink-0" />
+              <span className="text-gray-700"><span className="font-medium">Job:</span> {data.assignmentNumber}</span>
             </div>
-            <div className="flex items-start gap-2 text-sm">
-              <Building2 className="h-4 w-4 text-gray-400 mt-0.5 shrink-0" />
-              <span className="text-gray-700">
-                <span className="font-medium">Property:</span> {data.propertyName}
-              </span>
+            <div className="flex items-center gap-2 text-sm">
+              <Building2 className="h-4 w-4 text-gray-400 shrink-0" />
+              <span className="text-gray-700"><span className="font-medium">Property:</span> {data.propertyName}</span>
             </div>
             {data.orgName && (
-              <div className="flex items-start gap-2 text-sm">
-                <Building2 className="h-4 w-4 text-gray-400 mt-0.5 shrink-0" />
-                <span className="text-gray-700">
-                  <span className="font-medium">Organization:</span> {data.orgName}
-                </span>
+              <div className="flex items-center gap-2 text-sm">
+                <Building2 className="h-4 w-4 text-gray-400 shrink-0" />
+                <span className="text-gray-700"><span className="font-medium">Organization:</span> {data.orgName}</span>
               </div>
             )}
             {data.serviceDate && (
-              <div className="flex items-start gap-2 text-sm">
-                <CalendarDays className="h-4 w-4 text-gray-400 mt-0.5 shrink-0" />
-                <span className="text-gray-700">
-                  <span className="font-medium">Completed:</span> {data.serviceDate}
-                </span>
+              <div className="flex items-center gap-2 text-sm">
+                <CalendarDays className="h-4 w-4 text-gray-400 shrink-0" />
+                <span className="text-gray-700"><span className="font-medium">Completed:</span> {data.serviceDate}</span>
               </div>
             )}
           </div>
         </div>
 
-        {/* Videos */}
-        {data.videos.length === 0 ? (
-          <div className="bg-white rounded-xl shadow-sm border p-6 text-center">
-            <PlayCircle className="mx-auto h-10 w-10 text-gray-300 mb-3" />
-            <p className="text-sm text-gray-500">No videos are attached to this proof.</p>
-          </div>
-        ) : (
-          <div className="space-y-3">
-            <p className="text-xs font-medium text-gray-500 uppercase tracking-wide px-1">
-              {data.videos.length} {data.videos.length === 1 ? 'video' : 'videos'}
-            </p>
-            {data.videos.map((v, i) => (
-              <div key={i} className="bg-white rounded-xl shadow-sm border overflow-hidden">
-                {/* Inline video player — proxy URL checks revocation on every access */}
-                <video
-                  className="w-full aspect-video bg-black"
-                  controls
-                  preload="metadata"
-                  src={v.proxyUrl}
-                >
-                  Your browser does not support the video element.
-                </video>
-                <div className="px-4 py-3 flex items-center gap-2">
-                  <PlayCircle className="h-4 w-4 text-blue-600 shrink-0" />
-                  <span className="text-sm font-medium text-gray-800">{v.label}</span>
-                  <a
-                    href={v.proxyUrl}
-                    className="ml-auto text-xs text-blue-600 underline"
-                    target="_blank"
-                    rel="noopener noreferrer"
-                  >
-                    Open
-                  </a>
-                </div>
-              </div>
-            ))}
+        {/* Before photos */}
+        {data.beforePhotos.length > 0 && (
+          <div className="bg-white rounded-xl shadow-sm border p-4 space-y-3">
+            <PhotoGrid
+              title="Before"
+              items={data.beforePhotos}
+              onOpenLightbox={(items, i) => setLightbox({ items, index: i })}
+            />
           </div>
         )}
 
-        {/* Footer */}
-        <p className="text-center text-xs text-gray-400 pb-4">
-          Provided by HASI Aruba · hasiaruba.com
-        </p>
+        {/* After: photos + videos */}
+        {hasAfterContent && (
+          <div className="bg-white rounded-xl shadow-sm border p-4 space-y-4">
+            {data.afterPhotos.length > 0 && (
+              <PhotoGrid
+                title="After"
+                items={data.afterPhotos}
+                onOpenLightbox={(items, i) => setLightbox({ items, index: i })}
+              />
+            )}
+
+            {data.videos.length > 0 && (
+              <section>
+                <h2 className="text-xs font-semibold text-gray-500 uppercase tracking-widest px-1 mb-2">
+                  {data.afterPhotos.length > 0 ? 'Videos' : 'After — Videos'}
+                </h2>
+                <div className="space-y-3">
+                  {data.videos.map((v, i) => (
+                    <div key={i} className="rounded-xl overflow-hidden border border-gray-200">
+                      <video
+                        className="w-full aspect-video bg-black"
+                        controls
+                        preload="metadata"
+                        src={v.proxyUrl}
+                      >
+                        Your browser does not support video playback.
+                      </video>
+                      <div className="px-3 py-2.5 flex items-center gap-2 bg-gray-50">
+                        <PlayCircle className="h-4 w-4 text-blue-600 shrink-0" />
+                        <span className="text-sm font-medium text-gray-800 flex-1">{v.label}</span>
+                        <button
+                          onClick={() => triggerDownload(v.proxyUrl, `${v.label}.mp4`)}
+                          className="flex items-center gap-1 text-xs text-blue-600 hover:text-blue-800 transition-colors"
+                        >
+                          <Download className="h-3.5 w-3.5" />
+                          Download
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </section>
+            )}
+          </div>
+        )}
+
+        {/* Empty state — nothing at all */}
+        {data.beforePhotos.length === 0 && !hasAfterContent && (
+          <div className="bg-white rounded-xl shadow-sm border p-8 text-center">
+            <ImageIcon className="mx-auto h-10 w-10 text-gray-300 mb-3" />
+            <p className="text-sm text-gray-500">No media is attached to this proof.</p>
+          </div>
+        )}
+
+        {/* Footer attribution */}
+        <div className="rounded-xl border border-blue-100 bg-blue-50 px-4 py-3 text-center space-y-1">
+          <p className="text-xs font-semibold text-blue-700">
+            Coordinated through Hasi Aruba · <a href="https://hasiaruba.com" className="underline" target="_blank" rel="noopener noreferrer">hasiaruba.com</a>
+          </p>
+          <p className="text-[11px] text-blue-600/70 leading-snug">
+            Hasi Aruba is a service marketplace platform. It is not responsible for the quality,
+            execution, or outcome of the work performed by the service provider.
+          </p>
+        </div>
+
       </div>
     </div>
   );
