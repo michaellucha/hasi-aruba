@@ -4,7 +4,7 @@
  */
 import { db, serviceCategoriesTable, arubaAreasTable, adminAccountsTable, platformSettingsTable, pricingTiersTable, directClientOrganizationsTable, directAssignmentSequenceTable, directAssignmentsTable, directEligibleJobsTable, directInvoiceJobsTable, directInvoicesTable, providerInvoiceTemplatesTable, providerProfilesTable, luchaPropertiesTable, luchaPropertyCredentialsTable, orgAccountsTable } from "@workspace/db";
 import { eq, and, isNull, inArray, sql, count } from "drizzle-orm";
-import { createHash, randomUUID } from "crypto";
+import { createHash, randomBytes, randomUUID } from "crypto";
 import { logger } from "./lib/logger";
 import { encryptCredential } from "./lib/credential-crypto";
 
@@ -755,6 +755,28 @@ async function runSchemaMigrations(): Promise<void> {
   `);
   await db.execute(sql`CREATE UNIQUE INDEX IF NOT EXISTS direct_proof_tokens_token_idx ON direct_proof_tokens(token)`);
   logger.info("Schema migration applied: direct_proof_tokens table");
+
+  // Backfill: create proof tokens for invoiced assignments that don't have one yet
+  // (these were invoiced before the proof token feature was introduced)
+  const invoicedWithoutToken = await db.execute<{ id: string }>(sql`
+    SELECT da.id
+    FROM direct_assignments da
+    LEFT JOIN direct_proof_tokens dpt ON dpt.assignment_id = da.id
+    WHERE da.status = 'invoiced'
+      AND dpt.id IS NULL
+  `);
+  if (invoicedWithoutToken.rows.length > 0) {
+    for (const row of invoicedWithoutToken.rows) {
+      const newToken = randomBytes(32).toString("hex");
+      const newId = randomBytes(8).toString("hex");
+      await db.execute(sql`
+        INSERT INTO direct_proof_tokens (id, assignment_id, token, created_at)
+        VALUES (${newId}, ${row.id}, ${newToken}, NOW())
+        ON CONFLICT (assignment_id) DO NOTHING
+      `);
+    }
+    logger.info(`Backfill: created proof tokens for ${invoicedWithoutToken.rows.length} invoiced assignment(s)`);
+  }
 }
 
 const SALT = process.env.PASSWORD_SALT ?? "hasi-aruba-salt";
