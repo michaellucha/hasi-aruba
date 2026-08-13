@@ -27,6 +27,7 @@ interface ProofData {
   serviceDate: string | null;
   orgName: string | null;
   providerName: string | null;
+  pdfProxyUrl: string | null;
   beforePhotos: ProofMedia[];
   afterPhotos: ProofMedia[];
   videos: ProofMedia[];
@@ -325,6 +326,19 @@ export default function ProofPage() {
               <p className="text-sm text-gray-700 whitespace-pre-wrap leading-relaxed">{data.completionDescription}</p>
             </div>
           )}
+
+          {/* PDF download */}
+          {data.pdfProxyUrl && (
+            <div className="border-t pt-3">
+              <button
+                onClick={() => triggerDownload(data.pdfProxyUrl!, `proof-${data.assignmentNumber}.pdf`)}
+                className="flex items-center gap-2 w-full justify-center rounded-lg border border-blue-200 bg-blue-50 hover:bg-blue-100 transition-colors px-4 py-2.5 text-sm font-medium text-blue-700"
+              >
+                <Download className="h-4 w-4 shrink-0" />
+                Download Proof of Work PDF
+              </button>
+            </div>
+          )}
         </div>
 
         {/* Before photos */}
@@ -392,15 +406,23 @@ export default function ProofPage() {
           </div>
         )}
 
-        {/* Footer attribution */}
-        <div className="rounded-xl border border-blue-100 bg-blue-50 px-4 py-3 text-center space-y-1">
-          <p className="text-xs font-semibold text-blue-700">
-            Coordinated through Hasi Aruba · <a href="https://hasiaruba.com" className="underline" target="_blank" rel="noopener noreferrer">hasiaruba.com</a>
+        {/* Footer — Hasi brand */}
+        <div className="rounded-xl border border-blue-200 bg-blue-700 px-5 py-4 text-center space-y-1.5">
+          <p className="text-sm font-bold text-white tracking-tight">
+            Powered by Hasi Aruba
           </p>
-          <p className="text-[11px] text-blue-600/70 leading-snug">
-            Hasi Aruba is a service marketplace platform. It is not responsible for the quality,
-            execution, or outcome of the work performed by the service provider.
+          <p className="text-xs text-blue-100 leading-snug">
+            Your trusted partner for property services across Aruba.
+            We arrange, coordinate, and oversee every job from start to finish.
           </p>
+          <a
+            href="https://hasiaruba.com"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="inline-block mt-1 text-xs font-semibold text-white underline underline-offset-2 hover:text-blue-200 transition-colors"
+          >
+            hasiaruba.com →
+          </a>
         </div>
 
       </div>

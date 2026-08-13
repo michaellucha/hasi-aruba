@@ -29,6 +29,8 @@ import {
   directClientOrganizationsTable,
   directAssignmentMediaTable,
   providerProfilesTable,
+  directInvoicesTable,
+  directInvoiceJobsTable,
 } from "@workspace/db";
 import { ObjectStorageService } from "../lib/objectStorage";
 
@@ -160,6 +162,16 @@ router.get("/:token", async (req, res) => {
 
   if (!row) { res.status(404).json({ error: "Proof not found" }); return; }
 
+  // Check whether a proof-of-work PDF exists for this assignment's invoice
+  const [invoiceRow] = await db
+    .select({ proofOfWorkPdfStorageKey: directInvoicesTable.proofOfWorkPdfStorageKey })
+    .from(directInvoiceJobsTable)
+    .innerJoin(directInvoicesTable, eq(directInvoiceJobsTable.invoiceId, directInvoicesTable.id))
+    .where(eq(directInvoiceJobsTable.assignmentId, assignmentId))
+    .limit(1);
+
+  const hasPdf = !!(invoiceRow?.proofOfWorkPdfStorageKey);
+
   // Resolve all three media lists in parallel
   const [beforePhotoUrls, afterPhotoUrls, videoUrls] = await Promise.all([
     resolveValidatedPhotoUrls(assignmentId, row.mediaJson),
@@ -193,10 +205,54 @@ router.get("/:token", async (req, res) => {
     serviceDate: row.completionDate ?? null,
     orgName: row.orgName ?? null,
     providerName: row.providerDisplayName ?? null,
+    pdfProxyUrl: hasPdf ? `/api/proof/${enc(token)}/pdf` : null,
     beforePhotos,
     afterPhotos,
     videos,
   });
+});
+
+// ── GET /api/proof/:token/pdf ─────────────────────────────────────────────────
+// Revocation-aware proof-of-work PDF proxy.
+// Validates the token, finds the finalized invoice for this assignment,
+// and streams the PDF with Content-Disposition: attachment.
+
+router.get("/:token/pdf", async (req, res) => {
+  const { token } = req.params;
+  const tokenRow = await resolveToken(token);
+
+  if (!tokenRow) { res.status(404).json({ error: "Proof not found" }); return; }
+  if (tokenRow.revokedAt) { res.status(410).json({ error: "Proof unavailable", revoked: true }); return; }
+
+  const { assignmentId } = tokenRow;
+
+  const [invoiceRow] = await db
+    .select({
+      proofOfWorkPdfStorageKey: directInvoicesTable.proofOfWorkPdfStorageKey,
+      invoiceNumber: directInvoicesTable.invoiceNumber,
+    })
+    .from(directInvoiceJobsTable)
+    .innerJoin(directInvoicesTable, eq(directInvoiceJobsTable.invoiceId, directInvoicesTable.id))
+    .where(eq(directInvoiceJobsTable.assignmentId, assignmentId))
+    .limit(1);
+
+  if (!invoiceRow?.proofOfWorkPdfStorageKey) {
+    res.status(404).json({ error: "Proof PDF not available" }); return;
+  }
+
+  try {
+    const file = await objectStorageService.getObjectEntityFile(invoiceRow.proofOfWorkPdfStorageKey);
+    const [downloaded] = await file.download();
+    const today = new Date().toISOString().slice(0, 10);
+    const filename = invoiceRow.invoiceNumber
+      ? `proof-${invoiceRow.invoiceNumber}-${today}.pdf`
+      : `proof-${today}.pdf`;
+    res.setHeader("Content-Type", "application/pdf");
+    res.setHeader("Content-Disposition", `attachment; filename="${filename}"`);
+    res.send(downloaded);
+  } catch {
+    res.status(502).json({ error: "Unable to retrieve PDF" });
+  }
 });
 
 // ── GET /api/proof/:token/photo/:section/:index ───────────────────────────────
