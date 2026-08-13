@@ -112,6 +112,11 @@ self.addEventListener('push', event => {
   };
   const badge = BADGE_BY_TYPE[data.type] ?? '/icons/badge-96.png';
 
+  // Set the OS app-icon badge so the count appears even when the app is closed
+  if ('setAppBadge' in self.navigator) {
+    self.navigator.setAppBadge().catch(() => {});
+  }
+
   event.waitUntil(
     self.registration.showNotification(data.title, {
       body: data.body,

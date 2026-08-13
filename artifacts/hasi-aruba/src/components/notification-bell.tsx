@@ -72,6 +72,16 @@ export function NotificationBell({ push }: NotificationBellProps) {
   const unreadCount = notifications.filter((n) => !n.isRead).length;
   const badgeCount = Math.min(unreadCount, 99);
 
+  // Sync unread count to the OS app-icon badge (PWA installed on Android/desktop)
+  useEffect(() => {
+    if (!('setAppBadge' in navigator)) return;
+    if (unreadCount > 0) {
+      navigator.setAppBadge(unreadCount).catch(() => {});
+    } else {
+      navigator.clearAppBadge().catch(() => {});
+    }
+  }, [unreadCount]);
+
   // Close dropdown on outside click
   useEffect(() => {
     if (!open) return;
