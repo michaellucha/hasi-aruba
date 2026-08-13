@@ -9,6 +9,7 @@ import { useEffect, useState, useCallback } from 'react';
 import {
   PlayCircle, AlertCircle, ShieldOff, CalendarDays, Building2, Hash,
   Download, X, ImageIcon, ChevronLeft, ChevronRight, UserCheck, FileText,
+  Wrench, HardHat, Home, ArrowRight,
 } from 'lucide-react';
 
 // ─── Types ────────────────────────────────────────────────────────────────────
@@ -406,23 +407,71 @@ export default function ProofPage() {
           </div>
         )}
 
-        {/* Footer — Hasi brand */}
-        <div className="rounded-xl border border-blue-200 bg-blue-700 px-5 py-4 text-center space-y-1.5">
-          <p className="text-sm font-bold text-white tracking-tight">
-            Powered by Hasi Aruba
-          </p>
-          <p className="text-xs text-blue-100 leading-snug">
-            Your trusted partner for property services across Aruba.
-            We arrange, coordinate, and oversee every job from start to finish.
-          </p>
-          <a
-            href="https://hasiaruba.com"
-            target="_blank"
-            rel="noopener noreferrer"
-            className="inline-block mt-1 text-xs font-semibold text-white underline underline-offset-2 hover:text-blue-200 transition-colors"
-          >
-            hasiaruba.com →
-          </a>
+        {/* Footer — Hasi Aruba signature card */}
+        <div className="mx-auto w-full max-w-sm">
+          <div className="bg-white rounded-2xl shadow-sm border border-gray-100 overflow-hidden">
+            {/* Teal accent line */}
+            <div className="h-[3px] bg-[#00B3C7]" />
+
+            <div className="px-6 py-7">
+              {/* Identity row */}
+              <div className="flex items-center gap-3">
+                <img
+                  src="/icons/icon-192.svg"
+                  alt="Hasi Aruba"
+                  className="w-9 h-9 rounded-lg flex-shrink-0"
+                />
+                <div>
+                  <p className="text-xs font-bold tracking-widest text-[#062647] uppercase leading-none">
+                    Hasi Aruba
+                  </p>
+                  <p className="text-[10px] font-semibold tracking-widest text-[#00B3C7] uppercase mt-0.5">
+                    Property Care · Aruba
+                  </p>
+                </div>
+              </div>
+
+              {/* Headline */}
+              <p className="mt-5 text-base font-semibold text-gray-900 leading-snug">
+                Property care you can count on.
+              </p>
+
+              {/* Body */}
+              <p className="mt-2 text-sm text-gray-500 leading-relaxed">
+                Hasi Aruba coordinates trusted local professionals, oversees maintenance and
+                repairs, and makes sure every service request is handled properly from start
+                to finish.
+              </p>
+
+              {/* Service indicators */}
+              <div className="grid grid-cols-3 gap-2 mt-5 pt-5 border-t border-gray-100">
+                {[
+                  { icon: Wrench,  label: 'Maintenance', sub: 'Coordinated' },
+                  { icon: HardHat, label: 'Repairs',     sub: 'Overseen'    },
+                  { icon: Home,    label: 'Property Care', sub: 'Handled'   },
+                ].map(({ icon: Icon, label, sub }) => (
+                  <div key={label} className="flex flex-col items-center text-center gap-1">
+                    <Icon className="h-4 w-4 text-[#00B3C7]" />
+                    <span className="text-[11px] font-semibold text-gray-800 leading-tight">{label}</span>
+                    <span className="text-[10px] text-gray-400 leading-tight">{sub}</span>
+                  </div>
+                ))}
+              </div>
+
+              {/* CTA */}
+              <div className="mt-6 flex justify-center">
+                <a
+                  href="https://hasiaruba.com"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1 text-sm font-medium text-[#084C74] hover:text-[#00B3C7] transition-colors"
+                >
+                  Discover Hasi Aruba
+                  <ArrowRight className="h-3.5 w-3.5" />
+                </a>
+              </div>
+            </div>
+          </div>
         </div>
 
       </div>
