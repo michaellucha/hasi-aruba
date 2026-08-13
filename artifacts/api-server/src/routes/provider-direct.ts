@@ -1780,14 +1780,17 @@ router.post("/invoices/:id/finalize", async (req, res) => {
   // Batch-fetch receipts so their amounts appear in the materials column and invoice total.
   const finalizeAssignmentIds = jobSnapshot.map(r => r.job.assignmentId).filter(Boolean) as string[];
   const finalizeReceiptRows = finalizeAssignmentIds.length > 0
-    ? await db.select({ assignmentId: directJobReceiptsTable.assignmentId, amountLocal: directJobReceiptsTable.amountLocal })
+    ? await db.select({ assignmentId: directJobReceiptsTable.assignmentId, amountLocal: directJobReceiptsTable.amountLocal, supplier: directJobReceiptsTable.supplier, description: directJobReceiptsTable.description })
         .from(directJobReceiptsTable)
         .where(inArray(directJobReceiptsTable.assignmentId, finalizeAssignmentIds))
     : [];
-  const finalizeReceiptsByAssignment = new Map<string, number>();
+  const finalizeReceiptsByAssignment = new Map<string, Array<{ label: string; amount: number }>>();
   for (const row of finalizeReceiptRows) {
     if (row.assignmentId) {
-      finalizeReceiptsByAssignment.set(row.assignmentId, (finalizeReceiptsByAssignment.get(row.assignmentId) ?? 0) + (row.amountLocal ?? 0));
+      const existing = finalizeReceiptsByAssignment.get(row.assignmentId) ?? [];
+      const label = row.supplier?.trim() || row.description?.trim() || "Receipt";
+      existing.push({ label, amount: row.amountLocal ?? 0 });
+      finalizeReceiptsByAssignment.set(row.assignmentId, existing);
     }
   }
 
@@ -1796,10 +1799,12 @@ router.post("/invoices/:id/finalize", async (req, res) => {
       try { return JSON.parse(r.completionBreakdownJson ?? "[]"); } catch { return []; }
     })();
     const breakdownMaterialsAmount = breakdownMaterials.reduce((s, m) => s + (m.amount ?? 0), 0);
-    const receiptsAmount = finalizeReceiptsByAssignment.get(r.job.assignmentId ?? "") ?? 0;
+    const receiptItems = finalizeReceiptsByAssignment.get(r.job.assignmentId ?? "") ?? [];
+    const receiptsAmount = receiptItems.reduce((s, i) => s + i.amount, 0);
     const materialsAmount = breakdownMaterialsAmount + receiptsAmount;
     // Labour = approvedAmount minus breakdown materials only; receipts are added on top.
     const labourAmount = Math.max(0, r.job.approvedAmount - breakdownMaterialsAmount);
+    const allMaterials = [...breakdownMaterials, ...receiptItems];
     return {
       assignmentNumber: r.assignmentNumber ?? "",
       propertyName: r.propertyName ?? "",
@@ -1809,7 +1814,7 @@ router.post("/invoices/:id/finalize", async (req, res) => {
       labourAmount,
       materialsAmount,
       amount: labourAmount + materialsAmount,
-      materials: breakdownMaterials.length > 0 ? breakdownMaterials : undefined,
+      materials: allMaterials.length > 0 ? allMaterials : undefined,
     };
   });
   const labourSubtotal = lineItems.reduce((s, l) => s + l.labourAmount, 0);
@@ -2257,14 +2262,17 @@ router.post("/invoices/:id/regenerate-pdf", async (req, res) => {
   // Build line items — batch-fetch receipts so their amounts are included in totals
   const regenAssignmentIds = jobSnapshot.map(r => r.job.assignmentId).filter(Boolean) as string[];
   const regenReceiptRows = regenAssignmentIds.length > 0
-    ? await db.select({ assignmentId: directJobReceiptsTable.assignmentId, amountLocal: directJobReceiptsTable.amountLocal })
+    ? await db.select({ assignmentId: directJobReceiptsTable.assignmentId, amountLocal: directJobReceiptsTable.amountLocal, supplier: directJobReceiptsTable.supplier, description: directJobReceiptsTable.description })
         .from(directJobReceiptsTable)
         .where(inArray(directJobReceiptsTable.assignmentId, regenAssignmentIds))
     : [];
-  const regenReceiptsByAssignment = new Map<string, number>();
+  const regenReceiptsByAssignment = new Map<string, Array<{ label: string; amount: number }>>();
   for (const row of regenReceiptRows) {
     if (row.assignmentId) {
-      regenReceiptsByAssignment.set(row.assignmentId, (regenReceiptsByAssignment.get(row.assignmentId) ?? 0) + (row.amountLocal ?? 0));
+      const existing = regenReceiptsByAssignment.get(row.assignmentId) ?? [];
+      const label = row.supplier?.trim() || row.description?.trim() || "Receipt";
+      existing.push({ label, amount: row.amountLocal ?? 0 });
+      regenReceiptsByAssignment.set(row.assignmentId, existing);
     }
   }
 
@@ -2273,9 +2281,11 @@ router.post("/invoices/:id/regenerate-pdf", async (req, res) => {
       try { return JSON.parse(r.completionBreakdownJson ?? "[]"); } catch { return []; }
     })();
     const breakdownMaterialsAmount = breakdownMaterials.reduce((s, m) => s + (m.amount ?? 0), 0);
-    const receiptsAmount = regenReceiptsByAssignment.get(r.job.assignmentId ?? "") ?? 0;
+    const receiptItems = regenReceiptsByAssignment.get(r.job.assignmentId ?? "") ?? [];
+    const receiptsAmount = receiptItems.reduce((s, i) => s + i.amount, 0);
     const materialsAmount = breakdownMaterialsAmount + receiptsAmount;
     const labourAmount = Math.max(0, r.job.approvedAmount - breakdownMaterialsAmount);
+    const allMaterials = [...breakdownMaterials, ...receiptItems];
     return {
       assignmentNumber: r.assignmentNumber ?? "",
       propertyName: r.propertyName ?? "",
@@ -2285,7 +2295,7 @@ router.post("/invoices/:id/regenerate-pdf", async (req, res) => {
       labourAmount,
       materialsAmount,
       amount: labourAmount + materialsAmount,
-      materials: breakdownMaterials.length > 0 ? breakdownMaterials : undefined,
+      materials: allMaterials.length > 0 ? allMaterials : undefined,
     };
   });
   const regenLabourSubtotal = lineItems.reduce((s, l) => s + l.labourAmount, 0);
@@ -2710,6 +2720,64 @@ const RECEIPT_ALLOWED_MIME_TYPES = new Set([
 ]);
 const RECEIPT_LOCKED_STATUSES = ["admin_approved", "ready_for_invoice", "invoiced"];
 const RECEIPT_MAX_BYTES = 10 * 1024 * 1024; // 10 MB
+
+// POST /api/provider/direct/receipts/parse
+// Analyze an uploaded receipt image with AI to extract supplier, amount, date, description.
+// Always responds 200 — returns nulls on failure so the form still opens normally.
+router.post("/receipts/parse", requireAuth, async (req, res) => {
+  const { uploadTokenId } = req.body as { uploadTokenId?: string };
+  const empty = { supplier: null, amountLocal: null, currency: null, receiptDate: null, description: null };
+  if (!uploadTokenId?.trim()) { res.json(empty); return; }
+
+  const [token] = await db.select()
+    .from(mediaUploadTokensTable)
+    .where(eq(mediaUploadTokensTable.id, uploadTokenId.trim()))
+    .limit(1);
+
+  // Only image MIME types are supported by vision; PDFs fall through immediately
+  if (!token || !token.contentType.startsWith("image/")) {
+    res.json(empty); return;
+  }
+
+  try {
+    const normalized = objectStorageService.normalizeObjectEntityPath(token.objectPath);
+    const file = await objectStorageService.getObjectEntityFile(normalized);
+    const [rawBuffer] = await file.download();
+    const b64 = (rawBuffer as Buffer).toString("base64");
+    const dataUrl = `data:${token.contentType};base64,${b64}`;
+
+    const { default: OpenAI } = await import("openai");
+    const client = new OpenAI({ apiKey: process.env.OPENAI_API_KEY });
+
+    const response = await client.chat.completions.create({
+      model: "gpt-5.6-luna",
+      max_completion_tokens: 256,
+      messages: [{
+        role: "user",
+        content: [
+          {
+            type: "text",
+            text: `Extract receipt details and respond ONLY with a JSON object — no markdown, no explanation.\nFields:\n- supplier: store or vendor name (string or null)\n- amountLocal: total amount as a number like 26.30 (number or null)\n- currency: currency code like AWG or USD (string or null)\n- receiptDate: date as YYYY-MM-DD (string or null)\n- description: brief description of what was purchased, max 100 chars (string or null)\nExample: {"supplier":"Home Depot","amountLocal":45.99,"currency":"AWG","receiptDate":"2026-08-12","description":"Plumbing supplies"}`,
+          },
+          { type: "image_url", image_url: { url: dataUrl, detail: "low" } },
+        ],
+      }],
+    });
+
+    const raw = response.choices[0]?.message?.content ?? "{}";
+    const parsed = JSON.parse(raw.replace(/```json\n?|\n?```/g, "").trim());
+    res.json({
+      supplier:     typeof parsed.supplier     === "string" ? parsed.supplier.slice(0, 255)     : null,
+      amountLocal:  typeof parsed.amountLocal  === "number" ? parsed.amountLocal                 : null,
+      currency:     typeof parsed.currency     === "string" ? parsed.currency.slice(0, 10)       : null,
+      receiptDate:  typeof parsed.receiptDate  === "string" && /^\d{4}-\d{2}-\d{2}$/.test(parsed.receiptDate) ? parsed.receiptDate : null,
+      description:  typeof parsed.description  === "string" ? parsed.description.slice(0, 100)   : null,
+    });
+  } catch (err) {
+    console.warn("Receipt parse: AI extraction failed", err);
+    res.json(empty);
+  }
+});
 
 // POST /api/provider/direct/receipts/upload-url
 // Returns a presigned PUT URL + token for a receipt file (image or PDF).

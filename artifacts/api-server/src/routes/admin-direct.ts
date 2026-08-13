@@ -2477,14 +2477,17 @@ router.post("/invoices/:id/finalize", async (req, res) => {
   // previously shown only as proof attachments, not included in financial totals.
   const adminFinalizeAssignmentIds = jobSnapshot.map(r => r.job.assignmentId).filter(Boolean) as string[];
   const adminFinalizeReceiptRows = adminFinalizeAssignmentIds.length > 0
-    ? await db.select({ assignmentId: directJobReceiptsTable.assignmentId, amountLocal: directJobReceiptsTable.amountLocal })
+    ? await db.select({ assignmentId: directJobReceiptsTable.assignmentId, amountLocal: directJobReceiptsTable.amountLocal, supplier: directJobReceiptsTable.supplier, description: directJobReceiptsTable.description })
         .from(directJobReceiptsTable)
         .where(inArray(directJobReceiptsTable.assignmentId, adminFinalizeAssignmentIds))
     : [];
-  const adminFinalizeReceiptsByAssignment = new Map<string, number>();
+  const adminFinalizeReceiptsByAssignment = new Map<string, Array<{ label: string; amount: number }>>();
   for (const row of adminFinalizeReceiptRows) {
     if (row.assignmentId) {
-      adminFinalizeReceiptsByAssignment.set(row.assignmentId, (adminFinalizeReceiptsByAssignment.get(row.assignmentId) ?? 0) + (row.amountLocal ?? 0));
+      const existing = adminFinalizeReceiptsByAssignment.get(row.assignmentId) ?? [];
+      const label = row.supplier?.trim() || row.description?.trim() || "Receipt";
+      existing.push({ label, amount: row.amountLocal ?? 0 });
+      adminFinalizeReceiptsByAssignment.set(row.assignmentId, existing);
     }
   }
 
@@ -2493,10 +2496,12 @@ router.post("/invoices/:id/finalize", async (req, res) => {
       try { return JSON.parse(r.completionBreakdownJson ?? "[]"); } catch { return []; }
     })();
     const breakdownMaterialsAmount = breakdownMaterials.reduce((s, m) => s + (m.amount ?? 0), 0);
-    const receiptsAmount = adminFinalizeReceiptsByAssignment.get(r.job.assignmentId ?? "") ?? 0;
+    const receiptItems = adminFinalizeReceiptsByAssignment.get(r.job.assignmentId ?? "") ?? [];
+    const receiptsAmount = receiptItems.reduce((s, i) => s + i.amount, 0);
     const materialsAmount = breakdownMaterialsAmount + receiptsAmount;
     // Labour = approvedAmount minus breakdown materials only; receipts are added on top.
     const labourAmount = Math.max(0, r.job.approvedAmount - breakdownMaterialsAmount);
+    const allMaterials = [...breakdownMaterials, ...receiptItems];
     return {
       assignmentNumber: r.assignmentNumber ?? "",
       propertyName: r.propertyName ?? "",
@@ -2506,7 +2511,7 @@ router.post("/invoices/:id/finalize", async (req, res) => {
       labourAmount,
       materialsAmount,
       amount: labourAmount + materialsAmount,
-      materials: breakdownMaterials.length > 0 ? breakdownMaterials : undefined,
+      materials: allMaterials.length > 0 ? allMaterials : undefined,
     };
   });
   const adminFinalizeLabourSubtotal = adminFinalizeLineItems.reduce((s, l) => s + l.labourAmount, 0);
@@ -2817,14 +2822,17 @@ router.post("/invoices/:id/regenerate-pdf", async (req, res) => {
   // Build line items — batch-fetch receipts so their amounts are included in totals
   const regenAssignmentIds = jobSnapshot.map(r => r.job.assignmentId).filter(Boolean) as string[];
   const regenReceiptRows = regenAssignmentIds.length > 0
-    ? await db.select({ assignmentId: directJobReceiptsTable.assignmentId, amountLocal: directJobReceiptsTable.amountLocal })
+    ? await db.select({ assignmentId: directJobReceiptsTable.assignmentId, amountLocal: directJobReceiptsTable.amountLocal, supplier: directJobReceiptsTable.supplier, description: directJobReceiptsTable.description })
         .from(directJobReceiptsTable)
         .where(inArray(directJobReceiptsTable.assignmentId, regenAssignmentIds))
     : [];
-  const regenReceiptsByAssignment = new Map<string, number>();
+  const regenReceiptsByAssignment = new Map<string, Array<{ label: string; amount: number }>>();
   for (const row of regenReceiptRows) {
     if (row.assignmentId) {
-      regenReceiptsByAssignment.set(row.assignmentId, (regenReceiptsByAssignment.get(row.assignmentId) ?? 0) + (row.amountLocal ?? 0));
+      const existing = regenReceiptsByAssignment.get(row.assignmentId) ?? [];
+      const label = row.supplier?.trim() || row.description?.trim() || "Receipt";
+      existing.push({ label, amount: row.amountLocal ?? 0 });
+      regenReceiptsByAssignment.set(row.assignmentId, existing);
     }
   }
 
@@ -2833,9 +2841,11 @@ router.post("/invoices/:id/regenerate-pdf", async (req, res) => {
       try { return JSON.parse(r.completionBreakdownJson ?? "[]"); } catch { return []; }
     })();
     const breakdownMaterialsAmount = breakdownMaterials.reduce((s, m) => s + (m.amount ?? 0), 0);
-    const receiptsAmount = regenReceiptsByAssignment.get(r.job.assignmentId ?? "") ?? 0;
+    const receiptItems = regenReceiptsByAssignment.get(r.job.assignmentId ?? "") ?? [];
+    const receiptsAmount = receiptItems.reduce((s, i) => s + i.amount, 0);
     const materialsAmount = breakdownMaterialsAmount + receiptsAmount;
     const labourAmount = Math.max(0, r.job.approvedAmount - breakdownMaterialsAmount);
+    const allMaterials = [...breakdownMaterials, ...receiptItems];
     return {
       assignmentNumber: r.assignmentNumber ?? "",
       propertyName: r.propertyName ?? "",
@@ -2845,7 +2855,7 @@ router.post("/invoices/:id/regenerate-pdf", async (req, res) => {
       labourAmount,
       materialsAmount,
       amount: labourAmount + materialsAmount,
-      materials: breakdownMaterials.length > 0 ? breakdownMaterials : undefined,
+      materials: allMaterials.length > 0 ? allMaterials : undefined,
     };
   });
   const regenLabourSubtotal = lineItems.reduce((s, l) => s + l.labourAmount, 0);

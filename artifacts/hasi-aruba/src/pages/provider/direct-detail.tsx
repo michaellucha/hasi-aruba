@@ -361,6 +361,7 @@ export default function ProviderDirectDetailPage() {
   const [receipts, setReceipts] = useState<Receipt[]>([]);
   const [receiptsLocked, setReceiptsLocked] = useState(false);
   const [receiptUploading, setReceiptUploading] = useState(false);
+  const [receiptParsing, setReceiptParsing] = useState(false);
   const [receiptUploadForm, setReceiptUploadForm] = useState<{
     tokenId: string;
     localPreviewUrl: string | null;
@@ -467,7 +468,7 @@ export default function ProviderDirectDetailPage() {
       const { uploadURL, uploadTokenId } = await metaRes.json() as { uploadURL: string; uploadTokenId: string };
       const putRes = await fetch(uploadURL, { method: 'PUT', headers: { 'Content-Type': file.type }, body: file });
       if (!putRes.ok) { toast({ title: 'Upload failed', variant: 'destructive' }); return; }
-      setReceiptUploadForm({
+      const initialForm = {
         tokenId: uploadTokenId,
         localPreviewUrl: file.type.startsWith('image/') ? URL.createObjectURL(file) : null,
         mimeType: file.type,
@@ -477,7 +478,32 @@ export default function ProviderDirectDetailPage() {
         amountLocal: '',
         currency: 'AWG',
         description: '',
-      });
+      };
+      setReceiptUploadForm(initialForm);
+
+      // Fire-and-forget AI parse for image receipts — pre-fills form fields, provider reviews before saving
+      if (file.type.startsWith('image/')) {
+        setReceiptParsing(true);
+        fetch('/api/provider/direct/receipts/parse', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', ...authHeader() },
+          body: JSON.stringify({ uploadTokenId }),
+        })
+          .then(r => r.ok ? r.json() : null)
+          .then((parsed: { supplier: string | null; amountLocal: number | null; currency: string | null; receiptDate: string | null; description: string | null } | null) => {
+            if (!parsed) return;
+            setReceiptUploadForm(f => f ? {
+              ...f,
+              supplier: parsed.supplier ?? f.supplier,
+              amountLocal: parsed.amountLocal != null ? String(parsed.amountLocal) : f.amountLocal,
+              currency: parsed.currency ?? f.currency,
+              receiptDate: parsed.receiptDate ?? f.receiptDate,
+              description: parsed.description ?? f.description,
+            } : f);
+          })
+          .catch(() => { /* non-fatal — form stays with empty fields */ })
+          .finally(() => setReceiptParsing(false));
+      }
     } catch {
       toast({ title: 'Upload failed', variant: 'destructive' });
     } finally {
@@ -1573,7 +1599,14 @@ export default function ProviderDirectDetailPage() {
                         )}
                         <div className="flex-1 min-w-0">
                           <p className="text-xs font-medium truncate">{receiptUploadForm.fileName}</p>
-                          <p className="text-xs text-muted-foreground">Add optional details below</p>
+                          {receiptParsing ? (
+                            <p className="text-xs text-muted-foreground flex items-center gap-1">
+                              <Loader2 className="h-3 w-3 animate-spin" />
+                              Reading receipt…
+                            </p>
+                          ) : (
+                            <p className="text-xs text-muted-foreground">Review and adjust details below</p>
+                          )}
                         </div>
                       </div>
                       <div className="grid grid-cols-2 gap-2">
