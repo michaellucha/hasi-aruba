@@ -28,6 +28,7 @@ import {
   directAssignmentsTable,
   directClientOrganizationsTable,
   directAssignmentMediaTable,
+  providerProfilesTable,
 } from "@workspace/db";
 import { ObjectStorageService } from "../lib/objectStorage";
 
@@ -131,20 +132,28 @@ router.get("/:token", async (req, res) => {
 
   const { assignmentId } = tokenRow;
 
-  // Load assignment + org (non-sensitive fields only)
+  // Load assignment + org + provider (non-sensitive fields only)
   const [row] = await db
     .select({
       assignmentNumber: directAssignmentsTable.assignmentNumber,
       propertyName: directAssignmentsTable.propertyName,
+      title: directAssignmentsTable.title,
+      description: directAssignmentsTable.description,
       completionDate: directAssignmentsTable.completionDate,
+      completionDescription: directAssignmentsTable.completionDescription,
       mediaJson: directAssignmentsTable.mediaJson,
       completionImagesJson: directAssignmentsTable.completionImagesJson,
       orgName: directClientOrganizationsTable.name,
+      providerDisplayName: providerProfilesTable.displayName,
     })
     .from(directAssignmentsTable)
     .leftJoin(
       directClientOrganizationsTable,
       eq(directAssignmentsTable.clientOrgId, directClientOrganizationsTable.id),
+    )
+    .leftJoin(
+      providerProfilesTable,
+      eq(directAssignmentsTable.assignedProviderId, providerProfilesTable.id),
     )
     .where(eq(directAssignmentsTable.id, assignmentId))
     .limit(1);
@@ -178,8 +187,12 @@ router.get("/:token", async (req, res) => {
   res.json({
     assignmentNumber: row.assignmentNumber,
     propertyName: row.propertyName,
+    title: row.title ?? null,
+    description: row.description ?? null,
+    completionDescription: row.completionDescription ?? null,
     serviceDate: row.completionDate ?? null,
     orgName: row.orgName ?? null,
+    providerName: row.providerDisplayName ?? null,
     beforePhotos,
     afterPhotos,
     videos,

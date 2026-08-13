@@ -43,6 +43,7 @@ import {
   directInvoiceJobsTable,
   directAssignmentMediaTable,
   mediaUploadTokensTable,
+  directProofTokensTable,
 } from "@workspace/db";
 import { eq, desc, and, sql, ilike, or, inArray, sum, count, isNotNull, isNull } from "drizzle-orm";
 import { requireOrgAuth, type AuthenticatedRequest } from "../lib/auth";
@@ -670,10 +671,22 @@ router.get("/assignments/:id", requireOrgAuth(), async (req, res) => {
     luchaProperty = lp ?? null;
   }
 
+  // Fetch proof token — return the public proof page URL if active, null if absent/revoked
+  const [proofTokenRow] = await db
+    .select({ token: directProofTokensTable.token, revokedAt: directProofTokensTable.revokedAt })
+    .from(directProofTokensTable)
+    .where(eq(directProofTokensTable.assignmentId, row.assignment.id))
+    .limit(1);
+
+  const proofPageUrl = (proofTokenRow && !proofTokenRow.revokedAt)
+    ? `${process.env.PUBLIC_APP_URL ?? "https://hasiaruba.com"}/proof/${proofTokenRow.token}`
+    : null;
+
   res.json({
     ...toOrgSafeAssignment(row.assignment),
     conversationId: row.conversationId ?? null,
     luchaProperty,
+    proofPageUrl,
   });
 });
 

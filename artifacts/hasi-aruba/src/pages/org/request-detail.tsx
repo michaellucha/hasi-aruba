@@ -12,7 +12,7 @@ import { Input } from '@/components/ui/input';
 import {
   Loader2, ArrowLeft, Clock, Building2, AlertCircle,
   MessageSquare, Send, CheckCircle2, MapPin, Calendar,
-  User, Phone, FileText, Image as ImageIcon,
+  User, Phone, FileText, Image as ImageIcon, ExternalLink,
 } from 'lucide-react';
 import { format, formatDistanceToNow } from 'date-fns';
 
@@ -43,6 +43,7 @@ interface OrgAssignment {
   completionSubmittedAt: string | null;
   conversationId: string | null;
   categoryId: string | null;
+  proofPageUrl: string | null;
 }
 
 /** Shape from serializeMessage — no senderName field */
@@ -342,22 +343,36 @@ export default function OrgRequestDetailPage() {
           </Card>
         )}
 
-        {/* Completion info */}
-        {isCompleted && (assignment.completionDescription || assignment.completionDate) && (
+        {/* Completion info + proof link */}
+        {isCompleted && (assignment.completionDescription || assignment.completionDate || assignment.proofPageUrl) && (
           <Card>
-            <CardContent className="p-4 flex items-start gap-3">
-              <CheckCircle2 className="h-5 w-5 text-green-600 shrink-0 mt-0.5" />
-              <div>
-                <div className="font-semibold text-sm text-green-700">Work completed</div>
-                {assignment.completionDescription && (
-                  <p className="text-sm mt-1">{assignment.completionDescription}</p>
-                )}
-                {assignment.completionDate && (
-                  <p className="text-xs text-muted-foreground mt-1">
-                    {format(new Date(assignment.completionDate), 'MMM d, yyyy')}
-                  </p>
-                )}
+            <CardContent className="p-4 space-y-3">
+              <div className="flex items-start gap-3">
+                <CheckCircle2 className="h-5 w-5 text-green-600 shrink-0 mt-0.5" />
+                <div>
+                  <div className="font-semibold text-sm text-green-700">Work completed</div>
+                  {assignment.completionDescription && (
+                    <p className="text-sm mt-1">{assignment.completionDescription}</p>
+                  )}
+                  {assignment.completionDate && (
+                    <p className="text-xs text-muted-foreground mt-1">
+                      {format(new Date(assignment.completionDate), 'MMM d, yyyy')}
+                    </p>
+                  )}
+                </div>
               </div>
+              {assignment.proofPageUrl && (
+                <a
+                  href={assignment.proofPageUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="flex items-center gap-2 w-full rounded-lg border px-4 py-2.5 text-sm font-medium transition-colors hover:bg-muted/50"
+                  style={{ borderColor: '#10A6A6', color: '#10A6A6' }}
+                >
+                  <ExternalLink className="h-4 w-4 shrink-0" />
+                  View completion proof — before &amp; after photos
+                </a>
+              )}
             </CardContent>
           </Card>
         )}

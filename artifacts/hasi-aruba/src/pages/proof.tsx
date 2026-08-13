@@ -8,7 +8,7 @@ import { useParams } from 'wouter';
 import { useEffect, useState, useCallback } from 'react';
 import {
   PlayCircle, AlertCircle, ShieldOff, CalendarDays, Building2, Hash,
-  Download, X, ImageIcon, ChevronLeft, ChevronRight,
+  Download, X, ImageIcon, ChevronLeft, ChevronRight, UserCheck, FileText,
 } from 'lucide-react';
 
 // ─── Types ────────────────────────────────────────────────────────────────────
@@ -21,8 +21,12 @@ interface ProofMedia {
 interface ProofData {
   assignmentNumber: string;
   propertyName: string;
+  title: string | null;
+  description: string | null;
+  completionDescription: string | null;
   serviceDate: string | null;
   orgName: string | null;
+  providerName: string | null;
   beforePhotos: ProofMedia[];
   afterPhotos: ProofMedia[];
   videos: ProofMedia[];
@@ -266,8 +270,13 @@ export default function ProofPage() {
         </div>
 
         {/* Job metadata card */}
-        <div className="bg-white rounded-xl shadow-sm border p-5 space-y-2.5">
-          <h1 className="text-base font-semibold text-gray-900">Job Completion Record</h1>
+        <div className="bg-white rounded-xl shadow-sm border p-5 space-y-3">
+          {/* Title */}
+          <h1 className="text-lg font-bold text-gray-900 leading-snug">
+            {data.title ?? 'Job Completion Record'}
+          </h1>
+
+          {/* Key details grid */}
           <div className="space-y-2">
             <div className="flex items-center gap-2 text-sm">
               <Hash className="h-4 w-4 text-gray-400 shrink-0" />
@@ -283,6 +292,12 @@ export default function ProofPage() {
                 <span className="text-gray-700"><span className="font-medium">Organization:</span> {data.orgName}</span>
               </div>
             )}
+            {data.providerName && (
+              <div className="flex items-center gap-2 text-sm">
+                <UserCheck className="h-4 w-4 text-gray-400 shrink-0" />
+                <span className="text-gray-700"><span className="font-medium">Provider:</span> {data.providerName}</span>
+              </div>
+            )}
             {data.serviceDate && (
               <div className="flex items-center gap-2 text-sm">
                 <CalendarDays className="h-4 w-4 text-gray-400 shrink-0" />
@@ -290,6 +305,26 @@ export default function ProofPage() {
               </div>
             )}
           </div>
+
+          {/* Job description */}
+          {data.description && (
+            <div className="border-t pt-3 space-y-1">
+              <div className="flex items-center gap-1.5 text-xs font-semibold text-gray-500 uppercase tracking-wide">
+                <FileText className="h-3.5 w-3.5" /> Job description
+              </div>
+              <p className="text-sm text-gray-700 whitespace-pre-wrap leading-relaxed">{data.description}</p>
+            </div>
+          )}
+
+          {/* Completion notes */}
+          {data.completionDescription && (
+            <div className="border-t pt-3 space-y-1">
+              <div className="flex items-center gap-1.5 text-xs font-semibold text-gray-500 uppercase tracking-wide">
+                <UserCheck className="h-3.5 w-3.5" /> Provider completion notes
+              </div>
+              <p className="text-sm text-gray-700 whitespace-pre-wrap leading-relaxed">{data.completionDescription}</p>
+            </div>
+          )}
         </div>
 
         {/* Before photos */}
