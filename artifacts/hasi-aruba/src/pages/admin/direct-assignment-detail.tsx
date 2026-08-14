@@ -9,6 +9,7 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@/components/ui/alert-dialog';
 import {
   ArrowLeft, Building2, CalendarDays, User, AlertCircle, Clock,
   CheckCircle2, AlertTriangle, XCircle, ImageIcon, FileText, Star,
@@ -393,6 +394,11 @@ export default function AdminDirectAssignmentDetailPage() {
   const [editStatus, setEditStatus] = useState('');
   const [editAdminNotes, setEditAdminNotes] = useState('');
   const [saving, setSaving] = useState(false);
+
+  // Void assignment
+  const [voidOpen, setVoidOpen] = useState(false);
+  const [voidReason, setVoidReason] = useState('');
+  const [voidBusy, setVoidBusy] = useState(false);
 
   // Completion review panel
   const [reviewAction, setReviewAction] = useState<'approve' | 'changes' | 'reject' | null>(null);
@@ -1170,13 +1176,26 @@ export default function AdminDirectAssignmentDetailPage() {
                     </div>
                     <h1 className="text-lg font-semibold">{data.title}</h1>
                   </div>
-                  {ACTIVE_EDITABLE_STATES.includes(data.status) && !editPanel && (
-                    <Button size="sm" variant="outline" className="gap-1.5 shrink-0"
-                      onClick={() => openEditPanel(data)}>
-                      <Pencil className="h-3.5 w-3.5" />
-                      Edit Details
-                    </Button>
-                  )}
+                  <div className="flex items-center gap-2 shrink-0">
+                    {ACTIVE_EDITABLE_STATES.includes(data.status) && !editPanel && (
+                      <Button size="sm" variant="outline" className="gap-1.5"
+                        onClick={() => openEditPanel(data)}>
+                        <Pencil className="h-3.5 w-3.5" />
+                        Edit Details
+                      </Button>
+                    )}
+                    {!['invoiced', 'cancelled'].includes(data.status) && (
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        className="gap-1.5 border-red-300 text-red-600 hover:bg-red-50 hover:text-red-700 hover:border-red-400"
+                        onClick={() => { setVoidReason(''); setVoidOpen(true); }}
+                      >
+                        <XCircle className="h-3.5 w-3.5" />
+                        Void
+                      </Button>
+                    )}
+                  </div>
                 </div>
               </CardHeader>
               <CardContent className="space-y-2 text-sm">
@@ -2943,6 +2962,60 @@ export default function AdminDirectAssignmentDetailPage() {
           </div>
         )}
       </div>
+
+      {/* ── Void assignment confirmation dialog ── */}
+      <AlertDialog open={voidOpen} onOpenChange={setVoidOpen}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Void this assignment?</AlertDialogTitle>
+            <AlertDialogDescription>
+              This will permanently cancel <strong>{data?.assignmentNumber}</strong>. Any assigned or invited providers will be notified. This cannot be undone.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <div className="px-1 pb-2">
+            <label className="text-sm font-medium text-foreground mb-1.5 block">Reason <span className="text-muted-foreground font-normal">(optional)</span></label>
+            <Textarea
+              value={voidReason}
+              onChange={e => setVoidReason(e.target.value)}
+              placeholder="e.g. Created by mistake, duplicate of another job…"
+              rows={2}
+              className="resize-none text-sm"
+            />
+          </div>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={voidBusy}>Cancel</AlertDialogCancel>
+            <AlertDialogAction
+              disabled={voidBusy}
+              className="bg-red-600 hover:bg-red-700 focus-visible:ring-red-600 text-white"
+              onClick={async (e) => {
+                e.preventDefault();
+                setVoidBusy(true);
+                try {
+                  const res = await fetch(`/api/admin/direct/assignments/${data!.id}`, {
+                    method: 'PATCH',
+                    headers: { 'Content-Type': 'application/json', ...ah() },
+                    body: JSON.stringify({ status: 'cancelled', ...(voidReason.trim() ? { adminNotes: voidReason.trim() } : {}) }),
+                  });
+                  if (!res.ok) {
+                    const err = await res.json().catch(() => ({}));
+                    throw new Error((err as { error?: string }).error ?? 'Failed to void assignment');
+                  }
+                  toast({ title: 'Assignment voided', description: `${data!.assignmentNumber} has been cancelled.` });
+                  setVoidOpen(false);
+                  load();
+                } catch (err) {
+                  toast({ title: 'Error', description: err instanceof Error ? err.message : 'Failed to void assignment', variant: 'destructive' });
+                } finally {
+                  setVoidBusy(false);
+                }
+              }}
+            >
+              {voidBusy ? <><Loader2 className="h-4 w-4 animate-spin mr-1.5" />Voiding…</> : 'Void Assignment'}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+
     </AdminLayout>
   );
 }
