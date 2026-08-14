@@ -1623,8 +1623,7 @@ export async function runSeed(): Promise<void> {
       { name: "Papaya 6-O",             address: "Papaya 6-O, Aruba",                    mapLink: "https://maps.app.goo.gl/hxtrUQytN1MZBvg17",                            accessCode: "Lockbox 1213 — code for septic/storage: 166" },
       { name: "Palm Beach 224",         address: "Palm Beach 224, Aruba",                mapLink: "https://maps.app.goo.gl/3uZLc5ML6m9o4N3s7",                            accessCode: "Lockbox Code 1665" },
       { name: "Kamay 92",               address: "Kamay 92, Aruba",                      mapLink: "https://maps.app.goo.gl/2GYMUoJAQ5PSXLs89",                            accessCode: "Lockbox 1010" },
-      { name: "Safir 43 — Unit A",      address: "Safir 43, Aruba",                      mapLink: "https://maps.app.goo.gl/PvafRrPL5PKJ1y7p7",                            accessCode: "Press C first then 6280 (Black Lion door)" },
-      { name: "Safir 43 — Unit B",      address: "Safir 43, Aruba",                      mapLink: null,                                                                    accessCode: "Front door: 6776 (hold to close)" },
+      { name: "Safir 43",               address: "Safir 43, Aruba",                      mapLink: "https://maps.app.goo.gl/PvafRrPL5PKJ1y7p7",                            accessCode: "Press C first then 6280 (Black Lion door)" },
       { name: "Washington 54J",         address: "Washington 54J, Aruba",                mapLink: "https://maps.app.goo.gl/o9YHmojWh5NR4Vhh6",                            accessCode: "Employee Code 1577 / Guest Code 9522" },
       { name: "Gold Coast 189-B",       address: "Gold Coast 189-B, Aruba",              mapLink: "https://maps.app.goo.gl/Z9X2hfuxun2FKHZw5",                            accessCode: "Lockbox 1212 / Gate code (employee only): 1337 — put key back" },
       { name: "Villa Trankilo",         address: "Sero Janchi 48K, Aruba",               mapLink: "https://maps.app.goo.gl/hoDjy2yWDptNpHRm8",                            accessCode: "Lockbox code: 1665" },
@@ -1654,4 +1653,24 @@ export async function runSeed(): Promise<void> {
     }
     logger.info(`Seeded ${PROPERTIES.length} Lucha properties`);
   }
+
+  // Data fix: merge "Safir 43 — Unit A" → "Safir 43" and remove "Safir 43 — Unit B"
+  await db.execute(sql`UPDATE lucha_properties SET name = 'Safir 43' WHERE name = 'Safir 43 \u2014 Unit A'`);
+  await db.execute(sql`
+    DELETE FROM lucha_property_credentials
+    WHERE property_id IN (
+      SELECT id FROM lucha_properties
+      WHERE name = 'Safir 43 \u2014 Unit B'
+        AND NOT EXISTS (
+          SELECT 1 FROM direct_assignments WHERE lucha_property_id = lucha_properties.id
+        )
+    )
+  `);
+  await db.execute(sql`
+    DELETE FROM lucha_properties
+    WHERE name = 'Safir 43 \u2014 Unit B'
+      AND NOT EXISTS (
+        SELECT 1 FROM direct_assignments WHERE lucha_property_id = lucha_properties.id
+      )
+  `);
 }
