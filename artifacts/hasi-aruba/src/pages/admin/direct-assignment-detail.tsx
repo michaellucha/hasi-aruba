@@ -1233,7 +1233,7 @@ export default function AdminDirectAssignmentDetailPage() {
                 {data.requestedCompletionDate && (
                   <div className="flex items-center gap-2 text-muted-foreground">
                     <CalendarDays className="h-3.5 w-3.5 shrink-0" />
-                    Due: {data.requestedCompletionDate}
+                    <span className="font-medium text-foreground">Due Date:</span> {data.requestedCompletionDate}
                   </div>
                 )}
                 {data.assignedProvider && (
@@ -1564,7 +1564,7 @@ export default function AdminDirectAssignmentDetailPage() {
                       </Select>
                     </div>
                     <div className="space-y-1">
-                      <Label className="text-xs font-medium">Requested Completion Date</Label>
+                      <Label className="text-xs font-medium">Due Date</Label>
                       <Input
                         type="date"
                         className="text-sm h-9"

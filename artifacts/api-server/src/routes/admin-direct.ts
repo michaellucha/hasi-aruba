@@ -946,6 +946,16 @@ router.patch("/assignments/:id", async (req, res) => {
     }
 
     const set: Record<string, unknown> = { ...updates };
+    // A new due date deserves a new reminder. The check prevents an unrelated
+    // metadata save from re-enabling a reminder that was already delivered.
+    if (
+      updates.requestedCompletionDate !== undefined &&
+      updates.requestedCompletionDate !== current.requestedCompletionDate
+    ) {
+      set.dueDateReminderSentAt = null;
+      set.dueDateReminderClaimedAt = null;
+      set.dueDateReminderGeneration = sql`${directAssignmentsTable.dueDateReminderGeneration} + 1`;
+    }
     if (req.body.status !== undefined) set.status = req.body.status;
 
     // If the payload includes assignedProviderId or labourPrice (draft/invited-only fields),
@@ -1038,9 +1048,14 @@ router.patch("/assignments/:id", async (req, res) => {
     }
 
     // Build a human-readable description of what changed
-    const changedKeys = Object.keys(set).filter(k => k !== "status");
+    const changedKeys = Object.keys(set).filter(k => ![
+      "status",
+      "dueDateReminderSentAt",
+      "dueDateReminderClaimedAt",
+      "dueDateReminderGeneration",
+    ].includes(k));
     const FIELD_LABELS: Record<string, string> = {
-      description: "description", priority: "priority", requestedCompletionDate: "requested completion date",
+      description: "description", priority: "priority", requestedCompletionDate: "due date",
       appointmentDatetime: "appointment date/time", mapLink: "map link", locationNote: "location note",
       adminNotes: "internal notes", mediaJson: "photos/documents",
       propertyName: "property name", title: "title", categoryId: "category", areaId: "area",

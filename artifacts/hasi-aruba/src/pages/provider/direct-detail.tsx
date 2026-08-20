@@ -860,7 +860,7 @@ export default function ProviderDirectDetailPage() {
                 {data.requestedCompletionDate && (
                   <div className="flex items-center gap-2 text-muted-foreground">
                     <CalendarDays className="h-4 w-4 text-secondary shrink-0" />
-                    <span>{t('direct.dueBy')} {data.requestedCompletionDate}</span>
+                    <span className="font-medium text-foreground">{t('direct.dueBy')}: {data.requestedCompletionDate}</span>
                   </div>
                 )}
                 {data.approvedLabourPrice != null ? (

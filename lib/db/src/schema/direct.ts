@@ -79,7 +79,18 @@ export const directAssignmentsTable = pgTable("direct_assignments", {
   areaId: text("area_id").references(() => arubaAreasTable.id),
   priority: text("priority"), // 'low' | 'normal' | 'high' | 'urgent'
   labourPrice: real("labour_price"),
+  // Due date shown to admins and providers. The existing DB column name is retained
+  // for backwards compatibility with established Direct assignment records.
   requestedCompletionDate: text("requested_completion_date"),
+  // Set after the provider receives the one-time approaching/overdue due-date reminder.
+  // Cleared if the admin changes the due date so the rescheduled job is reminded again.
+  dueDateReminderSentAt: timestamp("due_date_reminder_sent_at", { withTimezone: true }),
+  // Short-lived delivery lease used by the scheduler to prevent concurrent runs from
+  // sending duplicate reminders. Cleared after success or a retryable delivery failure.
+  dueDateReminderClaimedAt: timestamp("due_date_reminder_claimed_at", { withTimezone: true }),
+  // Increments every time the due date changes, making each deadline version a
+  // distinct reminder event even when an admin changes a date back to a prior value.
+  dueDateReminderGeneration: integer("due_date_reminder_generation").notNull().default(0),
   appointmentDatetime: text("appointment_datetime"),
   // Location details — revealed only after acceptance
   mapLink: text("map_link"),         // URL to Google Maps or similar; open directly on mobile

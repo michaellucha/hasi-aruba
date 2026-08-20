@@ -362,7 +362,7 @@ const translations: Record<Language, Record<string, string>> = {
     'direct.loadError': 'Failed to load assignments.',
     'direct.noAssignments': 'No assignments yet',
     'direct.noAssignmentsHint': 'Assignments from managed clients will appear here once you are invited.',
-    'direct.dueBy': 'Due',
+    'direct.dueBy': 'Due Date',
     'direct.backToList': 'Back to Hasi Direct',
     'direct.property': 'Property',
     'direct.description': 'Description',

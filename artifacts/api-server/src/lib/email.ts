@@ -7,6 +7,11 @@ interface EmailOptions {
   to: string;
   subject: string;
   html: string;
+  /**
+   * A stable event identifier for retry-safe delivery. When reused, Resend treats
+   * repeated requests as one message and the local outbox keeps one record.
+   */
+  idempotencyKey?: string;
 }
 
 export interface EmailAttachment {
@@ -62,8 +67,9 @@ async function sendEmailInternal(options: EmailWithAttachmentsOptions): Promise<
   const fromEmail = process.env.RESEND_FROM_EMAIL ?? "noreply@hasiaruba.com";
   const replyTo   = process.env.RESEND_REPLY_TO ?? undefined;
 
-  // Generate the outbox ID first — used as the Resend idempotency key
-  const outboxId = generateId();
+  // Generate the outbox ID first — used as the Resend idempotency key. Callers
+  // may supply a stable event key when they need retries to remain one delivery.
+  const outboxId = options.idempotencyKey ?? generateId();
 
   if (resendKey && resendKey !== "dev") {
     try {
@@ -893,6 +899,39 @@ export function directAssignmentInviteEmail(
   const subject = lang === "es"
     ? `Nueva asignación Hasi Direct — ${assignmentNumber}`
     : `New Hasi Direct assignment — ${assignmentNumber}`;
+  return buildEmail(lang, subject, lang === "es" ? es : en);
+}
+
+export function directAssignmentDueDateReminderEmail(
+  lang: "en" | "es",
+  assignmentNumber: string,
+  propertyName: string,
+  dueDate: string,
+  assignmentUrl: string,
+): string {
+  const en = `
+    <h2>Due Date Reminder — ${assignmentNumber}</h2>
+    <p>This Hasi Direct assignment is due soon and still needs to be completed.</p>
+    <ul>
+      <li><strong>Assignment:</strong> ${assignmentNumber}</li>
+      <li><strong>Property:</strong> ${propertyName}</li>
+      <li><strong>Due date:</strong> ${dueDate}</li>
+    </ul>
+    <p>Please complete the work and submit it for review before the due date.</p>
+    <p><a href="${assignmentUrl}" class="btn">View Assignment</a></p>`;
+  const es = `
+    <h2>Recordatorio de Fecha Límite — ${assignmentNumber}</h2>
+    <p>Esta asignación de Hasi Direct vence pronto y aún debe completarse.</p>
+    <ul>
+      <li><strong>Asignación:</strong> ${assignmentNumber}</li>
+      <li><strong>Propiedad:</strong> ${propertyName}</li>
+      <li><strong>Fecha límite:</strong> ${dueDate}</li>
+    </ul>
+    <p>Por favor completa el trabajo y envíalo para revisión antes de la fecha límite.</p>
+    <p><a href="${assignmentUrl}" class="btn">Ver Asignación</a></p>`;
+  const subject = lang === "es"
+    ? `Recordatorio: fecha límite próxima — ${assignmentNumber}`
+    : `Reminder: due date approaching — ${assignmentNumber}`;
   return buildEmail(lang, subject, lang === "es" ? es : en);
 }
 

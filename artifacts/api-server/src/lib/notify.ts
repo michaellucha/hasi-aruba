@@ -55,7 +55,7 @@ export interface NotifyOptions {
 export async function notify(opts: NotifyOptions): Promise<void> {
   try {
     // Insert notification — silently ignore if this eventKey already exists
-    await db
+    const [created] = await db
       .insert(notificationsTable)
       .values({
         id: generateId(),
@@ -66,7 +66,12 @@ export async function notify(opts: NotifyOptions): Promise<void> {
         body: opts.body,
         linkPath: opts.linkPath ?? null,
       })
-      .onConflictDoNothing({ target: notificationsTable.eventKey });
+      .onConflictDoNothing({ target: notificationsTable.eventKey })
+      .returning({ id: notificationsTable.id });
+
+    // The event already has an in-app record, so it has also already triggered
+    // its push fan-out. Do not repeat a Web Push delivery on scheduler retries.
+    if (!created) return;
 
     // Fan out to push subscriptions (only if VAPID is configured)
     if (!VAPID_PUBLIC || !VAPID_PRIVATE) return;

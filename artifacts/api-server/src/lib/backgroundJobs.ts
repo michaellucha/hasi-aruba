@@ -19,11 +19,16 @@ import {
   db, jobsTable, customerRequestsTable, providerProfilesTable,
   antiBypassResponsesTable, platformSettingsTable, providerResponsesTable,
   jobConversationsTable, providerAccountsTable, adminAccountsTable,
+  directAssignmentsTable,
 } from "@workspace/db";
-import { eq, and, isNull, isNotNull, lt, gt, sql, or } from "drizzle-orm";
+import { eq, and, isNull, isNotNull, lt, gt, lte, inArray, sql, or } from "drizzle-orm";
 import { generateId } from "./tokens";
-import { sendEmail, completionReminderEmail, antiBypassQuestionEmail, newOptionAvailableEmail, chatMessageFallbackEmail } from "./email";
+import {
+  sendEmail, completionReminderEmail, antiBypassQuestionEmail, newOptionAvailableEmail,
+  chatMessageFallbackEmail, directAssignmentDueDateReminderEmail,
+} from "./email";
 import { logger } from "./logger";
+import { notify } from "./notify";
 
 async function getPublicUrl(): Promise<string> {
   const [settings] = await db.select().from(platformSettingsTable)
@@ -85,6 +90,203 @@ export async function sendCompletionReminders(): Promise<void> {
       logger.info({ jobId: job.id }, "Completion reminder sent");
     } catch (err) {
       logger.error({ err, jobId: job.id }, "Failed to send completion reminder");
+    }
+  }
+}
+
+// ─── Hasi Direct due-date reminders ───────────────────────────────────────────
+
+const DIRECT_DUE_DATE_REMINDER_STATUSES = [
+  "accepted",
+  "in_progress",
+  "changes_requested",
+  "completion_rejected",
+];
+const DIRECT_DUE_DATE_REMINDER_CLAIM_MS = 15 * 60 * 1000;
+
+/** Return a date-only value in Aruba's calendar, matching Direct due-date storage. */
+function arubaDateString(date: Date): string {
+  const parts = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "America/Aruba",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).formatToParts(date);
+  const get = (type: Intl.DateTimeFormatPartTypes) => parts.find(part => part.type === type)?.value ?? "";
+  return `${get("year")}-${get("month")}-${get("day")}`;
+}
+
+/**
+ * Send one reminder when an accepted Hasi Direct job is due within a day or overdue.
+ * Due dates are date-only values, so the scan includes today's and tomorrow's Aruba
+ * calendar dates, plus any older uncompleted jobs. A changed due date clears its
+ * delivery marker in the admin edit route and allows one new reminder.
+ */
+export async function sendDirectAssignmentDueDateReminders(): Promise<void> {
+  const tomorrowInAruba = arubaDateString(new Date(Date.now() + 24 * 60 * 60 * 1000));
+  const candidates = await db
+    .select({
+      id: directAssignmentsTable.id,
+      assignmentNumber: directAssignmentsTable.assignmentNumber,
+      propertyName: directAssignmentsTable.propertyName,
+      dueDate: directAssignmentsTable.requestedCompletionDate,
+      dueDateGeneration: directAssignmentsTable.dueDateReminderGeneration,
+      providerId: directAssignmentsTable.assignedProviderId,
+      profileEmail: providerProfilesTable.email,
+      accountEmail: providerAccountsTable.email,
+      preferredLanguage: providerAccountsTable.preferredLanguage,
+    })
+    .from(directAssignmentsTable)
+    .innerJoin(providerProfilesTable, eq(directAssignmentsTable.assignedProviderId, providerProfilesTable.id))
+    .leftJoin(providerAccountsTable, eq(providerProfilesTable.accountId, providerAccountsTable.id))
+    .where(and(
+      inArray(directAssignmentsTable.status, DIRECT_DUE_DATE_REMINDER_STATUSES),
+      isNotNull(directAssignmentsTable.requestedCompletionDate),
+      isNull(directAssignmentsTable.dueDateReminderSentAt),
+      or(
+        isNull(directAssignmentsTable.dueDateReminderClaimedAt),
+        lt(
+          directAssignmentsTable.dueDateReminderClaimedAt,
+          new Date(Date.now() - DIRECT_DUE_DATE_REMINDER_CLAIM_MS),
+        ),
+      ),
+      lte(directAssignmentsTable.requestedCompletionDate, tomorrowInAruba),
+    ));
+
+  if (candidates.length === 0) return;
+  const publicUrl = await getPublicUrl();
+
+  for (const assignment of candidates) {
+    let claimedAt: Date | null = null;
+    let dueDate: string | null = null;
+    try {
+      dueDate = assignment.dueDate;
+      if (!assignment.providerId || !dueDate) continue;
+
+      // Atomically claim this exact assignment + due-date version before any side
+      // effects. This blocks concurrent scheduler runs from delivering duplicates.
+      // A stale claim is reclaimable in case the server stops mid-dispatch.
+      claimedAt = new Date();
+      const reclaimBefore = new Date(claimedAt.getTime() - DIRECT_DUE_DATE_REMINDER_CLAIM_MS);
+      const [claim] = await db
+        .update(directAssignmentsTable)
+        .set({ dueDateReminderClaimedAt: claimedAt })
+        .where(and(
+          eq(directAssignmentsTable.id, assignment.id),
+          eq(directAssignmentsTable.requestedCompletionDate, dueDate),
+          eq(directAssignmentsTable.dueDateReminderGeneration, assignment.dueDateGeneration),
+          inArray(directAssignmentsTable.status, DIRECT_DUE_DATE_REMINDER_STATUSES),
+          isNull(directAssignmentsTable.dueDateReminderSentAt),
+          or(
+            isNull(directAssignmentsTable.dueDateReminderClaimedAt),
+            lt(directAssignmentsTable.dueDateReminderClaimedAt, reclaimBefore),
+          ),
+        ))
+        .returning({ id: directAssignmentsTable.id });
+      if (!claim) continue;
+
+      const lang = assignment.preferredLanguage === "es" ? "es" : "en";
+      const assignmentUrl = `${publicUrl}/provider/direct/${assignment.id}`;
+      const email = assignment.accountEmail ?? assignment.profileEmail;
+      if (!email) {
+        throw new Error("Assigned provider has no email address");
+      }
+      const html = directAssignmentDueDateReminderEmail(
+        lang,
+        assignment.assignmentNumber,
+        assignment.propertyName,
+        dueDate,
+        assignmentUrl,
+      );
+      const emailResult = await sendEmail({
+        to: email,
+        subject: lang === "es"
+          ? `Recordatorio: fecha límite próxima — ${assignment.assignmentNumber}`
+          : `Reminder: due date approaching — ${assignment.assignmentNumber}`,
+        html,
+        // A reclaimed delivery lease must produce the same external message, not
+        // a second email. Resend and the local outbox both deduplicate this key.
+        idempotencyKey: `direct-due-date:${assignment.id}:${dueDate}:${assignment.dueDateGeneration}`,
+      });
+      if (emailResult.status === "failed") {
+        throw new Error(`Email delivery failed: ${emailResult.errorMessage ?? "unknown error"}`);
+      }
+
+      // Do not notify or mark sent if the due date was changed, the job was
+      // completed, or this run lost its lease while the email was being delivered.
+      const [stillCurrent] = await db
+        .select({ id: directAssignmentsTable.id })
+        .from(directAssignmentsTable)
+        .where(and(
+          eq(directAssignmentsTable.id, assignment.id),
+          eq(directAssignmentsTable.requestedCompletionDate, dueDate),
+          eq(directAssignmentsTable.dueDateReminderGeneration, assignment.dueDateGeneration),
+          eq(directAssignmentsTable.dueDateReminderClaimedAt, claimedAt),
+          inArray(directAssignmentsTable.status, DIRECT_DUE_DATE_REMINDER_STATUSES),
+          isNull(directAssignmentsTable.dueDateReminderSentAt),
+        ))
+        .limit(1);
+      if (!stillCurrent) continue;
+
+      // Property names may identify an address, so the push-safe notification
+      // contains only the assignment reference and due date. The secure email and
+      // linked assignment view contain the property details.
+      await notify({
+        recipientType: "provider",
+        recipientId: assignment.providerId,
+        eventKey: `direct:due-date-reminder:${assignment.id}:${dueDate}:${assignment.dueDateGeneration}`,
+        title: lang === "es" ? "Fecha límite próxima" : "Due date approaching",
+        body: lang === "es"
+          ? `${assignment.assignmentNumber} vence el ${dueDate}. Completa el trabajo antes de la fecha límite.`
+          : `${assignment.assignmentNumber} is due ${dueDate}. Complete the work before the due date.`,
+        linkPath: `/provider/direct/${assignment.id}`,
+        type: "quote",
+      });
+
+      // Record delivery after email is accepted by the durable outbox and the
+      // in-app/push notification has been requested. The conditional update is
+      // the final deduplication guard under overlapping scheduler runs.
+      const [markedSent] = await db
+        .update(directAssignmentsTable)
+        .set({ dueDateReminderSentAt: new Date(), dueDateReminderClaimedAt: null })
+        .where(and(
+          eq(directAssignmentsTable.id, assignment.id),
+          eq(directAssignmentsTable.requestedCompletionDate, dueDate),
+          eq(directAssignmentsTable.dueDateReminderGeneration, assignment.dueDateGeneration),
+          eq(directAssignmentsTable.dueDateReminderClaimedAt, claimedAt),
+          isNull(directAssignmentsTable.dueDateReminderSentAt),
+        ))
+        .returning({ id: directAssignmentsTable.id });
+      if (!markedSent) continue;
+      logger.info(
+        { assignmentId: assignment.id, assignmentNumber: assignment.assignmentNumber },
+        "Direct assignment due-date reminder sent",
+      );
+    } catch (err) {
+      // Release our date-specific claim so a later scheduler run can retry a
+      // missing email or another transient delivery failure. If an admin changed
+      // the date in the meantime, this predicate deliberately leaves the new
+      // date's fresh reminder state untouched.
+      if (claimedAt && dueDate) {
+        await db
+          .update(directAssignmentsTable)
+          .set({ dueDateReminderClaimedAt: null })
+          .where(and(
+            eq(directAssignmentsTable.id, assignment.id),
+            eq(directAssignmentsTable.requestedCompletionDate, dueDate),
+            eq(directAssignmentsTable.dueDateReminderGeneration, assignment.dueDateGeneration),
+            eq(directAssignmentsTable.dueDateReminderClaimedAt, claimedAt),
+            isNull(directAssignmentsTable.dueDateReminderSentAt),
+          ))
+          .catch(releaseErr => logger.warn(
+            { err: releaseErr, assignmentId: assignment.id },
+            "Failed to release Direct due-date reminder delivery claim",
+          ));
+      }
+      logger.error(
+        { err, assignmentId: assignment.id },
+        "Failed to send Direct assignment due-date reminder",
+      );
     }
   }
 }
@@ -551,6 +753,9 @@ export function startBackgroundJobs(): void {
   const run = async () => {
     await sendCompletionReminders().catch(err =>
       logger.error({ err }, "Completion reminder job failed"),
+    );
+    await sendDirectAssignmentDueDateReminders().catch(err =>
+      logger.error({ err }, "Direct assignment due-date reminder job failed"),
     );
     await retryPendingAntiBypassInitialSends().catch(err =>
       logger.error({ err }, "Anti-bypass initial-send retry job failed"),

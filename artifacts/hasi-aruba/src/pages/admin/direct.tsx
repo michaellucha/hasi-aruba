@@ -892,7 +892,7 @@ export default function AdminDirectPage() {
               )}
 
               <div>
-                <Label>Requested Completion Date</Label>
+                <Label>Due Date</Label>
                 <Input className="mt-1" type="date" value={form.requestedCompletionDate} onChange={e => setForm(f => ({ ...f, requestedCompletionDate: e.target.value }))} />
               </div>
 

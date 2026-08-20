@@ -280,6 +280,9 @@ async function runSchemaMigrations(): Promise<void> {
       priority text,
       labour_price real,
       requested_completion_date text,
+       due_date_reminder_sent_at timestamptz,
+       due_date_reminder_claimed_at timestamptz,
+       due_date_reminder_generation integer NOT NULL DEFAULT 0,
       appointment_datetime text,
       access_instructions text,
       admin_notes text,
@@ -319,6 +322,11 @@ async function runSchemaMigrations(): Promise<void> {
 
   // Migration: Hasi Direct — job workflow columns (Task #106)
   await db.execute(sql`ALTER TABLE direct_assignments ADD COLUMN IF NOT EXISTS progress_notes_json text NOT NULL DEFAULT '[]'`);
+  // One reminder is sent to an accepted provider as the Direct assignment due date
+  // approaches. Changing the due date clears this field and enables a fresh reminder.
+  await db.execute(sql`ALTER TABLE direct_assignments ADD COLUMN IF NOT EXISTS due_date_reminder_sent_at timestamptz`);
+  await db.execute(sql`ALTER TABLE direct_assignments ADD COLUMN IF NOT EXISTS due_date_reminder_claimed_at timestamptz`);
+  await db.execute(sql`ALTER TABLE direct_assignments ADD COLUMN IF NOT EXISTS due_date_reminder_generation integer NOT NULL DEFAULT 0`);
   await db.execute(sql`ALTER TABLE direct_assignments ADD COLUMN IF NOT EXISTS completion_final_amount real`);
   await db.execute(sql`ALTER TABLE direct_assignments ADD COLUMN IF NOT EXISTS completion_date text`);
   await db.execute(sql`ALTER TABLE direct_assignments ADD COLUMN IF NOT EXISTS completion_description text`);
