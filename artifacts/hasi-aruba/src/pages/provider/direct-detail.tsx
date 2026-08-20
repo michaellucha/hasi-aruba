@@ -660,6 +660,14 @@ export default function ProviderDirectDetailPage() {
     }
   };
 
+  const openCompletionForm = () => {
+    if (!completionAmount && data) {
+      const agreedLabour = data.approvedLabourPrice ?? data.labourPrice;
+      if (agreedLabour != null) setCompletionAmount(agreedLabour.toFixed(2));
+    }
+    setShowCompletionForm(true);
+  };
+
   const handlePriceChangeSubmit = async () => {
     const additional = parseFloat(priceChangeAdditional);
     if (!Number.isFinite(additional) || additional <= 0) {
@@ -1335,7 +1343,7 @@ export default function ProviderDirectDetailPage() {
                 <CardHeader className="pb-2">
                   <CardTitle className="text-sm flex items-center justify-between">
                     <span>{t('direct.submitCompletion')}</span>
-                    <Button size="sm" variant="ghost" onClick={() => setShowCompletionForm(v => !v)}>
+                    <Button size="sm" variant="ghost" onClick={() => showCompletionForm ? setShowCompletionForm(false) : openCompletionForm()}>
                       {showCompletionForm ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
                     </Button>
                   </CardTitle>
@@ -1344,13 +1352,14 @@ export default function ProviderDirectDetailPage() {
                   <CardContent className="space-y-4">
                     <div className="grid grid-cols-2 gap-3">
                       <div className="space-y-1">
-                        <Label className="text-xs">{t('direct.completionAmount')} <span className="text-red-500">*</span></Label>
+                        <Label className="text-xs">Labour amount before Hasi fee <span className="text-red-500">*</span></Label>
                         <Input
                           type="number" min="0" step="0.01"
                           value={completionAmount}
                           onChange={e => setCompletionAmount(e.target.value)}
                           placeholder="0.00"
                         />
+                        <p className="text-xs text-muted-foreground">Submit the agreed labour amount. Your Hasi fee and payout are shown above.</p>
                       </div>
                       <div className="space-y-1">
                         <Label className="text-xs">{t('direct.completionDate')} <span className="text-red-500">*</span></Label>
@@ -1443,7 +1452,7 @@ export default function ProviderDirectDetailPage() {
                 )}
                 {!showCompletionForm && (
                   <CardContent className="pt-0 pb-4">
-                    <Button size="sm" variant="outline" className="w-full" onClick={() => setShowCompletionForm(true)}>
+                    <Button size="sm" variant="outline" className="w-full" onClick={openCompletionForm}>
                       <CheckCircle2 className="h-4 w-4 mr-1.5" />
                       {t('direct.openCompletionForm')}
                     </Button>
@@ -1460,7 +1469,7 @@ export default function ProviderDirectDetailPage() {
                 </CardHeader>
                 <CardContent className="space-y-3 text-sm">
                   <div className="flex gap-2">
-                    <span className="text-muted-foreground w-32 shrink-0">{t('direct.completionAmount')}:</span>
+                    <span className="text-muted-foreground w-32 shrink-0">Submitted labour:</span>
                     <span className="font-medium">AWG {data.completionFinalAmount.toFixed(2)}</span>
                   </div>
                   {/* Materials breakdown + Total */}

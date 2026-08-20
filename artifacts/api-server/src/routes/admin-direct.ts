@@ -424,7 +424,14 @@ router.get("/assignments/:id", async (req, res) => {
     .select({
       assignment: directAssignmentsTable,
       org: directClientOrganizationsTable,
-      provider: { id: providerProfilesTable.id, displayName: providerProfilesTable.displayName, logoUrl: providerProfilesTable.logoUrl, email: providerProfilesTable.email },
+      provider: {
+        id: providerProfilesTable.id,
+        displayName: providerProfilesTable.displayName,
+        logoUrl: providerProfilesTable.logoUrl,
+        email: providerProfilesTable.email,
+        isFoundingProvider: providerProfilesTable.isFoundingProvider,
+        foundingJobsUsed: providerProfilesTable.foundingJobsUsed,
+      },
     })
     .from(directAssignmentsTable)
     .leftJoin(directClientOrganizationsTable, eq(directAssignmentsTable.clientOrgId, directClientOrganizationsTable.id))
@@ -441,7 +448,7 @@ router.get("/assignments/:id", async (req, res) => {
     .where(eq(directEligibleJobsTable.assignmentId, req.params.id))
     .limit(1);
 
-  const [invites, audit, labourPriceRequests, proofTokenRows] = await Promise.all([
+  const [invites, audit, labourPriceRequests, proofTokenRows, settingsRows] = await Promise.all([
     db
       .select({
         invite: directAssignmentInvitesTable,
@@ -473,6 +480,13 @@ router.get("/assignments/:id", async (req, res) => {
       .from(directProofTokensTable)
       .where(eq(directProofTokensTable.assignmentId, req.params.id))
       .limit(1),
+    db.select({
+      foundingProviderEnabled: platformSettingsTable.foundingProviderEnabled,
+      foundingProviderFreeJobs: platformSettingsTable.foundingProviderFreeJobs,
+    })
+      .from(platformSettingsTable)
+      .where(eq(platformSettingsTable.id, "singleton"))
+      .limit(1),
   ]);
 
   const activePriceChangeRequest =
@@ -498,6 +512,22 @@ router.get("/assignments/:id", async (req, res) => {
   }
 
   const proofToken = proofTokenRows[0] ?? null;
+  const settings = settingsRows[0];
+  // Match the approval route: the agreed contract price is the default approval
+  // amount. A provider's completion submission can document work, but it does not
+  // silently replace the agreed labour price.
+  const approvalLabourAmount =
+    row.assignment.approvedLabourPrice ??
+    row.assignment.labourPrice ??
+    row.assignment.completionFinalAmount;
+  const directFeePreview = approvalLabourAmount != null
+    ? calculateDirectBreakdown(approvalLabourAmount, {
+      isFoundingProvider: row.provider?.isFoundingProvider ?? false,
+      foundingJobsUsed: row.provider?.foundingJobsUsed ?? 0,
+      foundingJobsAllowed: settings?.foundingProviderFreeJobs ?? 2,
+      foundingProviderEnabled: settings?.foundingProviderEnabled ?? true,
+    })
+    : null;
   const publicAppUrl = process.env.PUBLIC_APP_URL ?? "https://hasiaruba.com";
 
   res.json({
@@ -508,6 +538,7 @@ router.get("/assignments/:id", async (req, res) => {
     auditTrail: audit,
     labourPriceRequests,
     activePriceChangeRequest,
+    directFeePreview,
     luchaProperty,
     hasEligibleJob: !!eligibleJobRow,
     proofToken: proofToken ? {
@@ -1698,11 +1729,11 @@ router.post("/assignments/:id/approve", async (req, res) => {
         labourForFee = parsedAdjustedLabour;
         finalApprovedAmount = parsedAdjustedLabour + materialsTotal;
       } else {
-        // Prefer approvedLabourPrice from an approved price-change request.
-        // This enforces the economic contract so fee, eligible-job, and invoice
-        // always reflect the agreed amount regardless of completionFinalAmount.
-        // Final fallback: labourPrice is the original agreed price — always set at creation.
-        const baseLabour = current.approvedLabourPrice ?? current.completionFinalAmount ?? current.labourPrice;
+        // Use the approved or original contract labour amount by default. A
+        // completion submission does not silently replace the agreed price;
+        // admins can make a documented override through adjustedLabourAmount.
+        // Final fallback supports older records created without a labour price.
+        const baseLabour = current.approvedLabourPrice ?? current.labourPrice ?? current.completionFinalAmount;
         labourForFee = baseLabour ?? null;
         finalApprovedAmount = baseLabour != null || materialsTotal > 0
           ? (baseLabour ?? 0) + materialsTotal

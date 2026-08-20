@@ -116,6 +116,14 @@ interface Detail {
   proofToken: ProofToken | null;
   // Whether a direct_eligible_jobs record exists for this assignment
   hasEligibleJob: boolean;
+  directFeePreview: {
+    clientPrice: number;
+    hasiFee: number;
+    providerEarnings: number;
+    foundingDiscount: number;
+    amountDueToHasi: number;
+    tierLabel: string;
+  } | null;
 }
 
 /** Downloads a protected storage object with the admin auth token. */
@@ -1860,10 +1868,40 @@ export default function AdminDirectAssignmentDetailPage() {
                 <CardContent className="space-y-4">
                   {/* Submitted details */}
                   <div className="bg-white rounded-lg border p-4 space-y-3 text-sm">
+                    {data.directFeePreview && (
+                      <div className="flex gap-3">
+                        <span className="text-muted-foreground w-40 shrink-0">Approved labour:</span>
+                        <span className="font-semibold">{currency} {data.directFeePreview.clientPrice.toFixed(2)}</span>
+                      </div>
+                    )}
+                    {data.directFeePreview && (
+                      <div className="flex gap-3">
+                        <span className="text-muted-foreground w-40 shrink-0">Hasi Direct fee:</span>
+                        <span>− {currency} {data.directFeePreview.amountDueToHasi.toFixed(2)}</span>
+                      </div>
+                    )}
+                    {data.directFeePreview && data.directFeePreview.foundingDiscount > 0 && (
+                      <div className="flex gap-3">
+                        <span className="text-muted-foreground w-40 shrink-0">Founding provider waiver:</span>
+                        <span className="text-emerald-700">{currency} {data.directFeePreview.foundingDiscount.toFixed(2)} fee waived</span>
+                      </div>
+                    )}
+                    {data.directFeePreview && (
+                      <div className="flex gap-3 border-b pb-3">
+                        <span className="text-muted-foreground w-40 shrink-0">Provider receives:</span>
+                        <span className="font-semibold text-emerald-700">{currency} {(data.directFeePreview.clientPrice - data.directFeePreview.amountDueToHasi).toFixed(2)}</span>
+                      </div>
+                    )}
                     {data.completionFinalAmount != null && (
                       <div className="flex gap-3">
-                        <span className="text-muted-foreground w-40 shrink-0">Labor Cost:</span>
+                        <span className="text-muted-foreground w-40 shrink-0">Submitted labour:</span>
                         <span className="font-semibold">{currency} {data.completionFinalAmount.toFixed(2)}</span>
+                      </div>
+                    )}
+                    {data.directFeePreview && data.completionFinalAmount != null && data.completionFinalAmount !== data.directFeePreview.clientPrice && (
+                      <div className="flex gap-2 rounded-md border border-amber-200 bg-amber-50 p-2 text-xs text-amber-800">
+                        <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                        <span>Approval will use the agreed labour amount above. Use a documented override only if a different amount is intended.</span>
                       </div>
                     )}
                     {data.completionDate && (
@@ -1901,7 +1939,7 @@ export default function AdminDirectAssignmentDetailPage() {
                     )}
                     {data.completionFinalAmount != null && (
                       <div className="flex gap-3 border-t pt-2">
-                        <span className="text-muted-foreground w-40 shrink-0 font-semibold">Total:</span>
+                        <span className="text-muted-foreground w-40 shrink-0 font-semibold">Submitted total:</span>
                         <span className="font-semibold">
                           {currency} {(data.completionFinalAmount + completionBreakdown.reduce((s, b) => s + b.amount, 0)).toFixed(2)}
                         </span>
@@ -1978,13 +2016,13 @@ export default function AdminDirectAssignmentDetailPage() {
                       ) : (
                         <div className="space-y-1">
                           <Label className="text-xs text-emerald-700">
-                            Adjusted labour amount (optional — leave blank to keep submitted labour: {currency} {data.completionFinalAmount?.toFixed(2) ?? '—'})
+                            Adjusted labour amount (optional — leave blank to approve the agreed labour: {currency} {data.directFeePreview?.clientPrice.toFixed(2) ?? '—'})
                           </Label>
                           <Input
                             type="number" min="0" step="0.01"
                             value={approveAdjustedLabour}
                             onChange={e => setApproveAdjustedLabour(e.target.value)}
-                            placeholder={`Leave blank to keep submitted labour ${currency} ${data.completionFinalAmount?.toFixed(2) ?? '—'}`}
+                            placeholder={`Leave blank to approve agreed labour ${currency} ${data.directFeePreview?.clientPrice.toFixed(2) ?? '—'}`}
                             className="text-sm"
                           />
                           <p className="text-xs text-emerald-600">Hasi Direct fee is calculated on labour only. Materials from the breakdown are always added on top.</p>

@@ -95,6 +95,8 @@ export function FeeBreakdown({
   const isFoundingWaived = isFoundingProvider && foundingDiscount != null && foundingDiscount > 0;
   const subline = formatTierSubline(tierLabel, variant);
   const showMaterials = variant === 'direct' && materialsAmount != null && materialsAmount > 0;
+  const effectiveHasiFee = Math.max(0, hasiFee - (foundingDiscount ?? 0));
+  const effectiveProviderReceives = laborAmount - effectiveHasiFee;
 
   // "foundingJobsRemaining" from the API counts the current job as one of the remaining.
   // So remaining - 1 = jobs still available after this one.
@@ -149,7 +151,7 @@ export function FeeBreakdown({
             </PopoverContent>
           </Popover>
         </span>
-        <span>&#8722; AWG {hasiFee.toFixed(2)}</span>
+        <span>&#8722; AWG {effectiveHasiFee.toFixed(2)}</span>
       </div>
 
       {/* Tier sub-line — actual rule that applies */}
@@ -171,7 +173,7 @@ export function FeeBreakdown({
       {isFoundingWaived && (
         <div className="rounded-md bg-emerald-100/70 border border-emerald-200 px-2.5 py-2 text-xs space-y-0.5">
           <p className="font-semibold text-emerald-800">Founding Provider benefit</p>
-          <p className="text-emerald-700">Service fee waived for this job.</p>
+          <p className="text-emerald-700">Service fee waived for this job (AWG {foundingDiscount!.toFixed(2)}).</p>
           {freeJobsAfterThis != null && freeJobsAfterThis > 0 && (
             <p className="text-emerald-600">
               {freeJobsAfterThis} fee-free job{freeJobsAfterThis !== 1 ? 's' : ''} remaining after this one.
@@ -186,7 +188,7 @@ export function FeeBreakdown({
       {/* You receive */}
       <div className="flex justify-between font-semibold text-base text-emerald-700 border-t border-emerald-100 pt-1.5">
         <span>{t('provider.fee.youReceive')}</span>
-        <span>AWG {providerReceives.toFixed(2)}</span>
+        <span>AWG {effectiveProviderReceives.toFixed(2)}</span>
       </div>
     </div>
   );
