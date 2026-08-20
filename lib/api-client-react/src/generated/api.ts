@@ -95,6 +95,7 @@ import type {
   RequestAppointmentChange200,
   RequestAppointmentChangeBody,
   RequestMoreProviders200,
+  RequestOfficialQuotationBody,
   RequestUploadUrlBody,
   RequestUploadUrlResponse,
   Review,
@@ -1652,6 +1653,78 @@ export const useRespondToInvite = <TError = ErrorType<unknown>,
         TContext
       > => {
       return useMutation(getRespondToInviteMutationOptions(options));
+    }
+
+export const getRequestOfficialQuotationUrl = (token: string,) => {
+
+
+
+
+  return `/api/requests/comparison/${token}/request-quotation`
+}
+
+/**
+ * @summary Ask an interested provider for an official quotation
+ */
+export const requestOfficialQuotation = async (token: string,
+    requestOfficialQuotationBody: RequestOfficialQuotationBody, options?: Parameters<typeof customFetch>[1]): Promise<void> => {
+
+  return customFetch<void>(getRequestOfficialQuotationUrl(token),
+  {
+    ...options,
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...options?.headers },
+    body: JSON.stringify(requestOfficialQuotationBody)
+  }
+);}
+
+
+
+
+
+export const getRequestOfficialQuotationMutationOptions = <TError = ErrorType<unknown>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof requestOfficialQuotation>>, TError,{token: string;data: BodyType<RequestOfficialQuotationBody>}, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof requestOfficialQuotation>>, TError,{token: string;data: BodyType<RequestOfficialQuotationBody>}, TContext> => {
+
+const mutationKey = ['requestOfficialQuotation'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof requestOfficialQuotation>>, {token: string;data: BodyType<RequestOfficialQuotationBody>}> = (props) => {
+          const {token,data} = props ?? {};
+
+          return  requestOfficialQuotation(token,data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type RequestOfficialQuotationMutationResult = NonNullable<Awaited<ReturnType<typeof requestOfficialQuotation>>>
+    export type RequestOfficialQuotationMutationBody = BodyType<RequestOfficialQuotationBody>
+    export type RequestOfficialQuotationMutationError = ErrorType<unknown>
+
+    /**
+ * @summary Ask an interested provider for an official quotation
+ */
+export const useRequestOfficialQuotation = <TError = ErrorType<unknown>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof requestOfficialQuotation>>, TError,{token: string;data: BodyType<RequestOfficialQuotationBody>}, TContext>, request?: SecondParameter<typeof customFetch>}
+ ): UseMutationResult<
+        Awaited<ReturnType<typeof requestOfficialQuotation>>,
+        TError,
+        {token: string;data: BodyType<RequestOfficialQuotationBody>},
+        TContext
+      > => {
+      return useMutation(getRequestOfficialQuotationMutationOptions(options));
     }
 
 export const getListMyResponsesUrl = () => {

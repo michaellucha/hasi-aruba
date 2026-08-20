@@ -429,6 +429,31 @@ paths:
               schema:
                 $ref: "#/components/schemas/ProviderResponse"
 
+  /requests/comparison/{token}/request-quotation:
+    post:
+      operationId: requestOfficialQuotation
+      tags: [requests, responses]
+      summary: Ask an interested provider for an official quotation
+      parameters:
+        - name: token
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [responseId]
+              properties:
+                responseId:
+                  type: string
+      responses:
+        "200":
+          description: Official quotation requested
+
   /provider/responses:
     get:
       operationId: listMyResponses
@@ -2147,7 +2172,15 @@ components:
       properties:
         responseType:
           type: string
-          enum: [quote, inspection, decline, clarification]
+          enum: [quote, inspection, decline, clarification, interested]
+        estimateMinAwg:
+          type: ["number", "null"]
+        estimateMaxAwg:
+          type: ["number", "null"]
+        estimateNote:
+          type: ["string", "null"]
+        estimateInspectionNeeded:
+          type: boolean
         quoteTitle:
           type: ["string", "null"]
         lineItems:
@@ -2356,6 +2389,12 @@ components:
           type: boolean
         selectedProviderId:
           type: ["string", "null"]
+        customerConversationId:
+          type: ["string", "null"]
+        interestedCount:
+          type: number
+        officialQuoteCount:
+          type: number
         options:
           type: array
           items:
@@ -2403,6 +2442,18 @@ components:
           type: array
           items:
             type: string
+        responseType:
+          type: string
+        estimateMinAwg:
+          type: ["number", "null"]
+        estimateMaxAwg:
+          type: ["number", "null"]
+        estimateNote:
+          type: ["string", "null"]
+        estimateInspectionNeeded:
+          type: boolean
+        waitingForOfficialQuote:
+          type: boolean
 
     SelectedProviderInfo:
       type: object

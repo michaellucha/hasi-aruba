@@ -198,6 +198,7 @@ export const ProviderResponseInputResponseType = {
   inspection: 'inspection',
   decline: 'decline',
   clarification: 'clarification',
+  interested: 'interested',
 } as const;
 
 export interface QuoteLineItem {
@@ -209,6 +210,13 @@ export interface QuoteLineItem {
 
 export interface ProviderResponseInput {
   responseType: ProviderResponseInputResponseType;
+  /** @nullable */
+  estimateMinAwg?: number | null;
+  /** @nullable */
+  estimateMaxAwg?: number | null;
+  /** @nullable */
+  estimateNote?: string | null;
+  estimateInspectionNeeded?: boolean;
   /** @nullable */
   quoteTitle?: string | null;
   lineItems?: QuoteLineItem[];
@@ -354,6 +362,15 @@ export interface ComparisonOption {
   earliestAvailability?: string | null;
   providerProfileUrl?: string;
   workPhotoUrls?: string[];
+  responseType?: string;
+  /** @nullable */
+  estimateMinAwg?: number | null;
+  /** @nullable */
+  estimateMaxAwg?: number | null;
+  /** @nullable */
+  estimateNote?: string | null;
+  estimateInspectionNeeded?: boolean;
+  waitingForOfficialQuote?: boolean;
 }
 
 export interface SelectedProviderInfo {
@@ -368,6 +385,10 @@ export interface ComparisonPage {
   isPublished: boolean;
   /** @nullable */
   selectedProviderId?: string | null;
+  /** @nullable */
+  customerConversationId?: string | null;
+  interestedCount?: number;
+  officialQuoteCount?: number;
   options: ComparisonOption[];
   selectedProvider?: SelectedProviderInfo;
 }
@@ -718,8 +739,6 @@ export interface EarningsJob {
   paidDate?: string | null;
   /** @nullable */
   category?: string | null;
-  /** True when amount is based on agreed price — no admin-approved eligible record yet. */
-  isEstimated?: boolean;
 }
 
 export type ProviderEarningsPeriodStats = {
@@ -1225,6 +1244,10 @@ export const GetProviderFeePreviewType = {
   normal: 'normal',
   direct: 'direct',
 } as const;
+
+export type RequestOfficialQuotationBody = {
+  responseId: string;
+};
 
 export type ListMyJobsParams = {
 status?: string;

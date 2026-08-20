@@ -24,6 +24,11 @@ export const providerResponsesTable = pgTable("provider_responses", {
   inviteId: text("invite_id").references(() => requestProviderInvitesTable.id),
   responseType: text("response_type").notNull(), // 'quote' | 'inspection' | 'decline' | 'clarification'
   status: text("status").notNull().default("submitted"), // 'submitted' | 'approved' | 'selected' | 'not_selected' | 'withdrawn'
+  // Non-binding provider estimate fields (used when responseType = 'interested')
+  estimateMinAwg: real("estimate_min_awg"),
+  estimateMaxAwg: real("estimate_max_awg"),
+  estimateNote: text("estimate_note"),
+  estimateInspectionNeeded: boolean("estimate_inspection_needed").notNull().default(false),
   // Quote fields
   quoteTitle: text("quote_title"),
   lineItemsJson: text("line_items_json"), // JSON array of line items

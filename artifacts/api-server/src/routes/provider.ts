@@ -11,7 +11,7 @@ import { sendEmail, completionConfirmationEmail, antiBypassQuestionEmail, inspec
 import { logAudit } from "../lib/audit";
 import { notify, notifyAdmin, notifyCustomersByRequest } from "../lib/notify";
 import { submitToIndexNow, providerProfileUrl } from "../lib/indexnow";
-import { publishJobEvent } from "../lib/chatService";
+import { openJobConversation, publishJobEvent } from "../lib/chatService";
 
 const router = Router();
 
@@ -536,6 +536,11 @@ router.post("/invites/:token/respond", async (req, res) => {
   if (!agrCheck3) { res.status(403).json({ error: "agreement_required", currentVersion: AGREEMENT_VERSION }); return; }
   const [invite] = await db.select().from(requestProviderInvitesTable).where(eq(requestProviderInvitesTable.inviteToken, req.params.token)).limit(1);
   if (!invite || invite.providerId !== pid) { res.status(404).json({ error: "Invite not found" }); return; }
+  const [request] = await db.select({ timingType: customerRequestsTable.timingType })
+    .from(customerRequestsTable).where(eq(customerRequestsTable.id, invite.requestId)).limit(1);
+  if (!request || request.timingType !== "standard") {
+    res.status(400).json({ error: "Use the on-call response flow for this request" }); return;
+  }
 
   const body = req.body as Record<string, unknown>;
 
@@ -611,7 +616,18 @@ router.post("/invites/:token/respond", async (req, res) => {
     } else if (responseType === "decline") {
       if (!toStr(body.declineReason)) { res.status(400).json({ error: "declineReason is required" }); return; }
     } else if (responseType === "interested") {
-      // No required fields — provider signals interest without committing to quote/inspection
+      const estimateMin = strictNum(body.estimateMinAwg, "estimateMinAwg");
+      const estimateMax = strictNum(body.estimateMaxAwg, "estimateMaxAwg");
+      const estimateNote = toStr(body.estimateNote);
+      if (estimateMin === null || estimateMin < 0 || estimateMax === null || estimateMax < estimateMin) {
+        res.status(400).json({ error: "Provide a valid estimate range with a maximum at least equal to the minimum" }); return;
+      }
+      if (!estimateNote || estimateNote.length > 500) {
+        res.status(400).json({ error: "estimateNote is required and must be 500 characters or fewer" }); return;
+      }
+      if (typeof body.estimateInspectionNeeded !== "boolean") {
+        res.status(400).json({ error: "estimateInspectionNeeded must be true or false" }); return;
+      }
     }
   } catch (e: unknown) {
     const err = e as { httpStatus?: number; message?: string };
@@ -629,7 +645,7 @@ router.post("/invites/:token/respond", async (req, res) => {
   // is inserted.  The expiry check is included in the WHERE predicate so the
   // transition is atomic even if the invite expires mid-flight.
   try {
-    const responseId = generateId();
+    let responseId = generateId();
 
     // ── Final-quote path after inspection ────────────────────────────────────
     // When an invite has already been claimed by an inspection response, the
@@ -703,41 +719,61 @@ router.post("/invites/:token/respond", async (req, res) => {
     if (responseType === "interested") {
       // ── Non-terminal path: signal interest, keep invite pending ──────────
       await db.transaction(async (tx) => {
-        // Validate invite is still pending (not yet terminally responded) and not expired
+        // Lock the invite so concurrent estimate updates and terminal responses
+        // serialize around the same lifecycle state.
         const [invCheck] = await tx.select({ status: requestProviderInvitesTable.status, expiresAt: requestProviderInvitesTable.expiresAt })
-          .from(requestProviderInvitesTable).where(eq(requestProviderInvitesTable.id, invite.id)).limit(1);
+          .from(requestProviderInvitesTable).where(eq(requestProviderInvitesTable.id, invite.id)).for("update").limit(1);
         const nowExpired = invCheck?.expiresAt && new Date(invCheck.expiresAt) < new Date();
         if (nowExpired) throw Object.assign(new Error("EXPIRED"), { httpStatus: 410 });
         if (invCheck?.status !== "pending") throw Object.assign(new Error("CONFLICT"), { httpStatus: 409 });
 
-        // Upsert: replace any existing interested row (idempotent re-submission)
-        await tx.delete(providerResponsesTable)
+        const [existingInterest] = await tx.select({ id: providerResponsesTable.id })
+          .from(providerResponsesTable)
           .where(and(
             eq(providerResponsesTable.inviteId, invite.id),
             eq(providerResponsesTable.responseType, "interested"),
-          ));
+          ))
+          .limit(1);
 
-        await tx.insert(providerResponsesTable).values({
-          id: responseId,
-          requestId: invite.requestId,
-          providerId: pid,
-          inviteId: invite.id,
-          responseType: "interested",
-          status: "submitted",
-          quoteTitle: null, lineItemsJson: "[]", totalClientPrice: null,
-          whatsIncluded: null, whatsExcluded: null, earliestAvailability: null,
-          estimatedDuration: null, paymentTerms: null, depositRequired: null,
-          warrantyInfo: null, quoteExpiresAt: null, providerNotes: null,
-          inspectionType: null, inspectionFee: null, clarificationMessage: null,
-          declineReason: null, appointmentOptionsJson: null,
-          estimatedHasiFee: null, estimatedProviderEarnings: null, pricingSnapshotJson: null,
-        });
+        const estimateValues = {
+          estimateMinAwg: strictNum(body.estimateMinAwg, "estimateMinAwg"),
+          estimateMaxAwg: strictNum(body.estimateMaxAwg, "estimateMaxAwg"),
+          estimateNote: toStr(body.estimateNote),
+          estimateInspectionNeeded: body.estimateInspectionNeeded as boolean,
+        };
+        if (existingInterest) {
+          // Keep the same response ID so retry/update notifications remain idempotent.
+          responseId = existingInterest.id;
+          await tx.update(providerResponsesTable).set(estimateValues)
+            .where(eq(providerResponsesTable.id, existingInterest.id));
+        } else {
+          await tx.insert(providerResponsesTable).values({
+            id: responseId,
+            requestId: invite.requestId,
+            providerId: pid,
+            inviteId: invite.id,
+            responseType: "interested",
+            status: "submitted",
+            quoteTitle: null, lineItemsJson: "[]", totalClientPrice: null,
+            whatsIncluded: null, whatsExcluded: null, earliestAvailability: null,
+            estimatedDuration: null, paymentTerms: null, depositRequired: null,
+            warrantyInfo: null, quoteExpiresAt: null, providerNotes: null,
+            inspectionType: null, inspectionFee: null, clarificationMessage: null,
+            declineReason: null, appointmentOptionsJson: null,
+            estimatedHasiFee: null, estimatedProviderEarnings: null, pricingSnapshotJson: null,
+            ...estimateValues,
+          });
+        }
         // Invite intentionally left as "pending" — provider can still submit later
       });
 
     } else {
       // ── Terminal path: claim invite + insert response ─────────────────────
       await db.transaction(async (tx) => {
+        // Use the same invite lock as estimate updates so an interest row cannot
+        // be inserted between its deletion and the terminal state transition.
+        await tx.select({ id: requestProviderInvitesTable.id })
+          .from(requestProviderInvitesTable).where(eq(requestProviderInvitesTable.id, invite.id)).for("update").limit(1);
         // Delete any prior "interested" signal so we don't leave stale rows
         await tx.delete(providerResponsesTable)
           .where(and(
@@ -824,6 +860,57 @@ router.post("/invites/:token/respond", async (req, res) => {
       });
     }
 
+    if (responseType === "interested") {
+      // An estimate is customer-visible immediately. It creates the same
+      // comparison destination as an official response, without making the
+      // estimate itself eligible for selection.
+      const [request] = await db.select({
+        id: customerRequestsTable.id,
+        status: customerRequestsTable.status,
+        comparisonToken: customerRequestsTable.comparisonToken,
+      }).from(customerRequestsTable).where(eq(customerRequestsTable.id, invite.requestId)).limit(1);
+      const upgradeable = new Set(["received", "under_review", "providers_contacted", "responses_received"]);
+      if (request) {
+        const comparisonToken = request.comparisonToken ?? generateSecureToken();
+        const shouldUpgrade = upgradeable.has(request.status);
+        await db.update(customerRequestsTable).set({
+          comparisonToken,
+          ...(shouldUpgrade ? { status: "options_available" } : {}),
+        }).where(eq(customerRequestsTable.id, request.id));
+        if (shouldUpgrade) {
+          await db.insert(requestStatusHistoryTable).values({
+            id: generateId(),
+            requestId: request.id,
+            status: "options_available",
+            changedBy: "system",
+            notes: "Provider shared a non-binding estimate",
+          }).catch(() => {});
+        }
+      }
+      // Start/reuse the provider's HASI conversation, then notify both sides with
+      // stable event keys so retries or later estimate edits never create duplicates.
+      openJobConversation({
+        jobType: "marketplace",
+        requestId: invite.requestId,
+        providerId: pid,
+        providerUserId: pid,
+        conversationSide: "provider",
+      }).then(() => publishJobEvent({
+        requestId: invite.requestId,
+        providerId: pid,
+        side: "both",
+        eventKey: `provider_estimate:${invite.id}`,
+        body: "A provider has shared an estimate. Review it and request an official quotation when you are ready.",
+        providerBody: "Your estimate is visible to the customer. You can send an official quotation whenever you are ready.",
+        notificationLevel: "normal",
+      })).catch(() => {});
+      notifyCustomersByRequest(invite.requestId, {
+        eventKey: `customer:provider_estimate:${invite.id}`,
+        title: "New provider estimate",
+        body: "A provider has shared an estimate for your request.",
+        type: "quote",
+      }).catch(() => {});
+    }
     res.status(201).json({ responseId, message: "Response submitted" });
     // Auto-publish valid responses immediately — fire-and-forget, non-fatal
     if (responseType === "quote" || responseType === "inspection") {
@@ -2372,6 +2459,13 @@ router.get("/conversations", async (req, res) => {
       cr.title         AS cr_title,
       cr.status        AS cr_status,
       sc.name          AS category_name,
+       (
+         SELECT rpi.invite_token
+         FROM request_provider_invites rpi
+         WHERE rpi.request_id = jc.request_id AND rpi.provider_id = ${pid}
+         ORDER BY rpi.created_at DESC
+         LIMIT 1
+       ) AS invite_token,
       -- Direct assignment metadata
       da.assignment_number,
       da.title         AS da_title,
@@ -2415,6 +2509,7 @@ router.get("/conversations", async (req, res) => {
     jobTitle: (r.cr_title ?? r.da_title) as string | null,
     jobStatus: (r.cr_status ?? r.da_status) as string | null,
     categoryName: r.category_name as string | null,
+    inviteToken: r.invite_token as string | null,
   }));
 
   const hasMore = conversations.length === limitNum;
@@ -2488,6 +2583,13 @@ router.get("/conversations/:conversationId", async (req, res) => {
       cr.title         AS cr_title,
       cr.status        AS cr_status,
       sc.name          AS category_name,
+       (
+         SELECT rpi.invite_token
+         FROM request_provider_invites rpi
+         WHERE rpi.request_id = jc.request_id AND rpi.provider_id = ${pid}
+         ORDER BY rpi.created_at DESC
+         LIMIT 1
+       ) AS invite_token,
       da.assignment_number,
       da.title         AS da_title,
       da.status        AS da_status
@@ -2529,6 +2631,7 @@ router.get("/conversations/:conversationId", async (req, res) => {
     jobTitle: (r.cr_title ?? r.da_title) as string | null,
     jobStatus: (r.cr_status ?? r.da_status) as string | null,
     categoryName: r.category_name as string | null,
+    inviteToken: r.invite_token as string | null,
   });
 });
 

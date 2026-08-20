@@ -14,6 +14,7 @@ import {
   ArrowLeft,
   Building2,
   Briefcase,
+  FileText,
   AlertCircle,
 } from 'lucide-react';
 import { formatDistanceToNow } from 'date-fns';
@@ -40,6 +41,7 @@ interface ProviderConversation {
   jobTitle: string | null;
   jobStatus: string | null;
   categoryName: string | null;
+  inviteToken?: string | null;
 }
 
 interface ListResponse {
@@ -95,6 +97,7 @@ export default function ProviderMessagesPage() {
   // Deep-link: /provider/messages/:conversationId
   const params = useParams<{ conversationId?: string }>();
   const initialConvId = params.conversationId ?? null;
+  const quoteInviteToken = new URLSearchParams(window.location.search).get('quoteInvite');
 
   const authHeaders: Record<string, string> = token ? { Authorization: `Bearer ${token}` } : {};
 
@@ -402,6 +405,16 @@ export default function ProviderMessagesPage() {
           >
             View job →
           </button>
+          {(quoteInviteToken ?? selectedConv?.inviteToken) && selectedConv?.jobType === 'marketplace' && (
+            <Button
+              size="sm"
+              className="mt-2 h-8 gap-1.5"
+              onClick={() => navigate(`/provider/invites/${quoteInviteToken ?? selectedConv?.inviteToken}`)}
+            >
+              <FileText className="h-3.5 w-3.5" />
+              Send official quotation
+            </Button>
+          )}
         </div>
         {/* Chat */}
         <div className="flex-1 relative overflow-hidden">

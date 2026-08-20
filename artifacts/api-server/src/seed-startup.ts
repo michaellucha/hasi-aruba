@@ -94,6 +94,12 @@ async function runSchemaMigrations(): Promise<void> {
   // can durably retry requests whose initial distribution failed before setting an expiry.
   await db.execute(sql`ALTER TABLE customer_requests ADD COLUMN IF NOT EXISTS early_access_grant_attempted boolean NOT NULL DEFAULT false`);
 
+  // Migration: provider interested estimates
+  await db.execute(sql`ALTER TABLE provider_responses ADD COLUMN IF NOT EXISTS estimate_min_awg real`);
+  await db.execute(sql`ALTER TABLE provider_responses ADD COLUMN IF NOT EXISTS estimate_max_awg real`);
+  await db.execute(sql`ALTER TABLE provider_responses ADD COLUMN IF NOT EXISTS estimate_note text`);
+  await db.execute(sql`ALTER TABLE provider_responses ADD COLUMN IF NOT EXISTS estimate_inspection_needed boolean NOT NULL DEFAULT false`);
+
     // Migration: Auto-publish workflow — invitation limits + inspection scheduling
     await db.execute(sql`ALTER TABLE platform_settings ADD COLUMN IF NOT EXISTS max_active_invitations integer NOT NULL DEFAULT 6`);
     await db.execute(sql`ALTER TABLE platform_settings ADD COLUMN IF NOT EXISTS target_valid_options integer NOT NULL DEFAULT 3`);

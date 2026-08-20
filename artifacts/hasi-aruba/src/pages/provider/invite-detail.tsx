@@ -853,17 +853,57 @@ function DeclineForm({ onSubmit, loading }: { onSubmit: (data: Record<string, un
 }
 
 function InterestedForm({ onSubmit, loading }: { onSubmit: (data: Record<string, unknown>) => void; loading: boolean }) {
-  const { t } = useI18n();
+  const [minimum, setMinimum] = useState('');
+  const [maximum, setMaximum] = useState('');
+  const [message, setMessage] = useState('');
+  const [inspectionNeeded, setInspectionNeeded] = useState(false);
+  const validRange = minimum !== '' && maximum !== '' && Number(minimum) >= 0 && Number(maximum) >= Number(minimum);
   return (
     <div className="space-y-4">
-      <p className="text-sm text-muted-foreground">{t('invite.interested.desc')}</p>
+      <div>
+        <p className="font-medium text-sm">Interested + estimate</p>
+        <p className="text-sm text-muted-foreground mt-1">
+          Share a non-binding price range. The customer can then ask you for an official quotation.
+        </p>
+      </div>
+      <div className="grid grid-cols-2 gap-3">
+        <div>
+          <Label htmlFor="estimate-min">Minimum (AWG) *</Label>
+          <Input id="estimate-min" type="number" min="0" step="0.01" className="mt-1" value={minimum} onChange={e => setMinimum(e.target.value)} />
+        </div>
+        <div>
+          <Label htmlFor="estimate-max">Maximum (AWG) *</Label>
+          <Input id="estimate-max" type="number" min="0" step="0.01" className="mt-1" value={maximum} onChange={e => setMaximum(e.target.value)} />
+        </div>
+      </div>
+      {!validRange && (minimum !== '' || maximum !== '') && (
+        <p className="text-xs text-destructive">Enter a maximum that is at least the minimum.</p>
+      )}
+      <div>
+        <Label htmlFor="estimate-message">Short message *</Label>
+        <Textarea id="estimate-message" className="mt-1" rows={3} maxLength={500} value={message} onChange={e => setMessage(e.target.value)} placeholder="What does this estimate cover?" />
+        <p className="mt-1 text-right text-xs text-muted-foreground">{message.length}/500</p>
+      </div>
+      <label className="flex items-start gap-2.5 rounded-lg border p-3 cursor-pointer">
+        <input type="checkbox" checked={inspectionNeeded} onChange={e => setInspectionNeeded(e.target.checked)} className="mt-0.5 h-4 w-4" />
+        <span className="text-sm">
+          <span className="font-medium block">Inspection needed first</span>
+          <span className="text-muted-foreground">The final official quote depends on an inspection.</span>
+        </span>
+      </label>
       <Button
         className="w-full"
-        onClick={() => onSubmit({ responseType: 'interested' })}
-        disabled={loading}
+        onClick={() => onSubmit({
+          responseType: 'interested',
+          estimateMinAwg: Number(minimum),
+          estimateMaxAwg: Number(maximum),
+          estimateNote: message.trim(),
+          estimateInspectionNeeded: inspectionNeeded,
+        })}
+        disabled={loading || !validRange || !message.trim()}
       >
         {loading ? <Loader2 className="h-4 w-4 animate-spin mr-2" /> : null}
-        {t('invite.submit.interested')}
+        Share interest + estimate
       </Button>
     </div>
   );
@@ -1037,7 +1077,7 @@ export default function ProviderInviteDetailPage() {
   const [submitted, setSubmitted] = useState(false);
 
   // Discover the conversation for this invite's request — used for "Message HASI" button
-  const { data: conversationDiscovery } = useMarketplaceConversation(invite?.requestId, authHeaders);
+  const { data: conversationDiscovery, refetch: refetchConversation } = useMarketplaceConversation(invite?.requestId, authHeaders);
 
   const fetchInvite = useCallback(async () => {
     if (!token || !authToken) return;
@@ -1072,6 +1112,7 @@ export default function ProviderInviteDetailPage() {
       setSubmitted(true);
       toast({ title: t('invite.success') });
       fetchInvite();
+      if (data.responseType === 'interested') void refetchConversation();
     } catch (e) {
       toast({ title: e instanceof Error ? e.message : 'Failed to submit', variant: 'destructive' });
     } finally {
@@ -1208,7 +1249,7 @@ export default function ProviderInviteDetailPage() {
                 variant="outline"
                 size="sm"
                 className="gap-1.5"
-                onClick={() => navigate(`/provider/messages/${conversationDiscovery.conversationId}`)}
+                onClick={() => navigate(`/provider/messages/${conversationDiscovery.conversationId}?quoteInvite=${token}`)}
               >
                 <MessageSquare className="h-3.5 w-3.5" />
                 Message HASI

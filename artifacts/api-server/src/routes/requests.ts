@@ -722,10 +722,18 @@ router.get("/comparison/:token", async (req, res) => {
   }
 
   // ── Standard requests: build options from provider_responses ──────────────
-  // Approved responses are shown; selected response keeps its "selected" status.
+  // Official responses must be approved/selected. Interested estimates are
+  // intentionally visible while still submitted; they are non-binding and are
+  // blocked by the selection endpoint below.
   // Sorted by createdAt so Provider A/B/C labels are stable across requests.
   const responses = await db.select().from(providerResponsesTable)
-    .where(and(eq(providerResponsesTable.requestId, request.id), sql`${providerResponsesTable.status} IN ('approved', 'selected')`))
+    .where(and(
+      eq(providerResponsesTable.requestId, request.id),
+      or(
+        sql`${providerResponsesTable.status} IN ('approved', 'selected')`,
+        eq(providerResponsesTable.responseType, "interested"),
+      ),
+    ))
     .orderBy(providerResponsesTable.createdAt);
 
   // Determine selected provider BEFORE mapping so anonymization logic can use it
@@ -734,10 +742,11 @@ router.get("/comparison/:token", async (req, res) => {
   const options = await Promise.all(responses.map(async (resp, index) => {
     const [provider] = await db.select().from(providerProfilesTable).where(eq(providerProfilesTable.id, resp.providerId)).limit(1);
 
-    // Anonymous labels protect provider identity before the customer selects.
-    // After selection, reveal only the chosen provider's real name and logo.
+    // Estimates deliberately identify the provider so customers can decide whom
+    // to ask for an official quote. Official options retain the existing
+    // anonymous-until-selected behavior.
     const anonymousLabel = `Provider ${String.fromCharCode(65 + index)}`; // A, B, C…
-    const revealIdentity = !!selectedProviderId && resp.providerId === selectedProviderId;
+    const revealIdentity = resp.responseType === "interested" || (!!selectedProviderId && resp.providerId === selectedProviderId);
     const displayName = revealIdentity ? (provider?.displayName ?? "Provider") : anonymousLabel;
     const displayLogoUrl: string | null = revealIdentity ? (provider?.logoUrl ?? null) : null;
     // Rating and job count
@@ -789,6 +798,11 @@ router.get("/comparison/:token", async (req, res) => {
       depositRequired: resp.depositRequired,
       quoteExpiresAt: resp.quoteExpiresAt,
       providerNotes: resp.providerNotes,
+      estimateMinAwg: resp.estimateMinAwg,
+      estimateMaxAwg: resp.estimateMaxAwg,
+      estimateNote: resp.estimateNote,
+      estimateInspectionNeeded: resp.estimateInspectionNeeded,
+      waitingForOfficialQuote: resp.responseType === "interested",
     };
   }));
 
@@ -799,7 +813,75 @@ router.get("/comparison/:token", async (req, res) => {
     if (selProv) selectedProvider = { providerName: selProv.displayName ?? "Provider" };
   }
 
-  return res.json({ requestNumber: request.requestNumber, title: request.title, isPublished: true, selectedProviderId, selectedProvider, options, requestStatus: request.status });
+  const customerConversationId = await ensureCustomerConversation(request.id);
+  const interestedCount = responses.filter(r => r.responseType === "interested").length;
+  const officialQuoteCount = responses.filter(r => r.responseType === "quote").length;
+  return res.json({
+    requestNumber: request.requestNumber,
+    title: request.title,
+    customerConversationId,
+    isPublished: true,
+    selectedProviderId,
+    selectedProvider,
+    options,
+    interestedCount,
+    officialQuoteCount,
+    requestStatus: request.status,
+  });
+});
+
+// POST /api/requests/comparison/:token/request-quotation
+// Customer asks an interested provider to turn their estimate into an official quote.
+router.post("/comparison/:token/request-quotation", async (req, res) => {
+  const { responseId } = req.body as { responseId?: string };
+  if (!responseId) { res.status(400).json({ error: "responseId is required" }); return; }
+  const [request] = await db.select().from(customerRequestsTable)
+    .where(eq(customerRequestsTable.comparisonToken, req.params.token)).limit(1);
+  if (!request || request.timingType === "on_call") { res.status(404).json({ error: "Not found" }); return; }
+  const [response] = await db.select().from(providerResponsesTable).where(and(
+    eq(providerResponsesTable.id, responseId),
+    eq(providerResponsesTable.requestId, request.id),
+    eq(providerResponsesTable.responseType, "interested"),
+  )).limit(1);
+  if (!response) { res.status(400).json({ error: "Only an interested provider can be asked for an official quotation" }); return; }
+  const [invite] = response.inviteId
+    ? await db.select({ inviteToken: requestProviderInvitesTable.inviteToken })
+      .from(requestProviderInvitesTable).where(eq(requestProviderInvitesTable.id, response.inviteId)).limit(1)
+    : [null];
+
+  const eventKey = `official_quote_requested:${response.id}`;
+  // Ensure both destinations exist before publishing. This makes the
+  // idempotent event durable even when the customer asks immediately after an
+  // estimate is submitted.
+  await Promise.all([
+    ensureCustomerConversation(request.id),
+    openJobConversation({
+      jobType: "marketplace",
+      requestId: request.id,
+      providerId: response.providerId,
+      providerUserId: response.providerId,
+      conversationSide: "provider",
+    }),
+  ]);
+  await publishJobEvent({
+    requestId: request.id,
+    providerId: response.providerId,
+    side: "both",
+    eventKey,
+    body: "You requested an official quotation from an interested provider.",
+    providerBody: "The customer requested an official quotation. Open the request to send or update your quote.",
+    notificationLevel: "normal",
+  });
+  await notify({
+    recipientType: "provider",
+    recipientId: response.providerId,
+    eventKey,
+    title: "Official quotation requested",
+    body: "A customer requested an official quotation for a marketplace request.",
+    linkPath: invite ? `/provider/invites/${invite.inviteToken}` : "/provider/invites",
+    type: "quote",
+  });
+  res.json({ ok: true, message: "Official quotation requested" });
 });
 
 // POST /api/requests/comparison/:token/select

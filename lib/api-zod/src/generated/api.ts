@@ -645,7 +645,11 @@ export const RespondToInviteParams = zod.object({
 })
 
 export const RespondToInviteBody = zod.object({
-  "responseType": zod.enum(['quote', 'inspection', 'decline', 'clarification']),
+  "responseType": zod.enum(['quote', 'inspection', 'decline', 'clarification', 'interested']),
+  "estimateMinAwg": zod.number().nullish(),
+  "estimateMaxAwg": zod.number().nullish(),
+  "estimateNote": zod.string().nullish(),
+  "estimateInspectionNeeded": zod.boolean().optional(),
   "quoteTitle": zod.string().nullish(),
   "lineItems": zod.array(zod.object({
   "description": zod.string(),
@@ -683,6 +687,20 @@ export const RespondToInviteResponse = zod.object({
   "estimatedProviderEarnings": zod.number().nullish(),
   "createdAt": zod.string()
 })
+
+
+/**
+ * @summary Ask an interested provider for an official quotation
+ */
+export const RequestOfficialQuotationParams = zod.object({
+  "token": zod.coerce.string()
+})
+
+export const RequestOfficialQuotationBody = zod.object({
+  "responseId": zod.string()
+})
+
+export const RequestOfficialQuotationResponse = zod.unknown()
 
 
 /**
@@ -1595,6 +1613,9 @@ export const GetComparisonPageResponse = zod.object({
   "title": zod.string().optional(),
   "isPublished": zod.boolean(),
   "selectedProviderId": zod.string().nullish(),
+  "customerConversationId": zod.string().nullish(),
+  "interestedCount": zod.number().optional(),
+  "officialQuoteCount": zod.number().optional(),
   "options": zod.array(zod.object({
   "responseId": zod.string(),
   "providerId": zod.string(),
@@ -1619,7 +1640,13 @@ export const GetComparisonPageResponse = zod.object({
   "warrantyInfo": zod.string().nullish(),
   "earliestAvailability": zod.string().nullish(),
   "providerProfileUrl": zod.string().optional(),
-  "workPhotoUrls": zod.array(zod.string()).optional()
+  "workPhotoUrls": zod.array(zod.string()).optional(),
+  "responseType": zod.string().optional(),
+  "estimateMinAwg": zod.number().nullish(),
+  "estimateMaxAwg": zod.number().nullish(),
+  "estimateNote": zod.string().nullish(),
+  "estimateInspectionNeeded": zod.boolean().optional(),
+  "waitingForOfficialQuote": zod.boolean().optional()
 })),
   "selectedProvider": zod.object({
   "providerName": zod.string().optional(),
@@ -1697,6 +1724,9 @@ export const SelectProviderResponse = zod.object({
   "title": zod.string().optional(),
   "isPublished": zod.boolean(),
   "selectedProviderId": zod.string().nullish(),
+  "customerConversationId": zod.string().nullish(),
+  "interestedCount": zod.number().optional(),
+  "officialQuoteCount": zod.number().optional(),
   "options": zod.array(zod.object({
   "responseId": zod.string(),
   "providerId": zod.string(),
@@ -1721,7 +1751,13 @@ export const SelectProviderResponse = zod.object({
   "warrantyInfo": zod.string().nullish(),
   "earliestAvailability": zod.string().nullish(),
   "providerProfileUrl": zod.string().optional(),
-  "workPhotoUrls": zod.array(zod.string()).optional()
+  "workPhotoUrls": zod.array(zod.string()).optional(),
+  "responseType": zod.string().optional(),
+  "estimateMinAwg": zod.number().nullish(),
+  "estimateMaxAwg": zod.number().nullish(),
+  "estimateNote": zod.string().nullish(),
+  "estimateInspectionNeeded": zod.boolean().optional(),
+  "waitingForOfficialQuote": zod.boolean().optional()
 })),
   "selectedProvider": zod.object({
   "providerName": zod.string().optional(),

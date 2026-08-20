@@ -6,7 +6,7 @@
  *
  * Authentication:
  *   - JWT bearer → provider / admin / staff
- *   - x-guest-token header / guestToken query param → customer (statusToken)
+ *   - x-guest-token header / guestToken query param → guest customer (status or comparison link)
  *
  * Authorization helper resolves caller identity and confirms they are a
  * participant in the requested conversation before any data is returned.
@@ -40,7 +40,7 @@ import {
   orgAccountsTable,
 } from "@workspace/db";
 import { ObjectNotFoundError } from "../lib/objectStorage";
-import { eq, and, lt, sql, desc, inArray, isNull, gt } from "drizzle-orm";
+import { eq, and, or, lt, sql, desc, inArray, isNull, gt } from "drizzle-orm";
 import { decryptCredentials } from "../lib/credential-crypto";
 import { verifyToken, extractBearerToken } from "../lib/auth";
 import {
@@ -250,7 +250,9 @@ async function authorizeConversation(
     return { conversation, participant, caller };
   }
 
-  // Guest customer participant check (statusToken-based / unauthenticated)
+  // Guest links are limited to their request's customer-side conversation.
+  // A status token supports the existing status page; a comparison token supports
+  // the comparison page without exposing the more broadly useful status link.
   if (caller.role === "customer" && caller.guestToken) {
     // Customers may only access customer-side conversations
     if (conversation.conversationSide !== "customer") {
@@ -265,7 +267,10 @@ async function authorizeConversation(
         .where(
           and(
             eq(customerRequestsTable.id, conversation.requestId),
-            eq(customerRequestsTable.statusToken, caller.guestToken),
+            or(
+              eq(customerRequestsTable.statusToken, caller.guestToken),
+              eq(customerRequestsTable.comparisonToken, caller.guestToken),
+            ),
           ),
         )
         .limit(1);
@@ -352,7 +357,7 @@ async function authorizeConversation(
 /**
  * GET /api/jobs/by-request/:requestId/conversation
  * Resolve the active conversation for a marketplace job given the customer's requestId.
- * Auth: JWT provider/admin, or guest x-guest-token (statusToken).
+ * Auth: JWT provider/admin, or guest x-guest-token (status or comparison token).
  */
 router.get("/by-request/:requestId/conversation", async (req: Request, res: Response) => {
   const requestId = String(req.params.requestId);
@@ -363,7 +368,7 @@ router.get("/by-request/:requestId/conversation", async (req: Request, res: Resp
     return;
   }
 
-  // For guests, verify their statusToken belongs to this requestId
+  // For guests, verify their status or comparison token belongs to this request.
   if (caller.role === "customer") {
     if (!caller.guestToken) {
       res.status(401).json({ error: "Authentication required" });
@@ -375,7 +380,10 @@ router.get("/by-request/:requestId/conversation", async (req: Request, res: Resp
       .where(
         and(
           eq(customerRequestsTable.id, requestId),
-          eq(customerRequestsTable.statusToken, caller.guestToken),
+          or(
+            eq(customerRequestsTable.statusToken, caller.guestToken),
+            eq(customerRequestsTable.comparisonToken, caller.guestToken),
+          ),
         ),
       )
       .limit(1);

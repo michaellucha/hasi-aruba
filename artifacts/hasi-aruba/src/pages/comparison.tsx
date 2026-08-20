@@ -9,6 +9,8 @@ import { Card, CardContent } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { VerificationBadges } from '@/components/verification-badges';
 import { Avatar, AvatarImage, AvatarFallback } from '@/components/ui/avatar';
+import { ChatView } from '@/components/chat';
+import type { Conversation } from '@/components/chat/types';
 import {
   Star,
   CheckCircle2,
@@ -58,6 +60,11 @@ interface ComparisonOption {
   depositRequired?: number | null;
   quoteExpiresAt?: string | null;
   providerNotes?: string | null;
+  estimateMinAwg?: number | null;
+  estimateMaxAwg?: number | null;
+  estimateNote?: string | null;
+  estimateInspectionNeeded?: boolean;
+  waitingForOfficialQuote?: boolean;
   // On-call specific fields
   onCallResponseType?: string | null;
   arrivalEstimateMinutes?: number | null;
@@ -123,6 +130,9 @@ export default function ComparisonPage() {
   const [actionError, setActionError] = React.useState<string | null>(null);
   const [moreProvidersRequested, setMoreProvidersRequested] = React.useState(false);
   const [showDeclineConfirm, setShowDeclineConfirm] = React.useState(false);
+  const [quotationRequestedId, setQuotationRequestedId] = React.useState<string | null>(null);
+  const [requestingQuotationId, setRequestingQuotationId] = React.useState<string | null>(null);
+  const [chatOpen, setChatOpen] = React.useState(false);
 
   // Derived state about inspection / on-call
   const requestStatus = (comparison as any)?.requestStatus as string | undefined;
@@ -243,6 +253,37 @@ export default function ComparisonPage() {
   };
 
   const options = comparison.options as ComparisonOption[];
+  const interestedCount = Number((comparison as any).interestedCount ?? options.filter(o => o.responseType === 'interested').length);
+  const officialQuoteCount = Number((comparison as any).officialQuoteCount ?? options.filter(o => o.responseType === 'quote').length);
+  const customerConversationId = (comparison as any).customerConversationId as string | null | undefined;
+  const customerConversation: Conversation | null = customerConversationId ? {
+    id: customerConversationId,
+    conversationStatus: 'active',
+    jobTitle: comparison.title,
+    jobNumber: comparison.requestNumber,
+    jobStatus: requestStatus ?? null,
+    otherParticipant: { name: 'HASI', role: 'provider' },
+  } : null;
+  const requestOfficialQuotation = async (responseId: string) => {
+    setRequestingQuotationId(responseId);
+    setActionError(null);
+    try {
+      const response = await fetch(`/api/requests/comparison/${token}/request-quotation`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ responseId }),
+      });
+      if (!response.ok) {
+        const body = await response.json().catch(() => ({}));
+        throw new Error((body as any).error ?? 'Could not request an official quotation');
+      }
+      setQuotationRequestedId(responseId);
+    } catch (error) {
+      setActionError(error instanceof Error ? error.message : 'Could not request an official quotation');
+    } finally {
+      setRequestingQuotationId(null);
+    }
+  };
   // True once the inspection provider has submitted their final quote (inspection visit done)
   const inspectionHasFinalQuote = isInspectionState && !!comparison.selectedProviderId &&
     options.some(o => o.providerId === comparison.selectedProviderId && o.responseType === 'quote');
@@ -275,9 +316,35 @@ export default function ComparisonPage() {
             {!comparison.selectedProviderId && (
               <p className="text-muted-foreground">{t('comparison.subtitle')}</p>
             )}
+            {!isOnCall && (
+              <p className="mt-2 text-sm text-muted-foreground">
+                {interestedCount} interested {interestedCount === 1 ? 'provider' : 'providers'} · {officialQuoteCount} official {officialQuoteCount === 1 ? 'quotation' : 'quotations'}
+              </p>
+            )}
           </div>
 
           {/* Inspection in progress banner */}
+          {chatOpen && customerConversation && (
+            <Card className="mb-8 overflow-hidden">
+              <CardContent className="p-0">
+                <div className="flex items-center justify-between border-b bg-muted/30 px-4 py-3">
+                  <div>
+                    <p className="font-semibold">Request chat</p>
+                    <p className="text-xs text-muted-foreground">Message HASI about this request.</p>
+                  </div>
+                  <Button variant="ghost" size="sm" onClick={() => setChatOpen(false)}>Close</Button>
+                </div>
+                <div className="h-[480px]">
+                  <ChatView
+                    conversationId={customerConversationId!}
+                    conversation={customerConversation}
+                    currentSenderType="customer"
+                    guestToken={token}
+                  />
+                </div>
+              </CardContent>
+            </Card>
+          )}
           {isInspectionState && comparison.selectedProviderId && comparison.selectedProvider && (
             <Card className="border-2 border-amber-400 mb-8 bg-amber-50">
               <CardContent className="p-5">
@@ -472,6 +539,7 @@ export default function ComparisonPage() {
                 (option.totalClientPrice != null && option.totalClientPrice > 0);
               const hasInspection =
                 option.responseType === 'inspection' || !!option.inspectionType;
+              const isInterested = option.responseType === 'interested';
 
               return (
                 <Card
@@ -531,6 +599,23 @@ export default function ComparisonPage() {
                     {/* Quote title */}
                     {option.quoteTitle && (
                       <p className="font-semibold text-sm">{option.quoteTitle}</p>
+                    )}
+                    {isInterested && (
+                      <div className="rounded-xl border border-blue-200 bg-blue-50 p-3">
+                        <p className="text-xs font-semibold uppercase tracking-wide text-blue-700">Non-binding estimate</p>
+                        <p className="mt-1 font-display text-2xl font-bold text-blue-950">
+                          AWG {option.estimateMinAwg?.toFixed(2)} – {option.estimateMaxAwg?.toFixed(2)}
+                        </p>
+                        {option.estimateNote && (
+                          <p className="mt-2 text-sm text-blue-900">“{option.estimateNote}”</p>
+                        )}
+                        {option.estimateInspectionNeeded && (
+                          <p className="mt-2 flex items-center gap-1.5 text-xs font-medium text-amber-800">
+                            <Search className="h-3.5 w-3.5" />Inspection needed before the final quotation
+                          </p>
+                        )}
+                        <p className="mt-2 text-xs text-blue-800">Waiting for an official quotation — this estimate cannot be accepted.</p>
+                      </div>
                     )}
 
                     {/* ── On-call response details ── */}
@@ -717,31 +802,52 @@ export default function ComparisonPage() {
 
                     {/* ── CTA ── */}
                     <div className="mt-auto pt-2">
+                      {isInterested && !comparison.selectedProviderId && (
+                        <div className="space-y-2">
+                          <Button
+                            className="w-full"
+                            size="lg"
+                            disabled={requestingQuotationId === option.responseId || quotationRequestedId === option.responseId}
+                            onClick={() => void requestOfficialQuotation(option.responseId)}
+                          >
+                            {requestingQuotationId === option.responseId ? (
+                              <><Loader2 className="h-4 w-4 animate-spin mr-2" />Requesting…</>
+                            ) : quotationRequestedId === option.responseId ? (
+                              <><CheckCircle2 className="h-4 w-4 mr-2" />Quotation requested</>
+                            ) : 'Request official quotation'}
+                          </Button>
+                          {customerConversation && (
+                            <Button variant="outline" className="w-full gap-2" onClick={() => setChatOpen(true)}>
+                              <MessageSquare className="h-4 w-4" />Open request chat
+                            </Button>
+                          )}
+                        </div>
+                      )}
                       {/* Inspection in progress — inspection provider shows status badge */}
-                      {isInspectionState && isSelected && (
+                      {!isInterested && isInspectionState && isSelected && (
                         <div className="flex items-center justify-center gap-2 text-amber-700 font-semibold py-2.5 rounded-xl bg-amber-50 border border-amber-200">
                           <Search className="h-5 w-5" />
                           {t('comparison.inspectionInProgress')}
                         </div>
                       )}
                       {/* Inspection in progress — other providers can still be accepted/selected */}
-                      {isInspectionState && !isSelected && hasInspection && !hasQuote && (
+                      {!isInterested && isInspectionState && !isSelected && hasInspection && !hasQuote && (
                         <Button onClick={() => handleAcceptInspection(option.responseId)} disabled={acceptingInspectionId === option.responseId} className="w-full" size="lg">
                           {acceptingInspectionId === option.responseId ? <><Loader2 className="h-4 w-4 animate-spin mr-2" />Accepting…</> : 'Accept Inspection'}
                         </Button>
                       )}
-                      {isInspectionState && !isSelected && (!hasInspection || hasQuote) && (
+                      {!isInterested && isInspectionState && !isSelected && (!hasInspection || hasQuote) && (
                         <Button onClick={() => handleSelectProvider(option.responseId)} disabled={selectProvider.isPending} className="w-full" size="lg">
                           {selectProvider.isPending ? <><Loader2 className="h-4 w-4 animate-spin mr-2" />{t('comparison.selecting')}</> : t('comparison.selectProvider')}
                         </Button>
                       )}
                       {/* Normal state (no inspection in progress) */}
-                      {!isInspectionState && !comparison.selectedProviderId && !isSelected && hasInspection && !hasQuote && (
+                      {!isInterested && !isInspectionState && !comparison.selectedProviderId && !isSelected && hasInspection && !hasQuote && (
                         <Button onClick={() => handleAcceptInspection(option.responseId)} disabled={acceptingInspectionId === option.responseId} className="w-full" size="lg">
                           {acceptingInspectionId === option.responseId ? <><Loader2 className="h-4 w-4 animate-spin mr-2" />Accepting…</> : 'Accept Inspection'}
                         </Button>
                       )}
-                      {!isInspectionState && !comparison.selectedProviderId && !isSelected && (!hasInspection || hasQuote) && (
+                      {!isInterested && !isInspectionState && !comparison.selectedProviderId && !isSelected && (!hasInspection || hasQuote) && (
                         <Button onClick={() => handleSelectProvider(option.responseId)} disabled={selectProvider.isPending} className="w-full" size="lg">
                           {selectProvider.isPending ? <><Loader2 className="h-4 w-4 animate-spin mr-2" />{t('comparison.selecting')}</> : t('comparison.selectProvider')}
                         </Button>
