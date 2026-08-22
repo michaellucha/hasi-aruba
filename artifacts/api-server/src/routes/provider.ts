@@ -1,5 +1,5 @@
 import { Router } from "express";
-import { db, providerProfilesTable, providerServicesTable, providerAreasTable, requestProviderInvitesTable, providerResponsesTable, customerRequestsTable, jobsTable, jobStatusHistoryTable, reviewsTable, invoicesTable, invoiceSequenceTable, monthlyStatementsTable, statementItemsTable, providerFeeEntriesTable, requestStatusHistoryTable, platformSettingsTable, pricingTiersTable, serviceCategoriesTable, arubaAreasTable, requestMediaTable, providerWorkPhotosTable, mediaUploadTokensTable, providerAgreementsTable, antiBypassResponsesTable, providerInvoiceTemplatesTable, jobConversationParticipantsTable, onCallResponsesTable, jobConversationsTable, directAssignmentsTable, directEligibleJobsTable, directInvoicesTable, directInvoiceJobsTable } from "@workspace/db";
+import { db, providerProfilesTable, providerServicesTable, providerAreasTable, requestProviderInvitesTable, providerResponsesTable, customerRequestsTable, jobsTable, jobStatusHistoryTable, reviewsTable, invoicesTable, invoiceSequenceTable, monthlyStatementsTable, statementItemsTable, providerFeeEntriesTable, requestStatusHistoryTable, platformSettingsTable, pricingTiersTable, serviceCategoriesTable, directCategoriesTable, arubaAreasTable, requestMediaTable, providerWorkPhotosTable, mediaUploadTokensTable, providerAgreementsTable, antiBypassResponsesTable, providerInvoiceTemplatesTable, jobConversationParticipantsTable, onCallResponsesTable, jobConversationsTable, directAssignmentsTable, directEligibleJobsTable, directInvoicesTable, directInvoiceJobsTable } from "@workspace/db";
 import { AGREEMENT_VERSION } from "../lib/agreement";
 import { eq, and, desc, sql, avg, count, sum, isNull, gt, or } from "drizzle-orm";
 import { requireAuth, type AuthenticatedRequest } from "../lib/auth";
@@ -1766,6 +1766,7 @@ router.get("/earnings", async (req, res) => {
       da.completion_submitted_at,
       da.completion_breakdown_json,
       da.category_id,
+      da.direct_category_id,
       da.title,
       da.admin_approved_amount,
       da.approved_labour_price,
@@ -1773,7 +1774,7 @@ router.get("/earnings", async (req, res) => {
       dej.approved_amount    AS eligible_approved_amount,
       di.status              AS invoice_status,
       di.paid_at             AS invoice_paid_at,
-      sc.name                AS category_name,
+      COALESCE(dc.name, sc.name) AS category_name,
       COALESCE(
         (SELECT SUM(pfe.amount_awg) FROM provider_fee_entries pfe
          WHERE pfe.direct_assignment_id = da.id AND pfe.entry_type = 'hasi_fee'),
@@ -1788,6 +1789,7 @@ router.get("/earnings", async (req, res) => {
     LEFT JOIN direct_eligible_jobs dej ON dej.assignment_id = da.id
     LEFT JOIN direct_invoice_jobs dij ON dij.eligible_job_id = dej.id
     LEFT JOIN direct_invoices di ON di.id = dij.invoice_id
+    LEFT JOIN direct_categories dc ON dc.id = da.direct_category_id
     LEFT JOIN service_categories sc ON sc.id = da.category_id
     WHERE da.assigned_provider_id = ${pid}
       AND da.status IN ('admin_approved', 'ready_for_invoice', 'invoiced', 'provider_marked_complete')

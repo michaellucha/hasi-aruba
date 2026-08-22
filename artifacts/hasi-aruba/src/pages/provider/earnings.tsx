@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { ProviderLayout } from '@/components/provider-layout';
 import { useGetProviderEarnings } from '@workspace/api-client-react';
 import type { GetProviderEarningsParams, EarningsJob } from '@workspace/api-client-react';
+import { useAuth } from '@/contexts/auth-context';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { useI18n } from '@/contexts/i18n-context';
@@ -309,6 +310,7 @@ function SkeletonCard() {
 type DrilldownFilter = 'unpaid' | 'paid' | 'all' | null;
 
 export default function ProviderEarningsPage() {
+  const { token } = useAuth();
   const now = new Date();
   const [period, setPeriod] = useState<PeriodId>('this_month');
   const [customYear, setCustomYear] = useState(now.getFullYear());
@@ -321,7 +323,9 @@ export default function ProviderEarningsPage() {
     params.month = customMonth;
   }
 
-  const { data, isLoading } = useGetProviderEarnings(params);
+  const { data, isLoading, isError } = useGetProviderEarnings(params, {
+    request: token ? { headers: { Authorization: `Bearer ${token}` } } : undefined,
+  });
 
   const periodStats = data?.periodStats;
   const lifetimeStats = data?.lifetimeStats;
@@ -359,6 +363,14 @@ export default function ProviderEarningsPage() {
           <h1 className="font-display text-2xl sm:text-3xl font-bold">Earnings</h1>
           <p className="text-sm text-muted-foreground mt-1">Your earnings and payment history</p>
         </div>
+
+        {isError && (
+          <Card className="border-destructive/40 bg-destructive/5">
+            <CardContent className="p-4 text-sm text-destructive">
+              Your earnings data could not be loaded. Please refresh the page or sign in again.
+            </CardContent>
+          </Card>
+        )}
 
         {/* Period selector */}
         <PeriodSelector
