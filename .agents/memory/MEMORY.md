@@ -7,3 +7,4 @@
 - [Inspection workflow implementation](inspection-workflow.md) — full inspection flow: accept → mark complete → final quote → accept/decline, including schema columns and route changes
 - [Notification system](notification-system.md) — in-app bell + push: DB tables, notify() service, API routes, wiring points, VAPID setup
 - [Provider property verification](provider-property-verification.md) — providers use private text matching; unmatched Direct properties remain actionable for admin verification
+- [Mobile PDF downloads](mobile-pdf-downloads.md) — keep Blob URLs alive after an anchor click; immediate revocation can interrupt Android/Brave downloads

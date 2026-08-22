@@ -183,8 +183,12 @@ function PdfDownloadButton({
       const res = await fetch(endpoint, {
         headers: { Authorization: `Bearer ${token}` },
       });
-      if (!res.ok) throw new Error('Download failed');
+      if (!res.ok) {
+        const body = await res.json().catch(() => ({})) as { error?: string };
+        throw new Error(body.error ?? 'The PDF could not be downloaded.');
+      }
       const blob = await res.blob();
+      if (blob.size === 0) throw new Error('The PDF was empty. Please regenerate it and try again.');
       const blobUrl = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = blobUrl;
@@ -192,12 +196,20 @@ function PdfDownloadButton({
       const cd = res.headers.get('Content-Disposition') ?? '';
       const match = cd.match(/filename="([^"]+)"/);
       a.download = match ? match[1] : 'document.pdf';
+      // Keep the generated file URL around long enough for mobile browsers to
+      // hand it to their download manager. Revoking it immediately can cancel
+      // the download in Brave and other Android browsers.
+      a.style.display = 'none';
       document.body.appendChild(a);
       a.click();
       document.body.removeChild(a);
-      URL.revokeObjectURL(blobUrl);
-    } catch {
-      toast({ title: 'Download failed', description: 'Could not download the PDF.', variant: 'destructive' });
+      window.setTimeout(() => URL.revokeObjectURL(blobUrl), 60_000);
+    } catch (err) {
+      toast({
+        title: 'Download failed',
+        description: err instanceof Error ? err.message : 'Could not download the PDF.',
+        variant: 'destructive',
+      });
     } finally {
       setBusy(false);
     }
