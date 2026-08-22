@@ -13,7 +13,7 @@ import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
 import { useToast } from '@/hooks/use-toast';
 import {
-  ArrowLeft, Building2, CalendarDays, MapPin, AlertCircle, Lock,
+  ArrowLeft, Building2, CalendarDays, MapPin, AlertCircle, Lock, Tag,
   CheckCircle2, Clock, AlertTriangle, ChevronDown, ChevronUp, XCircle,
   Plus, Trash2, ImageIcon, FileText, MessageSquare, Flag,
   Loader2, ImagePlus, X as XIcon, MessageCircle, ExternalLink,
@@ -81,6 +81,10 @@ interface DirectAssignmentDetail {
   propertyName: string;
   title: string;
   description: string;
+  categoryId: string | null;
+  areaId: string | null;
+  categoryName: string | null;
+  areaName: string | null;
   priority: string | null;
   labourPrice: number | null;
   requestedCompletionDate: string | null;
@@ -861,14 +865,42 @@ export default function ProviderDirectDetailPage() {
                     <span>{data.clientOrg.name}</span>
                   </div>
                 )}
+                {(data.categoryName || data.areaName) && (
+                  <div className="flex items-center flex-wrap gap-x-4 gap-y-2 text-muted-foreground">
+                    {data.categoryName && (
+                      <span className="flex items-center gap-2">
+                        <Tag className="h-4 w-4 text-secondary shrink-0" />
+                        {data.categoryName}
+                      </span>
+                    )}
+                    {data.areaName && (
+                      <span className="flex items-center gap-2">
+                        <MapPin className="h-4 w-4 text-secondary shrink-0" />
+                        {data.areaName}
+                      </span>
+                    )}
+                  </div>
+                )}
                 <div className="flex items-start gap-2 text-muted-foreground">
                   <MapPin className="h-4 w-4 text-secondary shrink-0 mt-0.5" />
                   <span>{data.propertyName}</span>
                 </div>
+                {data.priority && (
+                  <div className="flex items-center gap-2 text-muted-foreground">
+                    <AlertCircle className="h-4 w-4 text-secondary shrink-0" />
+                    <span className="capitalize">{data.priority} priority</span>
+                  </div>
+                )}
                 {data.requestedCompletionDate && (
                   <div className="flex items-center gap-2 text-muted-foreground">
                     <CalendarDays className="h-4 w-4 text-secondary shrink-0" />
                     <span className="font-medium text-foreground">{t('direct.dueBy')}: {data.requestedCompletionDate}</span>
+                  </div>
+                )}
+                {data.appointmentDatetime && (
+                  <div className="flex items-center gap-2 text-muted-foreground">
+                    <CalendarDays className="h-4 w-4 text-secondary shrink-0" />
+                    <span>{new Date(data.appointmentDatetime).toLocaleString()}</span>
                   </div>
                 )}
                 {data.approvedLabourPrice != null ? (

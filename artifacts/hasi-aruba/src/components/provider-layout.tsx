@@ -1,4 +1,4 @@
-import { ReactNode, useState } from 'react';
+import { ReactNode, useEffect, useState } from 'react';
 import { Link, useLocation } from 'wouter';
 import { useI18n } from '@/contexts/i18n-context';
 import { useAuth } from '@/contexts/auth-context';
@@ -34,8 +34,9 @@ interface ProviderLayoutProps {
 export function ProviderLayout({ children }: ProviderLayoutProps) {
   const [location] = useLocation();
   const { t } = useI18n();
-  const { logout } = useAuth();
+  const { logout, token } = useAuth();
   const [mobileOpen, setMobileOpen] = useState(false);
+  const [directPendingCount, setDirectPendingCount] = useState(0);
 
   // Single shared push state — all bells and the banner stay in sync
   const push = usePushNotifications();
@@ -43,6 +44,37 @@ export function ProviderLayout({ children }: ProviderLayoutProps) {
   // Hasi Direct access flag — fetched silently; layout renders regardless
   const { data: profile } = useGetMyProviderProfile();
   const hasDirectApproved = !!(profile as any)?.hasDirectApproved;
+
+  // Direct invitations have their own source of truth and poll independently
+  // from marketplace invite counts. This keeps the badge useful on every
+  // provider page, including while a provider is working in another section.
+  useEffect(() => {
+    if (!hasDirectApproved || !token) {
+      setDirectPendingCount(0);
+      return;
+    }
+
+    let active = true;
+    const loadDirectSummary = async () => {
+      try {
+        const response = await fetch('/api/provider/direct/summary', {
+          headers: { Authorization: `Bearer ${token}` },
+        });
+        if (!response.ok) throw new Error('Unable to load Direct summary');
+        const summary = await response.json() as { pendingCount?: number };
+        if (active) setDirectPendingCount(Math.max(0, Number(summary.pendingCount ?? 0)));
+      } catch {
+        // A temporary summary failure must not hide the Direct destination.
+      }
+    };
+
+    void loadDirectSummary();
+    const interval = window.setInterval(loadDirectSummary, 30_000);
+    return () => {
+      active = false;
+      window.clearInterval(interval);
+    };
+  }, [hasDirectApproved, token]);
 
   // Unread chat count — polled every 30 s so the badge stays fresh while the provider is active
   const { data: overview } = useGetProviderDashboardOverview({
@@ -52,6 +84,9 @@ export function ProviderLayout({ children }: ProviderLayoutProps) {
 
   const navigation = [
     { name: t('provider.dashboard'), href: '/provider/dashboard', icon: LayoutDashboard },
+    ...(hasDirectApproved ? [
+      { name: t('provider.direct'), href: '/provider/direct', icon: Handshake, badge: directPendingCount > 0 ? directPendingCount : undefined },
+    ] : []),
     { name: t('provider.invites'), href: '/provider/invites', icon: Mail },
     { name: t('provider.responses'), href: '/provider/responses', icon: FileText },
     { name: t('provider.jobs'), href: '/provider/jobs', icon: Briefcase },
@@ -63,7 +98,6 @@ export function ProviderLayout({ children }: ProviderLayoutProps) {
     { name: t('provider.reviews'), href: '/provider/reviews', icon: Star },
     { name: t('provider.profile'), href: '/provider/profile', icon: User },
     ...(hasDirectApproved ? [
-      { name: t('provider.direct'), href: '/provider/direct', icon: Handshake },
       { name: t('provider.directInvoices'), href: '/provider/direct/invoices', icon: Receipt },
     ] : []),
   ];

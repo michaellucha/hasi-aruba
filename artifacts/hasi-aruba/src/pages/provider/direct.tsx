@@ -98,15 +98,30 @@ export default function ProviderDirectPage() {
     <ProviderLayout>
       <div className="max-w-4xl">
         {/* Header */}
-        <div className="flex items-center gap-3 mb-6">
-          <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-secondary/10">
-            <Handshake className="h-5 w-5 text-secondary" />
+        <div className="flex items-start justify-between gap-4 mb-6">
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-secondary/10 shrink-0">
+              <Handshake className="h-5 w-5 text-secondary" />
+            </div>
+            <div className="min-w-0">
+              <h1 className="text-xl font-display font-bold text-foreground">{t('direct.title')}</h1>
+              <p className="text-sm text-muted-foreground">{t('direct.subtitle')}</p>
+            </div>
           </div>
-          <div>
-            <h1 className="text-xl font-display font-bold text-foreground">{t('direct.title')}</h1>
-            <p className="text-sm text-muted-foreground">{t('direct.subtitle')}</p>
-          </div>
+          {!loading && !error && assignments.filter(a => a.inviteStatus === 'invited').length > 0 && (
+            <Badge className="bg-secondary text-secondary-foreground shrink-0">
+              {assignments.filter(a => a.inviteStatus === 'invited').length} new
+            </Badge>
+          )}
         </div>
+
+        {!loading && !error && assignments.some(a => a.inviteStatus === 'invited') && (
+          <div className="mb-4 rounded-xl border border-secondary/25 bg-[#EAF9F7] px-4 py-3 text-sm text-secondary">
+            <span className="font-semibold">New Direct request</span>
+            {assignments.filter(a => a.inviteStatus === 'invited').length > 1 ? 's' : ''}
+            {' '}need your response.
+          </div>
+        )}
 
         {/* Content */}
         {loading && (
@@ -178,7 +193,7 @@ export default function ProviderDirectPage() {
                       <p className="text-sm text-muted-foreground truncate">{a.title}</p>
                       {/* Meta */}
                       <div className="flex items-center gap-2 mt-2 flex-wrap">
-                        {statusBadge(a.inviteStatus)}
+                        {statusBadge(('status' in a && a.status) ? a.status : a.inviteStatus)}
                         {a.labourPrice != null && (
                           <span className="text-xs text-muted-foreground">
                             AWG {a.labourPrice.toLocaleString()}

@@ -4,7 +4,7 @@
  * Additional guard: requires hasDirectApproved = true on the provider profile.
  */
 import { Router } from "express";
-import { db, directAssignmentsTable, directAssignmentInvitesTable, directAssignmentAuditTable, directAssignmentMediaTable, directClientOrganizationsTable, providerProfilesTable, directEligibleJobsTable, directInvoicesTable, directInvoiceJobsTable, invoiceSequenceTable, providerInvoiceTemplatesTable, mediaUploadTokensTable, directLabourPriceRequestsTable, serviceCategoriesTable, directJobReceiptsTable, orgAccountsTable, directProofTokensTable } from "@workspace/db";
+import { db, directAssignmentsTable, directAssignmentInvitesTable, directAssignmentAuditTable, directAssignmentMediaTable, directClientOrganizationsTable, providerProfilesTable, directEligibleJobsTable, directInvoicesTable, directInvoiceJobsTable, invoiceSequenceTable, providerInvoiceTemplatesTable, mediaUploadTokensTable, directLabourPriceRequestsTable, serviceCategoriesTable, arubaAreasTable, directJobReceiptsTable, orgAccountsTable, directProofTokensTable } from "@workspace/db";
 import { randomBytes } from "crypto";
 import { eq, desc, and, isNull, inArray, sql, or, ne, gte, lt, lte, notInArray } from "drizzle-orm";
 import { requireAuth, type AuthenticatedRequest } from "../lib/auth";
@@ -41,6 +41,25 @@ function providerId(req: AuthenticatedRequest): string {
   return req.auth.providerId ?? "";
 }
 
+// ─── Direct workspace summary ──────────────────────────────────────────────────
+// Keep this count scoped to the authenticated provider's own unanswered invites.
+// The assignment-status check excludes stale invites for jobs that are no longer
+// available, while the provider guard above prevents cross-provider disclosure.
+router.get("/summary", async (req, res) => {
+  const pid = providerId(req as unknown as AuthenticatedRequest);
+  const [pendingRow] = await db
+    .select({ count: sql<number>`count(*)` })
+    .from(directAssignmentInvitesTable)
+    .innerJoin(directAssignmentsTable, eq(directAssignmentInvitesTable.assignmentId, directAssignmentsTable.id))
+    .where(and(
+      eq(directAssignmentInvitesTable.providerId, pid),
+      eq(directAssignmentInvitesTable.status, "invited"),
+      eq(directAssignmentsTable.status, "invited"),
+    ));
+
+  res.json({ pendingCount: Number(pendingRow?.count ?? 0) });
+});
+
 // ─── Vagueness check for completion descriptions ──────────────────────────────
 const VAGUE_PHRASES = [
   "work completed", "job done", "all done", "work done", "task completed",
@@ -52,6 +71,17 @@ function isVagueDescription(text: string): boolean {
   if (wordCount <= 5) return true;
   return VAGUE_PHRASES.some(p => normalized === p || normalized.startsWith(p + ".") || normalized.startsWith(p + ",") || normalized.includes(`. ${p}`) || normalized.includes(`, ${p}`));
 }
+
+const DIRECT_ASSIGNMENT_LOCATION_ACCESS_STATUSES = [
+  "accepted",
+  "in_progress",
+  "provider_marked_complete",
+  "changes_requested",
+  "completion_rejected",
+  "admin_approved",
+  "ready_for_invoice",
+  "invoiced",
+];
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
@@ -97,7 +127,6 @@ router.get("/assignments", async (req, res) => {
 
   // Providers who have been locked out or declined must not see any private job details
   const TERMINAL_NON_WINNING = ["locked_out", "declined"];
-  const ACTIVE_INVITE_STATUSES = ["accepted","in_progress","provider_marked_complete","changes_requested","admin_approved","ready_for_invoice","invoiced"];
 
   const result = rows.map(r => {
     const minimal = TERMINAL_NON_WINNING.includes(r.invite.status);
@@ -129,10 +158,10 @@ router.get("/assignments", async (req, res) => {
       labourPrice: r.assignment.labourPrice,
       requestedCompletionDate: r.assignment.requestedCompletionDate,
       appointmentDatetime: r.assignment.appointmentDatetime,
-      mapLink: ACTIVE_INVITE_STATUSES.includes(r.invite.status)
+      mapLink: DIRECT_ASSIGNMENT_LOCATION_ACCESS_STATUSES.includes(r.assignment.status)
         ? r.assignment.mapLink
         : null,
-      locationNote: ACTIVE_INVITE_STATUSES.includes(r.invite.status)
+      locationNote: DIRECT_ASSIGNMENT_LOCATION_ACCESS_STATUSES.includes(r.assignment.status)
         ? r.assignment.locationNote
         : null,
       mediaJson: r.assignment.mediaJson,
@@ -168,11 +197,25 @@ router.get("/assignments/:id", async (req, res) => {
     return;
   }
 
+  const [categoryRows, areaRows] = await Promise.all([
+    a.categoryId
+      ? db.select({ name: serviceCategoriesTable.name })
+        .from(serviceCategoriesTable)
+        .where(eq(serviceCategoriesTable.id, a.categoryId))
+        .limit(1)
+      : Promise.resolve([]),
+    a.areaId
+      ? db.select({ name: arubaAreasTable.name })
+        .from(arubaAreasTable)
+        .where(eq(arubaAreasTable.id, a.areaId))
+        .limit(1)
+      : Promise.resolve([]),
+  ]);
+
   // Providers who were locked out or declined can see basic info but NOT any workflow data
   // produced by the winning (assigned) provider or admin review decisions.
   const isAssigned = a.assignedProviderId === pid;
-  const ACTIVE_INVITE_STATUSES = ["accepted","in_progress","provider_marked_complete","changes_requested","admin_approved","ready_for_invoice","invoiced"];
-  const showAccess = isAssigned && ACTIVE_INVITE_STATUSES.includes(row.invite.status);
+  const showAccess = isAssigned && DIRECT_ASSIGNMENT_LOCATION_ACCESS_STATUSES.includes(a.status);
   // Only the assigned provider sees completion/progress/review data
   const showWorkflowData = isAssigned;
 
@@ -228,6 +271,8 @@ router.get("/assignments/:id", async (req, res) => {
     description: a.description,
     categoryId: a.categoryId,
     areaId: a.areaId,
+    categoryName: categoryRows[0]?.name ?? null,
+    areaName: areaRows[0]?.name ?? null,
     priority: a.priority,
     labourPrice: a.labourPrice,
     requestedCompletionDate: a.requestedCompletionDate,
@@ -2327,6 +2372,7 @@ router.post("/invoices/:id/regenerate-pdf", async (req, res) => {
   // Generate PDFs
   let invoicePdfBuffer: Buffer;
   let proofPdfBuffer: Buffer;
+  let regenTotalAmount = inv.totalAmount ?? 0;
   try {
     // Helper: convert a list of object-storage URLs to JPEG buffers
     async function regenFetchPhotoBuffers(urls: string[], maxPhotos = 6): Promise<{ buffer: Buffer; mimeType: string }[]> {
@@ -2476,7 +2522,7 @@ router.post("/invoices/:id/regenerate-pdf", async (req, res) => {
       providerLegalName: regenContactPerson,
     }));
 
-    const regenTotalAmount = regenLabourSubtotal + regenMaterialsSubtotal;
+    regenTotalAmount = regenLabourSubtotal + regenMaterialsSubtotal;
     [invoicePdfBuffer, proofPdfBuffer] = await Promise.all([
       generateInvoicePdf({
         invoiceType: inv.invoiceType,
@@ -2747,7 +2793,7 @@ const RECEIPT_MAX_BYTES = 10 * 1024 * 1024; // 10 MB
 // POST /api/provider/direct/receipts/parse
 // Analyze an uploaded receipt image with AI to extract supplier, amount, date, description.
 // Always responds 200 — returns nulls on failure so the form still opens normally.
-router.post("/receipts/parse", requireAuth, async (req, res) => {
+router.post("/receipts/parse", async (req, res) => {
   const { uploadTokenId } = req.body as { uploadTokenId?: string };
   const empty = { supplier: null, amountLocal: null, currency: null, receiptDate: null, description: null };
   if (!uploadTokenId?.trim()) { res.json(empty); return; }
