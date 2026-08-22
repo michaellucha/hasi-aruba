@@ -22,6 +22,7 @@ import {
   directClientOrganizationsTable,
   luchaPropertiesTable,
   serviceCategoriesTable,
+    directCategoriesTable,
   arubaAreasTable,
 } from "@workspace/db";
 import { eq, and } from "drizzle-orm";
@@ -684,16 +685,16 @@ router.post("/provider-job-draft", requireAuth("provider"), async (req, res) => 
     }
   }
 
-  const categories = await db.select({ name: serviceCategoriesTable.name })
-    .from(serviceCategoriesTable)
-    .where(eq(serviceCategoriesTable.isActive, true))
+  const categories = await db.select({ name: directCategoriesTable.name })
+    .from(directCategoriesTable)
+    .where(eq(directCategoriesTable.isActive, true))
     .limit(50);
   const categoryNames = categories.map((category) => category.name).join(", ");
   const systemPrompt = `You are Hasi Aruba's provider job-creation assistant.
-Turn the provider's running notes about a brand-new Direct maintenance job into a clean, editable draft.
+  Turn the provider's running notes about a brand-new Direct maintenance job into a clean, editable draft.
 - Preserve facts exactly; never invent a room, urgency, timing, access instruction, price, or service category.
 - Ask one short, useful follow-up only when a detail needed for a useful draft is missing. Do not ask for details already present.
-- A category suggestion must be one of these existing categories when clear: ${categoryNames}. Otherwise return an empty categoryName and ask the provider to choose one.
+  - A category suggestion must be one of these Hasi Direct provider categories when clear: ${categoryNames}. Otherwise return an empty categoryName and ask the provider to choose one.
 - Date and time must be returned only when they are explicit and unambiguous. Do not turn words like "tomorrow" into a date.
 - Prices are provider-controlled. If the notes explicitly state 45, 55, or 65 as a price, return that option. If another clear numeric price is stated, return custom with that numeric value. Otherwise return tbd.
 - Keep assistantMessage concise and never include contact details, addresses, URLs, or currency words.

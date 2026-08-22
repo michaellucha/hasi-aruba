@@ -38,6 +38,7 @@ function ActiveBadge({ active }: { active: boolean }) {
 export default function AdminCategoriesPage() {
   const { token } = useAuth();
   const [categories, setCategories] = useState<Category[]>([]);
+  const [categoryScope, setCategoryScope] = useState<'marketplace' | 'direct'>('marketplace');
   const [loading, setLoading] = useState(true);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editState, setEditState] = useState<EditState>({ name: '', nameEs: '', slug: '', isActive: true, sortOrder: '' });
@@ -52,18 +53,21 @@ export default function AdminCategoriesPage() {
   const [newSortOrder, setNewSortOrder] = useState('');
   const [addSaving, setAddSaving] = useState(false);
   const [addError, setAddError] = useState('');
+  const isDirectCategories = categoryScope === 'direct';
+  const categoryEndpoint = isDirectCategories ? '/api/categories/admin/direct' : '/api/categories/admin';
+  const categoryLabel = isDirectCategories ? 'Hasi Direct Categories' : 'Marketplace Service Categories';
 
   const fetchCategories = useCallback(async () => {
     setLoading(true);
     try {
-      const res = await fetch('/api/categories/admin', {
+      const res = await fetch(categoryEndpoint, {
         headers: { Authorization: `Bearer ${token}` },
       });
       if (res.ok) setCategories(await res.json());
     } finally {
       setLoading(false);
     }
-  }, [token]);
+  }, [token, categoryEndpoint]);
 
   useEffect(() => { fetchCategories(); }, [fetchCategories]);
 
@@ -86,7 +90,7 @@ export default function AdminCategoriesPage() {
     setEditSaving(true);
     setEditError('');
     try {
-      const res = await fetch(`/api/categories/admin/${editingId}`, {
+      const res = await fetch(`${categoryEndpoint}/${editingId}`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
         body: JSON.stringify({
@@ -115,7 +119,7 @@ export default function AdminCategoriesPage() {
     setAddSaving(true);
     setAddError('');
     try {
-      const res = await fetch('/api/categories/admin', {
+      const res = await fetch(categoryEndpoint, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
         body: JSON.stringify({
@@ -153,7 +157,7 @@ export default function AdminCategoriesPage() {
         {/* Header */}
         <div className="flex items-center justify-between">
           <div>
-            <h1 className="font-display text-3xl font-bold">Service Categories</h1>
+            <h1 className="font-display text-3xl font-bold">{categoryLabel}</h1>
             <p className="text-muted-foreground text-sm mt-1">{categories.length} categories</p>
           </div>
           <Button onClick={() => setAddOpen(v => !v)}>
@@ -162,11 +166,20 @@ export default function AdminCategoriesPage() {
           </Button>
         </div>
 
+        <div className="inline-flex rounded-lg border bg-muted/30 p-1">
+          <Button type="button" size="sm" variant={!isDirectCategories ? 'secondary' : 'ghost'} onClick={() => { setCategoryScope('marketplace'); setEditingId(null); setAddOpen(false); }}>
+            Marketplace
+          </Button>
+          <Button type="button" size="sm" variant={isDirectCategories ? 'secondary' : 'ghost'} onClick={() => { setCategoryScope('direct'); setEditingId(null); setAddOpen(false); }}>
+            Hasi Direct
+          </Button>
+        </div>
+
         {/* Add form */}
         {addOpen && (
           <Card className="border-primary/30 bg-primary/5">
             <CardHeader>
-              <CardTitle className="text-base">New Category</CardTitle>
+              <CardTitle className="text-base">New {isDirectCategories ? 'Hasi Direct ' : ''}Category</CardTitle>
             </CardHeader>
             <CardContent>
               <form onSubmit={addCategory} className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">

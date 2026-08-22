@@ -3,7 +3,7 @@
  * Mounted at /api/admin/direct (inside the admin router which already guards admin/staff)
  */
 import { Router } from "express";
-import { db, directClientOrganizationsTable, directAssignmentsTable, directAssignmentInvitesTable, directAssignmentAuditTable, directAssignmentSequenceTable, directAssignmentMediaTable, providerProfilesTable, providerAccountsTable, providerFeeEntriesTable, pricingTiersTable, platformSettingsTable, directEligibleJobsTable, directInvoicesTable, directInvoiceJobsTable, providerInvoiceTemplatesTable, reviewsTable, directLabourPriceRequestsTable, directJobReceiptsTable, mediaUploadTokensTable, serviceCategoriesTable, luchaPropertiesTable, jobPropertyAccessGrantsTable, directProofTokensTable } from "@workspace/db";
+import { db, directClientOrganizationsTable, directAssignmentsTable, directAssignmentInvitesTable, directAssignmentAuditTable, directAssignmentSequenceTable, directAssignmentMediaTable, providerProfilesTable, providerAccountsTable, providerFeeEntriesTable, pricingTiersTable, platformSettingsTable, directEligibleJobsTable, directInvoicesTable, directInvoiceJobsTable, providerInvoiceTemplatesTable, reviewsTable, directLabourPriceRequestsTable, directJobReceiptsTable, mediaUploadTokensTable, serviceCategoriesTable, directCategoriesTable, luchaPropertiesTable, jobPropertyAccessGrantsTable, directProofTokensTable } from "@workspace/db";
 import { eq, desc, and, inArray, not, sql, isNull, count, avg, sum, ne, gte, lt, lte, notInArray } from "drizzle-orm";
 import { ObjectStorageService, ObjectNotFoundError } from "../lib/objectStorage";
 import { generateProofOfWorkPdf, generateInvoicePdf, generateWorkReportPdf } from "../lib/directInvoicePdf";
@@ -200,10 +200,14 @@ router.get("/assignments", async (req, res) => {
       assignment: directAssignmentsTable,
       org: { id: directClientOrganizationsTable.id, name: directClientOrganizationsTable.name },
       provider: { id: providerProfilesTable.id, displayName: providerProfilesTable.displayName },
+      directCategoryName: directCategoriesTable.name,
+      legacyCategoryName: serviceCategoriesTable.name,
     })
     .from(directAssignmentsTable)
     .leftJoin(directClientOrganizationsTable, eq(directAssignmentsTable.clientOrgId, directClientOrganizationsTable.id))
     .leftJoin(providerProfilesTable, eq(directAssignmentsTable.assignedProviderId, providerProfilesTable.id))
+    .leftJoin(directCategoriesTable, eq(directAssignmentsTable.directCategoryId, directCategoriesTable.id))
+    .leftJoin(serviceCategoriesTable, eq(directAssignmentsTable.categoryId, serviceCategoriesTable.id))
     .where(conditions.length > 0 ? and(...conditions) : undefined)
     .orderBy(desc(directAssignmentsTable.createdAt))
     .limit(limitNum)
@@ -213,6 +217,7 @@ router.get("/assignments", async (req, res) => {
     ...r.assignment,
     clientOrg: r.org,
     assignedProvider: r.provider?.id ? r.provider : null,
+    categoryName: r.directCategoryName ?? r.legacyCategoryName ?? null,
   }));
   res.json(result);
 });
@@ -221,7 +226,7 @@ router.get("/assignments", async (req, res) => {
 router.post("/assignments", async (req, res) => {
   const {
     clientOrgId, assignmentType, propertyName, title, description,
-    categoryId, areaId, priority, labourPrice, requestedCompletionDate,
+    categoryId, directCategoryId, areaId, priority, labourPrice, requestedCompletionDate,
     appointmentDatetime, mapLink, locationNote, adminNotes, mediaJson,
     providerIds, // array of provider IDs to invite
     sendToAll,   // broadcast to all approved Hasi Direct providers
@@ -244,6 +249,19 @@ router.post("/assignments", async (req, res) => {
   if (!clientOrgId || !propertyName || !title || !description) {
     res.status(400).json({ error: "clientOrgId, propertyName, title, and description are required" });
     return;
+  }
+
+  let resolvedDirectCategoryId: string | null = null;
+  if (directCategoryId && typeof directCategoryId === "string") {
+    const [directCategory] = await db.select({ id: directCategoriesTable.id })
+      .from(directCategoriesTable)
+      .where(and(eq(directCategoriesTable.id, directCategoryId), eq(directCategoriesTable.isActive, true)))
+      .limit(1);
+    if (!directCategory) {
+      res.status(400).json({ error: "directCategoryId must reference an active Hasi Direct category" });
+      return;
+    }
+    resolvedDirectCategoryId = directCategory.id;
   }
 
   // Validate luchaPropertyId if provided — must exist and be active
@@ -298,6 +316,7 @@ router.post("/assignments", async (req, res) => {
     title,
     description,
     categoryId: categoryId ?? null,
+    directCategoryId: resolvedDirectCategoryId,
     areaId: areaId ?? null,
     priority: priority ?? null,
     labourPrice: labourPrice ?? null,
@@ -432,10 +451,14 @@ router.get("/assignments/:id", async (req, res) => {
         isFoundingProvider: providerProfilesTable.isFoundingProvider,
         foundingJobsUsed: providerProfilesTable.foundingJobsUsed,
       },
+      directCategoryName: directCategoriesTable.name,
+      legacyCategoryName: serviceCategoriesTable.name,
     })
     .from(directAssignmentsTable)
     .leftJoin(directClientOrganizationsTable, eq(directAssignmentsTable.clientOrgId, directClientOrganizationsTable.id))
     .leftJoin(providerProfilesTable, eq(directAssignmentsTable.assignedProviderId, providerProfilesTable.id))
+    .leftJoin(directCategoriesTable, eq(directAssignmentsTable.directCategoryId, directCategoriesTable.id))
+    .leftJoin(serviceCategoriesTable, eq(directAssignmentsTable.categoryId, serviceCategoriesTable.id))
     .where(eq(directAssignmentsTable.id, req.params.id))
     .limit(1);
 
@@ -532,6 +555,7 @@ router.get("/assignments/:id", async (req, res) => {
 
   res.json({
     ...row.assignment,
+    categoryName: row.directCategoryName ?? row.legacyCategoryName ?? null,
     clientOrg: row.org,
     assignedProvider: row.provider?.id ? row.provider : null,
     invites: invites.map(i => ({ ...i.invite, provider: i.provider })),
@@ -745,7 +769,7 @@ router.get("/assignments/:id/pdf/proof", async (req, res) => {
 // PATCH /api/admin/direct/assignments/:id
 //
 // Allowed via PATCH:
-//   • Metadata fields: propertyName, title, description, categoryId, areaId, priority,
+  //   • Metadata fields: propertyName, title, description, categoryId, directCategoryId, areaId, priority,
 //     labourPrice, requestedCompletionDate, appointmentDatetime, accessInstructions,
 //     adminNotes, mediaJson
 //   • assignedProviderId — only when status is 'draft' or 'invited' (before any acceptance)
@@ -827,7 +851,21 @@ router.patch("/assignments/:id", async (req, res) => {
     }
   }
 
-  const METADATA_FIELDS = ["propertyName","title","description","categoryId","areaId","priority","labourPrice","requestedCompletionDate","appointmentDatetime","mapLink","locationNote","luchaPropertyId","adminNotes","mediaJson","assignedProviderId","numAcUnits","acDetails"];
+  if (req.body.directCategoryId !== undefined && req.body.directCategoryId !== null && String(req.body.directCategoryId).trim()) {
+    const [directCategory] = await db.select({ id: directCategoriesTable.id })
+      .from(directCategoriesTable)
+      .where(and(
+        eq(directCategoriesTable.id, String(req.body.directCategoryId).trim()),
+        eq(directCategoriesTable.isActive, true),
+      ))
+      .limit(1);
+    if (!directCategory) {
+      res.status(400).json({ error: "directCategoryId must reference an active Hasi Direct category" });
+      return;
+    }
+  }
+
+  const METADATA_FIELDS = ["propertyName","title","description","categoryId","directCategoryId","areaId","priority","labourPrice","requestedCompletionDate","appointmentDatetime","mapLink","locationNote","luchaPropertyId","adminNotes","mediaJson","assignedProviderId","numAcUnits","acDetails"];
   // Validate optional URL field when provided in PATCH
   if (req.body.mapLink !== undefined && req.body.mapLink && String(req.body.mapLink).trim()) {
     try { new URL(String(req.body.mapLink).trim()); } catch {
@@ -2379,10 +2417,11 @@ async function getAdminInvoiceJobs(invoiceId: string) {
     completionReceiptUrl: directAssignmentsTable.completionReceiptUrl,
     mediaJson: directAssignmentsTable.mediaJson,
     progressNotesJson: directAssignmentsTable.progressNotesJson,
-    categoryName: serviceCategoriesTable.name,
+    categoryName: sql<string | null>`coalesce(${directCategoriesTable.name}, ${serviceCategoriesTable.name})`,
   })
     .from(directInvoiceJobsTable)
     .leftJoin(directAssignmentsTable, eq(directInvoiceJobsTable.assignmentId, directAssignmentsTable.id))
+    .leftJoin(directCategoriesTable, eq(directAssignmentsTable.directCategoryId, directCategoriesTable.id))
     .leftJoin(serviceCategoriesTable, eq(directAssignmentsTable.categoryId, serviceCategoriesTable.id))
     .where(eq(directInvoiceJobsTable.invoiceId, invoiceId))
     .orderBy(directInvoiceJobsTable.createdAt);

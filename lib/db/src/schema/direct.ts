@@ -60,6 +60,20 @@ export const directAssignmentSequenceTable = pgTable("direct_assignment_sequence
   lastNumber: integer("last_number").notNull().default(0),
 });
 
+// ─── Direct Provider Categories ──────────────────────────────────────────────
+// Separate from the public marketplace categories. These are used for
+// provider-created Hasi Direct jobs and can be managed by administrators.
+export const directCategoriesTable = pgTable("direct_categories", {
+  id: text("id").primaryKey(),
+  name: text("name").notNull(),
+  nameEs: text("name_es").notNull(),
+  slug: text("slug").notNull().unique(),
+  isActive: boolean("is_active").notNull().default(true),
+  sortOrder: integer("sort_order").notNull().default(0),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow().$onUpdate(() => new Date()),
+});
+
 // ─── Assignments ─────────────────────────────────────────────────────────────
 
 export const directAssignmentsTable = pgTable("direct_assignments", {
@@ -76,6 +90,7 @@ export const directAssignmentsTable = pgTable("direct_assignments", {
   title: text("title").notNull(),
   description: text("description").notNull(),
   categoryId: text("category_id").references(() => serviceCategoriesTable.id),
+  directCategoryId: text("direct_category_id").references(() => directCategoriesTable.id),
   areaId: text("area_id").references(() => arubaAreasTable.id),
   priority: text("priority"), // 'low' | 'normal' | 'high' | 'urgent'
   labourPrice: real("labour_price"),

@@ -4,7 +4,7 @@
  * Additional guard: requires hasDirectApproved = true on the provider profile.
  */
 import { Router } from "express";
-import { db, directAssignmentsTable, directAssignmentInvitesTable, directAssignmentAuditTable, directAssignmentMediaTable, directClientOrganizationsTable, providerProfilesTable, directEligibleJobsTable, directInvoicesTable, directInvoiceJobsTable, invoiceSequenceTable, directAssignmentSequenceTable, providerInvoiceTemplatesTable, mediaUploadTokensTable, directLabourPriceRequestsTable, serviceCategoriesTable, arubaAreasTable, directJobReceiptsTable, orgAccountsTable, directProofTokensTable, luchaPropertiesTable, jobConversationsTable, jobConversationParticipantsTable } from "@workspace/db";
+import { db, directAssignmentsTable, directAssignmentInvitesTable, directAssignmentAuditTable, directAssignmentMediaTable, directClientOrganizationsTable, providerProfilesTable, directEligibleJobsTable, directInvoicesTable, directInvoiceJobsTable, invoiceSequenceTable, directAssignmentSequenceTable, providerInvoiceTemplatesTable, mediaUploadTokensTable, directLabourPriceRequestsTable, serviceCategoriesTable, directCategoriesTable, arubaAreasTable, directJobReceiptsTable, orgAccountsTable, directProofTokensTable, luchaPropertiesTable, jobConversationsTable, jobConversationParticipantsTable } from "@workspace/db";
 import { randomBytes } from "crypto";
 import { eq, desc, and, isNull, inArray, sql, or, ne, gte, lt, lte, notInArray, ilike } from "drizzle-orm";
 import { requireAuth, type AuthenticatedRequest } from "../lib/auth";
@@ -210,6 +210,7 @@ router.post("/assignments/create", async (req, res) => {
     organizationId,
     propertyId,
     propertyName,
+    directCategoryId,
     title,
     description,
     categoryId,
@@ -263,6 +264,22 @@ router.post("/assignments/create", async (req, res) => {
     return;
   }
 
+  let resolvedDirectCategoryId: string | null = null;
+  if (directCategoryId !== undefined && directCategoryId !== null && String(directCategoryId).trim()) {
+    const [directCategory] = await db.select({ id: directCategoriesTable.id })
+      .from(directCategoriesTable)
+      .where(and(
+        eq(directCategoriesTable.id, String(directCategoryId).trim()),
+        eq(directCategoriesTable.isActive, true),
+      ))
+      .limit(1);
+    if (!directCategory) {
+      res.status(400).json({ error: "Invalid or inactive Hasi Direct category" });
+      return;
+    }
+    resolvedDirectCategoryId = directCategory.id;
+  }
+
   let property: {
     id: string;
     name: string;
@@ -290,17 +307,9 @@ router.post("/assignments/create", async (req, res) => {
     }
   }
 
-  let resolvedCategoryId: string | null = null;
   if (categoryId) {
-    const [category] = await db.select({ id: serviceCategoriesTable.id })
-      .from(serviceCategoriesTable)
-      .where(and(eq(serviceCategoriesTable.id, String(categoryId)), eq(serviceCategoriesTable.isActive, true)))
-      .limit(1);
-    if (!category) {
-      res.status(400).json({ error: "Invalid service category" });
-      return;
-    }
-    resolvedCategoryId = category.id;
+    res.status(400).json({ error: "Provider-created Hasi Direct jobs must use a Hasi Direct category" });
+    return;
   }
 
   let resolvedAreaId: string | null = null;
@@ -410,7 +419,8 @@ router.post("/assignments/create", async (req, res) => {
         propertyName: property?.name ?? propertyName.trim(),
         title: title.trim(),
         description: description.trim(),
-        categoryId: resolvedCategoryId,
+        categoryId: null,
+        directCategoryId: resolvedDirectCategoryId,
         areaId: resolvedAreaId,
         priority: priority ? String(priority) : "normal",
         labourPrice,
@@ -572,10 +582,14 @@ router.get("/assignments", async (req, res) => {
       invite: directAssignmentInvitesTable,
       assignment: directAssignmentsTable,
       org: { id: directClientOrganizationsTable.id, name: directClientOrganizationsTable.name },
+      directCategoryName: directCategoriesTable.name,
+      legacyCategoryName: serviceCategoriesTable.name,
     })
     .from(directAssignmentInvitesTable)
     .innerJoin(directAssignmentsTable, eq(directAssignmentInvitesTable.assignmentId, directAssignmentsTable.id))
     .leftJoin(directClientOrganizationsTable, eq(directAssignmentsTable.clientOrgId, directClientOrganizationsTable.id))
+    .leftJoin(directCategoriesTable, eq(directAssignmentsTable.directCategoryId, directCategoriesTable.id))
+    .leftJoin(serviceCategoriesTable, eq(directAssignmentsTable.categoryId, serviceCategoriesTable.id))
     .where(and(
       eq(directAssignmentInvitesTable.providerId, pid),
       ...(status ? [eq(directAssignmentInvitesTable.status, status)] : []),
@@ -611,7 +625,10 @@ router.get("/assignments", async (req, res) => {
       propertyName: r.assignment.propertyName,
       title: r.assignment.title,
       description: r.assignment.description,
+      categoryId: r.assignment.categoryId,
       priority: r.assignment.priority,
+      directCategoryId: r.assignment.directCategoryId,
+      categoryName: r.directCategoryName ?? r.legacyCategoryName ?? null,
       labourPrice: r.assignment.labourPrice,
       requestedCompletionDate: r.assignment.requestedCompletionDate,
       appointmentDatetime: r.assignment.appointmentDatetime,
@@ -654,11 +671,17 @@ router.get("/assignments/:id", async (req, res) => {
     return;
   }
 
-  const [categoryRows, areaRows] = await Promise.all([
+  const [categoryRows, directCategoryRows, areaRows] = await Promise.all([
     a.categoryId
       ? db.select({ name: serviceCategoriesTable.name })
         .from(serviceCategoriesTable)
         .where(eq(serviceCategoriesTable.id, a.categoryId))
+        .limit(1)
+      : Promise.resolve([]),
+    a.directCategoryId
+      ? db.select({ name: directCategoriesTable.name })
+        .from(directCategoriesTable)
+        .where(eq(directCategoriesTable.id, a.directCategoryId))
         .limit(1)
       : Promise.resolve([]),
     a.areaId
@@ -727,8 +750,9 @@ router.get("/assignments/:id", async (req, res) => {
     title: a.title,
     description: a.description,
     categoryId: a.categoryId,
+    directCategoryId: a.directCategoryId,
     areaId: a.areaId,
-    categoryName: categoryRows[0]?.name ?? null,
+    categoryName: directCategoryRows[0]?.name ?? categoryRows[0]?.name ?? null,
     areaName: areaRows[0]?.name ?? null,
     priority: a.priority,
     labourPrice: a.labourPrice,
@@ -1640,6 +1664,7 @@ router.post("/assignments/:id/price-change-request", async (req, res) => {
 // GET /api/provider/direct/eligible-jobs
 // Returns admin-approved assignments that are ready to be included in a direct invoice
 const AC_CATEGORY_ID = "cat-003";
+const DIRECT_AC_CATEGORY_ID = "dcat-002";
 router.get("/eligible-jobs", async (req, res) => {
   const pid = (req as unknown as AuthenticatedRequest).auth?.providerId ?? "";
   const rows = await db
@@ -1649,6 +1674,7 @@ router.get("/eligible-jobs", async (req, res) => {
       propertyName: directAssignmentsTable.propertyName,
       assignmentType: directAssignmentsTable.assignmentType,
       categoryId: directAssignmentsTable.categoryId,
+      directCategoryId: directAssignmentsTable.directCategoryId,
       orgName: directClientOrganizationsTable.name,
     })
     .from(directEligibleJobsTable)
@@ -1666,7 +1692,7 @@ router.get("/eligible-jobs", async (req, res) => {
     propertyName: r.propertyName,
     assignmentType: r.assignmentType,
     clientOrgName: r.orgName,
-    invoiceType: r.categoryId === AC_CATEGORY_ID ? "ac" : "general",
+    invoiceType: r.categoryId === AC_CATEGORY_ID || r.directCategoryId === DIRECT_AC_CATEGORY_ID ? "ac" : "general",
   })));
 });
 
@@ -1733,11 +1759,12 @@ async function getInvoiceJobs(invoiceId: string) {
     mediaJson: directAssignmentsTable.mediaJson,
     // Progress notes (each note has an imagesJson array)
     progressNotesJson: directAssignmentsTable.progressNotesJson,
-    // Service category name for labels
-    categoryName: serviceCategoriesTable.name,
+    // Direct category first, with legacy service category fallback for older jobs.
+    categoryName: sql<string | null>`coalesce(${directCategoriesTable.name}, ${serviceCategoriesTable.name})`,
   })
     .from(directInvoiceJobsTable)
     .leftJoin(directAssignmentsTable, eq(directInvoiceJobsTable.assignmentId, directAssignmentsTable.id))
+    .leftJoin(directCategoriesTable, eq(directAssignmentsTable.directCategoryId, directCategoriesTable.id))
     .leftJoin(serviceCategoriesTable, eq(directAssignmentsTable.categoryId, serviceCategoriesTable.id))
     .where(eq(directInvoiceJobsTable.invoiceId, invoiceId))
     .orderBy(directInvoiceJobsTable.createdAt);
@@ -1776,7 +1803,7 @@ router.post("/invoices", async (req, res) => {
   // AC and general maintenance jobs can appear on the same invoice.
   const resolvedInvoiceType: string = "general_maintenance";
 
-  let jobs: Array<{ eligibleJob: typeof directEligibleJobsTable.$inferSelect; categoryId: string | null }>;
+  let jobs: Array<{ eligibleJob: typeof directEligibleJobsTable.$inferSelect; categoryId: string | null; directCategoryId: string | null }>;
 
   if (fromDate && toDate) {
     // ── Date-range mode ──────────────────────────────────────────────────────
@@ -1876,7 +1903,7 @@ router.post("/invoices", async (req, res) => {
     ];
 
     jobs = await db
-      .select({ eligibleJob: directEligibleJobsTable, categoryId: directAssignmentsTable.categoryId })
+      .select({ eligibleJob: directEligibleJobsTable, categoryId: directAssignmentsTable.categoryId, directCategoryId: directAssignmentsTable.directCategoryId })
       .from(directEligibleJobsTable)
       .leftJoin(directAssignmentsTable, eq(directEligibleJobsTable.assignmentId, directAssignmentsTable.id))
       .where(and(...conditions));
@@ -1889,7 +1916,7 @@ router.post("/invoices", async (req, res) => {
   } else if (Array.isArray(eligibleJobIds) && eligibleJobIds.length > 0) {
     // ── Explicit job-IDs mode (existing behaviour) ───────────────────────────
     jobs = await db
-      .select({ eligibleJob: directEligibleJobsTable, categoryId: directAssignmentsTable.categoryId })
+      .select({ eligibleJob: directEligibleJobsTable, categoryId: directAssignmentsTable.categoryId, directCategoryId: directAssignmentsTable.directCategoryId })
       .from(directEligibleJobsTable)
       .leftJoin(directAssignmentsTable, eq(directEligibleJobsTable.assignmentId, directAssignmentsTable.id))
       .where(and(
@@ -2074,6 +2101,7 @@ router.patch("/invoices/:id", async (req, res) => {
         assignmentId: directEligibleJobsTable.assignmentId,
         approvedAmount: directEligibleJobsTable.approvedAmount,
         categoryId: directAssignmentsTable.categoryId,
+        directCategoryId: directAssignmentsTable.directCategoryId,
       })
       .from(directEligibleJobsTable)
       .leftJoin(directAssignmentsTable, eq(directEligibleJobsTable.assignmentId, directAssignmentsTable.id))
@@ -2246,11 +2274,12 @@ router.post("/invoices/:id/finalize", async (req, res) => {
         // Before photos (assignment brief media) + progress notes for work report
         mediaJson: directAssignmentsTable.mediaJson,
         progressNotesJson: directAssignmentsTable.progressNotesJson,
-        // Service category name
-        categoryName: serviceCategoriesTable.name,
+         // Direct category first, with legacy service category fallback for older jobs.
+         categoryName: sql<string | null>`coalesce(${directCategoriesTable.name}, ${serviceCategoriesTable.name})`,
       })
         .from(directInvoiceJobsTable)
         .leftJoin(directAssignmentsTable, eq(directInvoiceJobsTable.assignmentId, directAssignmentsTable.id))
+        .leftJoin(directCategoriesTable, eq(directAssignmentsTable.directCategoryId, directCategoriesTable.id))
         .leftJoin(serviceCategoriesTable, eq(directAssignmentsTable.categoryId, serviceCategoriesTable.id))
         .where(eq(directInvoiceJobsTable.invoiceId, inv.id))
         .orderBy(directInvoiceJobsTable.createdAt);

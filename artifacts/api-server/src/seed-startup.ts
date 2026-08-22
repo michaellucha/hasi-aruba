@@ -2,7 +2,7 @@
  * Startup seed — runs on every server boot, idempotent.
  * Only inserts if tables are empty.
  */
-import { db, serviceCategoriesTable, arubaAreasTable, adminAccountsTable, platformSettingsTable, pricingTiersTable, directClientOrganizationsTable, directAssignmentSequenceTable, directAssignmentsTable, directEligibleJobsTable, directInvoiceJobsTable, directInvoicesTable, providerInvoiceTemplatesTable, providerProfilesTable, luchaPropertiesTable, luchaPropertyCredentialsTable, orgAccountsTable } from "@workspace/db";
+import { db, serviceCategoriesTable, directCategoriesTable, arubaAreasTable, adminAccountsTable, platformSettingsTable, pricingTiersTable, directClientOrganizationsTable, directAssignmentSequenceTable, directAssignmentsTable, directEligibleJobsTable, directInvoiceJobsTable, directInvoicesTable, providerInvoiceTemplatesTable, providerProfilesTable, luchaPropertiesTable, luchaPropertyCredentialsTable, orgAccountsTable } from "@workspace/db";
 import { eq, and, isNull, inArray, sql, count } from "drizzle-orm";
 import { createHash, randomBytes, randomUUID } from "crypto";
 import { logger } from "./lib/logger";
@@ -13,6 +13,23 @@ import { encryptCredential } from "./lib/credential-crypto";
 // is nullable checks). Add new migrations here in chronological order.
 
 async function runSchemaMigrations(): Promise<void> {
+  await db.execute(sql`
+    CREATE TABLE IF NOT EXISTS direct_categories (
+      id text PRIMARY KEY,
+      name text NOT NULL,
+      name_es text NOT NULL,
+      slug text NOT NULL UNIQUE,
+      is_active boolean NOT NULL DEFAULT true,
+      sort_order integer NOT NULL DEFAULT 0,
+      created_at timestamptz NOT NULL DEFAULT now(),
+      updated_at timestamptz NOT NULL DEFAULT now()
+    )
+  `);
+  await db.execute(sql`
+    ALTER TABLE direct_assignments
+    ADD COLUMN IF NOT EXISTS direct_category_id text REFERENCES direct_categories(id)
+  `);
+
   // Migration: Google OAuth columns on provider_accounts
   // Added alongside the Google login feature.
   try {
@@ -852,6 +869,19 @@ const AREAS = [
   { id: "area-012", name: "Anywhere in Aruba", nameEs: "Cualquier lugar en Aruba" },
 ];
 
+const DIRECT_CATEGORIES = [
+  { id: "dcat-001", name: "General Maintenance", nameEs: "Mantenimiento General", slug: "general-maintenance", sortOrder: 1, isActive: true },
+  { id: "dcat-002", name: "Air Conditioning", nameEs: "Aire Acondicionado", slug: "air-conditioning", sortOrder: 2, isActive: true },
+  { id: "dcat-003", name: "Plumbing", nameEs: "Plomería", slug: "plumbing", sortOrder: 3, isActive: true },
+  { id: "dcat-004", name: "Electrical", nameEs: "Electricidad", slug: "electrical", sortOrder: 4, isActive: true },
+  { id: "dcat-005", name: "Appliance Repair", nameEs: "Reparación de Electrodomésticos", slug: "appliance-repair", sortOrder: 5, isActive: true },
+  { id: "dcat-006", name: "Painting & Finishing", nameEs: "Pintura y Acabados", slug: "painting-finishing", sortOrder: 6, isActive: true },
+  { id: "dcat-007", name: "Cleaning", nameEs: "Limpieza", slug: "cleaning", sortOrder: 7, isActive: true },
+  { id: "dcat-008", name: "Pool & Outdoor", nameEs: "Piscina y Exteriores", slug: "pool-outdoor", sortOrder: 8, isActive: true },
+  { id: "dcat-009", name: "Security & Access", nameEs: "Seguridad y Acceso", slug: "security-access", sortOrder: 9, isActive: true },
+  { id: "dcat-010", name: "Other Direct Work", nameEs: "Otro Trabajo Directo", slug: "other-direct-work", sortOrder: 10, isActive: true },
+];
+
 export async function runSeed(): Promise<void> {
   // Run schema migrations first (idempotent)
   await runSchemaMigrations();
@@ -923,6 +953,10 @@ export async function runSeed(): Promise<void> {
 
     logger.info("Category migration applied: property-maintenance launch list");
   }
+
+  await db.insert(directCategoriesTable)
+    .values(DIRECT_CATEGORIES)
+    .onConflictDoNothing();
 
   const existingAreas = await db.select({ id: arubaAreasTable.id }).from(arubaAreasTable).limit(1);
   if (existingAreas.length === 0) {

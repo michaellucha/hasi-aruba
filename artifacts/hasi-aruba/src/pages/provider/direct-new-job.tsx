@@ -114,7 +114,7 @@ export default function ProviderDirectNewJobPage() {
     let active = true;
     Promise.all([
       fetch('/api/provider/direct/creation-context', { headers: { Authorization: `Bearer ${token}` } }),
-      fetch('/api/categories'),
+      fetch('/api/categories/direct'),
       fetch('/api/areas'),
     ])
       .then(async ([contextResponse, categoriesResponse, areasResponse]) => {
@@ -381,7 +381,7 @@ export default function ProviderDirectNewJobPage() {
           propertyName: propertyName.trim(),
           title: draft.title,
           description: draft.description,
-          categoryId: draft.categoryId || undefined,
+          directCategoryId: draft.categoryId || undefined,
           areaId: draft.areaId || undefined,
           priority: draft.priority,
           appointmentDatetime: draft.appointmentDatetime || undefined,
@@ -518,7 +518,7 @@ export default function ProviderDirectNewJobPage() {
                   <CardContent className="space-y-4">
                     <div className="grid gap-4 sm:grid-cols-2">
                       <div className="space-y-2"><Label htmlFor="job-title">Job title</Label><Input id="job-title" value={draft.title} onChange={(event) => updateDraft('title', event.target.value)} placeholder="e.g. Master bedroom AC not cooling" /></div>
-                      <div className="space-y-2"><Label htmlFor="job-category">Service category</Label><select id="job-category" value={draft.categoryId} onChange={(event) => updateDraft('categoryId', event.target.value)} className="h-10 w-full rounded-md border border-input bg-background px-3 text-sm"><option value="">Select category (optional)</option>{categories.map((category) => <option key={category.id} value={category.id}>{category.name}</option>)}</select></div>
+                      <div className="space-y-2"><Label htmlFor="job-category">Hasi Direct category</Label><select id="job-category" value={draft.categoryId} onChange={(event) => updateDraft('categoryId', event.target.value)} className="h-10 w-full rounded-md border border-input bg-background px-3 text-sm"><option value="">Select Hasi Direct category (optional)</option>{categories.map((category) => <option key={category.id} value={category.id}>{category.name}</option>)}</select></div>
                     </div>
                     <div className="space-y-2"><Label htmlFor="job-description">Description</Label><Textarea id="job-description" value={draft.description} onChange={(event) => updateDraft('description', event.target.value)} placeholder="Describe the issue and the work needed." /></div>
                     <div className="grid gap-4 sm:grid-cols-2">

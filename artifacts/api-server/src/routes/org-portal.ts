@@ -29,6 +29,8 @@ import {
   db,
   orgAccountsTable,
   directAssignmentsTable,
+  directCategoriesTable,
+  serviceCategoriesTable,
   directClientOrganizationsTable,
   jobConversationsTable,
   jobConversationParticipantsTable,
@@ -69,7 +71,7 @@ const router = Router();
 // This function is the single source of truth for org-visible assignment fields.
 // It is called for EVERY assignment response returned to org users.
 
-function toOrgSafeAssignment(row: typeof directAssignmentsTable.$inferSelect) {
+function toOrgSafeAssignment(row: typeof directAssignmentsTable.$inferSelect, categoryName: string | null = null) {
   // Location fields (mapLink, locationNote) are only revealed after acceptance
   // so providers cannot extract location from a draft/invited brief.
   const LOCATION_VISIBLE_STATUSES = new Set([
@@ -87,6 +89,8 @@ function toOrgSafeAssignment(row: typeof directAssignmentsTable.$inferSelect) {
     title: row.title,
     description: row.description,
     categoryId: row.categoryId,
+    directCategoryId: row.directCategoryId,
+    categoryName,
     areaId: row.areaId,
     priority: row.priority,
     requestedCompletionDate: row.requestedCompletionDate,
@@ -366,6 +370,8 @@ router.get("/assignments", requireOrgAuth(), async (req, res) => {
     .select({
       assignment: directAssignmentsTable,
       conversationId: jobConversationsTable.id,
+      directCategoryName: directCategoriesTable.name,
+      legacyCategoryName: serviceCategoriesTable.name,
     })
     .from(directAssignmentsTable)
     .leftJoin(
@@ -375,6 +381,8 @@ router.get("/assignments", requireOrgAuth(), async (req, res) => {
         sql`${jobConversationsTable.conversationStatus} <> 'cancelled'`,
       ),
     )
+    .leftJoin(directCategoriesTable, eq(directAssignmentsTable.directCategoryId, directCategoriesTable.id))
+    .leftJoin(serviceCategoriesTable, eq(directAssignmentsTable.categoryId, serviceCategoriesTable.id))
     .where(and(...conditions))
     .orderBy(desc(directAssignmentsTable.createdAt))
     .limit(limitNum)
@@ -382,7 +390,7 @@ router.get("/assignments", requireOrgAuth(), async (req, res) => {
 
   res.json(
     rows.map((r) => ({
-      ...toOrgSafeAssignment(r.assignment),
+       ...toOrgSafeAssignment(r.assignment, r.directCategoryName ?? r.legacyCategoryName ?? null),
       conversationId: r.conversationId ?? null,
     })),
   );
@@ -630,6 +638,8 @@ router.get("/assignments/:id", requireOrgAuth(), async (req, res) => {
     .select({
       assignment: directAssignmentsTable,
       conversationId: jobConversationsTable.id,
+      directCategoryName: directCategoriesTable.name,
+      legacyCategoryName: serviceCategoriesTable.name,
     })
     .from(directAssignmentsTable)
     .leftJoin(
@@ -639,6 +649,8 @@ router.get("/assignments/:id", requireOrgAuth(), async (req, res) => {
         sql`${jobConversationsTable.conversationStatus} <> 'cancelled'`,
       ),
     )
+    .leftJoin(directCategoriesTable, eq(directAssignmentsTable.directCategoryId, directCategoriesTable.id))
+    .leftJoin(serviceCategoriesTable, eq(directAssignmentsTable.categoryId, serviceCategoriesTable.id))
     .where(
       and(
         eq(directAssignmentsTable.id, String(req.params.id)),
@@ -683,7 +695,7 @@ router.get("/assignments/:id", requireOrgAuth(), async (req, res) => {
     : null;
 
   res.json({
-    ...toOrgSafeAssignment(row.assignment),
+    ...toOrgSafeAssignment(row.assignment, row.directCategoryName ?? row.legacyCategoryName ?? null),
     conversationId: row.conversationId ?? null,
     luchaProperty,
     proofPageUrl,

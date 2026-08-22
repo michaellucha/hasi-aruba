@@ -79,7 +79,7 @@ interface ProofToken {
 interface Detail {
   id: string; assignmentNumber: string; assignmentType: string; status: string;
   propertyName: string; title: string; description: string;
-  categoryId: string | null; areaId: string | null;
+  categoryId: string | null; directCategoryId: string | null; areaId: string | null;
   numAcUnits: number | null; acDetails: string | null;
   priority: string | null; labourPrice: number | null;
   assignedProviderId: string | null;
@@ -501,7 +501,7 @@ export default function AdminDirectAssignmentDetailPage() {
   const ACTIVE_EDITABLE_STATES = ['draft', 'invited', 'accepted', 'in_progress', 'changes_requested', 'provider_marked_complete'];
   interface EditForm {
     title: string; propertyName: string;
-    categoryId: string; areaId: string;
+    categoryId: string; directCategoryId: string; areaId: string;
     labourPrice: string;
     assignedProviderId: string;
     description: string; priority: string;
@@ -512,7 +512,7 @@ export default function AdminDirectAssignmentDetailPage() {
   }
   const [editPanel, setEditPanel] = useState(false);
   const [editForm, setEditForm] = useState<EditForm>({
-    title: '', propertyName: '', categoryId: '', areaId: '',
+    title: '', propertyName: '', categoryId: '', directCategoryId: '', areaId: '',
     labourPrice: '', assignedProviderId: '',
     description: '', priority: '', requestedCompletionDate: '', appointmentDatetime: '',
     mapLink: '', locationNote: '', adminNotes: '',
@@ -520,6 +520,7 @@ export default function AdminDirectAssignmentDetailPage() {
   });
   const [editSaving, setEditSaving] = useState(false);
   const [editCategories, setEditCategories] = useState<{ id: string; name: string }[]>([]);
+  const [editDirectCategories, setEditDirectCategories] = useState<{ id: string; name: string }[]>([]);
   const [editAreas, setEditAreas] = useState<{ id: string; name: string }[]>([]);
   const [editLuchaProperties, setEditLuchaProperties] = useState<{ id: string; name: string; address: string; mapLink: string | null; accessInstructions: string | null }[]>([]);
 
@@ -528,6 +529,7 @@ export default function AdminDirectAssignmentDetailPage() {
       title: d.title,
       propertyName: d.propertyName,
       categoryId: d.categoryId ?? '',
+      directCategoryId: d.directCategoryId ?? '',
       areaId: d.areaId ?? '',
       labourPrice: d.labourPrice != null ? String(d.labourPrice) : '',
       assignedProviderId: d.assignedProviderId ?? d.assignedProvider?.id ?? '',
@@ -548,6 +550,12 @@ export default function AdminDirectAssignmentDetailPage() {
       fetch('/api/categories', { headers: ah() })
         .then(r => r.ok ? r.json() : [])
         .then((cs: { id: string; name: string }[]) => setEditCategories(Array.isArray(cs) ? cs : []))
+        .catch(() => {});
+    }
+    if (editDirectCategories.length === 0) {
+      fetch('/api/categories/direct', { headers: ah() })
+        .then(r => r.ok ? r.json() : [])
+        .then((cs: { id: string; name: string }[]) => setEditDirectCategories(Array.isArray(cs) ? cs : []))
         .catch(() => {});
     }
     if (editAreas.length === 0) {
@@ -579,6 +587,7 @@ export default function AdminDirectAssignmentDetailPage() {
         title: editForm.title.trim() || undefined,
         propertyName: editForm.propertyName.trim() || undefined,
         categoryId: editForm.categoryId || undefined,
+        directCategoryId: editForm.directCategoryId || null,
         areaId: editForm.areaId || undefined,
         description: editForm.description,
         priority: editForm.priority || null,
@@ -1440,10 +1449,25 @@ export default function AdminDirectAssignmentDetailPage() {
                     />
                   </div>
 
-                  {/* Category + Area */}
-                  <div className="grid grid-cols-2 gap-3">
+                  {/* Direct, legacy, and area categories */}
+                  <div className="grid gap-3 sm:grid-cols-3">
                     <div className="space-y-1">
-                      <Label className="text-xs font-medium">Category</Label>
+                      <Label className="text-xs font-medium">Hasi Direct category</Label>
+                      <Select value={editForm.directCategoryId || '_none'}
+                        onValueChange={v => setEditForm(f => ({ ...f, directCategoryId: v === '_none' ? '' : v }))}>
+                        <SelectTrigger className="text-sm h-9">
+                          <SelectValue placeholder="Select Direct category" />
+                        </SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value="_none">— No Direct category —</SelectItem>
+                          {editDirectCategories.map(c => (
+                            <SelectItem key={c.id} value={c.id}>{c.name}</SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                    </div>
+                    <div className="space-y-1">
+                      <Label className="text-xs font-medium">Legacy service category</Label>
                       <Select value={editForm.categoryId || '_none'}
                         onValueChange={v => setEditForm(f => ({ ...f, categoryId: v === '_none' ? '' : v, numAcUnits: '', acDetails: '' }))}>
                         <SelectTrigger className="text-sm h-9">
