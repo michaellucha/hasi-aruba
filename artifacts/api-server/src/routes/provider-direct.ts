@@ -4,7 +4,7 @@
  * Additional guard: requires hasDirectApproved = true on the provider profile.
  */
 import { Router } from "express";
-import { db, directAssignmentsTable, directAssignmentInvitesTable, directAssignmentAuditTable, directAssignmentMediaTable, directClientOrganizationsTable, providerProfilesTable, directEligibleJobsTable, directInvoicesTable, directInvoiceJobsTable, invoiceSequenceTable, providerInvoiceTemplatesTable, mediaUploadTokensTable, directLabourPriceRequestsTable, serviceCategoriesTable, arubaAreasTable, directJobReceiptsTable, orgAccountsTable, directProofTokensTable } from "@workspace/db";
+import { db, directAssignmentsTable, directAssignmentInvitesTable, directAssignmentAuditTable, directAssignmentMediaTable, directClientOrganizationsTable, providerProfilesTable, directEligibleJobsTable, directInvoicesTable, directInvoiceJobsTable, invoiceSequenceTable, directAssignmentSequenceTable, providerInvoiceTemplatesTable, mediaUploadTokensTable, directLabourPriceRequestsTable, serviceCategoriesTable, arubaAreasTable, directJobReceiptsTable, orgAccountsTable, directProofTokensTable, luchaPropertiesTable, jobConversationsTable, jobConversationParticipantsTable } from "@workspace/db";
 import { randomBytes } from "crypto";
 import { eq, desc, and, isNull, inArray, sql, or, ne, gte, lt, lte, notInArray } from "drizzle-orm";
 import { requireAuth, type AuthenticatedRequest } from "../lib/auth";
@@ -14,7 +14,7 @@ import { openJobConversation, postSystemMessage, publishJobEvent } from "../lib/
 import { logger } from "../lib/logger";
 import { logAudit } from "../lib/audit";
 import { sendEmail, sendEmailWithAttachments, directChangesRequestedEmail, directCompletionApprovedEmail, directCompletionRejectedEmail } from "../lib/email";
-import { ObjectStorageService } from "../lib/objectStorage";
+import { ObjectStorageService, ObjectNotFoundError } from "../lib/objectStorage";
 import { generateInvoicePdf, generateWorkReportPdf } from "../lib/directInvoicePdf";
 import sharp from "sharp";
 
@@ -41,6 +41,18 @@ function providerId(req: AuthenticatedRequest): string {
   return req.auth.providerId ?? "";
 }
 
+async function nextDirectAssignmentNumber(): Promise<string> {
+  const [row] = await db
+    .insert(directAssignmentSequenceTable)
+    .values({ id: "singleton", lastNumber: 1 })
+    .onConflictDoUpdate({
+      target: directAssignmentSequenceTable.id,
+      set: { lastNumber: sql`direct_assignment_sequence.last_number + 1` },
+    })
+    .returning();
+  return `HD-${String(row.lastNumber).padStart(4, "0")}`;
+}
+
 // ─── Direct workspace summary ──────────────────────────────────────────────────
 // Keep this count scoped to the authenticated provider's own unanswered invites.
 // The assignment-status check excludes stale invites for jobs that are no longer
@@ -58,6 +70,409 @@ router.get("/summary", async (req, res) => {
     ));
 
   res.json({ pendingCount: Number(pendingRow?.count ?? 0) });
+});
+
+// ─── Provider job-creation context ────────────────────────────────────────────
+// There is no separate provider/org membership table in the Direct model.
+// Existing Direct invites and assignments are the source of truth for which
+// organizations and saved properties a provider may use.
+router.get("/creation-context", async (req, res) => {
+  const pid = providerId(req as unknown as AuthenticatedRequest);
+
+  const acceptedAssignments = await db.select({
+    orgId: directAssignmentsTable.clientOrgId,
+    propertyId: directAssignmentsTable.luchaPropertyId,
+  })
+    .from(directAssignmentInvitesTable)
+    .innerJoin(directAssignmentsTable, eq(directAssignmentInvitesTable.assignmentId, directAssignmentsTable.id))
+    .where(and(
+      eq(directAssignmentInvitesTable.providerId, pid),
+      eq(directAssignmentInvitesTable.status, "accepted"),
+    ));
+  const accessibleOrgIds = [...new Set(acceptedAssignments.map((row) => row.orgId))];
+
+  if (accessibleOrgIds.length === 0) {
+    res.json({ organizations: [], properties: [] });
+    return;
+  }
+
+  const [organizations, properties] = await Promise.all([
+    db.select({
+      id: directClientOrganizationsTable.id,
+      name: directClientOrganizationsTable.name,
+    })
+      .from(directClientOrganizationsTable)
+      .where(and(
+        inArray(directClientOrganizationsTable.id, accessibleOrgIds),
+        eq(directClientOrganizationsTable.isActive, true),
+      ))
+      .orderBy(directClientOrganizationsTable.name),
+    db.select({
+      id: luchaPropertiesTable.id,
+      orgId: directAssignmentsTable.clientOrgId,
+      name: luchaPropertiesTable.name,
+      address: luchaPropertiesTable.address,
+      mapLink: luchaPropertiesTable.mapLink,
+      accessInstructions: luchaPropertiesTable.accessInstructions,
+    })
+      .from(directAssignmentInvitesTable)
+      .innerJoin(directAssignmentsTable, eq(directAssignmentInvitesTable.assignmentId, directAssignmentsTable.id))
+      .innerJoin(luchaPropertiesTable, eq(luchaPropertiesTable.id, directAssignmentsTable.luchaPropertyId))
+      .where(and(
+        eq(directAssignmentInvitesTable.providerId, pid),
+        eq(directAssignmentInvitesTable.status, "accepted"),
+        eq(luchaPropertiesTable.isActive, true),
+      ))
+      .orderBy(luchaPropertiesTable.name),
+  ]);
+
+  const uniqueProperties = [...new Map(properties.map((property) => [property.id, property])).values()];
+  res.json({ organizations, properties: uniqueProperties });
+});
+
+// Provider-created job media is issued as an authenticated, purpose-bound
+// upload capability. It cannot be claimed by a different portal workflow.
+router.post("/uploads/request-url", async (req, res) => {
+  const pid = providerId(req as unknown as AuthenticatedRequest);
+  const { name, size, contentType } = req.body as { name?: string; size?: number; contentType?: string };
+  const mime = contentType?.split(";")[0].trim().toLowerCase() ?? "";
+  if (!name || !Number.isFinite(size) || (size ?? 0) <= 0 || (size ?? 0) > 100 * 1024 * 1024 ||
+    (!mime.startsWith("image/") && !mime.startsWith("video/"))) {
+    res.status(400).json({ error: "Provide a photo or video no larger than 100 MB" });
+    return;
+  }
+  try {
+    const storage = new ObjectStorageService();
+    const uploadURL = await storage.getObjectEntityUploadURL();
+    const objectPath = storage.normalizeObjectEntityPath(uploadURL);
+    const tokenId = generateId();
+    await db.insert(mediaUploadTokensTable).values({
+      id: tokenId,
+      objectPath,
+      contentType: mime,
+      sizeBytes: size!,
+      expiresAt: new Date(Date.now() + 2 * 60 * 60 * 1000),
+      issuerType: "provider",
+      issuerId: pid,
+      purpose: "provider_direct_create",
+    });
+    res.json({ uploadURL, objectPath, uploadTokenId: tokenId, metadata: { name, size, contentType: mime } });
+  } catch (error) {
+    logger.error({ error, providerId: pid }, "Unable to issue provider Direct upload URL");
+    res.status(500).json({ error: "Could not prepare the upload" });
+  }
+});
+
+// ─── Create a Direct assignment from the provider workspace ───────────────────
+// This route is deliberately separate from Public Job creation. It never writes
+// to customer_requests, eligible jobs, or marketplace interest records.
+router.post("/assignments/create", async (req, res) => {
+  const auth = req as unknown as AuthenticatedRequest;
+  const pid = providerId(auth);
+  const {
+    organizationId,
+    propertyId,
+    title,
+    description,
+    categoryId,
+    areaId,
+    priority,
+    appointmentDatetime,
+    locationNote,
+    providerNotes,
+    priceMode,
+    customPrice,
+    uploadTokenIds,
+  } = req.body as Record<string, unknown>;
+
+  if (!organizationId || typeof organizationId !== "string" || !propertyId || typeof propertyId !== "string") {
+    res.status(400).json({ error: "organizationId and propertyId are required" });
+    return;
+  }
+  if (typeof title !== "string" || title.trim().length < 3 || title.trim().length > 160) {
+    res.status(400).json({ error: "A title between 3 and 160 characters is required" });
+    return;
+  }
+  if (typeof description !== "string" || description.trim().length < 10 || description.trim().length > 5000) {
+    res.status(400).json({ error: "A description between 10 and 5000 characters is required" });
+    return;
+  }
+  const allowedPriorities = new Set(["low", "normal", "high", "urgent"]);
+  if (priority !== undefined && priority !== null && priority !== "" && (!allowedPriorities.has(String(priority)))) {
+    res.status(400).json({ error: "Invalid priority" });
+    return;
+  }
+  if (locationNote !== undefined && locationNote !== null && String(locationNote).length > 150) {
+    res.status(400).json({ error: "locationNote must be 150 characters or less" });
+    return;
+  }
+  if (appointmentDatetime !== undefined && appointmentDatetime !== null && String(appointmentDatetime).length > 120) {
+    res.status(400).json({ error: "appointmentDatetime is too long" });
+    return;
+  }
+
+  const [authorizedRelationship] = await db.select({ id: directAssignmentInvitesTable.id })
+    .from(directAssignmentInvitesTable)
+    .innerJoin(directAssignmentsTable, eq(directAssignmentInvitesTable.assignmentId, directAssignmentsTable.id))
+    .where(and(
+      eq(directAssignmentsTable.clientOrgId, organizationId),
+      eq(directAssignmentInvitesTable.providerId, pid),
+      eq(directAssignmentInvitesTable.status, "accepted"),
+    ))
+    .limit(1);
+  if (!authorizedRelationship) {
+    res.status(403).json({ error: "You are not authorized to create jobs for this organization" });
+    return;
+  }
+
+  const [property] = await db.select({
+    id: luchaPropertiesTable.id,
+    name: luchaPropertiesTable.name,
+    address: luchaPropertiesTable.address,
+    mapLink: luchaPropertiesTable.mapLink,
+    accessInstructions: luchaPropertiesTable.accessInstructions,
+  })
+    .from(directAssignmentInvitesTable)
+    .innerJoin(directAssignmentsTable, eq(directAssignmentInvitesTable.assignmentId, directAssignmentsTable.id))
+    .innerJoin(luchaPropertiesTable, eq(luchaPropertiesTable.id, directAssignmentsTable.luchaPropertyId))
+    .where(and(
+      eq(directAssignmentsTable.clientOrgId, organizationId),
+      eq(directAssignmentsTable.luchaPropertyId, propertyId),
+      eq(directAssignmentInvitesTable.providerId, pid),
+      eq(directAssignmentInvitesTable.status, "accepted"),
+      eq(luchaPropertiesTable.isActive, true),
+    ))
+    .limit(1);
+  if (!property) {
+    res.status(403).json({ error: "That property is not available for this organization" });
+    return;
+  }
+
+  let resolvedCategoryId: string | null = null;
+  if (categoryId) {
+    const [category] = await db.select({ id: serviceCategoriesTable.id })
+      .from(serviceCategoriesTable)
+      .where(and(eq(serviceCategoriesTable.id, String(categoryId)), eq(serviceCategoriesTable.isActive, true)))
+      .limit(1);
+    if (!category) {
+      res.status(400).json({ error: "Invalid service category" });
+      return;
+    }
+    resolvedCategoryId = category.id;
+  }
+
+  let resolvedAreaId: string | null = null;
+  if (areaId) {
+    const [area] = await db.select({ id: arubaAreasTable.id })
+      .from(arubaAreasTable)
+      .where(and(eq(arubaAreasTable.id, String(areaId)), eq(arubaAreasTable.isActive, true)))
+      .limit(1);
+    if (!area) {
+      res.status(400).json({ error: "Invalid service area" });
+      return;
+    }
+    resolvedAreaId = area.id;
+  }
+
+  const normalizedPriceMode = String(priceMode ?? "tbd");
+  const allowedPriceModes = new Set(["45", "55", "65", "custom", "tbd"]);
+  if (!allowedPriceModes.has(normalizedPriceMode)) {
+    res.status(400).json({ error: "Invalid price option" });
+    return;
+  }
+  let labourPrice: number | null = null;
+  if (["45", "55", "65"].includes(normalizedPriceMode)) {
+    labourPrice = Number(normalizedPriceMode);
+  } else if (normalizedPriceMode === "custom") {
+    labourPrice = Number(customPrice);
+    if (!Number.isFinite(labourPrice) || labourPrice <= 0 || labourPrice > 100000) {
+      res.status(400).json({ error: "Custom price must be a positive amount" });
+      return;
+    }
+  }
+
+  const tokenIds = Array.isArray(uploadTokenIds)
+    ? [...new Set(uploadTokenIds.filter((value): value is string => typeof value === "string"))].slice(0, 20)
+    : [];
+  const claimedMedia: Array<{ url: string; mediaType: "photo" | "video" }> = [];
+  const objectStorageService = new ObjectStorageService();
+  for (const tokenId of tokenIds) {
+    const [token] = await db.select()
+      .from(mediaUploadTokensTable)
+      .where(and(
+        eq(mediaUploadTokensTable.id, tokenId),
+        eq(mediaUploadTokensTable.issuerType, "provider"),
+        eq(mediaUploadTokensTable.issuerId, pid),
+        eq(mediaUploadTokensTable.purpose, "provider_direct_create"),
+        sql`${mediaUploadTokensTable.usedAt} IS NULL`,
+        sql`${mediaUploadTokensTable.expiresAt} > NOW()`,
+      ))
+      .limit(1);
+    if (!token) {
+      res.status(400).json({ error: "One or more media uploads are invalid or expired" });
+      return;
+    }
+    try {
+      const metadata = await objectStorageService.getObjectEntityMetadata(token.objectPath);
+      const contentType = metadata.contentType.split(";")[0].trim().toLowerCase();
+      if (!contentType.startsWith("image/") && !contentType.startsWith("video/")) {
+        res.status(400).json({ error: "Only photo and video attachments are allowed" });
+        return;
+      }
+      if (metadata.size > 100 * 1024 * 1024) {
+        res.status(400).json({ error: "Each attachment must be 100 MB or smaller" });
+        return;
+      }
+      claimedMedia.push({
+        url: token.objectPath,
+        mediaType: contentType.startsWith("video/") ? "video" : "photo",
+      });
+    } catch (error) {
+      if (error instanceof ObjectNotFoundError) {
+        res.status(400).json({ error: "An attachment was not found. Please upload it again." });
+        return;
+      }
+      throw error;
+    }
+  }
+
+  const assignmentNumber = await nextDirectAssignmentNumber();
+  const assignmentId = generateId();
+  const conversationId = generateId();
+  const now = new Date();
+  try {
+    await db.transaction(async (tx) => {
+      const claimedTokenIds: string[] = [];
+      for (const tokenId of tokenIds) {
+        const claimed = await tx.update(mediaUploadTokensTable)
+          .set({ usedAt: now })
+          .where(and(
+            eq(mediaUploadTokensTable.id, tokenId),
+            eq(mediaUploadTokensTable.issuerType, "provider"),
+            eq(mediaUploadTokensTable.issuerId, pid),
+            eq(mediaUploadTokensTable.purpose, "provider_direct_create"),
+            sql`${mediaUploadTokensTable.usedAt} IS NULL`,
+            sql`${mediaUploadTokensTable.expiresAt} > NOW()`,
+          ))
+          .returning({ id: mediaUploadTokensTable.id });
+        if (claimed.length === 0) throw Object.assign(new Error("MEDIA_TOKEN_CONFLICT"), { httpStatus: 409 });
+        claimedTokenIds.push(claimed[0].id);
+      }
+
+      await tx.insert(directAssignmentsTable).values({
+        id: assignmentId,
+        assignmentNumber,
+        clientOrgId: organizationId,
+        assignmentType: "direct",
+        status: "accepted",
+        propertyName: property.name,
+        title: title.trim(),
+        description: description.trim(),
+        categoryId: resolvedCategoryId,
+        areaId: resolvedAreaId,
+        priority: priority ? String(priority) : "normal",
+        labourPrice,
+        requestedCompletionDate: null,
+        appointmentDatetime: appointmentDatetime ? String(appointmentDatetime).trim() : null,
+        mapLink: property.mapLink,
+        locationNote: locationNote ? String(locationNote).trim() : property.accessInstructions?.slice(0, 150) ?? null,
+        luchaPropertyId: property.id,
+        adminNotes: providerNotes ? String(providerNotes).trim().slice(0, 2000) : null,
+        mediaJson: JSON.stringify(claimedMedia),
+        assignedProviderId: pid,
+        createdBy: `Provider ${pid} via Hasi Direct`,
+      });
+
+      await tx.insert(directAssignmentInvitesTable).values({
+        id: generateId(),
+        assignmentId,
+        providerId: pid,
+        status: "accepted",
+        respondedAt: now,
+      });
+
+      const orgAccounts = await tx.select({ id: orgAccountsTable.id })
+        .from(orgAccountsTable)
+        .where(and(eq(orgAccountsTable.orgId, organizationId), eq(orgAccountsTable.isActive, true)));
+      await tx.insert(jobConversationsTable).values({
+        id: conversationId,
+        jobType: "direct",
+        directAssignmentId: assignmentId,
+        providerId: pid,
+        conversationType: "direct",
+        conversationStatus: "active",
+        conversationSide: "direct",
+      });
+      await tx.insert(jobConversationParticipantsTable).values([
+        {
+          id: generateId(),
+          conversationId,
+          participantType: "provider",
+          userId: pid,
+          guestAccessId: null,
+          organizationId: null,
+        },
+        ...orgAccounts.map((account) => ({
+          id: generateId(),
+          conversationId,
+          participantType: "org_user" as const,
+          userId: account.id,
+          guestAccessId: null,
+          organizationId,
+        })),
+      ]);
+
+      if (claimedMedia.length > 0) {
+        await tx.insert(directAssignmentMediaTable).values(
+          claimedMedia.map((media) => ({
+            id: generateId(),
+            assignmentId,
+            url: media.url,
+            mediaType: media.mediaType,
+          })),
+        );
+      }
+
+      await tx.insert(directAssignmentAuditTable).values({
+        id: generateId(),
+        assignmentId,
+        actor: pid,
+        actorRole: "provider",
+        action: "provider_create_direct_assignment",
+        description: `Provider created ${assignmentNumber} from an outside-reported issue${claimedMedia.length ? ` with ${claimedMedia.length} attachment(s)` : ""}`,
+      });
+    });
+  } catch (error) {
+    if ((error as { httpStatus?: number }).httpStatus === 409) {
+      res.status(409).json({ error: "One or more attachments were already used. Please upload them again." });
+      return;
+    }
+    throw error;
+  }
+
+  await postSystemMessage(
+    conversationId,
+    `direct:${assignmentId}:created`,
+    "This Direct job was added by the provider and is now available in Hasi Direct.",
+    "normal",
+  ).catch((error) => logger.warn({ error, assignmentId }, "Direct job system message setup failed"));
+  notifyAdmin({
+    eventKey: `direct:${assignmentId}:provider_created`,
+    title: "New Hasi Direct job",
+    body: `${assignmentNumber} was added by a provider`,
+    linkPath: `/admin/direct/assignments/${assignmentId}`,
+    type: "quote",
+  }).catch(() => {});
+
+  res.status(201).json({
+    id: assignmentId,
+    assignmentNumber,
+    status: "accepted",
+    propertyName: property.name,
+    title: title.trim(),
+    organizationId,
+    propertyId: property.id,
+  });
 });
 
 // ─── Vagueness check for completion descriptions ──────────────────────────────

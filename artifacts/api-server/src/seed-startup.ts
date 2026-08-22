@@ -791,6 +791,16 @@ async function runSchemaMigrations(): Promise<void> {
     }
     logger.info(`Backfill: created proof tokens for ${invoicedWithoutToken.rows.length} invoiced assignment(s)`);
   }
+
+  // Bind authenticated portal uploads to their issuer and purpose. Legacy public
+  // request uploads remain nullable and are consumed by their existing flows.
+  await db.execute(sql`
+    ALTER TABLE media_upload_tokens
+      ADD COLUMN IF NOT EXISTS issuer_type text,
+      ADD COLUMN IF NOT EXISTS issuer_id text,
+      ADD COLUMN IF NOT EXISTS purpose text
+  `);
+  logger.info("Schema migration applied: upload token issuer and purpose binding");
 }
 
 const SALT = process.env.PASSWORD_SALT ?? "hasi-aruba-salt";

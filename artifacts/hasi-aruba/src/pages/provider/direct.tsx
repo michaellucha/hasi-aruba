@@ -6,7 +6,7 @@ import { useAuth } from '@/contexts/auth-context';
 import { Card, CardContent } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import { Handshake, ChevronRight, AlertCircle, Building2, Lock } from 'lucide-react';
+import { Handshake, ChevronRight, AlertCircle, Building2, Lock, Plus } from 'lucide-react';
 
 // Minimal shape returned for locked_out / declined invites (no private job data)
 interface DirectAssignmentOutcome {
@@ -108,11 +108,16 @@ export default function ProviderDirectPage() {
               <p className="text-sm text-muted-foreground">{t('direct.subtitle')}</p>
             </div>
           </div>
-          {!loading && !error && assignments.filter(a => a.inviteStatus === 'invited').length > 0 && (
-            <Badge className="bg-secondary text-secondary-foreground shrink-0">
-              {assignments.filter(a => a.inviteStatus === 'invited').length} new
-            </Badge>
-          )}
+          <div className="flex items-center gap-2 shrink-0">
+            {!loading && !error && assignments.filter(a => a.inviteStatus === 'invited').length > 0 && (
+              <Badge className="bg-secondary text-secondary-foreground">
+                {assignments.filter(a => a.inviteStatus === 'invited').length} new
+              </Badge>
+            )}
+            <Button size="sm" onClick={() => navigate('/provider/direct/create')}>
+              <Plus className="h-4 w-4 mr-1.5" />Create New Job
+            </Button>
+          </div>
         </div>
 
         {!loading && !error && assignments.some(a => a.inviteStatus === 'invited') && (

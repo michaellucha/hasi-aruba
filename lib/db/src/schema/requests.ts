@@ -115,6 +115,11 @@ import { pgTable, text, boolean, timestamp, real, integer } from "drizzle-orm/pg
     sizeBytes: integer("size_bytes").notNull(),
     expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
     usedAt: timestamp("used_at", { withTimezone: true }),
+    /** Optional authenticated owner for portal-specific upload capabilities. */
+    issuerType: text("issuer_type"),
+    issuerId: text("issuer_id"),
+    /** Scoped workflow, e.g. provider_direct_create. */
+    purpose: text("purpose"),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     });
 

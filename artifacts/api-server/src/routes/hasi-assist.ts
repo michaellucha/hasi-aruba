@@ -20,6 +20,8 @@ import {
   directAssignmentInvitesTable,
   jobsTable,
   directClientOrganizationsTable,
+  luchaPropertiesTable,
+  serviceCategoriesTable,
   arubaAreasTable,
 } from "@workspace/db";
 import { eq, and } from "drizzle-orm";
@@ -148,6 +150,7 @@ function estimateCost(model: string, inputTokens: number, outputTokens: number):
 function getFeatureDisabledCode(featureType: string, settings: AssistSettings): string | null {
   const map: Record<string, keyof AssistSettings> = {
     "job-draft":               "assistJobEnabled",
+    "provider-job-draft":      "assistJobEnabled",
     "provider-response":       "assistProviderEnabled",
     "inspection-response":     "assistProviderEnabled",
     "progress-update":         "assistProviderEnabled",
@@ -338,13 +341,15 @@ interface EndpointContext {
   jsonSchema: Record<string, unknown>;
   /** Optional extra fields to pass through (non-sensitive, not sanitized) */
   extraFields?: Record<string, unknown>;
+  /** A server-verified tenant used for redaction and audit scoping. */
+  tenantIdOverride?: string;
 }
 
 async function handleAssistEndpoint(ctx: EndpointContext, res: import("express").Response) {
   const {
     req, featureType, relatedRecordId, rawText,
     reviewedSanitizedText, previewToken, confirmed,
-    systemPrompt, jsonSchema, extraFields,
+    systemPrompt, jsonSchema, extraFields, tenantIdOverride,
   } = ctx;
 
   // ── Input validation ──────────────────────────────────────────────────────
@@ -373,7 +378,7 @@ async function handleAssistEndpoint(ctx: EndpointContext, res: import("express")
   }
 
   // ── relatedRecordId ownership check ──────────────────────────────────────
-  let tenantId = req.auth.role === "provider" ? (req.auth.providerId ?? "platform") : "platform";
+  let tenantId = tenantIdOverride ?? (req.auth.role === "provider" ? (req.auth.providerId ?? "platform") : "platform");
 
   if (relatedRecordId) {
     const access = await verifyProviderRecordAccess(req.auth, relatedRecordId);
@@ -617,6 +622,120 @@ Return only the JSON.`;
 
   await handleAssistEndpoint(
     { req: req as AuthenticatedRequest, featureType: "job-draft", relatedRecordId, rawText: text, reviewedSanitizedText, previewToken, confirmed, systemPrompt, jsonSchema },
+    res,
+  );
+});
+
+// ─── POST /api/hasi-assist/provider-job-draft ─────────────────────────────────
+// A provider-only, two-phase draft assistant for a brand-new Hasi Direct job.
+// The selected organization/property are re-authorized before both preview and
+// AI phases; they are never taken on trust from the browser.
+router.post("/provider-job-draft", requireAuth("provider"), async (req, res) => {
+  const authReq = req as AuthenticatedRequest;
+  const providerId = authReq.auth.providerId;
+  const {
+    text,
+    sanitizedText: reviewedSanitizedText,
+    previewToken,
+    confirmed = false,
+    organizationId,
+    propertyId,
+  } = req.body as {
+    text: string;
+    sanitizedText?: string;
+    previewToken?: string;
+    confirmed?: boolean;
+    organizationId?: string;
+    propertyId?: string;
+  };
+
+  if (!providerId || !organizationId || !propertyId) {
+    res.status(400).json({ error: "organizationId and propertyId are required" });
+    return;
+  }
+
+  const [acceptedAccess] = await db.select({ id: directAssignmentInvitesTable.id })
+    .from(directAssignmentInvitesTable)
+    .innerJoin(directAssignmentsTable, eq(directAssignmentInvitesTable.assignmentId, directAssignmentsTable.id))
+    .where(and(
+      eq(directAssignmentsTable.clientOrgId, organizationId),
+      eq(directAssignmentInvitesTable.providerId, providerId),
+      eq(directAssignmentInvitesTable.status, "accepted"),
+    ))
+    .limit(1);
+  if (!acceptedAccess) {
+    res.status(403).json({ error: "You do not have access to this organization" });
+    return;
+  }
+
+  const [property] = await db.select({ id: luchaPropertiesTable.id })
+    .from(directAssignmentInvitesTable)
+    .innerJoin(directAssignmentsTable, eq(directAssignmentInvitesTable.assignmentId, directAssignmentsTable.id))
+    .innerJoin(luchaPropertiesTable, eq(luchaPropertiesTable.id, directAssignmentsTable.luchaPropertyId))
+    .where(and(
+      eq(directAssignmentsTable.clientOrgId, organizationId),
+      eq(directAssignmentsTable.luchaPropertyId, propertyId),
+      eq(directAssignmentInvitesTable.providerId, providerId),
+      eq(directAssignmentInvitesTable.status, "accepted"),
+      eq(luchaPropertiesTable.isActive, true),
+    ))
+    .limit(1);
+  if (!property) {
+    res.status(403).json({ error: "You do not have access to this property" });
+    return;
+  }
+
+  const categories = await db.select({ name: serviceCategoriesTable.name })
+    .from(serviceCategoriesTable)
+    .where(eq(serviceCategoriesTable.isActive, true))
+    .limit(50);
+  const categoryNames = categories.map((category) => category.name).join(", ");
+  const systemPrompt = `You are Hasi Aruba's provider job-creation assistant.
+Turn the provider's running notes about a brand-new Direct maintenance job into a clean, editable draft.
+- Preserve facts exactly; never invent a room, urgency, timing, access instruction, price, or service category.
+- Ask one short, useful follow-up only when a detail needed for a useful draft is missing. Do not ask for details already present.
+- A category suggestion must be one of these existing categories when clear: ${categoryNames}. Otherwise return an empty categoryName and ask the provider to choose one.
+- Date and time must be returned only when they are explicit and unambiguous. Do not turn words like "tomorrow" into a date.
+- Prices are provider-controlled. If the notes explicitly state 45, 55, or 65 as a price, return that option. If another clear numeric price is stated, return custom with that numeric value. Otherwise return tbd.
+- Keep assistantMessage concise and never include contact details, addresses, URLs, or currency words.
+Return only JSON.`;
+  const jsonSchema = {
+    type: "object",
+    properties: {
+      assistantMessage: { type: "string" },
+      title: { type: "string" },
+      description: { type: "string" },
+      categoryName: { type: "string" },
+      roomOrArea: { type: "string" },
+      priority: { type: "string", enum: ["", "low", "normal", "high", "urgent"] },
+      appointmentDatetime: { type: "string" },
+      locationNote: { type: "string" },
+      providerNotes: { type: "string" },
+      priceMode: { type: "string", enum: ["45", "55", "65", "custom", "tbd"] },
+      customPrice: { type: "number" },
+      missingFields: { type: "array", items: { type: "string" } },
+      readyForReview: { type: "boolean" },
+    },
+    required: [
+      "assistantMessage", "title", "description", "categoryName", "roomOrArea",
+      "priority", "appointmentDatetime", "locationNote", "providerNotes",
+      "priceMode", "customPrice", "missingFields", "readyForReview",
+    ],
+    additionalProperties: false,
+  };
+
+  await handleAssistEndpoint(
+    {
+      req: authReq,
+      featureType: "provider-job-draft",
+      rawText: text,
+      reviewedSanitizedText,
+      previewToken,
+      confirmed,
+      systemPrompt,
+      jsonSchema,
+      tenantIdOverride: organizationId,
+    },
     res,
   );
 });

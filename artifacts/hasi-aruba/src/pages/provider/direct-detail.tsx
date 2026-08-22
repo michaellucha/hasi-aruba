@@ -59,6 +59,11 @@ interface PriceChangeRequest {
   updatedAt: string;
 }
 
+function formatAppointmentTiming(value: string): string {
+  const parsed = new Date(value);
+  return Number.isNaN(parsed.getTime()) ? value : parsed.toLocaleString();
+}
+
 interface Receipt {
   id: string;
   assignmentId: string;
@@ -900,7 +905,7 @@ export default function ProviderDirectDetailPage() {
                 {data.appointmentDatetime && (
                   <div className="flex items-center gap-2 text-muted-foreground">
                     <CalendarDays className="h-4 w-4 text-secondary shrink-0" />
-                    <span>{new Date(data.appointmentDatetime).toLocaleString()}</span>
+                    <span>{formatAppointmentTiming(data.appointmentDatetime)}</span>
                   </div>
                 )}
                 {data.approvedLabourPrice != null ? (
