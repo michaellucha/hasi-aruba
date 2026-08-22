@@ -24,18 +24,38 @@ interface PlatformSettings {
   assistTranslationEnabled: boolean;
 }
 
+function toPlatformSettings(data: Partial<PlatformSettings>): PlatformSettings {
+  return {
+    hasiWhatsappNumber: data.hasiWhatsappNumber ?? '+2975000000',
+    hasiSupportEmail: data.hasiSupportEmail ?? 'support@hasiaruba.com',
+    hasiPublicUrl: data.hasiPublicUrl ?? 'https://hasiaruba.com',
+    billingCutoffDay: data.billingCutoffDay ?? 26,
+    foundingProviderEnabled: data.foundingProviderEnabled ?? true,
+    foundingProviderFreeJobs: data.foundingProviderFreeJobs ?? 2,
+    preferredProviderEarlyAccessMinutes: data.preferredProviderEarlyAccessMinutes ?? 30,
+    maxActiveInvitations: data.maxActiveInvitations ?? 6,
+    targetValidOptions: data.targetValidOptions ?? 3,
+    assistEnabled: data.assistEnabled ?? false,
+    assistJobEnabled: data.assistJobEnabled ?? true,
+    assistProviderEnabled: data.assistProviderEnabled ?? true,
+    assistCompletionEnabled: data.assistCompletionEnabled ?? true,
+    assistTranslationEnabled: data.assistTranslationEnabled ?? true,
+  };
+}
+
 export default function AdminSettingsPage() {
   const { token } = useAuth();
   const [settings, setSettings] = useState<PlatformSettings | null>(null);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
 
   useEffect(() => {
     fetch('/api/settings', { headers: { Authorization: `Bearer ${token}` } })
       .then(r => r.ok ? r.json() : null)
       .then(data => {
-        if (data) setSettings(data);
+        if (data) setSettings(toPlatformSettings(data as Partial<PlatformSettings>));
       })
       .finally(() => setLoading(false));
   }, [token]);
@@ -44,13 +64,35 @@ export default function AdminSettingsPage() {
     if (!settings) return;
     setSaving(true);
     setSaved(false);
+    setSaveError(null);
     try {
+      const payload: PlatformSettings = {
+        hasiWhatsappNumber: settings.hasiWhatsappNumber,
+        hasiSupportEmail: settings.hasiSupportEmail,
+        hasiPublicUrl: settings.hasiPublicUrl,
+        billingCutoffDay: settings.billingCutoffDay,
+        foundingProviderEnabled: settings.foundingProviderEnabled,
+        foundingProviderFreeJobs: settings.foundingProviderFreeJobs,
+        preferredProviderEarlyAccessMinutes: settings.preferredProviderEarlyAccessMinutes,
+        maxActiveInvitations: settings.maxActiveInvitations,
+        targetValidOptions: settings.targetValidOptions,
+        assistEnabled: settings.assistEnabled,
+        assistJobEnabled: settings.assistJobEnabled,
+        assistProviderEnabled: settings.assistProviderEnabled,
+        assistCompletionEnabled: settings.assistCompletionEnabled,
+        assistTranslationEnabled: settings.assistTranslationEnabled,
+      };
       const res = await fetch('/api/settings', {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-        body: JSON.stringify(settings),
+        body: JSON.stringify(payload),
       });
-      if (res.ok) setSaved(true);
+      const result = await res.json().catch(() => ({})) as Partial<PlatformSettings> & { error?: string };
+      if (!res.ok) throw new Error(result.error ?? 'Could not save settings.');
+      setSettings(toPlatformSettings(result));
+      setSaved(true);
+    } catch (error) {
+      setSaveError(error instanceof Error ? error.message : 'Could not save settings.');
     } finally {
       setSaving(false);
     }
@@ -247,6 +289,7 @@ export default function AdminSettingsPage() {
                   <CheckCircle2 className="h-4 w-4" /> Saved
                 </span>
               )}
+              {saveError && <span className="text-sm text-destructive">{saveError}</span>}
             </div>
           </div>
         ) : (

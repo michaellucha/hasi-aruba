@@ -1,4 +1,4 @@
-import { ChangeEvent, useEffect, useMemo, useState } from 'react';
+import { ChangeEvent, useEffect, useState } from 'react';
 import { useLocation } from 'wouter';
 import { ProviderLayout } from '@/components/provider-layout';
 import { useAuth } from '@/contexts/auth-context';
@@ -19,11 +19,8 @@ interface Organization {
 
 interface SavedProperty {
   id: string;
-  orgId: string;
   name: string;
   address: string;
-  mapLink: string | null;
-  accessInstructions: string | null;
 }
 
 interface Category {
@@ -89,11 +86,13 @@ export default function ProviderDirectNewJobPage() {
   const [, navigate] = useLocation();
   const { token } = useAuth();
   const [organizations, setOrganizations] = useState<Organization[]>([]);
-  const [properties, setProperties] = useState<SavedProperty[]>([]);
   const [categories, setCategories] = useState<Category[]>([]);
   const [areas, setAreas] = useState<ServiceArea[]>([]);
   const [organizationId, setOrganizationId] = useState('');
-  const [propertyId, setPropertyId] = useState('');
+  const [propertyName, setPropertyName] = useState('');
+  const [propertyMatches, setPropertyMatches] = useState<SavedProperty[]>([]);
+  const [selectedProperty, setSelectedProperty] = useState<SavedProperty | null>(null);
+  const [searchingProperties, setSearchingProperties] = useState(false);
   const [mode, setMode] = useState<'choose' | 'manual' | 'ai'>('choose');
   const [reviewing, setReviewing] = useState(false);
   const [draft, setDraft] = useState<JobDraft>(blankDraft);
@@ -121,13 +120,12 @@ export default function ProviderDirectNewJobPage() {
       .then(async ([contextResponse, categoriesResponse, areasResponse]) => {
         if (!contextResponse.ok) throw new Error((await contextResponse.json().catch(() => ({}))).error ?? 'Unable to load your Direct job setup.');
         const [context, categoryList, areaList] = await Promise.all([
-          contextResponse.json() as Promise<{ organizations: Organization[]; properties: SavedProperty[] }>,
+          contextResponse.json() as Promise<{ organizations: Organization[] }>,
           categoriesResponse.ok ? categoriesResponse.json() as Promise<Category[]> : Promise.resolve([]),
           areasResponse.ok ? areasResponse.json() as Promise<ServiceArea[]> : Promise.resolve([]),
         ]);
         if (!active) return;
         setOrganizations(context.organizations ?? []);
-        setProperties(context.properties ?? []);
         setCategories(Array.isArray(categoryList) ? categoryList : []);
         setAreas(Array.isArray(areaList) ? areaList : []);
         if (context.organizations?.length === 1) setOrganizationId(context.organizations[0].id);
@@ -137,12 +135,7 @@ export default function ProviderDirectNewJobPage() {
     return () => { active = false; };
   }, [token]);
 
-  const availableProperties = useMemo(
-    () => properties.filter((property) => property.orgId === organizationId),
-    [organizationId, properties],
-  );
   const selectedOrganization = organizations.find((organization) => organization.id === organizationId) ?? null;
-  const selectedProperty = availableProperties.find((property) => property.id === propertyId) ?? null;
   const successfulUploads = uploads.filter((upload) => !upload.uploading && !upload.error && upload.objectPath);
 
   const updateDraft = (field: keyof JobDraft, value: string) => {
@@ -151,7 +144,55 @@ export default function ProviderDirectNewJobPage() {
 
   const chooseOrganization = (nextOrganizationId: string) => {
     setOrganizationId(nextOrganizationId);
-    setPropertyId('');
+    setPropertyName('');
+    setSelectedProperty(null);
+    setPropertyMatches([]);
+    setReviewing(false);
+  };
+
+  useEffect(() => {
+    const query = propertyName.trim();
+    if (!token || !organizationId || query.length < 2 || selectedProperty?.name === query) {
+      setPropertyMatches([]);
+      setSearchingProperties(false);
+      return;
+    }
+
+    const controller = new AbortController();
+    const timer = window.setTimeout(async () => {
+      setSearchingProperties(true);
+      try {
+        const search = new URLSearchParams({ organizationId, q: query });
+        const response = await fetch(`/api/provider/direct/properties/search?${search.toString()}`, {
+          headers: { Authorization: `Bearer ${token}` },
+          signal: controller.signal,
+        });
+        const result = await response.json().catch(() => ({})) as { matches?: SavedProperty[] };
+        if (!response.ok) throw new Error('Could not search saved properties.');
+        setPropertyMatches(Array.isArray(result.matches) ? result.matches : []);
+      } catch (searchError) {
+        if ((searchError as Error).name !== 'AbortError') setPropertyMatches([]);
+      } finally {
+        if (!controller.signal.aborted) setSearchingProperties(false);
+      }
+    }, 250);
+
+    return () => {
+      controller.abort();
+      window.clearTimeout(timer);
+    };
+  }, [token, organizationId, propertyName, selectedProperty?.name]);
+
+  const choosePropertyMatch = (property: SavedProperty) => {
+    setSelectedProperty(property);
+    setPropertyName(property.name);
+    setPropertyMatches([]);
+    setReviewing(false);
+  };
+
+  const changePropertyName = (value: string) => {
+    setPropertyName(value);
+    if (selectedProperty?.name !== value) setSelectedProperty(null);
     setReviewing(false);
   };
 
@@ -216,7 +257,7 @@ export default function ProviderDirectNewJobPage() {
 
   const sendToAssist = async () => {
     const providerMessage = aiInput.trim();
-    if (!providerMessage || !organizationId || !propertyId || !token) return;
+    if (!providerMessage || !organizationId || !propertyName.trim() || !token) return;
     setError(null);
     setAiLoading(true);
     const transcript = [...messages, { role: 'provider' as const, text: providerMessage }]
@@ -228,11 +269,17 @@ export default function ProviderDirectNewJobPage() {
       const previewResponse = await fetch('/api/hasi-assist/provider-job-draft', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-        body: JSON.stringify({ text: transcript, organizationId, propertyId, confirmed: false }),
+        body: JSON.stringify({
+          text: transcript,
+          organizationId,
+          propertyName: propertyName.trim(),
+          propertyId: selectedProperty?.id,
+          confirmed: false,
+        }),
       });
-      const preview = await previewResponse.json() as { error?: string; sanitizedText?: string; previewToken?: string };
+      const preview = await previewResponse.json() as { error?: string; message?: string; sanitizedText?: string; previewToken?: string };
       if (!previewResponse.ok || !preview.sanitizedText || !preview.previewToken) {
-        throw new Error(preview.error ?? 'Hasi Assist is unavailable. You can continue manually.');
+        throw new Error(preview.message ?? preview.error ?? 'Hasi Assist is unavailable. You can continue manually.');
       }
 
       setPendingPreview({ transcript, sanitizedText: preview.sanitizedText, previewToken: preview.previewToken });
@@ -246,7 +293,7 @@ export default function ProviderDirectNewJobPage() {
   };
 
   const approveAssistPreview = async () => {
-    if (!pendingPreview || !organizationId || !propertyId || !token) return;
+    if (!pendingPreview || !organizationId || !propertyName.trim() || !token) return;
     setError(null);
     setAiLoading(true);
     try {
@@ -258,7 +305,8 @@ export default function ProviderDirectNewJobPage() {
           sanitizedText: pendingPreview.sanitizedText,
           previewToken: pendingPreview.previewToken,
           organizationId,
-          propertyId,
+          propertyName: propertyName.trim(),
+          propertyId: selectedProperty?.id,
           confirmed: true,
         }),
       });
@@ -300,8 +348,8 @@ export default function ProviderDirectNewJobPage() {
 
   const openReview = () => {
     setError(null);
-    if (!organizationId || !propertyId) {
-      setError('Select an organization and saved property first.');
+    if (!organizationId || !propertyName.trim()) {
+      setError('Select an organization and enter the property name first.');
       return;
     }
     if (draft.title.trim().length < 3 || draft.description.trim().length < 10) {
@@ -320,7 +368,7 @@ export default function ProviderDirectNewJobPage() {
   };
 
   const createJob = async () => {
-    if (!token || !selectedProperty) return;
+    if (!token || !propertyName.trim()) return;
     setCreating(true);
     setError(null);
     try {
@@ -329,7 +377,8 @@ export default function ProviderDirectNewJobPage() {
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
         body: JSON.stringify({
           organizationId,
-          propertyId,
+          propertyId: selectedProperty?.id,
+          propertyName: propertyName.trim(),
           title: draft.title,
           description: draft.description,
           categoryId: draft.categoryId || undefined,
@@ -396,14 +445,37 @@ export default function ProviderDirectNewJobPage() {
                   </select>
                 </div>
                 <div className="space-y-2">
-                  <Label htmlFor="direct-property">Saved property</Label>
-                  <select id="direct-property" value={propertyId} disabled={!organizationId || availableProperties.length === 0} onChange={(event) => { setPropertyId(event.target.value); setReviewing(false); }} className="h-10 w-full rounded-md border border-input bg-background px-3 text-sm disabled:opacity-60">
-                    <option value="">{organizationId ? 'Select property' : 'Choose organization first'}</option>
-                    {availableProperties.map((property) => <option key={property.id} value={property.id}>{property.name} — {property.address}</option>)}
-                  </select>
+                  <Label htmlFor="direct-property">Property name</Label>
+                  <Input
+                    id="direct-property"
+                    value={propertyName}
+                    disabled={!organizationId}
+                    onChange={(event) => changePropertyName(event.target.value)}
+                    placeholder={organizationId ? 'Start typing a property name' : 'Choose organization first'}
+                  />
+                  <p className="text-xs text-muted-foreground">We only suggest possible matches—your full property list is never shown.</p>
                 </div>
-                {organizationId && availableProperties.length === 0 && <p className="sm:col-span-2 text-sm text-muted-foreground">There are no saved properties available for this organization yet. Ask an administrator to link the property to a Direct assignment first.</p>}
-                {selectedProperty && <div className="sm:col-span-2 rounded-lg bg-muted/60 px-3 py-2 text-sm flex gap-2"><MapPin className="h-4 w-4 mt-0.5 text-secondary shrink-0" /><span><strong>{selectedProperty.name}</strong><br /><span className="text-muted-foreground">{selectedProperty.address}</span></span></div>}
+                {organizationId && propertyName.trim().length >= 2 && !selectedProperty && (
+                  <div className="sm:col-span-2 rounded-lg border bg-background divide-y">
+                    {searchingProperties ? (
+                      <div className="flex items-center gap-2 px-3 py-2 text-sm text-muted-foreground"><Loader2 className="h-4 w-4 animate-spin" /> Looking for possible saved-property matches…</div>
+                    ) : propertyMatches.length > 0 ? (
+                      propertyMatches.map((property) => (
+                        <button key={property.id} type="button" onClick={() => choosePropertyMatch(property)} className="w-full px-3 py-2.5 text-left text-sm hover:bg-muted/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+                          <span className="font-medium">Is this {property.name}?</span>
+                          <span className="block text-xs text-muted-foreground mt-0.5">{property.address}</span>
+                        </button>
+                      ))
+                    ) : (
+                      <div className="px-3 py-2.5 text-sm text-muted-foreground">No saved match found. You can continue with this property name and an administrator can link the correct record later.</div>
+                    )}
+                  </div>
+                )}
+                {selectedProperty ? (
+                  <div className="sm:col-span-2 rounded-lg bg-secondary/10 px-3 py-2 text-sm flex gap-2"><MapPin className="h-4 w-4 mt-0.5 text-secondary shrink-0" /><span><strong>Saved property confirmed: {selectedProperty.name}</strong><br /><span className="text-muted-foreground">{selectedProperty.address}</span></span></div>
+                ) : propertyName.trim().length >= 2 ? (
+                  <div className="sm:col-span-2 rounded-lg bg-muted/60 px-3 py-2 text-sm text-muted-foreground">Property will be recorded as <strong className="text-foreground">{propertyName.trim()}</strong> and marked for administrator verification.</div>
+                ) : null}
               </CardContent>
             </Card>
 
@@ -413,14 +485,14 @@ export default function ProviderDirectNewJobPage() {
                   <CardContent className="p-5 space-y-3">
                     <div className="h-10 w-10 rounded-xl bg-secondary/10 text-secondary flex items-center justify-center"><Sparkles className="h-5 w-5" /></div>
                     <div><h2 className="font-semibold">Create with Hasi AI Assist</h2><p className="text-sm text-muted-foreground mt-1">Describe the issue naturally. Hasi Assist organizes the job and asks only for missing details.</p></div>
-                    <Button className="w-full" disabled={!selectedProperty} onClick={() => setMode('ai')}><Bot className="h-4 w-4 mr-2" />Start Hasi AI Assist</Button>
+                    <Button className="w-full" disabled={!organizationId || !propertyName.trim()} onClick={() => setMode('ai')}><Bot className="h-4 w-4 mr-2" />Start Hasi AI Assist</Button>
                   </CardContent>
                 </Card>
                 <Card>
                   <CardContent className="p-5 space-y-3">
                     <div className="h-10 w-10 rounded-xl bg-muted text-muted-foreground flex items-center justify-center"><Pencil className="h-5 w-5" /></div>
                     <div><h2 className="font-semibold">Create manually</h2><p className="text-sm text-muted-foreground mt-1">Enter the Direct job details yourself and review them before creating the job.</p></div>
-                    <Button variant="outline" className="w-full" disabled={!selectedProperty} onClick={() => setMode('manual')}><Plus className="h-4 w-4 mr-2" />Create manually</Button>
+                    <Button variant="outline" className="w-full" disabled={!organizationId || !propertyName.trim()} onClick={() => setMode('manual')}><Plus className="h-4 w-4 mr-2" />Create manually</Button>
                   </CardContent>
                 </Card>
               </div>
@@ -486,13 +558,13 @@ export default function ProviderDirectNewJobPage() {
               </>
             )}
 
-            {reviewing && selectedOrganization && selectedProperty && (
+            {reviewing && selectedOrganization && propertyName.trim() && (
               <Card className="border-secondary/35">
                 <CardHeader><CardTitle className="flex items-center gap-2"><CheckCircle2 className="h-5 w-5 text-secondary" /> Review job</CardTitle></CardHeader>
                 <CardContent className="space-y-5">
                   <dl className="grid gap-x-6 gap-y-4 sm:grid-cols-2 text-sm">
                     <div><dt className="text-muted-foreground">Organization</dt><dd className="font-medium mt-1">{selectedOrganization.name}</dd></div>
-                    <div><dt className="text-muted-foreground">Property</dt><dd className="font-medium mt-1">{selectedProperty.name}</dd><dd className="text-muted-foreground mt-0.5">{selectedProperty.address}</dd></div>
+                    <div><dt className="text-muted-foreground">Property</dt><dd className="font-medium mt-1">{selectedProperty?.name ?? propertyName.trim()}</dd><dd className="text-muted-foreground mt-0.5">{selectedProperty ? selectedProperty.address : 'Pending administrator verification'}</dd></div>
                     <div><dt className="text-muted-foreground">Title</dt><dd className="font-medium mt-1">{draft.title}</dd></div>
                     <div><dt className="text-muted-foreground">Priority</dt><dd className="capitalize mt-1">{draft.priority}</dd></div>
                     <div><dt className="text-muted-foreground">Room / area</dt><dd className="mt-1">{draft.roomOrArea || 'Not specified'}</dd></div>

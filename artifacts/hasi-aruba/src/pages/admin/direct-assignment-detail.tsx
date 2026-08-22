@@ -1213,8 +1213,11 @@ export default function AdminDirectAssignmentDetailPage() {
                     <span>{data.clientOrg.name}</span>
                   </div>
                 )}
-                <div className="flex items-center gap-2 text-muted-foreground">
+                <div className="flex flex-wrap items-center gap-2 text-muted-foreground">
                   <span className="font-medium text-foreground">Property:</span> {data.propertyName}
+                  {!data.luchaPropertyId && (
+                    <span className="rounded-full bg-amber-100 px-2 py-0.5 text-xs font-medium text-amber-800">Needs property verification</span>
+                  )}
                 </div>
                 {data.approvedLabourPrice != null ? (
                   <div className="text-muted-foreground space-y-0.5">
@@ -1609,6 +1612,7 @@ export default function AdminDirectAssignmentDetailPage() {
                           setEditForm(f => ({
                             ...f,
                             luchaPropertyId: v,
+                            propertyName: prop?.name ?? f.propertyName,
                             mapLink: f.mapLink || (prop?.mapLink ?? ''),
                             locationNote: f.locationNote || (prop?.accessInstructions ?? ''),
                           }));

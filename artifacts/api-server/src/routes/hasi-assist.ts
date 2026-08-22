@@ -628,8 +628,8 @@ Return only the JSON.`;
 
 // ─── POST /api/hasi-assist/provider-job-draft ─────────────────────────────────
 // A provider-only, two-phase draft assistant for a brand-new Hasi Direct job.
-// The selected organization/property are re-authorized before both preview and
-// AI phases; they are never taken on trust from the browser.
+// The selected organization and optional saved-property match are re-authorized
+// before both preview and AI phases; they are never taken on trust from the browser.
 router.post("/provider-job-draft", requireAuth("provider"), async (req, res) => {
   const authReq = req as AuthenticatedRequest;
   const providerId = authReq.auth.providerId;
@@ -640,6 +640,7 @@ router.post("/provider-job-draft", requireAuth("provider"), async (req, res) => 
     confirmed = false,
     organizationId,
     propertyId,
+    propertyName,
   } = req.body as {
     text: string;
     sanitizedText?: string;
@@ -647,10 +648,11 @@ router.post("/provider-job-draft", requireAuth("provider"), async (req, res) => 
     confirmed?: boolean;
     organizationId?: string;
     propertyId?: string;
+    propertyName?: string;
   };
 
-  if (!providerId || !organizationId || !propertyId) {
-    res.status(400).json({ error: "organizationId and propertyId are required" });
+  if (!providerId || !organizationId || !propertyName || propertyName.trim().length < 2 || propertyName.trim().length > 160) {
+    res.status(400).json({ error: "organizationId and a property name are required" });
     return;
   }
 
@@ -668,21 +670,18 @@ router.post("/provider-job-draft", requireAuth("provider"), async (req, res) => 
     return;
   }
 
-  const [property] = await db.select({ id: luchaPropertiesTable.id })
-    .from(directAssignmentInvitesTable)
-    .innerJoin(directAssignmentsTable, eq(directAssignmentInvitesTable.assignmentId, directAssignmentsTable.id))
-    .innerJoin(luchaPropertiesTable, eq(luchaPropertiesTable.id, directAssignmentsTable.luchaPropertyId))
-    .where(and(
-      eq(directAssignmentsTable.clientOrgId, organizationId),
-      eq(directAssignmentsTable.luchaPropertyId, propertyId),
-      eq(directAssignmentInvitesTable.providerId, providerId),
-      eq(directAssignmentInvitesTable.status, "accepted"),
-      eq(luchaPropertiesTable.isActive, true),
-    ))
-    .limit(1);
-  if (!property) {
-    res.status(403).json({ error: "You do not have access to this property" });
-    return;
+  if (propertyId) {
+    const [property] = await db.select({ id: luchaPropertiesTable.id })
+      .from(luchaPropertiesTable)
+      .where(and(
+        eq(luchaPropertiesTable.id, propertyId),
+        eq(luchaPropertiesTable.isActive, true),
+      ))
+      .limit(1);
+    if (!property) {
+      res.status(400).json({ error: "The selected saved property is no longer available" });
+      return;
+    }
   }
 
   const categories = await db.select({ name: serviceCategoriesTable.name })

@@ -6,7 +6,7 @@
 import { Router } from "express";
 import { db, directAssignmentsTable, directAssignmentInvitesTable, directAssignmentAuditTable, directAssignmentMediaTable, directClientOrganizationsTable, providerProfilesTable, directEligibleJobsTable, directInvoicesTable, directInvoiceJobsTable, invoiceSequenceTable, directAssignmentSequenceTable, providerInvoiceTemplatesTable, mediaUploadTokensTable, directLabourPriceRequestsTable, serviceCategoriesTable, arubaAreasTable, directJobReceiptsTable, orgAccountsTable, directProofTokensTable, luchaPropertiesTable, jobConversationsTable, jobConversationParticipantsTable } from "@workspace/db";
 import { randomBytes } from "crypto";
-import { eq, desc, and, isNull, inArray, sql, or, ne, gte, lt, lte, notInArray } from "drizzle-orm";
+import { eq, desc, and, isNull, inArray, sql, or, ne, gte, lt, lte, notInArray, ilike } from "drizzle-orm";
 import { requireAuth, type AuthenticatedRequest } from "../lib/auth";
 import { generateId } from "../lib/tokens";
 import { notify, notifyAdmin } from "../lib/notify";
@@ -75,7 +75,8 @@ router.get("/summary", async (req, res) => {
 // ─── Provider job-creation context ────────────────────────────────────────────
 // There is no separate provider/org membership table in the Direct model.
 // Existing Direct invites and assignments are the source of truth for which
-// organizations and saved properties a provider may use.
+// organizations a provider may use. Property matching is performed separately
+// so a provider never receives a complete property directory in the browser.
 router.get("/creation-context", async (req, res) => {
   const pid = providerId(req as unknown as AuthenticatedRequest);
 
@@ -92,42 +93,78 @@ router.get("/creation-context", async (req, res) => {
   const accessibleOrgIds = [...new Set(acceptedAssignments.map((row) => row.orgId))];
 
   if (accessibleOrgIds.length === 0) {
-    res.json({ organizations: [], properties: [] });
+    res.json({ organizations: [] });
     return;
   }
 
-  const [organizations, properties] = await Promise.all([
-    db.select({
-      id: directClientOrganizationsTable.id,
-      name: directClientOrganizationsTable.name,
-    })
-      .from(directClientOrganizationsTable)
-      .where(and(
-        inArray(directClientOrganizationsTable.id, accessibleOrgIds),
-        eq(directClientOrganizationsTable.isActive, true),
-      ))
-      .orderBy(directClientOrganizationsTable.name),
-    db.select({
-      id: luchaPropertiesTable.id,
-      orgId: directAssignmentsTable.clientOrgId,
-      name: luchaPropertiesTable.name,
-      address: luchaPropertiesTable.address,
-      mapLink: luchaPropertiesTable.mapLink,
-      accessInstructions: luchaPropertiesTable.accessInstructions,
-    })
-      .from(directAssignmentInvitesTable)
-      .innerJoin(directAssignmentsTable, eq(directAssignmentInvitesTable.assignmentId, directAssignmentsTable.id))
-      .innerJoin(luchaPropertiesTable, eq(luchaPropertiesTable.id, directAssignmentsTable.luchaPropertyId))
-      .where(and(
-        eq(directAssignmentInvitesTable.providerId, pid),
-        eq(directAssignmentInvitesTable.status, "accepted"),
-        eq(luchaPropertiesTable.isActive, true),
-      ))
-      .orderBy(luchaPropertiesTable.name),
-  ]);
+  const organizations = await db.select({
+    id: directClientOrganizationsTable.id,
+    name: directClientOrganizationsTable.name,
+  })
+    .from(directClientOrganizationsTable)
+    .where(and(
+      inArray(directClientOrganizationsTable.id, accessibleOrgIds),
+      eq(directClientOrganizationsTable.isActive, true),
+    ))
+    .orderBy(directClientOrganizationsTable.name);
 
-  const uniqueProperties = [...new Map(properties.map((property) => [property.id, property])).values()];
-  res.json({ organizations, properties: uniqueProperties });
+  res.json({ organizations });
+});
+
+// ─── Private property matching for provider job creation ─────────────────────
+// Searches server-side over the saved property directory but only returns a
+// handful of matches for text the provider supplied. This deliberately avoids
+// sending the complete directory to the browser.
+router.get("/properties/search", async (req, res) => {
+  const pid = providerId(req as unknown as AuthenticatedRequest);
+  const organizationId = typeof req.query.organizationId === "string" ? req.query.organizationId : "";
+  const query = typeof req.query.q === "string" ? req.query.q.trim() : "";
+
+  if (!organizationId) {
+    res.status(400).json({ error: "organizationId is required" });
+    return;
+  }
+  if (query.length < 2) {
+    res.json({ matches: [] });
+    return;
+  }
+  if (query.length > 120) {
+    res.status(400).json({ error: "Property search is too long" });
+    return;
+  }
+
+  const [acceptedAccess] = await db.select({ id: directAssignmentInvitesTable.id })
+    .from(directAssignmentInvitesTable)
+    .innerJoin(directAssignmentsTable, eq(directAssignmentInvitesTable.assignmentId, directAssignmentsTable.id))
+    .where(and(
+      eq(directAssignmentsTable.clientOrgId, organizationId),
+      eq(directAssignmentInvitesTable.providerId, pid),
+      eq(directAssignmentInvitesTable.status, "accepted"),
+    ))
+    .limit(1);
+  if (!acceptedAccess) {
+    res.status(403).json({ error: "You do not have access to this organization" });
+    return;
+  }
+
+  const pattern = `%${query}%`;
+  const matches = await db.select({
+    id: luchaPropertiesTable.id,
+    name: luchaPropertiesTable.name,
+    address: luchaPropertiesTable.address,
+  })
+    .from(luchaPropertiesTable)
+    .where(and(
+      eq(luchaPropertiesTable.isActive, true),
+      or(
+        ilike(luchaPropertiesTable.name, pattern),
+        ilike(luchaPropertiesTable.address, pattern),
+      ),
+    ))
+    .orderBy(luchaPropertiesTable.name)
+    .limit(6);
+
+  res.json({ matches });
 });
 
 // Provider-created job media is issued as an authenticated, purpose-bound
@@ -172,6 +209,7 @@ router.post("/assignments/create", async (req, res) => {
   const {
     organizationId,
     propertyId,
+    propertyName,
     title,
     description,
     categoryId,
@@ -185,8 +223,8 @@ router.post("/assignments/create", async (req, res) => {
     uploadTokenIds,
   } = req.body as Record<string, unknown>;
 
-  if (!organizationId || typeof organizationId !== "string" || !propertyId || typeof propertyId !== "string") {
-    res.status(400).json({ error: "organizationId and propertyId are required" });
+  if (!organizationId || typeof organizationId !== "string" || !propertyName || typeof propertyName !== "string" || propertyName.trim().length < 2 || propertyName.trim().length > 160) {
+    res.status(400).json({ error: "organizationId and a property name between 2 and 160 characters are required" });
     return;
   }
   if (typeof title !== "string" || title.trim().length < 3 || title.trim().length > 160) {
@@ -225,27 +263,31 @@ router.post("/assignments/create", async (req, res) => {
     return;
   }
 
-  const [property] = await db.select({
+  let property: {
+    id: string;
+    name: string;
+    address: string;
+    mapLink: string | null;
+    accessInstructions: string | null;
+  } | undefined;
+  if (propertyId && typeof propertyId === "string") {
+    [property] = await db.select({
     id: luchaPropertiesTable.id,
     name: luchaPropertiesTable.name,
     address: luchaPropertiesTable.address,
     mapLink: luchaPropertiesTable.mapLink,
     accessInstructions: luchaPropertiesTable.accessInstructions,
   })
-    .from(directAssignmentInvitesTable)
-    .innerJoin(directAssignmentsTable, eq(directAssignmentInvitesTable.assignmentId, directAssignmentsTable.id))
-    .innerJoin(luchaPropertiesTable, eq(luchaPropertiesTable.id, directAssignmentsTable.luchaPropertyId))
-    .where(and(
-      eq(directAssignmentsTable.clientOrgId, organizationId),
-      eq(directAssignmentsTable.luchaPropertyId, propertyId),
-      eq(directAssignmentInvitesTable.providerId, pid),
-      eq(directAssignmentInvitesTable.status, "accepted"),
-      eq(luchaPropertiesTable.isActive, true),
-    ))
-    .limit(1);
-  if (!property) {
-    res.status(403).json({ error: "That property is not available for this organization" });
-    return;
+      .from(luchaPropertiesTable)
+      .where(and(
+        eq(luchaPropertiesTable.id, propertyId),
+        eq(luchaPropertiesTable.isActive, true),
+      ))
+      .limit(1);
+    if (!property) {
+      res.status(400).json({ error: "The selected saved property is no longer available" });
+      return;
+    }
   }
 
   let resolvedCategoryId: string | null = null;
@@ -365,7 +407,7 @@ router.post("/assignments/create", async (req, res) => {
         clientOrgId: organizationId,
         assignmentType: "direct",
         status: "accepted",
-        propertyName: property.name,
+        propertyName: property?.name ?? propertyName.trim(),
         title: title.trim(),
         description: description.trim(),
         categoryId: resolvedCategoryId,
@@ -374,9 +416,9 @@ router.post("/assignments/create", async (req, res) => {
         labourPrice,
         requestedCompletionDate: null,
         appointmentDatetime: appointmentDatetime ? String(appointmentDatetime).trim() : null,
-        mapLink: property.mapLink,
-        locationNote: locationNote ? String(locationNote).trim() : property.accessInstructions?.slice(0, 150) ?? null,
-        luchaPropertyId: property.id,
+        mapLink: property?.mapLink ?? null,
+        locationNote: locationNote ? String(locationNote).trim() : property?.accessInstructions?.slice(0, 150) ?? null,
+        luchaPropertyId: property?.id ?? null,
         adminNotes: providerNotes ? String(providerNotes).trim().slice(0, 2000) : null,
         mediaJson: JSON.stringify(claimedMedia),
         assignedProviderId: pid,
@@ -439,7 +481,7 @@ router.post("/assignments/create", async (req, res) => {
         actor: pid,
         actorRole: "provider",
         action: "provider_create_direct_assignment",
-        description: `Provider created ${assignmentNumber} from an outside-reported issue${claimedMedia.length ? ` with ${claimedMedia.length} attachment(s)` : ""}`,
+        description: `Provider created ${assignmentNumber} from an outside-reported issue${property ? " using a saved property match" : " with an unverified property name"}${claimedMedia.length ? ` with ${claimedMedia.length} attachment(s)` : ""}`,
       });
     });
   } catch (error) {
@@ -468,10 +510,10 @@ router.post("/assignments/create", async (req, res) => {
     id: assignmentId,
     assignmentNumber,
     status: "accepted",
-    propertyName: property.name,
+    propertyName: property?.name ?? propertyName.trim(),
     title: title.trim(),
     organizationId,
-    propertyId: property.id,
+    propertyId: property?.id ?? null,
   });
 });
 

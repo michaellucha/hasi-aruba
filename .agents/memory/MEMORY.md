@@ -6,3 +6,4 @@
 - [API client build requirement](api-client-build.md) — after manually editing lib/api-client-react/src/generated/api.ts, run `cd lib/api-client-react && npx tsc -p tsconfig.json` to regenerate dist/ .d.ts files before hasi-aruba typecheck works
 - [Inspection workflow implementation](inspection-workflow.md) — full inspection flow: accept → mark complete → final quote → accept/decline, including schema columns and route changes
 - [Notification system](notification-system.md) — in-app bell + push: DB tables, notify() service, API routes, wiring points, VAPID setup
+- [Provider property verification](provider-property-verification.md) — providers use private text matching; unmatched Direct properties remain actionable for admin verification
