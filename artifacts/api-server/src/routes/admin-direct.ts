@@ -2216,7 +2216,7 @@ router.post("/invoices", async (req, res) => {
   // the paid invoice so the payment history stays auditable, and those jobs must
   // never be included in a later draft.
   const PAID_INVOICE_STATUSES_ADMIN = ["paid", "corrected"];
-  const paidRows = await db
+  const paidInvoiceJobRows = await db
     .select({
       eligibleJobId: directInvoiceJobsTable.eligibleJobId,
       completionDate: directAssignmentsTable.completionDate,
@@ -2230,6 +2230,29 @@ router.post("/invoices", async (req, res) => {
       eq(directInvoicesTable.clientOrgId, clientOrgId),
       inArray(directInvoicesTable.status, PAID_INVOICE_STATUSES_ADMIN),
     ));
+
+  // Older invoices created before the paid-job safeguard may no longer have
+  // their junction rows. The eligible job still points to its last finalized
+  // invoice, so use that pointer as a legacy payment-history source as well.
+  const legacyPaidPointerRows = await db
+    .select({
+      eligibleJobId: directEligibleJobsTable.id,
+      completionDate: directAssignmentsTable.completionDate,
+    })
+    .from(directEligibleJobsTable)
+    .innerJoin(directInvoicesTable, eq(directEligibleJobsTable.invoiceId, directInvoicesTable.id))
+    .leftJoin(directAssignmentsTable, eq(directEligibleJobsTable.assignmentId, directAssignmentsTable.id))
+    .where(and(
+      eq(directEligibleJobsTable.providerId, providerId),
+      eq(directEligibleJobsTable.clientOrgId, clientOrgId),
+      inArray(directInvoicesTable.status, PAID_INVOICE_STATUSES_ADMIN),
+    ));
+
+  const paidRows = Array.from(
+    new Map(
+      [...paidInvoiceJobRows, ...legacyPaidPointerRows].map(row => [row.eligibleJobId, row]),
+    ).values(),
+  );
   const paidJobIds = paidRows.map(r => r.eligibleJobId);
   const skippedPaidJobCount = paidRows.filter(r =>
     !fromDate || !toDate ||
