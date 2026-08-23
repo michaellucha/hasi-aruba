@@ -6,7 +6,7 @@ import { format } from 'date-fns';
 import {
   FileText, FileCheck, MessageSquare, Users, Briefcase, Clock,
   AlertTriangle, MessagesSquare, DollarSign, AlertCircle,
-  CheckCircle2, Star, ArrowRight, Calendar, User, Smartphone, Share,
+  CheckCircle2, Star, ArrowRight, Calendar, User, Smartphone, Share, Receipt,
 } from 'lucide-react';
 import { Card, CardContent } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
@@ -298,6 +298,13 @@ export default function AdminDashboardPage() {
               icon={MessagesSquare}
               href="/admin/direct-whatsapp-queue"
               variant={(o?.directWhatsappPending ?? 0) > 0 ? 'warning' : 'muted'}
+            />
+            <MetricTile
+              label="Unpaid Direct Invoices"
+              value={o?.directUnpaidInvoiceCount ?? 0}
+              icon={Receipt}
+              href="/admin/direct/invoices?status=unpaid"
+              variant={(o?.directUnpaidInvoiceCount ?? 0) > 0 ? 'warning' : 'muted'}
             />
             <MetricTile
               label="Verified Reviews"

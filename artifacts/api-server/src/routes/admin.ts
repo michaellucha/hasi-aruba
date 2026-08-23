@@ -1,5 +1,5 @@
 import { Router } from "express";
-import { db, customerRequestsTable, providerAccountsTable, providerProfilesTable, providerServicesTable, providerAreasTable, requestProviderInvitesTable, providerResponsesTable, jobsTable, reviewsTable, monthlyStatementsTable, statementItemsTable, providerFeeEntriesTable, auditLogsTable, requestStatusHistoryTable, jobStatusHistoryTable, serviceCategoriesTable, arubaAreasTable, platformSettingsTable, requestMediaTable, requestOpportunityEventsTable, jobOriginRecordsTable, providerAgreementsTable, providerInvoiceTemplatesTable, jobConversationsTable, jobConversationParticipantsTable, jobMessagesTable, jobMessageAttachmentsTable, jobMessageReportsTable, jobChatAdminAccessTable, directAssignmentInvitesTable, directAssignmentsTable, customerAccountsTable, customerPropertiesTable } from "@workspace/db";
+import { db, customerRequestsTable, providerAccountsTable, providerProfilesTable, providerServicesTable, providerAreasTable, requestProviderInvitesTable, providerResponsesTable, jobsTable, reviewsTable, monthlyStatementsTable, statementItemsTable, providerFeeEntriesTable, auditLogsTable, requestStatusHistoryTable, jobStatusHistoryTable, serviceCategoriesTable, arubaAreasTable, platformSettingsTable, requestMediaTable, requestOpportunityEventsTable, jobOriginRecordsTable, providerAgreementsTable, providerInvoiceTemplatesTable, jobConversationsTable, jobConversationParticipantsTable, jobMessagesTable, jobMessageAttachmentsTable, jobMessageReportsTable, jobChatAdminAccessTable, directAssignmentInvitesTable, directAssignmentsTable, directInvoicesTable, customerAccountsTable, customerPropertiesTable } from "@workspace/db";
 import { eq, and, desc, count, sum, sql, gte, lt, lte, like, or, inArray, isNull, isNotNull } from "drizzle-orm";
 import { requireAuth, type AuthenticatedRequest } from "../lib/auth";
 import { generateId, generateSecureToken } from "../lib/tokens";
@@ -33,6 +33,10 @@ router.get("/overview", async (req, res) => {
   const [completed] = await db.select({ count: count() }).from(jobsTable).where(eq(jobsTable.status, "completed"));
   const [whatsappPending] = await db.select({ count: count() }).from(requestProviderInvitesTable).where(eq(requestProviderInvitesTable.status, "pending"));
   const [directWhatsappPending] = await db.select({ count: count() }).from(directAssignmentInvitesTable).where(and(eq(directAssignmentInvitesTable.status, "invited"), isNull(directAssignmentInvitesTable.whatsappSentAt)));
+  const [directUnpaid] = await db
+    .select({ count: count() })
+    .from(directInvoicesTable)
+    .where(inArray(directInvoicesTable.status, ["draft", "finalizing", "finalized", "downloaded", "provider_marked_sent"]));
 
   const now = new Date();
   const weekStart = new Date(now);
@@ -62,6 +66,7 @@ router.get("/overview", async (req, res) => {
     completedJobs: completed.count,
     verifiedReviews: verReviews.count,
     appointmentsThisWeek: apptThisWeek.count,
+    directUnpaidInvoiceCount: directUnpaid.count,
   });
 });
 

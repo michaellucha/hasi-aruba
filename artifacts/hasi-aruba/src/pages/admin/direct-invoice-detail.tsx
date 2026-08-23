@@ -96,6 +96,12 @@ const STATUS_LABELS: Record<string, string> = {
   cancelled:            'Cancelled',
 };
 
+const UNPAID_STATUSES = ['draft', 'finalizing', 'finalized', 'downloaded', 'provider_marked_sent'];
+
+function isUnpaidInvoice(status: string): boolean {
+  return UNPAID_STATUSES.includes(status);
+}
+
 // ─── Invoice type badge ───────────────────────────────────────────────────────
 
 function InvoiceTypeBadge({ invoiceType }: { invoiceType: string }) {
@@ -455,7 +461,8 @@ export default function AdminDirectInvoiceDetailPage() {
 
   const currency = data?.currency ?? 'AWG';
 
-  const canMarkPaid = data && !['draft', 'finalizing', 'paid', 'cancelled'].includes(data.status);
+  const isUnpaid = data ? isUnpaidInvoice(data.status) : false;
+  const canMarkPaid = data && isUnpaid && !['draft', 'finalizing'].includes(data.status);
   const hasPdf = data?.pdfStorageKey;
   const hasProof = data?.proofOfWorkPdfStorageKey;
 
@@ -498,6 +505,11 @@ export default function AdminDirectInvoiceDetailPage() {
                       <span className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium ${STATUS_STYLES[data.status] ?? 'bg-gray-100 text-gray-600'}`}>
                         {STATUS_LABELS[data.status] ?? data.status}
                       </span>
+                      {isUnpaid && (
+                        <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold bg-amber-50 text-amber-800 border border-amber-200">
+                          Unpaid
+                        </span>
+                      )}
                       <InvoiceTypeBadge invoiceType={data.invoiceType ?? 'general_maintenance'} />
                     </div>
                     {data.billingPeriod && (
@@ -549,6 +561,25 @@ export default function AdminDirectInvoiceDetailPage() {
               </CardContent>
             </Card>
 
+            {isUnpaid && (
+              <Card className="border-amber-200 bg-amber-50/50">
+                <CardContent className="flex items-center justify-between gap-4 flex-wrap p-4">
+                  <div className="flex items-start gap-3">
+                    <AlertCircle className="h-5 w-5 text-amber-700 shrink-0 mt-0.5" />
+                    <div>
+                      <p className="font-semibold text-amber-950">Payment still outstanding</p>
+                      <p className="text-sm text-amber-900/80 mt-0.5">
+                        {data.status === 'draft' || data.status === 'finalizing'
+                          ? 'Finalize this invoice before recording payment.'
+                          : 'This invoice has not been marked as paid yet.'}
+                      </p>
+                    </div>
+                  </div>
+                  {canMarkPaid && <MarkPaidButton invoiceId={data.id} onPaid={load} />}
+                </CardContent>
+              </Card>
+            )}
+
             {/* ── Actions ── */}
             <div className="flex flex-wrap items-center gap-3">
               {data.status === 'draft' && (
@@ -573,9 +604,6 @@ export default function AdminDirectInvoiceDetailPage() {
               )}
               {hasProof && !['draft', 'finalizing', 'cancelled'].includes(data.status) && (
                 <RevokeInvoiceProofButton invoiceId={data.id} onDone={load} />
-              )}
-              {canMarkPaid && (
-                <MarkPaidButton invoiceId={data.id} onPaid={load} />
               )}
             </div>
 

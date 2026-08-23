@@ -71,12 +71,19 @@ const STATUS_LABELS: Record<string, string> = {
 
 const STATUS_FILTER_TABS = [
   { key: '', label: 'All' },
+  { key: 'unpaid', label: 'Unpaid' },
   { key: 'draft', label: 'Draft' },
   { key: 'finalized', label: 'Finalized' },
   { key: 'downloaded', label: 'Downloaded' },
   { key: 'provider_marked_sent', label: 'Sent' },
   { key: 'paid', label: 'Paid' },
 ];
+
+const UNPAID_STATUSES = ['draft', 'finalizing', 'finalized', 'downloaded', 'provider_marked_sent'];
+
+function isUnpaidInvoice(status: string): boolean {
+  return UNPAID_STATUSES.includes(status);
+}
 
 function StatusBadge({ status }: { status: string }) {
   return (
@@ -299,7 +306,9 @@ export default function AdminDirectInvoicesPage() {
   const [providers, setProviders] = useState<Provider[]>([]);
   const [loading, setLoading] = useState(true);
 
-  const [statusFilter, setStatusFilter] = useState('');
+  const [statusFilter, setStatusFilter] = useState(() => (
+    new URLSearchParams(window.location.search).get('status') ?? ''
+  ));
   const [providerFilter, setProviderFilter] = useState('');
   const [showGenerate, setShowGenerate] = useState(false);
 
@@ -329,10 +338,12 @@ export default function AdminDirectInvoicesPage() {
 
   // Client-side filter (all data is loaded at once)
   const filtered = invoices.filter(inv => {
-    if (statusFilter && inv.status !== statusFilter) return false;
+    if (statusFilter === 'unpaid' && !isUnpaidInvoice(inv.status)) return false;
+    if (statusFilter && statusFilter !== 'unpaid' && inv.status !== statusFilter) return false;
     if (providerFilter && inv.providerId !== providerFilter) return false;
     return true;
   });
+  const unpaidCount = invoices.filter(inv => isUnpaidInvoice(inv.status)).length;
 
   return (
     <AdminLayout>
@@ -393,6 +404,11 @@ export default function AdminDirectInvoicesPage() {
               }`}
             >
               {tab.label}
+              {tab.key === 'unpaid' && unpaidCount > 0 && (
+                <span className="ml-1.5 rounded-full bg-amber-100 px-1.5 py-0.5 text-[11px] text-amber-800">
+                  {unpaidCount}
+                </span>
+              )}
             </button>
           ))}
         </div>
@@ -467,7 +483,14 @@ export default function AdminDirectInvoicesPage() {
                         {inv.currency} {inv.totalAmount.toFixed(2)}
                       </td>
                       <td className="px-4 py-3">
-                        <StatusBadge status={inv.status} />
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          {isUnpaidInvoice(inv.status) && (
+                            <span className="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium border bg-amber-50 text-amber-800 border-amber-200">
+                              Unpaid
+                            </span>
+                          )}
+                          <StatusBadge status={inv.status} />
+                        </div>
                       </td>
                       <td className="px-4 py-3 text-muted-foreground text-xs">
                         {inv.finalizedAt
