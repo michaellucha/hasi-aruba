@@ -4,7 +4,7 @@
  * Additional guard: requires hasDirectApproved = true on the provider profile.
  */
 import { Router } from "express";
-import { db, directAssignmentsTable, directAssignmentInvitesTable, directAssignmentAuditTable, directAssignmentMediaTable, directClientOrganizationsTable, providerProfilesTable, directEligibleJobsTable, directInvoicesTable, directInvoiceJobsTable, invoiceSequenceTable, directAssignmentSequenceTable, providerInvoiceTemplatesTable, mediaUploadTokensTable, directLabourPriceRequestsTable, serviceCategoriesTable, directCategoriesTable, arubaAreasTable, directJobReceiptsTable, orgAccountsTable, directProofTokensTable, luchaPropertiesTable, jobConversationsTable, jobConversationParticipantsTable } from "@workspace/db";
+import { db, directAssignmentsTable, directAssignmentInvitesTable, directAssignmentAuditTable, directAssignmentMediaTable, directClientOrganizationsTable, providerProfilesTable, directEligibleJobsTable, directInvoicesTable, directInvoiceJobsTable, invoiceSequenceTable, directAssignmentSequenceTable, providerInvoiceTemplatesTable, mediaUploadTokensTable, directLabourPriceRequestsTable, serviceCategoriesTable, directCategoriesTable, arubaAreasTable, directJobReceiptsTable, orgAccountsTable, directProofTokensTable, directInvoiceProofTokensTable, luchaPropertiesTable, jobConversationsTable, jobConversationParticipantsTable } from "@workspace/db";
 import { randomBytes } from "crypto";
 import { eq, desc, and, isNull, inArray, sql, or, ne, gte, lt, lte, notInArray, ilike } from "drizzle-orm";
 import { requireAuth, type AuthenticatedRequest } from "../lib/auth";
@@ -1727,6 +1727,30 @@ async function ensureProofToken(assignmentId: string): Promise<string> {
   return newToken;
 }
 
+async function ensureInvoiceProofToken(invoiceId: string): Promise<string> {
+  const [existing] = await db
+    .select({ token: directInvoiceProofTokensTable.token })
+    .from(directInvoiceProofTokensTable)
+    .where(eq(directInvoiceProofTokensTable.invoiceId, invoiceId))
+    .limit(1);
+  if (existing) return existing.token;
+
+  const token = randomBytes(32).toString("hex");
+  const id = randomBytes(8).toString("hex");
+  await db.execute(sql`
+    INSERT INTO direct_invoice_proof_tokens (id, invoice_id, token, created_at)
+    VALUES (${id}, ${invoiceId}, ${token}, NOW())
+    ON CONFLICT (invoice_id) DO NOTHING
+  `);
+  const [stored] = await db
+    .select({ token: directInvoiceProofTokensTable.token })
+    .from(directInvoiceProofTokensTable)
+    .where(eq(directInvoiceProofTokensTable.invoiceId, invoiceId))
+    .limit(1);
+  if (!stored) throw new Error("Unable to create invoice proof token");
+  return stored.token;
+}
+
 /** Count video entries in a completionImagesJson string. */
 function countVideosInJson(jsonStr: string | null | undefined): number {
   const parsed: unknown[] = (() => { try { return JSON.parse(jsonStr ?? "[]"); } catch { return []; } })();
@@ -2348,7 +2372,9 @@ router.post("/invoices/:id/finalize", async (req, res) => {
     }
   }
 
-  const lineItems = jobSnapshot.map(r => {
+  const invoiceProofToken = await ensureInvoiceProofToken(inv.id);
+  const invoiceProofPageUrl = `${process.env.PUBLIC_APP_URL ?? "https://hasiaruba.com"}/proof/invoice/${invoiceProofToken}`;
+  const lineItems = await Promise.all(jobSnapshot.map(async r => {
     const breakdownMaterials: { label: string; amount: number }[] = (() => {
       try { return JSON.parse(r.completionBreakdownJson ?? "[]"); } catch { return []; }
     })();
@@ -2356,6 +2382,7 @@ router.post("/invoices/:id/finalize", async (req, res) => {
     const receiptItems = finalizeReceiptsByAssignment.get(r.job.assignmentId ?? "") ?? [];
     const receiptsAmount = receiptItems.reduce((s, i) => s + i.amount, 0);
     const materialsAmount = breakdownMaterialsAmount + receiptsAmount;
+    const proofToken = await ensureProofToken(r.job.assignmentId);
     // Labour = approvedAmount minus breakdown materials only; receipts are added on top.
     const labourAmount = Math.max(0, r.job.approvedAmount - breakdownMaterialsAmount);
     const allMaterials = [...breakdownMaterials, ...receiptItems];
@@ -2365,12 +2392,13 @@ router.post("/invoices/:id/finalize", async (req, res) => {
       serviceDate: r.completionDate ?? invoiceDate,
       serviceCategory: r.categoryName ?? undefined,
       description: r.completionDescription ?? "",
+      proofPageUrl: `${process.env.PUBLIC_APP_URL ?? "https://hasiaruba.com"}/proof/${proofToken}`,
       labourAmount,
       materialsAmount,
       amount: labourAmount + materialsAmount,
       materials: allMaterials.length > 0 ? allMaterials : undefined,
     };
-  });
+  }));
   const labourSubtotal = lineItems.reduce((s, l) => s + l.labourAmount, 0);
   const materialsSubtotal = lineItems.reduce((s, l) => s + l.materialsAmount, 0);
   const finalizeTotal = labourSubtotal + materialsSubtotal;
@@ -2487,13 +2515,9 @@ router.post("/invoices/:id/finalize", async (req, res) => {
         }
       }
 
-      // Proof token for video proof section in PDF
       const videoCount = countVideosInJson(r.completionImagesJson);
-      let proofPageUrl: string | undefined;
-      if (videoCount > 0) {
-        const proofToken = await ensureProofToken(r.job.assignmentId);
-        proofPageUrl = `${process.env.PUBLIC_APP_URL ?? "https://hasiaruba.com"}/proof/${proofToken}`;
-      }
+       const proofToken = await ensureProofToken(r.job.assignmentId);
+       const proofPageUrl = `${process.env.PUBLIC_APP_URL ?? "https://hasiaruba.com"}/proof/${proofToken}`;
 
       return {
         assignmentNumber: r.assignmentNumber ?? "",
@@ -2568,9 +2592,10 @@ router.post("/invoices/:id/finalize", async (req, res) => {
         clientOrgAddress: org.billingAddress ?? undefined,
         clientFinanceEmail: org.financeEmail,
         lineItems,
+        invoiceProofPageUrl,
         labourSubtotal,
         materialsSubtotal,
-        subtotal: inv.subtotal,
+        subtotal: totalAmount,
         taxAmount: 0,
         taxDescription: undefined,
         totalAmount,
@@ -2676,6 +2701,7 @@ router.post("/invoices/:id/finalize", async (req, res) => {
         snapshotLegalLastName: profile?.legalLastName || null,
         // Normalize legacy tax-inclusive drafts: persist zero tax so admin/API views are consistent.
         taxAmount: 0,
+        subtotal: finalizeTotal,
         totalAmount: finalizeTotal,
       }).where(and(
         eq(directInvoicesTable.id, inv.id),
@@ -2830,7 +2856,7 @@ router.post("/invoices/:id/regenerate-pdf", async (req, res) => {
     }
   }
 
-  const lineItems = jobSnapshot.map(r => {
+  const lineItems = await Promise.all(jobSnapshot.map(async r => {
     const breakdownMaterials: { label: string; amount: number }[] = (() => {
       try { return JSON.parse(r.completionBreakdownJson ?? "[]"); } catch { return []; }
     })();
@@ -2838,6 +2864,7 @@ router.post("/invoices/:id/regenerate-pdf", async (req, res) => {
     const receiptItems = regenReceiptsByAssignment.get(r.job.assignmentId ?? "") ?? [];
     const receiptsAmount = receiptItems.reduce((s, i) => s + i.amount, 0);
     const materialsAmount = breakdownMaterialsAmount + receiptsAmount;
+    const proofToken = await ensureProofToken(r.job.assignmentId);
     const labourAmount = Math.max(0, r.job.approvedAmount - breakdownMaterialsAmount);
     const allMaterials = [...breakdownMaterials, ...receiptItems];
     return {
@@ -2846,12 +2873,15 @@ router.post("/invoices/:id/regenerate-pdf", async (req, res) => {
       serviceDate: r.completionDate ?? invoiceDate,
       serviceCategory: r.categoryName ?? undefined,
       description: r.completionDescription ?? "",
+      proofPageUrl: `${process.env.PUBLIC_APP_URL ?? "https://hasiaruba.com"}/proof/${proofToken}`,
       labourAmount,
       materialsAmount,
       amount: labourAmount + materialsAmount,
       materials: allMaterials.length > 0 ? allMaterials : undefined,
     };
-  });
+  }));
+  const regenInvoiceProofToken = await ensureInvoiceProofToken(inv.id);
+  const regenInvoiceProofPageUrl = `${process.env.PUBLIC_APP_URL ?? "https://hasiaruba.com"}/proof/invoice/${regenInvoiceProofToken}`;
   const regenLabourSubtotal = lineItems.reduce((s, l) => s + l.labourAmount, 0);
   const regenMaterialsSubtotal = lineItems.reduce((s, l) => s + l.materialsAmount, 0);
 
@@ -2954,13 +2984,9 @@ router.post("/invoices/:id/regenerate-pdf", async (req, res) => {
         }
       }
 
-      // Proof token for video proof section in PDF
       const regenVideoCount = countVideosInJson(r.completionImagesJson);
-      let regenProofPageUrl: string | undefined;
-      if (regenVideoCount > 0) {
-        const regenProofToken = await ensureProofToken(r.job.assignmentId);
-        regenProofPageUrl = `${process.env.PUBLIC_APP_URL ?? "https://hasiaruba.com"}/proof/${regenProofToken}`;
-      }
+      const regenProofToken = await ensureProofToken(r.job.assignmentId);
+      const regenProofPageUrl = `${process.env.PUBLIC_APP_URL ?? "https://hasiaruba.com"}/proof/${regenProofToken}`;
 
       return {
         assignmentNumber: r.assignmentNumber ?? "",
@@ -3034,9 +3060,10 @@ router.post("/invoices/:id/regenerate-pdf", async (req, res) => {
         clientOrgAddress: org.billingAddress ?? undefined,
         clientFinanceEmail: org.financeEmail,
         lineItems,
+        invoiceProofPageUrl: regenInvoiceProofPageUrl,
         labourSubtotal: regenLabourSubtotal,
         materialsSubtotal: regenMaterialsSubtotal,
-        subtotal: inv.subtotal,
+        subtotal: regenTotalAmount,
         taxAmount: 0,
         taxDescription: undefined,
         totalAmount: regenTotalAmount,
@@ -3082,7 +3109,12 @@ router.post("/invoices/:id/regenerate-pdf", async (req, res) => {
   // in the allowed set so a concurrent admin mark-paid cannot be silently overwritten.
   const REGEN_ALLOWED = ["finalized", "downloaded", "provider_marked_sent"];
   const [updated] = await db.update(directInvoicesTable)
-    .set({ pdfStorageKey: invoicePdfKey, proofOfWorkPdfStorageKey: proofPdfKey, totalAmount: regenTotalAmount })
+    .set({
+      pdfStorageKey: invoicePdfKey,
+      proofOfWorkPdfStorageKey: proofPdfKey,
+      subtotal: regenTotalAmount,
+      totalAmount: regenTotalAmount,
+    })
     .where(and(
       eq(directInvoicesTable.id, inv.id),
       inArray(directInvoicesTable.status, REGEN_ALLOWED),

@@ -1,11 +1,11 @@
-import { useEffect, useState } from 'react';
+import { Fragment, useEffect, useState } from 'react';
 import { useLocation, useParams } from 'wouter';
 import { AdminLayout } from '@/components/admin-layout';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import {
   ArrowLeft, Building2, User, Download, Loader2,
-  Receipt, AlertCircle, CheckCircle, FileText, Thermometer, Wrench, ExternalLink, RefreshCw,
+  Receipt, AlertCircle, CheckCircle, FileText, Thermometer, Wrench, ExternalLink, RefreshCw, ShieldOff,
 } from 'lucide-react';
 import { useAuth } from '@/contexts/auth-context';
 import { useToast } from '@/hooks/use-toast';
@@ -161,6 +161,46 @@ function RegeneratePdfsButton({ invoiceId, onDone }: { invoiceId: string; onDone
   );
 }
 
+function RevokeInvoiceProofButton({ invoiceId, onDone }: { invoiceId: string; onDone: () => void }) {
+  const { token } = useAuth();
+  const { toast } = useToast();
+  const [confirm, setConfirm] = useState(false);
+  const [busy, setBusy] = useState(false);
+
+  const revoke = async () => {
+    setBusy(true);
+    try {
+      const res = await fetch(`/api/admin/direct/invoices/${invoiceId}/proof-token/revoke`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error ?? 'Could not revoke the public proof link.');
+      toast({ title: 'Complete proof link revoked', description: 'The invoice QR code can no longer open the combined proof page.' });
+      onDone();
+    } catch (err) {
+      toast({ title: 'Could not revoke proof link', description: err instanceof Error ? err.message : 'Please try again.', variant: 'destructive' });
+    } finally {
+      setBusy(false);
+      setConfirm(false);
+    }
+  };
+
+  if (confirm) {
+    return (
+      <Button variant="destructive" onClick={revoke} disabled={busy} className="gap-2">
+        {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <ShieldOff className="h-4 w-4" />}
+        {busy ? 'Revoking…' : 'Confirm revoke link'}
+      </Button>
+    );
+  }
+  return (
+    <Button variant="outline" onClick={() => setConfirm(true)} className="gap-2 text-red-700 border-red-300 hover:bg-red-50">
+      <ShieldOff className="h-4 w-4" />
+      Revoke Complete Proof Link
+    </Button>
+  );
+}
+
 // ─── PDF download helper ──────────────────────────────────────────────────────
 
 function PdfDownloadButton({
@@ -179,6 +219,11 @@ function PdfDownloadButton({
   const handleClick = async () => {
     if (busy) return;
     setBusy(true);
+    // Android/Brave can reject a download that starts only after an async fetch.
+    // Reserve a viewer window in the original user gesture, then load the
+    // authenticated PDF into it once the API has returned the bytes.
+    const isMobile = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
+    const mobileWindow = isMobile ? window.open('about:blank', '_blank') : null;
     try {
       const res = await fetch(endpoint, {
         headers: { Authorization: `Bearer ${token}` },
@@ -199,12 +244,18 @@ function PdfDownloadButton({
       // Keep the generated file URL around long enough for mobile browsers to
       // hand it to their download manager. Revoking it immediately can cancel
       // the download in Brave and other Android browsers.
-      a.style.display = 'none';
-      document.body.appendChild(a);
-      a.click();
-      document.body.removeChild(a);
+      if (mobileWindow) {
+        mobileWindow.location.href = blobUrl;
+        mobileWindow.focus();
+      } else {
+        a.style.display = 'none';
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+      }
       window.setTimeout(() => URL.revokeObjectURL(blobUrl), 60_000);
     } catch (err) {
+      mobileWindow?.close();
       toast({
         title: 'Download failed',
         description: err instanceof Error ? err.message : 'Could not download the PDF.',
@@ -520,6 +571,9 @@ export default function AdminDirectInvoiceDetailPage() {
               {hasPdf && !['draft', 'finalizing', 'cancelled'].includes(data.status) && (
                 <RegeneratePdfsButton invoiceId={data.id} onDone={load} />
               )}
+              {hasProof && !['draft', 'finalizing', 'cancelled'].includes(data.status) && (
+                <RevokeInvoiceProofButton invoiceId={data.id} onDone={load} />
+              )}
               {canMarkPaid && (
                 <MarkPaidButton invoiceId={data.id} onPaid={load} />
               )}
@@ -549,8 +603,8 @@ export default function AdminDirectInvoiceDetailPage() {
                       </thead>
                       <tbody className="divide-y">
                         {data.jobs.map(job => (
-                          <>
-                            <tr key={job.id} className="hover:bg-muted/10">
+                          <Fragment key={job.id}>
+                            <tr className="hover:bg-muted/10">
                               <td className="px-4 py-3 w-[90px] shrink-0">
                                 {job.assignmentNumber
                                   ? <code className="text-xs bg-muted px-1.5 py-0.5 rounded whitespace-nowrap">{job.assignmentNumber}</code>
@@ -565,13 +619,13 @@ export default function AdminDirectInvoiceDetailPage() {
                               </td>
                             </tr>
                             {job.receipts && job.receipts.length > 0 && (
-                              <tr key={`${job.id}-receipts`} className="bg-muted/5">
+                              <tr className="bg-muted/5">
                                 <td colSpan={4} className="px-4 pb-3">
                                   <JobReceiptsPanel receipts={job.receipts} currency={currency} token={token} />
                                 </td>
                               </tr>
                             )}
-                          </>
+                          </Fragment>
                         ))}
                       </tbody>
                       <tfoot>

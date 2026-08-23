@@ -34,6 +34,27 @@ interface ProofData {
   videos: ProofMedia[];
 }
 
+interface InvoiceProofJob {
+  assignmentNumber: string;
+  propertyName: string;
+  title: string | null;
+  completionDescription: string | null;
+  serviceDate: string | null;
+  proofUrl: string | null;
+  beforePhotos: ProofMedia[];
+  afterPhotos: ProofMedia[];
+  videos: ProofMedia[];
+}
+
+interface InvoiceProofData {
+  invoiceNumber: string | null;
+  invoiceDate: string | null;
+  providerName: string | null;
+  clientOrgName: string | null;
+  pdfProxyUrl: string | null;
+  jobs: InvoiceProofJob[];
+}
+
 interface LightboxState {
   items: ProofMedia[];
   index: number;
@@ -43,19 +64,29 @@ interface LightboxState {
 // Fetches through the proxy (so revocation is enforced), then saves as a file.
 
 async function triggerDownload(proxyUrl: string, filename: string) {
+  // Opening the PDF window before the async authorization fetch preserves the
+  // user gesture that Android/Brave requires for a download or PDF viewer.
+  const isMobile = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
+  const mobileWindow = isMobile ? window.open('about:blank', '_blank') : null;
   try {
     const res = await fetch(proxyUrl);
     if (!res.ok) throw new Error('fetch failed');
     const blob = await res.blob();
     const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = filename;
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-    setTimeout(() => URL.revokeObjectURL(url), 10_000);
+    if (mobileWindow) {
+      mobileWindow.location.href = url;
+      mobileWindow.focus();
+    } else {
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+    }
+    setTimeout(() => URL.revokeObjectURL(url), 60_000);
   } catch {
+    mobileWindow?.close();
     // Fallback: open in new tab
     window.open(proxyUrl, '_blank', 'noopener,noreferrer');
   }
@@ -474,6 +505,111 @@ export default function ProofPage() {
           </div>
         </div>
 
+      </div>
+    </div>
+  );
+}
+
+// ─── Combined invoice proof page ───────────────────────────────────────────────
+
+export function InvoiceProofPage() {
+  const params = useParams<{ token: string }>();
+  const [data, setData] = useState<InvoiceProofData | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [revoked, setRevoked] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [lightbox, setLightbox] = useState<LightboxState | null>(null);
+
+  useEffect(() => {
+    const token = params.token;
+    if (!token) { setError('Invalid link'); setLoading(false); return; }
+    fetch(`/api/proof/invoice/${token}`)
+      .then(async res => {
+        if (res.status === 410) { setRevoked(true); return; }
+        if (!res.ok) { setError('Proof not found'); return; }
+        const result = await res.json() as InvoiceProofData;
+        setData({
+          ...result,
+          jobs: (result.jobs ?? []).map(job => ({
+            ...job,
+            beforePhotos: job.beforePhotos ?? [],
+            afterPhotos: job.afterPhotos ?? [],
+            videos: job.videos ?? [],
+          })),
+        });
+      })
+      .catch(() => setError('Failed to load proof'))
+      .finally(() => setLoading(false));
+  }, [params.token]);
+
+  if (loading) {
+    return <div className="min-h-screen flex items-center justify-center bg-gray-50"><div className="animate-spin rounded-full h-10 w-10 border-2 border-blue-600 border-t-transparent" /></div>;
+  }
+  if (revoked || error || !data) {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-gray-50 px-4">
+        <div className="max-w-sm w-full bg-white rounded-xl shadow p-8 text-center">
+          {revoked ? <ShieldOff className="mx-auto h-12 w-12 text-gray-400 mb-4" /> : <AlertCircle className="mx-auto h-12 w-12 text-gray-400 mb-4" />}
+          <h1 className="text-xl font-semibold text-gray-900 mb-2">{revoked ? 'Proof unavailable' : 'Proof not found'}</h1>
+          <p className="text-sm text-gray-500">{revoked ? 'Access to this proof has been revoked by the property manager.' : 'This link is invalid or has expired. Contact the service provider if you need access.'}</p>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="min-h-screen bg-gray-50 py-8 px-4">
+      {lightbox && <Lightbox state={lightbox} onClose={() => setLightbox(null)} />}
+      <div className="max-w-lg mx-auto space-y-5">
+        <div className="flex items-center gap-2">
+          <span className="font-bold text-lg text-blue-700 tracking-tight">HASI</span>
+          <span className="text-gray-400 text-sm">· Complete Work Proof</span>
+        </div>
+
+        <div className="bg-white rounded-xl shadow-sm border p-5 space-y-3">
+          <h1 className="text-lg font-bold text-gray-900">Invoice {data.invoiceNumber ?? 'work proof'}</h1>
+          <div className="space-y-2 text-sm text-gray-700">
+            {data.providerName && <div className="flex items-center gap-2"><UserCheck className="h-4 w-4 text-gray-400 shrink-0" /><span><span className="font-medium">Provider:</span> {data.providerName}</span></div>}
+            {data.clientOrgName && <div className="flex items-center gap-2"><Building2 className="h-4 w-4 text-gray-400 shrink-0" /><span><span className="font-medium">Organization:</span> {data.clientOrgName}</span></div>}
+            {data.invoiceDate && <div className="flex items-center gap-2"><CalendarDays className="h-4 w-4 text-gray-400 shrink-0" /><span><span className="font-medium">Invoice date:</span> {data.invoiceDate}</span></div>}
+          </div>
+          {data.pdfProxyUrl && (
+            <div className="border-t pt-3">
+              <button onClick={() => triggerDownload(data.pdfProxyUrl!, `proof-${data.invoiceNumber ?? 'invoice'}.pdf`)} className="flex items-center gap-2 w-full justify-center rounded-lg border border-blue-200 bg-blue-50 hover:bg-blue-100 transition-colors px-4 py-2.5 text-sm font-medium text-blue-700">
+                <Download className="h-4 w-4 shrink-0" /> Download Complete Proof PDF
+              </button>
+            </div>
+          )}
+        </div>
+
+        {data.jobs.map(job => {
+          const hasAfterContent = job.afterPhotos.length > 0 || job.videos.length > 0;
+          return (
+            <section key={job.assignmentNumber} className="bg-white rounded-xl shadow-sm border p-4 space-y-4">
+              <div className="flex items-start justify-between gap-3">
+                <div>
+                  <h2 className="font-semibold text-gray-900">{job.title ?? 'Job completion record'}</h2>
+                  <p className="mt-1 text-sm text-gray-600">{job.assignmentNumber} · {job.propertyName}</p>
+                  {job.serviceDate && <p className="mt-0.5 text-xs text-gray-500">Completed {job.serviceDate}</p>}
+                </div>
+                {job.proofUrl && <a href={job.proofUrl} className="shrink-0 inline-flex items-center gap-1 text-xs font-medium text-blue-700" target="_blank" rel="noreferrer">Open job <ArrowRight className="h-3.5 w-3.5" /></a>}
+              </div>
+              {job.completionDescription && <p className="border-t pt-3 text-sm text-gray-700 whitespace-pre-wrap leading-relaxed">{job.completionDescription}</p>}
+              {job.beforePhotos.length > 0 && <PhotoGrid title="Before" items={job.beforePhotos} onOpenLightbox={(items, index) => setLightbox({ items, index })} />}
+              {hasAfterContent && (
+                <div className="space-y-3">
+                  {job.afterPhotos.length > 0 && <PhotoGrid title="Completion" items={job.afterPhotos} onOpenLightbox={(items, index) => setLightbox({ items, index })} />}
+                  {job.videos.length > 0 && (
+                    <div className="space-y-2">
+                      <h3 className="text-xs font-semibold text-gray-500 uppercase tracking-widest px-1">Videos</h3>
+                      {job.videos.map(video => <a key={video.proxyUrl} href={video.proxyUrl} target="_blank" rel="noreferrer" className="flex items-center gap-2 rounded-lg border px-3 py-2 text-sm text-blue-700 hover:bg-blue-50"><PlayCircle className="h-4 w-4" /> {video.label}</a>)}
+                    </div>
+                  )}
+                </div>
+              )}
+            </section>
+          );
+        })}
       </div>
     </div>
   );

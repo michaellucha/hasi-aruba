@@ -787,6 +787,20 @@ async function runSchemaMigrations(): Promise<void> {
   await db.execute(sql`CREATE UNIQUE INDEX IF NOT EXISTS direct_proof_tokens_token_idx ON direct_proof_tokens(token)`);
   logger.info("Schema migration applied: direct_proof_tokens table");
 
+  // Migration: stable public token for the combined proof page of a finalized invoice.
+  await db.execute(sql`
+    CREATE TABLE IF NOT EXISTS direct_invoice_proof_tokens (
+      id text PRIMARY KEY,
+      invoice_id text NOT NULL UNIQUE REFERENCES direct_invoices(id) ON DELETE CASCADE,
+      token text NOT NULL UNIQUE,
+      revoked_at timestamptz,
+      revoked_by text,
+      created_at timestamptz NOT NULL DEFAULT now()
+    )
+  `);
+  await db.execute(sql`CREATE UNIQUE INDEX IF NOT EXISTS direct_invoice_proof_tokens_token_idx ON direct_invoice_proof_tokens(token)`);
+  logger.info("Schema migration applied: direct_invoice_proof_tokens table");
+
   // Backfill: create proof tokens for invoiced assignments that don't have one yet
   // (these were invoiced before the proof token feature was introduced)
   const invoicedWithoutToken = await db.execute<{ id: string }>(sql`

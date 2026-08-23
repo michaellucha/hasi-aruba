@@ -9,3 +9,4 @@
 - [Provider property verification](provider-property-verification.md) — providers use private text matching; unmatched Direct properties remain actionable for admin verification
 - [Mobile PDF downloads](mobile-pdf-downloads.md) — keep Blob URLs alive after an anchor click; immediate revocation can interrupt Android/Brave downloads
 - [Direct invoice paid-job protection](direct-invoice-paid-job-protection.md) — paid Direct invoice jobs are permanent history and must be excluded from future invoice drafts
+- [Direct invoice QR proof links](direct-invoice-qr-proof-links.md) — each work has its own proof QR; invoices also carry a revocable combined-proof QR

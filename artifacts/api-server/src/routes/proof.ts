@@ -25,6 +25,7 @@ import { eq, and, inArray } from "drizzle-orm";
 import {
   db,
   directProofTokensTable,
+  directInvoiceProofTokensTable,
   directAssignmentsTable,
   directClientOrganizationsTable,
   directAssignmentMediaTable,
@@ -35,6 +36,7 @@ import {
 import { ObjectStorageService } from "../lib/objectStorage";
 
 const router = Router();
+const PUBLIC_INVOICE_PROOF_STATUSES = ["finalized", "downloaded", "provider_marked_sent", "paid", "corrected"];
 const objectStorageService = new ObjectStorageService();
 
 // ── helpers ──────────────────────────────────────────────────────────────────
@@ -122,6 +124,141 @@ async function resolveToken(token: string) {
     .limit(1);
   return row ?? null;
 }
+
+/** Resolve and validate a public combined-invoice proof token. */
+async function resolveInvoiceToken(token: string) {
+  if (!token || !/^[0-9a-f]{64}$/.test(token)) return null;
+  const [row] = await db
+    .select({
+      invoiceId: directInvoiceProofTokensTable.invoiceId,
+      revokedAt: directInvoiceProofTokensTable.revokedAt,
+    })
+    .from(directInvoiceProofTokensTable)
+    .where(eq(directInvoiceProofTokensTable.token, token))
+    .limit(1);
+  return row ?? null;
+}
+
+function proofMedia(token: string, section: "before" | "after" | "video", count: number) {
+  const encodedToken = encodeURIComponent(token);
+  return Array.from({ length: count }, (_, index) => ({
+    label: `${section === "video" ? "Video" : section === "before" ? "Before" : "After"} ${index + 1}`,
+    proxyUrl: section === "video"
+      ? `/api/proof/${encodedToken}/video/${index}`
+      : `/api/proof/${encodedToken}/photo/${section}/${index}`,
+  }));
+}
+
+// ── GET /api/proof/invoice/:token ─────────────────────────────────────────────
+// Public, revocation-aware proof page containing every job on an invoice.
+
+router.get("/invoice/:token", async (req, res) => {
+  const token = Array.isArray(req.params.token) ? req.params.token[0] : req.params.token;
+  const tokenRow = await resolveInvoiceToken(token);
+  if (!tokenRow) { res.status(404).json({ error: "Proof not found" }); return; }
+  if (tokenRow.revokedAt) { res.status(410).json({ error: "Proof unavailable", revoked: true }); return; }
+
+  const [invoice] = await db
+    .select({
+      invoiceNumber: directInvoicesTable.invoiceNumber,
+      invoiceDate: directInvoicesTable.invoiceDate,
+      proofOfWorkPdfStorageKey: directInvoicesTable.proofOfWorkPdfStorageKey,
+      status: directInvoicesTable.status,
+      providerName: providerProfilesTable.displayName,
+      clientOrgName: directClientOrganizationsTable.name,
+    })
+    .from(directInvoicesTable)
+    .leftJoin(providerProfilesTable, eq(directInvoicesTable.providerId, providerProfilesTable.id))
+    .leftJoin(directClientOrganizationsTable, eq(directInvoicesTable.clientOrgId, directClientOrganizationsTable.id))
+    .where(eq(directInvoicesTable.id, tokenRow.invoiceId))
+    .limit(1);
+  if (!invoice || !PUBLIC_INVOICE_PROOF_STATUSES.includes(invoice.status)) { res.status(404).json({ error: "Proof not found" }); return; }
+
+  const jobs = await db
+    .select({
+      assignmentId: directAssignmentsTable.id,
+      assignmentNumber: directAssignmentsTable.assignmentNumber,
+      propertyName: directAssignmentsTable.propertyName,
+      title: directAssignmentsTable.title,
+      completionDescription: directAssignmentsTable.completionDescription,
+      completionDate: directAssignmentsTable.completionDate,
+      mediaJson: directAssignmentsTable.mediaJson,
+      completionImagesJson: directAssignmentsTable.completionImagesJson,
+      assignmentProofToken: directProofTokensTable.token,
+      assignmentProofRevokedAt: directProofTokensTable.revokedAt,
+    })
+    .from(directInvoiceJobsTable)
+    .innerJoin(directAssignmentsTable, eq(directInvoiceJobsTable.assignmentId, directAssignmentsTable.id))
+    .leftJoin(directProofTokensTable, eq(directProofTokensTable.assignmentId, directAssignmentsTable.id))
+    .where(eq(directInvoiceJobsTable.invoiceId, tokenRow.invoiceId))
+    .orderBy(directInvoiceJobsTable.createdAt);
+
+  const serializedJobs = await Promise.all(jobs.map(async job => {
+    const activeToken = job.assignmentProofToken && !job.assignmentProofRevokedAt
+      ? job.assignmentProofToken
+      : null;
+    const [before, after, videos] = activeToken
+      ? await Promise.all([
+          resolveValidatedPhotoUrls(job.assignmentId, job.mediaJson),
+          resolveValidatedPhotoUrls(job.assignmentId, job.completionImagesJson),
+          resolveValidatedVideoUrls(job.assignmentId, job.completionImagesJson),
+        ])
+      : [[], [], []];
+
+    return {
+      assignmentNumber: job.assignmentNumber,
+      propertyName: job.propertyName,
+      title: job.title ?? null,
+      completionDescription: job.completionDescription ?? null,
+      serviceDate: job.completionDate ?? null,
+      proofUrl: activeToken ? `/proof/${activeToken}` : null,
+      beforePhotos: activeToken ? proofMedia(activeToken, "before", before.length) : [],
+      afterPhotos: activeToken ? proofMedia(activeToken, "after", after.length) : [],
+      videos: activeToken ? proofMedia(activeToken, "video", videos.length) : [],
+    };
+  }));
+
+  res.json({
+    invoiceNumber: invoice.invoiceNumber ?? null,
+    invoiceDate: invoice.invoiceDate ?? null,
+    providerName: invoice.providerName ?? null,
+    clientOrgName: invoice.clientOrgName ?? null,
+    pdfProxyUrl: invoice.proofOfWorkPdfStorageKey ? `/api/proof/invoice/${encodeURIComponent(token)}/pdf` : null,
+    jobs: serializedJobs,
+  });
+});
+
+// ── GET /api/proof/invoice/:token/pdf ─────────────────────────────────────────
+
+router.get("/invoice/:token/pdf", async (req, res) => {
+  const token = Array.isArray(req.params.token) ? req.params.token[0] : req.params.token;
+  const tokenRow = await resolveInvoiceToken(token);
+  if (!tokenRow) { res.status(404).json({ error: "Proof not found" }); return; }
+  if (tokenRow.revokedAt) { res.status(410).json({ error: "Proof unavailable", revoked: true }); return; }
+
+  const [invoice] = await db
+    .select({
+      proofOfWorkPdfStorageKey: directInvoicesTable.proofOfWorkPdfStorageKey,
+      invoiceNumber: directInvoicesTable.invoiceNumber,
+      status: directInvoicesTable.status,
+    })
+    .from(directInvoicesTable)
+    .where(eq(directInvoicesTable.id, tokenRow.invoiceId))
+    .limit(1);
+  if (!invoice?.proofOfWorkPdfStorageKey || !PUBLIC_INVOICE_PROOF_STATUSES.includes(invoice.status)) { res.status(404).json({ error: "Proof PDF not available" }); return; }
+
+  try {
+    const file = await objectStorageService.getObjectEntityFile(invoice.proofOfWorkPdfStorageKey);
+    const [downloaded] = await file.download();
+    const today = new Date().toISOString().slice(0, 10);
+    const filename = invoice.invoiceNumber ? `proof-${invoice.invoiceNumber}-${today}.pdf` : `proof-${today}.pdf`;
+    res.setHeader("Content-Type", "application/pdf");
+    res.setHeader("Content-Disposition", `attachment; filename="${filename}"`);
+    res.send(downloaded);
+  } catch {
+    res.status(502).json({ error: "Unable to retrieve PDF" });
+  }
+});
 
 // ── GET /api/proof/:token ─────────────────────────────────────────────────────
 

@@ -18,6 +18,8 @@ export interface InvoiceLineItem {
   serviceDate: string;
   serviceCategory?: string;
   description: string;
+  /** Public proof page for this individual assignment. */
+  proofPageUrl?: string;
   /** Labour component of the job total */
   labourAmount: number;
   /** Materials + reimbursable expenses component */
@@ -60,6 +62,8 @@ export interface InvoicePdfData {
   clientFinanceEmail: string;
   // Financials
   lineItems: InvoiceLineItem[];
+  /** Public combined proof page for every assignment on this invoice. */
+  invoiceProofPageUrl?: string;
   labourSubtotal: number;
   materialsSubtotal: number;
   subtotal: number;                    // = labourSubtotal + materialsSubtotal
@@ -319,12 +323,11 @@ export async function generateInvoicePdf(data: InvoicePdfData): Promise<Buffer> 
   };
 
   const ROW_PAD = 8;
-  const MAT_LINE_H = 12;
 
   const drawTableHeader = (y: number) => {
     doc.rect(PAGE_MARGIN, y - 4, contentWidth, 22).fill(COLORS.black);
     doc.font(FONT_BOLD).fontSize(7).fillColor(COLORS.white);
-    doc.text("REF #",       colX.ref + 2,         y + 2, { width: colW.ref });
+    doc.text("REF / PROOF", colX.ref + 2,         y + 2, { width: colW.ref });
     doc.text("PROPERTY",    colX.property,          y + 2, { width: colW.property });
     doc.text("DATE",        colX.date,              y + 2, { width: colW.date });
     doc.text("DESCRIPTION", colX.description,       y + 2, { width: colW.description });
@@ -339,7 +342,7 @@ export async function generateInvoicePdf(data: InvoicePdfData): Promise<Buffer> 
   const pageBottom = doc.page.height - PAGE_MARGIN;
   let rowColorIdx = 0;
 
-  data.lineItems.forEach((item) => {
+  for (const item of data.lineItems) {
     // Measure category height at the same font/size used to render it so multi-line
     // category names are fully accounted for in rowH and the descCellY offset.
     const catH = item.serviceCategory
@@ -347,9 +350,17 @@ export async function generateInvoicePdf(data: InvoicePdfData): Promise<Buffer> 
       : 0;
     doc.font(FONT_REGULAR).fontSize(8);
     const descH = doc.heightOfString(item.description || " ", { width: colW.description });
-    const matCount = item.materials?.length ?? 0;
-    const matSectionH = matCount > 0 ? (6 + matCount * MAT_LINE_H) : 0;
-    const rowH = Math.max(28, ROW_PAD + catH + descH + matSectionH + ROW_PAD);
+    const materialDetailLines = (item.materials ?? []).map(material =>
+      `• ${material.label}${material.amount > 0 ? ` — ${formatAmount(material.amount, data.currency)}` : ""}`,
+    );
+    doc.font(FONT_REGULAR).fontSize(6.5);
+    const materialDetailHeights = materialDetailLines.map(line =>
+      doc.heightOfString(line, { width: colW.description }),
+    );
+    const matSectionH = materialDetailHeights.length > 0
+      ? 6 + materialDetailHeights.reduce((total, height) => total + height + 2, 0)
+      : 0;
+    const rowH = Math.max(item.proofPageUrl ? 60 : 28, ROW_PAD + catH + descH + matSectionH + ROW_PAD);
 
     if (currentY + rowH > pageBottom) {
       doc.addPage();
@@ -369,9 +380,17 @@ export async function generateInvoicePdf(data: InvoicePdfData): Promise<Buffer> 
     const SINGLE_LINE_H = 9; // approx px height of one text line at 7.5pt
     const vCenterY = currentY + Math.round((rowH - SINGLE_LINE_H) / 2);
 
-    // Ref
+    // Ref + a compact QR code for this assignment's proof page.
     doc.font(FONT_BOLD).fontSize(7).fillColor(COLORS.accent)
-      .text(item.assignmentNumber, colX.ref + 2, vCenterY, { width: colW.ref });
+      .text(item.assignmentNumber, colX.ref + 2, item.proofPageUrl ? cellY : vCenterY, { width: colW.ref });
+    if (item.proofPageUrl) {
+      try {
+        const itemQr = await QRCode.toBuffer(item.proofPageUrl, { type: "png", width: 128, margin: 1 });
+        doc.image(itemQr, colX.ref + 2, cellY + 11, { width: 40, height: 40 });
+      } catch {
+        // A PDF remains usable even when QR generation is unavailable.
+      }
+    }
 
     // Property
     doc.font(FONT_REGULAR).fontSize(7).fillColor(COLORS.black)
@@ -392,19 +411,12 @@ export async function generateInvoicePdf(data: InvoicePdfData): Promise<Buffer> 
       .text(item.description, colX.description, descCellY, { width: colW.description });
 
     // Materials list below description
-    if (item.materials && item.materials.length > 0) {
+    if (materialDetailLines.length > 0) {
       let matY = descCellY + descH + 4;
-      for (const mat of item.materials) {
-        const matLabel = `• ${mat.label}`;
+      for (let index = 0; index < materialDetailLines.length; index++) {
         doc.font(FONT_REGULAR).fontSize(6.5).fillColor(COLORS.medGray)
-          .text(matLabel, colX.description, matY, { width: colW.description });
-        if (mat.amount > 0) {
-          doc.font(FONT_REGULAR).fontSize(6.5).fillColor(COLORS.medGray)
-            .text(formatAmount(mat.amount, data.currency),
-              colX.description, matY,
-              { width: colX.total - colX.description + colW.total - 4, align: "right" });
-        }
-        matY += MAT_LINE_H;
+          .text(materialDetailLines[index], colX.description, matY, { width: colW.description });
+        matY += materialDetailHeights[index] + 2;
       }
     }
 
@@ -422,7 +434,7 @@ export async function generateInvoicePdf(data: InvoicePdfData): Promise<Buffer> 
 
     currentY += rowH;
     rowColorIdx++;
-  });
+  }
 
   // ── Totals ───────────────────────────────────────────────────────────────────
   const TOTALS_MIN_HEIGHT = 220;
@@ -484,6 +496,37 @@ export async function generateInvoicePdf(data: InvoicePdfData): Promise<Buffer> 
     currentY += 10;
     doc.font(FONT_REGULAR).fontSize(8).fillColor(COLORS.medGray)
       .text(data.invoiceNotes, PAGE_MARGIN, currentY, { width: contentWidth });
+    currentY = doc.y;
+  }
+
+  // The invoice-level QR gives clients a single destination for the complete
+  // proof package, while line-item QR codes above open individual job proof pages.
+  if (data.invoiceProofPageUrl) {
+    const invoiceQrSize = 76;
+    const proofBlockHeight = invoiceQrSize + 26;
+    if (currentY + proofBlockHeight > pageBottom) {
+      doc.addPage();
+      currentY = PAGE_MARGIN;
+    }
+    currentY += 14;
+    doc.roundedRect(PAGE_MARGIN, currentY, contentWidth, proofBlockHeight)
+      .fillAndStroke(COLORS.veryLightGray, COLORS.lightGray);
+    doc.font(FONT_BOLD).fontSize(9).fillColor(COLORS.black)
+      .text("COMPLETE WORK PROOF", PAGE_MARGIN + 12, currentY + 14, { width: contentWidth - invoiceQrSize - 38 });
+    doc.font(FONT_REGULAR).fontSize(7.5).fillColor(COLORS.darkGray)
+      .text("Scan to view the proof page for every work item on this invoice.", PAGE_MARGIN + 12, currentY + 29, {
+        width: contentWidth - invoiceQrSize - 38,
+      });
+    try {
+      const invoiceQr = await QRCode.toBuffer(data.invoiceProofPageUrl, { type: "png", width: invoiceQrSize * 2, margin: 1 });
+      doc.image(invoiceQr, pageWidth - PAGE_MARGIN - invoiceQrSize - 8, currentY + 8, {
+        width: invoiceQrSize,
+        height: invoiceQrSize,
+      });
+    } catch {
+      doc.font(FONT_REGULAR).fontSize(7).fillColor(COLORS.medGray)
+        .text(data.invoiceProofPageUrl, PAGE_MARGIN + 12, currentY + 48, { width: contentWidth - invoiceQrSize - 38 });
+    }
   }
 
   return pdfToBuffer(doc);
