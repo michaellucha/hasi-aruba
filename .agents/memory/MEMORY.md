@@ -8,3 +8,4 @@
 - [Notification system](notification-system.md) — in-app bell + push: DB tables, notify() service, API routes, wiring points, VAPID setup
 - [Provider property verification](provider-property-verification.md) — providers use private text matching; unmatched Direct properties remain actionable for admin verification
 - [Mobile PDF downloads](mobile-pdf-downloads.md) — keep Blob URLs alive after an anchor click; immediate revocation can interrupt Android/Brave downloads
+- [Direct invoice paid-job protection](direct-invoice-paid-job-protection.md) — paid Direct invoice jobs are permanent history and must be excluded from future invoice drafts

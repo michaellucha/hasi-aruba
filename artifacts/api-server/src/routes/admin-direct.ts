@@ -2204,7 +2204,6 @@ router.post("/invoices", async (req, res) => {
   }
 
   // Find job IDs already claimed by any OPEN (unpaid) invoice so we can exclude them.
-  // Paid/corrected invoices do not block re-invoicing the same jobs in a new draft.
   const OPEN_INVOICE_STATUSES_ADMIN = ["draft", "finalizing", "finalized", "downloaded", "provider_marked_sent"];
   const ownedRows = await db
     .select({ eligibleJobId: directInvoiceJobsTable.eligibleJobId })
@@ -2213,15 +2212,41 @@ router.post("/invoices", async (req, res) => {
     .where(inArray(directInvoicesTable.status, OPEN_INVOICE_STATUSES_ADMIN));
   const ownedIds = ownedRows.map(r => r.eligibleJobId);
 
+  // Paid/corrected invoices are terminal. Their job links must remain attached to
+  // the paid invoice so the payment history stays auditable, and those jobs must
+  // never be included in a later draft.
+  const PAID_INVOICE_STATUSES_ADMIN = ["paid", "corrected"];
+  const paidRows = await db
+    .select({
+      eligibleJobId: directInvoiceJobsTable.eligibleJobId,
+      completionDate: directAssignmentsTable.completionDate,
+    })
+    .from(directInvoiceJobsTable)
+    .innerJoin(directInvoicesTable, eq(directInvoiceJobsTable.invoiceId, directInvoicesTable.id))
+    .innerJoin(directEligibleJobsTable, eq(directInvoiceJobsTable.eligibleJobId, directEligibleJobsTable.id))
+    .leftJoin(directAssignmentsTable, eq(directEligibleJobsTable.assignmentId, directAssignmentsTable.id))
+    .where(and(
+      eq(directInvoicesTable.providerId, providerId),
+      eq(directInvoicesTable.clientOrgId, clientOrgId),
+      inArray(directInvoicesTable.status, PAID_INVOICE_STATUSES_ADMIN),
+    ));
+  const paidJobIds = paidRows.map(r => r.eligibleJobId);
+  const skippedPaidJobCount = paidRows.filter(r =>
+    !fromDate || !toDate ||
+    (!!r.completionDate && r.completionDate >= fromDate && r.completionDate <= toDate)
+  ).length;
+
   // Build eligible-job conditions.
-  // When fromDate + toDate are supplied, restrict to jobs whose eligible_at falls
-  // within the chosen range (inclusive upper bound via +1 day trick, UTC midnight).
+  // When fromDate + toDate are supplied, restrict to jobs whose completion date
+  // falls within the chosen range (inclusive).
   // When no dates are supplied, include ALL uninvoiced jobs (original behaviour).
-  // We do NOT filter isNull(invoicedAt) — ownedIds already prevents double-booking.
+  // We do not filter isNull(invoicedAt): open-invoice ownership and paid-history
+  // ownership are the authoritative safeguards against double billing.
   const conditions: ReturnType<typeof eq>[] = [
     eq(directEligibleJobsTable.providerId, providerId) as any,
     eq(directEligibleJobsTable.clientOrgId, clientOrgId) as any,
     ...(ownedIds.length > 0 ? [notInArray(directEligibleJobsTable.id, ownedIds) as any] : []),
+    ...(paidJobIds.length > 0 ? [notInArray(directEligibleJobsTable.id, paidJobIds) as any] : []),
   ];
   if (fromDate && toDate) {
     // Filter by the assignment's completion date (the service date shown on the invoice),
@@ -2240,7 +2265,11 @@ router.post("/invoices", async (req, res) => {
     .where(and(...conditions));
 
   if (jobs.length === 0) {
-    res.status(400).json({ error: "No uninvoiced jobs found for this provider and organisation." });
+    res.status(400).json({
+      error: skippedPaidJobCount > 0
+        ? `No unpaid jobs found. ${skippedPaidJobCount} job${skippedPaidJobCount === 1 ? "" : "s"} already paid and excluded.`
+        : "No uninvoiced jobs found for this provider and organisation.",
+    });
     return;
   }
 
@@ -2254,41 +2283,10 @@ router.post("/invoices", async (req, res) => {
   const eligibleIds = jobs.map(r => r.eligibleJob.id);
   const resolvedBillingPeriod = billingPeriod ?? (fromDate ? (fromDate as string).slice(0, 7) : null);
 
-  // Check how many of the selected jobs have previously appeared on a paid/corrected invoice.
-  // Informational only — admin can still proceed; the count is returned as a warning.
-  const PAID_STATUSES_ADMIN = ["paid", "corrected"];
-  const reInvoicedRowsAdmin = eligibleIds.length > 0
-    ? await db
-        .select({ eligibleJobId: directInvoiceJobsTable.eligibleJobId })
-        .from(directInvoiceJobsTable)
-        .innerJoin(directInvoicesTable, eq(directInvoiceJobsTable.invoiceId, directInvoicesTable.id))
-        .where(and(
-          inArray(directInvoiceJobsTable.eligibleJobId, eligibleIds),
-          inArray(directInvoicesTable.status, PAID_STATUSES_ADMIN),
-        ))
-    : [];
-  const reInvoicedJobCount = reInvoicedRowsAdmin.length;
-
   let invoice: typeof directInvoicesTable.$inferSelect;
   try {
     const invoiceId = generateId();
     const result = await db.transaction(async (tx) => {
-      // Release eligible jobs from cancelled OR paid/corrected invoice junction rows
-      // before claiming them. Paid/corrected invoices are terminal — their row (amount,
-      // date, status, PDF) is preserved; only the junction rows are freed so the unique
-      // index does not block re-invoicing the same jobs on a new draft.
-      const releasedJunctionIds = await tx
-        .select({ id: directInvoiceJobsTable.id })
-        .from(directInvoiceJobsTable)
-        .innerJoin(directInvoicesTable, eq(directInvoiceJobsTable.invoiceId, directInvoicesTable.id))
-        .where(and(
-          inArray(directInvoiceJobsTable.eligibleJobId, eligibleIds),
-          inArray(directInvoicesTable.status, ["cancelled", "paid", "corrected"]),
-        ));
-      if (releasedJunctionIds.length > 0) {
-        await tx.delete(directInvoiceJobsTable)
-          .where(inArray(directInvoiceJobsTable.id, releasedJunctionIds.map(r => r.id)));
-      }
       const [inv] = await tx.insert(directInvoicesTable).values({
         id: invoiceId,
         providerId,
@@ -2325,7 +2323,7 @@ router.post("/invoices", async (req, res) => {
   }
 
   await logAudit({ actor: actorEmail(req), actorRole: "admin", action: "create_direct_invoice", entityType: "direct_invoice", entityId: invoice.id, description: `Admin created draft invoice for provider ${providerId}, org ${clientOrgId}, period ${resolvedBillingPeriod ?? fromDate}–${toDate}` });
-  res.status(201).json({ ...invoice, reInvoicedJobCount });
+  res.status(201).json({ ...invoice, skippedPaidJobCount });
 });
 
 // GET /api/admin/direct/invoices/:id  — invoice detail with jobs + receipts per job

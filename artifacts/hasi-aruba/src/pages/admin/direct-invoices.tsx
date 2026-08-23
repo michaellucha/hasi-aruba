@@ -8,6 +8,7 @@ import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '@/components/ui/dialog';
 import { useAuth } from '@/contexts/auth-context';
+import { useToast } from '@/hooks/use-toast';
 import {
   Loader2, Receipt, ChevronRight, Building2, User, Thermometer, Wrench, Plus, AlertCircle,
 } from 'lucide-react';
@@ -116,10 +117,11 @@ function GenerateInvoiceModal({
   providers: Provider[];
   invoices: AdminDirectInvoice[];
   token: string | null;
-  onCreated: (invoiceId: string) => void;
+  onCreated: (invoiceId: string, skippedPaidJobCount: number) => void;
 }) {
   const today = new Date().toISOString().slice(0, 10);
   const firstOfMonth = today.slice(0, 7) + '-01';
+  const { toast } = useToast();
 
   const [selectedProviderId, setSelectedProviderId] = useState('');
   const [clientOrgs, setClientOrgs] = useState<ClientOrg[]>([]);
@@ -173,8 +175,15 @@ function GenerateInvoiceModal({
         setError((data as { error?: string }).error ?? 'Failed to create invoice');
         return;
       }
-      const inv = await res.json() as { id: string };
-      onCreated(inv.id);
+       const inv = await res.json() as { id: string; skippedPaidJobCount?: number };
+       const skippedPaidJobCount = inv.skippedPaidJobCount ?? 0;
+       if (skippedPaidJobCount > 0) {
+         toast({
+           title: 'Paid jobs skipped automatically',
+           description: `${skippedPaidJobCount} job${skippedPaidJobCount === 1 ? '' : 's'} already paid and left out of this invoice.`,
+         });
+       }
+       onCreated(inv.id, skippedPaidJobCount);
     } catch {
       setError('Network error — please try again');
     } finally {
@@ -247,6 +256,9 @@ function GenerateInvoiceModal({
             <Label htmlFor="gen-inv-date">Invoice date</Label>
             <Input id="gen-inv-date" type="date" value={invoiceDate} onChange={e => setInvoiceDate(e.target.value)} />
           </div>
+          <p className="text-xs text-muted-foreground">
+            Jobs already included on a paid invoice are excluded automatically.
+          </p>
 
           {openInvoices.length > 0 && !error && (
             <div className="flex items-start gap-2 text-sm text-amber-800 rounded-lg bg-amber-50 border border-amber-200 p-3">
