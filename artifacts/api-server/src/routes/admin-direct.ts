@@ -4109,8 +4109,12 @@ router.get("/jobs/:assignmentId/receipts", async (req, res) => {
     .from(directAssignmentsTable)
     .where(eq(directAssignmentsTable.id, req.params.assignmentId)).limit(1);
   if (!assignment) { res.status(404).json({ error: "Assignment not found" }); return; }
-  const receipts = await db.select()
+  const receiptRows = await db.select({
+    receipt: directJobReceiptsTable,
+    invoiceStatus: directInvoicesTable.status,
+  })
     .from(directJobReceiptsTable)
+    .leftJoin(directInvoicesTable, eq(directJobReceiptsTable.invoiceId, directInvoicesTable.id))
     .where(eq(directJobReceiptsTable.assignmentId, req.params.assignmentId))
     .orderBy(directJobReceiptsTable.createdAt);
   const locked = ADMIN_RECEIPT_LOCKED_STATUSES.includes(assignment.status);
@@ -4122,7 +4126,21 @@ router.get("/jobs/:assignmentId/receipts", async (req, res) => {
       eq(directInvoicesTable.status, "finalizing"),
     ))
     .limit(1);
-  res.json({ receipts, locked, amountLocked: Boolean(finalizingInvoice) });
+  const amountLocked = Boolean(finalizingInvoice);
+  const receipts = receiptRows.map(({ receipt, invoiceStatus }) => {
+    const amountEditable = !amountLocked && (
+      !receipt.invoiceId || invoiceStatus === "cancelled"
+    );
+    const amountEditLockReason = amountEditable
+      ? null
+      : amountLocked
+        ? "Invoice finalization is in progress."
+        : receipt.invoiceId
+          ? `Amount locked to ${invoiceStatus ?? "an unavailable"} invoice.`
+          : "Receipt amount is not available for editing.";
+    return { ...receipt, invoiceStatus, amountEditable, amountEditLockReason };
+  });
+  res.json({ receipts, locked, amountLocked });
 });
 
 // PATCH /api/admin/direct/receipts/:id
@@ -4158,7 +4176,17 @@ router.patch("/receipts/:id", async (req, res) => {
         .limit(1);
       if (!assignment) throw Object.assign(new Error("Assignment not found"), { httpStatus: 404 });
       if (receipt.invoiceId) {
-        throw Object.assign(new Error("Receipt amount cannot be changed after the invoice is finalized"), { httpStatus: 409 });
+        const [linkedInvoice] = await tx.select({ status: directInvoicesTable.status })
+          .from(directInvoicesTable)
+          .where(eq(directInvoicesTable.id, receipt.invoiceId))
+          .for("update")
+          .limit(1);
+        if (!linkedInvoice) {
+          throw Object.assign(new Error("Receipt amount cannot be changed because its linked invoice could not be verified"), { httpStatus: 409 });
+        }
+        if (linkedInvoice.status !== "cancelled") {
+          throw Object.assign(new Error("Receipt amount cannot be changed after the invoice is finalized or active"), { httpStatus: 409 });
+        }
       }
       const [finalizingInvoice] = await tx.select({ id: directInvoicesTable.id })
         .from(directInvoiceJobsTable)
@@ -4174,10 +4202,7 @@ router.patch("/receipts/:id", async (req, res) => {
 
       const [updated] = await tx.update(directJobReceiptsTable)
         .set({ amountLocal: roundedAmount })
-        .where(and(
-          eq(directJobReceiptsTable.id, receipt.id),
-          isNull(directJobReceiptsTable.invoiceId),
-        ))
+        .where(eq(directJobReceiptsTable.id, receipt.id))
         .returning();
       if (!updated) throw Object.assign(new Error("Receipt is no longer editable"), { httpStatus: 409 });
       return { updated, previousAmount: receipt.amountLocal, assignmentId: receipt.assignmentId };

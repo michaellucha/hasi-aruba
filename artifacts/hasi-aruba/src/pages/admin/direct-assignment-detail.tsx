@@ -57,6 +57,9 @@ interface AdminReceipt {
   id: string;
   assignmentId: string;
   invoiceId: string | null;
+  invoiceStatus: string | null;
+  amountEditable: boolean;
+  amountEditLockReason: string | null;
   supplier: string | null;
   receiptDate: string | null;
   amountLocal: number | null;
@@ -457,7 +460,6 @@ export default function AdminDirectAssignmentDetailPage() {
   // Admin receipts
   const [adminReceipts, setAdminReceipts] = useState<AdminReceipt[]>([]);
   const [adminReceiptsLocked, setAdminReceiptsLocked] = useState(false);
-  const [adminReceiptAmountLocked, setAdminReceiptAmountLocked] = useState(false);
   const [adminReceiptUploading, setAdminReceiptUploading] = useState(false);
   const [adminReceiptParsing, setAdminReceiptParsing] = useState(false);
   const [editingReceiptId, setEditingReceiptId] = useState<string | null>(null);
@@ -863,7 +865,6 @@ export default function AdminDirectAssignmentDetailPage() {
         const d = await res.json();
         setAdminReceipts(d.receipts ?? []);
         setAdminReceiptsLocked(d.locked ?? false);
-        setAdminReceiptAmountLocked(d.amountLocked ?? false);
       }
     } catch { /* non-fatal */ }
   }, [token]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -2858,6 +2859,11 @@ export default function AdminDirectAssignmentDetailPage() {
                   {adminReceipts.length === 0 && (
                     <p className="text-sm text-muted-foreground">No receipts uploaded yet.</p>
                   )}
+                  {adminReceipts.some(r => r.amountEditable && r.invoiceStatus === 'cancelled') && (
+                    <p className="rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900">
+                      The previous invoice was cancelled. You can correct receipt amounts, but uploads and deletions remain locked.
+                    </p>
+                  )}
                   {adminReceipts.map(r => (
                     <div key={r.id} className="flex items-start justify-between border rounded-lg p-3 text-sm gap-3">
                       <div className="flex-1 min-w-0 space-y-0.5">
@@ -2897,14 +2903,20 @@ export default function AdminDirectAssignmentDetailPage() {
                         ) : (
                           <p className="text-xs text-muted-foreground">Amount not set</p>
                         )}
+                        {!r.amountEditable && r.amountEditLockReason && (
+                          <p className="flex items-center gap-1 pt-0.5 text-xs text-muted-foreground">
+                            <Lock className="h-3 w-3" />
+                            {r.amountEditLockReason}
+                          </p>
+                        )}
                         {r.description && <p className="text-xs text-muted-foreground line-clamp-2">{r.description}</p>}
                       </div>
                       <div className="flex items-center gap-1 shrink-0">
                         <Button size="sm" variant="ghost" className="h-7 w-7 p-0" title="View receipt" onClick={() => handleAdminReceiptView(r.id)}>
                           <Download className="h-3.5 w-3.5" />
                         </Button>
-                        {!adminReceiptAmountLocked && !r.invoiceId && editingReceiptId !== r.id && (
-                          <Button size="sm" variant="ghost" className="h-7 w-7 p-0" title="Edit receipt amount" aria-label={`Edit amount for ${r.supplier ?? 'receipt'}`} onClick={() => startAdminReceiptEdit(r)}>
+                        {r.amountEditable && editingReceiptId !== r.id && (
+                          <Button size="sm" variant="ghost" className="h-7 w-7 p-0" title={r.invoiceStatus === 'cancelled' ? 'Correct amount from cancelled invoice' : 'Edit receipt amount'} aria-label={`Edit amount for ${r.supplier ?? 'receipt'}`} onClick={() => startAdminReceiptEdit(r)}>
                             <Pencil className="h-3.5 w-3.5" />
                           </Button>
                         )}
