@@ -11,13 +11,14 @@ import sharp from "sharp";
 import { calculateDirectBreakdown } from "../lib/pricing";
 import { generateId } from "../lib/tokens";
 import { logAudit } from "../lib/audit";
-import { requireAuth } from "../lib/auth";
+import { requireAuth, type AuthenticatedRequest } from "../lib/auth";
 import { notify } from "../lib/notify";
 import { logger } from "../lib/logger";
 import { publishJobEvent, fanOutSse } from "../lib/chatService";
 import { sendEmail, directAssignmentInviteEmail, directChangesRequestedEmail, directCompletionApprovedEmail, directCompletionRejectedEmail, directAssignmentCancelledEmail } from "../lib/email";
 import type { Request } from "express";
 import { randomBytes } from "crypto";
+import { revokeLuchaProofSessions } from "../lib/lucha-proof-access";
 
 const router = Router();
 
@@ -27,6 +28,28 @@ router.use(requireAuth("admin", "staff"));
 function actorEmail(req: Request): string {
   return (req as any).user?.email ?? "admin@hasiaruba.com";
 }
+
+// Revokes all active browser sessions for a Lucha employee without changing proof
+// tokens. Individual proof links remain revocable through the existing controls.
+router.post("/lucha-proof-sessions/revoke", async (req, res): Promise<void> => {
+  const email = typeof req.body?.email === "string" ? req.body.email.trim().toLowerCase() : "";
+  if (!/^[^\s@]+@luchaaruba\.com$/.test(email)) {
+    res.status(400).json({ error: "A @luchaaruba.com email address is required" });
+    return;
+  }
+  const auth = (req as unknown as AuthenticatedRequest).auth;
+  const revokedCount = await revokeLuchaProofSessions(email, auth.email);
+  await logAudit({
+    actor: auth.email,
+    actorRole: auth.role,
+    action: "lucha_proof_sessions_revoked",
+    entityType: "lucha_proof_access",
+    entityId: email,
+    description: "An administrator revoked active Lucha proof access sessions",
+    metadata: { revokedCount },
+  });
+  res.json({ revokedCount });
+});
 
 // ─── Provider invitation helper ───────────────────────────────────────────────
 async function notifyProviderInvited(
@@ -2118,7 +2141,22 @@ async function adminEnsureProofToken(assignmentId: string): Promise<string> {
   return newToken;
 }
 
-async function adminEnsureInvoiceProofToken(invoiceId: string): Promise<string> {
+async function adminEnsureInvoiceProofToken(invoiceId: string): Promise<string | null> {
+  const invoiceAssignments = await db
+    .select({ luchaPropertyId: directAssignmentsTable.luchaPropertyId })
+    .from(directInvoiceJobsTable)
+    .innerJoin(directAssignmentsTable, eq(directInvoiceJobsTable.assignmentId, directAssignmentsTable.id))
+    .where(eq(directInvoiceJobsTable.invoiceId, invoiceId));
+  const luchaCount = invoiceAssignments.filter(row => row.luchaPropertyId).length;
+  if (luchaCount > 0 && luchaCount < invoiceAssignments.length) {
+    await db.update(directInvoiceProofTokensTable)
+      .set({ revokedAt: new Date(), revokedBy: "system:mixed_lucha_invoice" })
+      .where(and(
+        eq(directInvoiceProofTokensTable.invoiceId, invoiceId),
+        isNull(directInvoiceProofTokensTable.revokedAt),
+      ));
+    return null;
+  }
   const [existing] = await db
     .select({ token: directInvoiceProofTokensTable.token })
     .from(directInvoiceProofTokensTable)
@@ -2662,7 +2700,9 @@ router.post("/invoices/:id/finalize", async (req, res) => {
   }
 
   const adminFinalizeInvoiceProofToken = await adminEnsureInvoiceProofToken(inv.id);
-  const adminFinalizeInvoiceProofPageUrl = `${process.env.PUBLIC_APP_URL ?? "https://hasiaruba.com"}/proof/invoice/${adminFinalizeInvoiceProofToken}`;
+  const adminFinalizeInvoiceProofPageUrl = adminFinalizeInvoiceProofToken
+    ? `${process.env.PUBLIC_APP_URL ?? "https://hasiaruba.com"}/proof/invoice/${adminFinalizeInvoiceProofToken}`
+    : undefined;
   const adminFinalizeLineItems = await Promise.all(jobSnapshot.map(async r => {
     const breakdownMaterials: { label: string; amount: number }[] = (() => {
       try { return JSON.parse(r.completionBreakdownJson ?? "[]"); } catch { return []; }
@@ -3034,7 +3074,9 @@ router.post("/invoices/:id/regenerate-pdf", async (req, res) => {
     };
   }));
   const adminRegenInvoiceProofToken = await adminEnsureInvoiceProofToken(inv.id);
-  const adminRegenInvoiceProofPageUrl = `${process.env.PUBLIC_APP_URL ?? "https://hasiaruba.com"}/proof/invoice/${adminRegenInvoiceProofToken}`;
+  const adminRegenInvoiceProofPageUrl = adminRegenInvoiceProofToken
+    ? `${process.env.PUBLIC_APP_URL ?? "https://hasiaruba.com"}/proof/invoice/${adminRegenInvoiceProofToken}`
+    : undefined;
   const regenLabourSubtotal = lineItems.reduce((s, l) => s + l.labourAmount, 0);
   const regenMaterialsSubtotal = lineItems.reduce((s, l) => s + l.materialsAmount, 0);
   const regenTotalAmountWithReceipts = regenLabourSubtotal + regenMaterialsSubtotal;

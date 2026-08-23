@@ -20,7 +20,7 @@
  *       upload token at submission time.
  *   No arbitrary path can be signed — the intersection of (a) and (b) acts as an allowlist.
  */
-import { Router } from "express";
+import { Router, type Request, type Response } from "express";
 import { eq, and, inArray } from "drizzle-orm";
 import {
   db,
@@ -34,10 +34,15 @@ import {
   directInvoiceJobsTable,
 } from "@workspace/db";
 import { ObjectStorageService } from "../lib/objectStorage";
+import {
+  authorizeProofAssignments,
+  luchaProofAccessRouter,
+} from "../lib/lucha-proof-access";
 
 const router = Router();
 const PUBLIC_INVOICE_PROOF_STATUSES = ["finalized", "downloaded", "provider_marked_sent", "paid", "corrected"];
 const objectStorageService = new ObjectStorageService();
+router.use("/access", luchaProofAccessRouter);
 
 // ── helpers ──────────────────────────────────────────────────────────────────
 
@@ -149,6 +154,40 @@ function proofMedia(token: string, section: "before" | "after" | "video", count:
   }));
 }
 
+async function authorizeInvoiceProof(
+  req: Request,
+  res: Response,
+  invoiceId: string,
+): Promise<boolean> {
+  const assignments = await db
+    .select({
+      luchaPropertyId: directAssignmentsTable.luchaPropertyId,
+      assignedProviderId: directAssignmentsTable.assignedProviderId,
+    })
+    .from(directInvoiceJobsTable)
+    .innerJoin(directAssignmentsTable, eq(directInvoiceJobsTable.assignmentId, directAssignmentsTable.id))
+    .where(eq(directInvoiceJobsTable.invoiceId, invoiceId));
+  const luchaCount = assignments.filter(assignment => assignment.luchaPropertyId).length;
+  if (luchaCount > 0 && luchaCount < assignments.length) {
+    res.status(403).json({
+      error: "This combined proof is unavailable. Use the individual job proof links instead.",
+      code: "mixed_lucha_invoice_proof_unavailable",
+    });
+    return false;
+  }
+  return !!await authorizeProofAssignments(req, res, assignments);
+}
+
+async function invoiceHasMixedLuchaAssignments(invoiceId: string): Promise<boolean> {
+  const assignments = await db
+    .select({ luchaPropertyId: directAssignmentsTable.luchaPropertyId })
+    .from(directInvoiceJobsTable)
+    .innerJoin(directAssignmentsTable, eq(directInvoiceJobsTable.assignmentId, directAssignmentsTable.id))
+    .where(eq(directInvoiceJobsTable.invoiceId, invoiceId));
+  const luchaCount = assignments.filter(assignment => assignment.luchaPropertyId).length;
+  return luchaCount > 0 && luchaCount < assignments.length;
+}
+
 // ── GET /api/proof/invoice/:token ─────────────────────────────────────────────
 // Public, revocation-aware proof page containing every job on an invoice.
 
@@ -157,6 +196,7 @@ router.get("/invoice/:token", async (req, res) => {
   const tokenRow = await resolveInvoiceToken(token);
   if (!tokenRow) { res.status(404).json({ error: "Proof not found" }); return; }
   if (tokenRow.revokedAt) { res.status(410).json({ error: "Proof unavailable", revoked: true }); return; }
+  if (!await authorizeInvoiceProof(req, res, tokenRow.invoiceId)) return;
 
   const [invoice] = await db
     .select({
@@ -235,6 +275,7 @@ router.get("/invoice/:token/pdf", async (req, res) => {
   const tokenRow = await resolveInvoiceToken(token);
   if (!tokenRow) { res.status(404).json({ error: "Proof not found" }); return; }
   if (tokenRow.revokedAt) { res.status(410).json({ error: "Proof unavailable", revoked: true }); return; }
+  if (!await authorizeInvoiceProof(req, res, tokenRow.invoiceId)) return;
 
   const [invoice] = await db
     .select({
@@ -270,6 +311,16 @@ router.get("/:token", async (req, res) => {
   if (tokenRow.revokedAt) { res.status(410).json({ error: "Proof unavailable", revoked: true }); return; }
 
   const { assignmentId } = tokenRow;
+  const [accessAssignment] = await db
+    .select({
+      luchaPropertyId: directAssignmentsTable.luchaPropertyId,
+      assignedProviderId: directAssignmentsTable.assignedProviderId,
+    })
+    .from(directAssignmentsTable)
+    .where(eq(directAssignmentsTable.id, assignmentId))
+    .limit(1);
+  if (!accessAssignment) { res.status(404).json({ error: "Proof not found" }); return; }
+  if (!await authorizeProofAssignments(req, res, [accessAssignment])) return;
 
   // Load assignment + org + provider (non-sensitive fields only)
   const [row] = await db
@@ -305,12 +356,16 @@ router.get("/:token", async (req, res) => {
   let hasPdf = false;
   try {
     const [invoiceRow] = await db
-      .select({ proofOfWorkPdfStorageKey: directInvoicesTable.proofOfWorkPdfStorageKey })
+      .select({
+        id: directInvoicesTable.id,
+        proofOfWorkPdfStorageKey: directInvoicesTable.proofOfWorkPdfStorageKey,
+      })
       .from(directInvoiceJobsTable)
       .innerJoin(directInvoicesTable, eq(directInvoiceJobsTable.invoiceId, directInvoicesTable.id))
       .where(eq(directInvoiceJobsTable.assignmentId, assignmentId))
       .limit(1);
-    hasPdf = !!(invoiceRow?.proofOfWorkPdfStorageKey);
+    hasPdf = !!invoiceRow?.proofOfWorkPdfStorageKey
+      && !await invoiceHasMixedLuchaAssignments(invoiceRow.id);
   } catch {
     hasPdf = false;
   }
@@ -368,9 +423,20 @@ router.get("/:token/pdf", async (req, res) => {
   if (tokenRow.revokedAt) { res.status(410).json({ error: "Proof unavailable", revoked: true }); return; }
 
   const { assignmentId } = tokenRow;
+  const [accessAssignment] = await db
+    .select({
+      luchaPropertyId: directAssignmentsTable.luchaPropertyId,
+      assignedProviderId: directAssignmentsTable.assignedProviderId,
+    })
+    .from(directAssignmentsTable)
+    .where(eq(directAssignmentsTable.id, assignmentId))
+    .limit(1);
+  if (!accessAssignment) { res.status(404).json({ error: "Proof not found" }); return; }
+  if (!await authorizeProofAssignments(req, res, [accessAssignment])) return;
 
   const [invoiceRow] = await db
     .select({
+      id: directInvoicesTable.id,
       proofOfWorkPdfStorageKey: directInvoicesTable.proofOfWorkPdfStorageKey,
       invoiceNumber: directInvoicesTable.invoiceNumber,
     })
@@ -379,7 +445,7 @@ router.get("/:token/pdf", async (req, res) => {
     .where(eq(directInvoiceJobsTable.assignmentId, assignmentId))
     .limit(1);
 
-  if (!invoiceRow?.proofOfWorkPdfStorageKey) {
+  if (!invoiceRow?.proofOfWorkPdfStorageKey || await invoiceHasMixedLuchaAssignments(invoiceRow.id)) {
     res.status(404).json({ error: "Proof PDF not available" }); return;
   }
 
@@ -413,6 +479,16 @@ router.get("/:token/photo/:section/:index", async (req, res) => {
   if (tokenRow.revokedAt) { res.status(410).json({ error: "Proof unavailable", revoked: true }); return; }
 
   const { assignmentId } = tokenRow;
+  const [accessAssignment] = await db
+    .select({
+      luchaPropertyId: directAssignmentsTable.luchaPropertyId,
+      assignedProviderId: directAssignmentsTable.assignedProviderId,
+    })
+    .from(directAssignmentsTable)
+    .where(eq(directAssignmentsTable.id, assignmentId))
+    .limit(1);
+  if (!accessAssignment) { res.status(404).json({ error: "Proof not found" }); return; }
+  if (!await authorizeProofAssignments(req, res, [accessAssignment])) return;
   const photoIndex = parseInt(index, 10);
   if (isNaN(photoIndex) || photoIndex < 0) {
     res.status(400).json({ error: "Invalid photo index" }); return;
@@ -459,6 +535,16 @@ router.get("/:token/video/:index", async (req, res) => {
   if (tokenRow.revokedAt) { res.status(410).json({ error: "Proof unavailable", revoked: true }); return; }
 
   const { assignmentId } = tokenRow;
+  const [accessAssignment] = await db
+    .select({
+      luchaPropertyId: directAssignmentsTable.luchaPropertyId,
+      assignedProviderId: directAssignmentsTable.assignedProviderId,
+    })
+    .from(directAssignmentsTable)
+    .where(eq(directAssignmentsTable.id, assignmentId))
+    .limit(1);
+  if (!accessAssignment) { res.status(404).json({ error: "Proof not found" }); return; }
+  if (!await authorizeProofAssignments(req, res, [accessAssignment])) return;
   const videoIndex = parseInt(index, 10);
   if (isNaN(videoIndex) || videoIndex < 0) {
     res.status(400).json({ error: "Invalid video index" }); return;

@@ -801,6 +801,36 @@ async function runSchemaMigrations(): Promise<void> {
   await db.execute(sql`CREATE UNIQUE INDEX IF NOT EXISTS direct_invoice_proof_tokens_token_idx ON direct_invoice_proof_tokens(token)`);
   logger.info("Schema migration applied: direct_invoice_proof_tokens table");
 
+  // Migration: private proof-link verification for Lucha-linked assignments.
+  await db.execute(sql`
+    CREATE TABLE IF NOT EXISTS lucha_proof_challenges (
+      id text PRIMARY KEY,
+      email text NOT NULL,
+      code_hash text NOT NULL,
+      request_ip_hash text NOT NULL,
+      expires_at timestamptz NOT NULL,
+      consumed_at timestamptz,
+      attempt_count integer NOT NULL DEFAULT 0,
+      created_at timestamptz NOT NULL DEFAULT now()
+    )
+  `);
+  await db.execute(sql`
+    CREATE TABLE IF NOT EXISTS lucha_proof_sessions (
+      id text PRIMARY KEY,
+      token_hash text NOT NULL UNIQUE,
+      email text NOT NULL,
+      expires_at timestamptz NOT NULL,
+      revoked_at timestamptz,
+      revoked_by text,
+      last_used_at timestamptz,
+      created_at timestamptz NOT NULL DEFAULT now()
+    )
+  `);
+  await db.execute(sql`CREATE INDEX IF NOT EXISTS lucha_proof_challenges_email_created_idx ON lucha_proof_challenges(email, created_at DESC)`);
+  await db.execute(sql`CREATE INDEX IF NOT EXISTS lucha_proof_challenges_ip_created_idx ON lucha_proof_challenges(request_ip_hash, created_at DESC)`);
+  await db.execute(sql`CREATE INDEX IF NOT EXISTS lucha_proof_sessions_token_idx ON lucha_proof_sessions(token_hash)`);
+  await db.execute(sql`CREATE INDEX IF NOT EXISTS lucha_proof_sessions_email_idx ON lucha_proof_sessions(email)`);
+
   // Backfill: create proof tokens for invoiced assignments that don't have one yet
   // (these were invoiced before the proof token feature was introduced)
   const invoicedWithoutToken = await db.execute<{ id: string }>(sql`

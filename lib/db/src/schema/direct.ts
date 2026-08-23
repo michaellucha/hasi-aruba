@@ -382,6 +382,33 @@ export const directInvoiceProofTokensTable = pgTable("direct_invoice_proof_token
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 });
 
+// ─── Lucha proof access ───────────────────────────────────────────────────────
+// Lucha-linked proof pages require a verified @luchaaruba.com email session.
+// Codes and sessions are stored as one-way hashes; the raw browser cookie and
+// one-time code are never persisted.
+
+export const luchaProofChallengesTable = pgTable("lucha_proof_challenges", {
+  id: text("id").primaryKey(),
+  email: text("email").notNull(),
+  codeHash: text("code_hash").notNull(),
+  requestIpHash: text("request_ip_hash").notNull(),
+  expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+  consumedAt: timestamp("consumed_at", { withTimezone: true }),
+  attemptCount: integer("attempt_count").notNull().default(0),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+export const luchaProofSessionsTable = pgTable("lucha_proof_sessions", {
+  id: text("id").primaryKey(),
+  tokenHash: text("token_hash").notNull().unique(),
+  email: text("email").notNull(),
+  expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+  revokedAt: timestamp("revoked_at", { withTimezone: true }),
+  revokedBy: text("revoked_by"),
+  lastUsedAt: timestamp("last_used_at", { withTimezone: true }),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
 // ─── Types ───────────────────────────────────────────────────────────────────
 
 export type LuchaProperty = typeof luchaPropertiesTable.$inferSelect;
@@ -397,3 +424,5 @@ export type DirectLabourPriceRequest = typeof directLabourPriceRequestsTable.$in
 export type DirectJobReceipt = typeof directJobReceiptsTable.$inferSelect;
 export type DirectProofToken = typeof directProofTokensTable.$inferSelect;
 export type DirectInvoiceProofToken = typeof directInvoiceProofTokensTable.$inferSelect;
+export type LuchaProofChallenge = typeof luchaProofChallengesTable.$inferSelect;
+export type LuchaProofSession = typeof luchaProofSessionsTable.$inferSelect;

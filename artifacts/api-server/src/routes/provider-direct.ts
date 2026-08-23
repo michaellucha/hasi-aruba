@@ -1727,7 +1727,24 @@ async function ensureProofToken(assignmentId: string): Promise<string> {
   return newToken;
 }
 
-async function ensureInvoiceProofToken(invoiceId: string): Promise<string> {
+async function ensureInvoiceProofToken(invoiceId: string): Promise<string | null> {
+  const invoiceAssignments = await db
+    .select({ luchaPropertyId: directAssignmentsTable.luchaPropertyId })
+    .from(directInvoiceJobsTable)
+    .innerJoin(directAssignmentsTable, eq(directInvoiceJobsTable.assignmentId, directAssignmentsTable.id))
+    .where(eq(directInvoiceJobsTable.invoiceId, invoiceId));
+  const luchaCount = invoiceAssignments.filter(row => row.luchaPropertyId).length;
+  if (luchaCount > 0 && luchaCount < invoiceAssignments.length) {
+    // A combined QR would leak a mixed client invoice context. Individual proof
+    // links remain available and are authorized independently.
+    await db.update(directInvoiceProofTokensTable)
+      .set({ revokedAt: new Date(), revokedBy: "system:mixed_lucha_invoice" })
+      .where(and(
+        eq(directInvoiceProofTokensTable.invoiceId, invoiceId),
+        isNull(directInvoiceProofTokensTable.revokedAt),
+      ));
+    return null;
+  }
   const [existing] = await db
     .select({ token: directInvoiceProofTokensTable.token })
     .from(directInvoiceProofTokensTable)
@@ -2381,7 +2398,9 @@ router.post("/invoices/:id/finalize", async (req, res) => {
   }
 
   const invoiceProofToken = await ensureInvoiceProofToken(inv.id);
-  const invoiceProofPageUrl = `${process.env.PUBLIC_APP_URL ?? "https://hasiaruba.com"}/proof/invoice/${invoiceProofToken}`;
+  const invoiceProofPageUrl = invoiceProofToken
+    ? `${process.env.PUBLIC_APP_URL ?? "https://hasiaruba.com"}/proof/invoice/${invoiceProofToken}`
+    : undefined;
   const lineItems = await Promise.all(jobSnapshot.map(async r => {
     const breakdownMaterials: { label: string; amount: number }[] = (() => {
       try { return JSON.parse(r.completionBreakdownJson ?? "[]"); } catch { return []; }
@@ -2889,7 +2908,9 @@ router.post("/invoices/:id/regenerate-pdf", async (req, res) => {
     };
   }));
   const regenInvoiceProofToken = await ensureInvoiceProofToken(inv.id);
-  const regenInvoiceProofPageUrl = `${process.env.PUBLIC_APP_URL ?? "https://hasiaruba.com"}/proof/invoice/${regenInvoiceProofToken}`;
+  const regenInvoiceProofPageUrl = regenInvoiceProofToken
+    ? `${process.env.PUBLIC_APP_URL ?? "https://hasiaruba.com"}/proof/invoice/${regenInvoiceProofToken}`
+    : undefined;
   const regenLabourSubtotal = lineItems.reduce((s, l) => s + l.labourAmount, 0);
   const regenMaterialsSubtotal = lineItems.reduce((s, l) => s + l.materialsAmount, 0);
 
