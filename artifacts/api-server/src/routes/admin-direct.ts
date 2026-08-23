@@ -2581,7 +2581,15 @@ router.post("/invoices/:id/finalize", async (req, res) => {
         .where(and(eq(directInvoicesTable.id, inv.id), eq(directInvoicesTable.status, "draft")))
         .returning({ id: directInvoicesTable.id });
       if (!locked) throw Object.assign(new Error("LOCK_FAILED"), { code: "LOCK_FAILED" });
-      return getAdminInvoiceJobs(inv.id);
+      const snapshot = await getAdminInvoiceJobs(inv.id);
+      const assignmentIds = snapshot.map(row => row.job.assignmentId).filter(Boolean) as string[];
+      if (assignmentIds.length > 0) {
+        await tx.select({ id: directJobReceiptsTable.id })
+          .from(directJobReceiptsTable)
+          .where(inArray(directJobReceiptsTable.assignmentId, assignmentIds))
+          .for("update");
+      }
+      return snapshot;
     });
   } catch (err: any) {
     if (err?.code === "LOCK_FAILED") {
@@ -4106,7 +4114,93 @@ router.get("/jobs/:assignmentId/receipts", async (req, res) => {
     .where(eq(directJobReceiptsTable.assignmentId, req.params.assignmentId))
     .orderBy(directJobReceiptsTable.createdAt);
   const locked = ADMIN_RECEIPT_LOCKED_STATUSES.includes(assignment.status);
-  res.json({ receipts, locked });
+  const [finalizingInvoice] = await db.select({ id: directInvoicesTable.id })
+    .from(directInvoiceJobsTable)
+    .innerJoin(directInvoicesTable, eq(directInvoiceJobsTable.invoiceId, directInvoicesTable.id))
+    .where(and(
+      eq(directInvoiceJobsTable.assignmentId, req.params.assignmentId),
+      eq(directInvoicesTable.status, "finalizing"),
+    ))
+    .limit(1);
+  res.json({ receipts, locked, amountLocked: Boolean(finalizingInvoice) });
+});
+
+// PATCH /api/admin/direct/receipts/:id
+// Update the receipt amount until invoice finalization begins.
+// This intentionally only edits the amount so the receipt file and identity remain
+// unchanged when correcting an OCR/manual-entry mistake.
+router.patch("/receipts/:id", async (req, res) => {
+  const amountLocal = Number((req.body as { amountLocal?: unknown })?.amountLocal);
+  if (!Number.isFinite(amountLocal) || amountLocal < 0) {
+    res.status(400).json({ error: "amountLocal must be a finite non-negative number" });
+    return;
+  }
+  const roundedAmount = Math.round(amountLocal * 100) / 100;
+
+  let result: {
+    updated: typeof directJobReceiptsTable.$inferSelect;
+    previousAmount: number | null;
+    assignmentId: string;
+  };
+  try {
+    result = await db.transaction(async tx => {
+      const [receipt] = await tx.select()
+        .from(directJobReceiptsTable)
+        .where(eq(directJobReceiptsTable.id, req.params.id))
+        .for("update")
+        .limit(1);
+      if (!receipt) throw Object.assign(new Error("Receipt not found"), { httpStatus: 404 });
+
+      const [assignment] = await tx.select({ status: directAssignmentsTable.status })
+        .from(directAssignmentsTable)
+        .where(eq(directAssignmentsTable.id, receipt.assignmentId))
+        .for("update")
+        .limit(1);
+      if (!assignment) throw Object.assign(new Error("Assignment not found"), { httpStatus: 404 });
+      if (receipt.invoiceId) {
+        throw Object.assign(new Error("Receipt amount cannot be changed after the invoice is finalized"), { httpStatus: 409 });
+      }
+      const [finalizingInvoice] = await tx.select({ id: directInvoicesTable.id })
+        .from(directInvoiceJobsTable)
+        .innerJoin(directInvoicesTable, eq(directInvoiceJobsTable.invoiceId, directInvoicesTable.id))
+        .where(and(
+          eq(directInvoiceJobsTable.assignmentId, receipt.assignmentId),
+          eq(directInvoicesTable.status, "finalizing"),
+        ))
+        .limit(1);
+      if (finalizingInvoice) {
+        throw Object.assign(new Error("Receipt amount cannot be changed while the invoice is being finalized"), { httpStatus: 409 });
+      }
+
+      const [updated] = await tx.update(directJobReceiptsTable)
+        .set({ amountLocal: roundedAmount })
+        .where(and(
+          eq(directJobReceiptsTable.id, receipt.id),
+          isNull(directJobReceiptsTable.invoiceId),
+        ))
+        .returning();
+      if (!updated) throw Object.assign(new Error("Receipt is no longer editable"), { httpStatus: 409 });
+      return { updated, previousAmount: receipt.amountLocal, assignmentId: receipt.assignmentId };
+    });
+  } catch (e: unknown) {
+    const err = e as { httpStatus?: number; message?: string };
+    if (err.httpStatus === 404 || err.httpStatus === 409) {
+      res.status(err.httpStatus).json({ error: err.message });
+      return;
+    }
+    throw e;
+  }
+
+  await logAudit({
+    actor: actorEmail(req),
+    actorRole: "admin",
+    action: "update_direct_receipt_amount",
+    entityType: "direct_job_receipt",
+    entityId: req.params.id,
+    description: `Updated receipt amount from ${result.previousAmount ?? "blank"} to ${roundedAmount}`,
+    metadata: { assignmentId: result.assignmentId, previousAmount: result.previousAmount, newAmount: roundedAmount },
+  });
+  res.json(result.updated);
 });
 
 // DELETE /api/admin/direct/receipts/:id

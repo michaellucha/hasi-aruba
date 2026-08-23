@@ -2286,7 +2286,7 @@ router.post("/invoices/:id/finalize", async (req, res) => {
 
       // Snapshot junction rows through `tx` (not global `db`) so the read is
       // part of this transaction and cannot observe uncommitted PATCH mutations.
-      return tx.select({
+      const snapshot = await tx.select({
         job: directInvoiceJobsTable,
         assignmentNumber: directAssignmentsTable.assignmentNumber,
         propertyName: directAssignmentsTable.propertyName,
@@ -2307,6 +2307,14 @@ router.post("/invoices/:id/finalize", async (req, res) => {
         .leftJoin(serviceCategoriesTable, eq(directAssignmentsTable.categoryId, serviceCategoriesTable.id))
         .where(eq(directInvoiceJobsTable.invoiceId, inv.id))
         .orderBy(directInvoiceJobsTable.createdAt);
+      const assignmentIds = snapshot.map(row => row.job.assignmentId).filter(Boolean) as string[];
+      if (assignmentIds.length > 0) {
+        await tx.select({ id: directJobReceiptsTable.id })
+          .from(directJobReceiptsTable)
+          .where(inArray(directJobReceiptsTable.assignmentId, assignmentIds))
+          .for("update");
+      }
+      return snapshot;
     });
   } catch (err: any) {
     if (err?.code === "LOCK_FAILED") {

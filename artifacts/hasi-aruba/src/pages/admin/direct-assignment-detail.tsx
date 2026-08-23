@@ -457,8 +457,12 @@ export default function AdminDirectAssignmentDetailPage() {
   // Admin receipts
   const [adminReceipts, setAdminReceipts] = useState<AdminReceipt[]>([]);
   const [adminReceiptsLocked, setAdminReceiptsLocked] = useState(false);
+  const [adminReceiptAmountLocked, setAdminReceiptAmountLocked] = useState(false);
   const [adminReceiptUploading, setAdminReceiptUploading] = useState(false);
   const [adminReceiptParsing, setAdminReceiptParsing] = useState(false);
+  const [editingReceiptId, setEditingReceiptId] = useState<string | null>(null);
+  const [editingReceiptAmount, setEditingReceiptAmount] = useState('');
+  const [editingReceiptBusy, setEditingReceiptBusy] = useState(false);
   const [adminReceiptUploadForm, setAdminReceiptUploadForm] = useState<{
     tokenId: string;
     localPreviewUrl: string | null;
@@ -859,6 +863,7 @@ export default function AdminDirectAssignmentDetailPage() {
         const d = await res.json();
         setAdminReceipts(d.receipts ?? []);
         setAdminReceiptsLocked(d.locked ?? false);
+        setAdminReceiptAmountLocked(d.amountLocked ?? false);
       }
     } catch { /* non-fatal */ }
   }, [token]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -964,6 +969,45 @@ export default function AdminDirectAssignmentDetailPage() {
       await loadAdminReceipts(data.id);
     } catch {
       toast({ title: 'Failed to delete receipt', variant: 'destructive' });
+    }
+  };
+
+  const startAdminReceiptEdit = (receipt: AdminReceipt) => {
+    setEditingReceiptId(receipt.id);
+    setEditingReceiptAmount(receipt.amountLocal != null ? Number(receipt.amountLocal).toFixed(2) : '');
+  };
+
+  const cancelAdminReceiptEdit = () => {
+    setEditingReceiptId(null);
+    setEditingReceiptAmount('');
+  };
+
+  const handleAdminReceiptAmountSave = async (receiptId: string) => {
+    if (!data) return;
+    const amount = Number(editingReceiptAmount);
+    if (!Number.isFinite(amount) || amount < 0) {
+      toast({ title: 'Invalid amount', description: 'Enter a non-negative number.', variant: 'destructive' });
+      return;
+    }
+
+    setEditingReceiptBusy(true);
+    try {
+      const res = await fetch(`/api/admin/direct/receipts/${receiptId}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json', ...ah() },
+        body: JSON.stringify({ amountLocal: amount }),
+      });
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({})) as { error?: string };
+        throw new Error(err.error ?? 'Failed to update receipt amount');
+      }
+      cancelAdminReceiptEdit();
+      await loadAdminReceipts(data.id);
+      toast({ title: 'Receipt amount updated' });
+    } catch (e: unknown) {
+      toast({ title: 'Could not update receipt', description: e instanceof Error ? e.message : 'Please try again.', variant: 'destructive' });
+    } finally {
+      setEditingReceiptBusy(false);
     }
   };
 
@@ -2819,8 +2863,39 @@ export default function AdminDirectAssignmentDetailPage() {
                       <div className="flex-1 min-w-0 space-y-0.5">
                         <p className="font-medium truncate">{r.supplier ?? r.mimeType.startsWith('image/') ? (r.supplier ?? 'Receipt image') : (r.supplier ?? 'Receipt PDF')}</p>
                         {r.receiptDate && <p className="text-xs text-muted-foreground">{r.receiptDate}</p>}
-                        {r.amountLocal != null && (
+                        {editingReceiptId === r.id ? (
+                          <div className="flex items-center gap-2 pt-1">
+                            <span className="text-xs font-medium">{r.currency ?? 'AWG'}</span>
+                            <Input
+                              aria-label={`Amount for ${r.supplier ?? 'receipt'}`}
+                              type="number"
+                              min="0"
+                              step="0.01"
+                              className="h-7 w-28 text-xs"
+                              value={editingReceiptAmount}
+                              onChange={e => setEditingReceiptAmount(e.target.value)}
+                              onKeyDown={e => {
+                                if (e.key === 'Enter') handleAdminReceiptAmountSave(r.id);
+                                if (e.key === 'Escape') cancelAdminReceiptEdit();
+                              }}
+                              autoFocus
+                            />
+                            <Button
+                              size="sm"
+                              className="h-7 px-2 text-xs"
+                              disabled={editingReceiptBusy}
+                              onClick={() => handleAdminReceiptAmountSave(r.id)}
+                            >
+                              {editingReceiptBusy ? <Loader2 className="h-3 w-3 animate-spin" /> : 'Save'}
+                            </Button>
+                            <Button size="sm" variant="ghost" className="h-7 px-2 text-xs" disabled={editingReceiptBusy} onClick={cancelAdminReceiptEdit}>
+                              Cancel
+                            </Button>
+                          </div>
+                        ) : r.amountLocal != null ? (
                           <p className="text-xs font-medium">{r.currency ?? 'AWG'} {Number(r.amountLocal).toFixed(2)}</p>
+                        ) : (
+                          <p className="text-xs text-muted-foreground">Amount not set</p>
                         )}
                         {r.description && <p className="text-xs text-muted-foreground line-clamp-2">{r.description}</p>}
                       </div>
@@ -2828,6 +2903,11 @@ export default function AdminDirectAssignmentDetailPage() {
                         <Button size="sm" variant="ghost" className="h-7 w-7 p-0" title="View receipt" onClick={() => handleAdminReceiptView(r.id)}>
                           <Download className="h-3.5 w-3.5" />
                         </Button>
+                        {!adminReceiptAmountLocked && !r.invoiceId && editingReceiptId !== r.id && (
+                          <Button size="sm" variant="ghost" className="h-7 w-7 p-0" title="Edit receipt amount" aria-label={`Edit amount for ${r.supplier ?? 'receipt'}`} onClick={() => startAdminReceiptEdit(r)}>
+                            <Pencil className="h-3.5 w-3.5" />
+                          </Button>
+                        )}
                         {!adminReceiptsLocked && !r.invoiceId && (
                           <Button size="sm" variant="ghost" className="h-7 w-7 p-0 text-destructive hover:text-destructive" title="Delete receipt" onClick={() => handleAdminReceiptDelete(r.id)}>
                             <Trash2 className="h-3.5 w-3.5" />
