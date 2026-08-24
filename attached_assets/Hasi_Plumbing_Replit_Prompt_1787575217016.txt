@@ -1,0 +1,554 @@
+HASI ARUBA PLUMBING LANDING PAGE — REPLIT BUILD PROMPT
+
+I am uploading three image assets with this request:
+
+1. A generated Hasi Aruba Plumbing page design/reference.
+2. The original drain-cleaning photo showing the technician using a professional powered drain snake.
+3. The original photo showing the large tree-root blockage removed from the drainage line.
+
+IMPORTANT:
+The generated design image is a VISUAL REFERENCE ONLY.
+Do NOT simply place the entire generated design on the website as one large image.
+
+Rebuild the design properly using real React/HTML/CSS components so:
+- All text is real searchable text.
+- Google can index the content.
+- Buttons actually work.
+- The layout responds correctly on mobile/tablet/desktop.
+- Icons remain sharp.
+- Accessibility is maintained.
+- The page loads efficiently.
+- We can edit the content later.
+
+Use the uploaded ORIGINAL plumbing photographs inside the final design.
+
+PAGE
+
+Create a dedicated Hasi Aruba Plumbing landing page:
+
+/services/plumbing
+
+Canonical:
+https://hasiaruba.com/services/plumbing
+
+The finished page should visually follow the uploaded reference very closely while remaining consistent with the current Hasi Aruba website.
+
+Use the existing Hasi header/navigation.
+Do not create a completely different visual identity.
+
+Use the existing Hasi colors:
+- dark navy
+- Hasi teal
+- light aqua backgrounds
+- white
+- subtle neutral gray
+
+Use rounded cards, clean modern spacing, subtle shadows, and the same friendly marketplace feel as the current Hasi homepage.
+
+IMPORTANT HASI POSITIONING
+
+Hasi is NOT claiming to be the plumbing contractor.
+Hasi is the local service marketplace/platform helping customers connect with plumbing professionals.
+
+Use language such as:
+- Connect with local plumbing professionals
+- Request plumbing service through Hasi
+- Find a plumber in Aruba
+- Compare available professionals
+
+Do NOT write:
+- Our plumbers will arrive...
+- We repair...
+- We provide plumbing...
+
+unless referring generally to providers available through Hasi.
+
+HERO DESIGN
+
+Recreate the style of the uploaded plumbing design.
+
+Desktop layout:
+
+LEFT:
+SEO content and CTA.
+
+RIGHT:
+Use the uploaded ORIGINAL technician/drain-snake photograph.
+
+Do not generate another technician image.
+
+Crop and position the real photo attractively while keeping:
+- technician visible
+- red powered drain snake visible
+- shower drain visible
+
+Use a curved/organic transition between the text area and photograph similar to the uploaded design reference.
+
+Small badge above headline:
+● Local maintenance professionals — Aruba
+
+H1:
+Plumbing Services in Aruba
+
+Supporting copy:
+From clogged drains and leaking pipes to toilet repairs and water heater problems, request plumbing service through Hasi and connect with local professionals in Aruba.
+
+Primary CTA:
+Request Plumbing Service →
+
+This button MUST open the existing Hasi request flow with:
+category = Plumbing
+
+preselected.
+
+Do not create another request database or separate request system.
+
+HERO TRUST POINTS
+
+Under the CTA include:
+
+Local Professionals
+Connect with professionals serving Aruba.
+
+Free to Request
+Submitting a Hasi request is free.
+
+No Account Required
+Customers can submit without creating an account.
+
+Use clean teal icons similar to the reference design.
+
+If the existing Hasi system supports the privacy language already implemented, also show:
+
+Secure & Private
+Contact information stays private until selection.
+
+Only use functionality that actually exists.
+
+COMMON PLUMBING REQUESTS
+
+Directly below the hero include a visually strong section:
+
+Common Plumbing Requests
+
+Cards/icons for:
+- Clogged Drains
+- Drain Cleaning
+- Toilet Repair
+- Faucet Repair
+- Water Leaks
+- Shower Repair
+- Sink Repair
+- Pipe Repair
+- Water Heater
+- Water Pressure
+- Other Plumbing Issue
+
+Each one should be clickable.
+
+Example:
+
+Clicking Clogged Drains opens the existing request flow with:
+category = Plumbing
+subcategory = Clogged Drain
+
+Clicking Toilet Repair:
+category = Plumbing
+subcategory = Toilet Repair
+
+Do not require users to select Plumbing again after they already selected the issue.
+
+REAL JOB / ROOT BLOCKAGE SECTION
+
+Use the uploaded ORIGINAL tree-root photograph farther down the page.
+
+Headline:
+From Simple Clogs to Complex Blockages
+
+Copy:
+Whether it's a slow drain, leaking fixture, blocked shower or a more difficult drainage problem, Hasi helps you connect with a local professional for the job.
+
+Include:
+✓ Residential homes
+✓ Vacation rentals
+✓ Apartments
+✓ Commercial properties
+✓ Indoor plumbing
+✓ Outdoor drainage
+
+Beside or over the root photograph, add a tasteful badge:
+Real Plumbing Problems
+
+Secondary wording:
+From everyday clogs to difficult blockages.
+
+Do NOT claim the pictured work was completed directly by Hasi unless that's explicitly true.
+
+DRAIN CLEANING SEO SECTION
+
+H2:
+Drain Cleaning & Clogged Drains in Aruba
+
+Original SEO copy explaining that Hasi can be used to request help for:
+- slow shower drains
+- clogged sinks
+- toilet blockages
+- recurring drain problems
+- drain snaking
+- exterior drainage problems
+- difficult blockages
+
+Mention professional drain-clearing equipment naturally.
+Do NOT keyword stuff.
+
+CTA:
+Request Drain Cleaning
+
+Preselect:
+category = Plumbing
+subcategory = Drain Cleaning
+
+WATER LEAK SECTION
+
+H2:
+Water Leak & Pipe Repair in Aruba
+
+Cover:
+- leaking pipes
+- fittings
+- valves
+- dripping fixtures
+- unexplained water
+- visible leaks
+- water pressure problems
+
+CTA:
+Request Leak Repair
+
+TOILET SECTION
+
+H2:
+Toilet Repair in Aruba
+
+Cover:
+- clogged toilet
+- leaking toilet
+- toilet seal problems
+- running toilet
+- weak flushing
+- replacement/installation requests
+
+CTA:
+Request Toilet Repair
+
+FIXTURE SECTION
+
+H2:
+Faucet, Sink & Shower Repair
+
+Cover:
+- leaking faucets
+- damaged fixtures
+- shower problems
+- sink drainage
+- fixture replacements
+
+WATER HEATER SECTION
+
+H2:
+Water Heater Problems
+
+Customers should be able to request:
+- troubleshooting
+- leaks
+- no hot water
+- repair
+- replacement
+
+Do not promise that every plumbing provider performs all water-heater work.
+
+URGENT SERVICE
+
+Create a noticeable but not alarming card:
+
+Need Plumbing Help Quickly?
+
+Mark your plumbing request as urgent and available professionals can identify it as a priority request.
+
+Button:
+Request Urgent Plumbing Help
+
+Set:
+category = Plumbing
+priority = Urgent
+
+Do NOT write "24/7 guaranteed."
+Do NOT promise a response time we cannot guarantee.
+
+HOW HASI WORKS
+
+Request Plumbing Help Through Hasi
+
+1. Describe the problem
+Choose the plumbing issue and explain what is happening.
+
+2. Add photos or videos
+Allow customers to show providers the problem before they respond.
+
+3. Receive responses
+Available professionals can respond through Hasi.
+
+4. Compare and choose
+The customer decides which professional works for them.
+
+Use existing Hasi functionality only.
+
+REQUEST FORM EXPERIENCE
+
+When someone starts from this Plumbing page, carry the selections forward.
+
+Plumbing should already be selected.
+
+Ask:
+What plumbing problem do you have?
+
+Options:
+Clogged Drain
+Drain Cleaning
+Toilet Problem
+Water Leak
+Faucet / Sink
+Shower
+Water Heater
+Pipe Problem
+Water Pressure
+Other
+
+Next:
+Where is the problem?
+
+Bathroom
+Kitchen
+Laundry
+Outside
+Pool Area
+Whole Property
+Other
+
+Then:
+How urgent is it?
+
+Normal
+Soon
+Urgent
+
+Then continue into EXISTING Hasi fields:
+- description
+- location
+- photos/videos
+- preferred appointment timing
+- customer contact details
+
+Do NOT duplicate data or create a second Plumbing request database.
+
+SEO
+
+Primary keywords:
+- plumber Aruba
+- plumbing Aruba
+- plumbing services Aruba
+
+Secondary:
+- drain cleaning Aruba
+- clogged drain Aruba
+- drain snake Aruba
+- toilet repair Aruba
+- leaking pipe Aruba
+- water leak Aruba
+- shower repair Aruba
+- faucet repair Aruba
+- water heater repair Aruba
+- urgent plumber Aruba
+
+Use naturally. Do not keyword stuff.
+
+SEO TITLE
+Plumber Aruba | Plumbing & Drain Services | Hasi Aruba
+
+META DESCRIPTION
+Need a plumber in Aruba? Request help for clogged drains, leaks, toilets, faucets, showers, water heaters and other plumbing problems through Hasi Aruba.
+
+URL
+https://hasiaruba.com/services/plumbing
+
+TECHNICAL SEO
+
+Implement and verify:
+- indexable page
+- server-rendered or pre-rendered SEO content where appropriate
+- unique title
+- unique meta description
+- one clear H1
+- canonical URL
+- Open Graph title
+- Open Graph description
+- Open Graph image
+- Twitter/social metadata where applicable
+- BreadcrumbList schema
+- appropriate Service schema
+- areaServed = Aruba
+- sitemap entry
+- internal links
+- descriptive image alt text
+- optimized image sizing
+- lazy loading below-the-fold images
+- responsive images where possible
+- WebP/modern image formats where appropriate
+
+Do not use fake reviews or fake ratings in structured data.
+
+IMAGE SEO
+
+Main technician image filename:
+plumber-drain-cleaning-aruba.webp
+
+Suggested alt:
+Plumbing professional using drain cleaning equipment on a shower drain in Aruba
+
+Root blockage image filename:
+tree-root-drain-blockage-aruba.webp
+
+Suggested alt:
+Tree roots removed from a blocked drainage line during drain cleaning work in Aruba
+
+Compress images appropriately without visibly reducing quality.
+Do NOT include important SEO text inside images.
+
+INTERNAL LINKS
+
+Link to the Plumbing page from:
+- homepage service categories
+- main Services page/directory
+- relevant footer/services areas if appropriate
+
+Breadcrumb:
+Home > Services > Plumbing
+
+The architecture should eventually support:
+/services/air-conditioning
+/services/electrical
+/services/painting
+/services/handyman
+/services/pool-service
+/services/cleaning
+
+But only build Plumbing now unless reusable infrastructure is naturally required.
+
+FAQ
+
+Create a visible FAQ section:
+
+How do I find a plumber in Aruba?
+Explain that customers can submit a plumbing request through Hasi and connect with available local professionals.
+
+Can I request drain cleaning through Hasi?
+Yes. Customers can request help for clogged and slow drains and describe the problem.
+
+Can I upload pictures or videos?
+Explain the existing media-upload functionality.
+
+Do I need a Hasi account?
+No, if that remains consistent with current functionality.
+
+Is submitting a plumbing request free?
+Yes, submitting a request is free.
+
+Can I request urgent plumbing help?
+Yes, customers can mark applicable requests as urgent.
+
+Can I request plumbing service for a vacation rental?
+Yes.
+
+Can I compare professionals?
+Explain the existing Hasi comparison/selection workflow.
+
+Only include factual statements based on functionality currently implemented.
+
+Use FAQPage schema only if appropriate under current search-engine guidance and only for visibly displayed content.
+
+MOBILE DESIGN
+
+The uploaded reference is primarily desktop inspiration.
+Create a proper mobile version rather than shrinking the desktop banner.
+
+On mobile:
+1. Hasi header
+2. Local Professionals badge
+3. H1
+4. short supporting text
+5. large Request Plumbing Service button
+6. technician photograph
+7. trust points
+8. common plumbing requests
+9. remaining content sections
+
+Keep buttons large enough for touch.
+No horizontal scrolling.
+No tiny text.
+No giant image that pushes the CTA far below the fold.
+Repeat the Request Plumbing Service CTA naturally throughout the page.
+
+DESIGN REFERENCE
+
+Use the uploaded generated Plumbing graphic as the VISUAL TARGET.
+
+I particularly like:
+- teal/navy combination
+- light aqua background
+- curved photo transition
+- bold typography
+- plumbing service icons
+- clean cards
+- prominent CTA
+- real technician photograph
+- root blockage proof section
+
+But rebuild everything using actual UI components.
+
+Do NOT embed the generated reference image into the final page as the page itself.
+Use the two ORIGINAL uploaded job photos for the actual website.
+
+FINAL QA
+
+After implementation, confirm:
+
+1. /services/plumbing loads directly.
+2. Page works logged-in and logged-out where applicable.
+3. Page is indexable.
+4. Metadata is correct.
+5. H1 is correct.
+6. Canonical is correct.
+7. Sitemap contains the page.
+8. Images are optimized.
+9. All image alt text exists.
+10. Mobile layout looks excellent.
+11. Every plumbing service card opens the correct request flow.
+12. Plumbing is preselected.
+13. Subcategory is preserved.
+14. Urgent button preserves urgent priority.
+15. Photo/video upload still works.
+16. Existing request tracking works.
+17. Existing provider response flow works.
+18. No duplicate request backend was created.
+19. No fake reviews/statistics were introduced.
+20. No unsupported promises like guaranteed 24/7 response were added.
+
+Before changing any core shared Hasi request logic, inspect the existing implementation and reuse it rather than replacing it.
+
+Once completed, tell me:
+- what files/routes were created
+- what existing components were reused
+- how Plumbing/subcategory preselection works
+- what SEO metadata/schema was added
+- what image optimizations were performed
+- whether you found any issues with the existing request flow
