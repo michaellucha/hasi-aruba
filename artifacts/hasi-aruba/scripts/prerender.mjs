@@ -156,13 +156,34 @@ const ROUTES = [
     schema: { '@context': 'https://schema.org', '@type': 'Service', name: 'AC Repair and Service in Aruba', description: 'Need AC repair or service in Aruba? Hasi Aruba connects you with local air conditioning professionals.', provider: { '@type': 'Organization', name: SITE_NAME, url: SITE }, areaServed: { '@type': 'Place', name: 'Aruba' }, serviceType: 'Air Conditioning Repair and Service' },
   },
   {
+    path: '/services/plumbing',
+    title: `Plumbing Services in Aruba | ${SITE_NAME}`,
+    description:
+      'Request plumbing help in Aruba for drains, leaks, toilets, fixtures, water heaters, and more. Hasi connects you with available local professionals.',
+    canonical: `${SITE}/services/plumbing`,
+    robots: 'index, follow',
+    ogImageKey: 'plumbing-hero',
+    schema: {
+      '@context': 'https://schema.org',
+      '@graph': [
+        { '@type': 'Service', name: 'Plumbing Services in Aruba', description: 'Hasi Aruba helps customers request plumbing service and connect with available local professionals for drains, leaks, toilets, fixtures, and water heaters.', provider: { '@type': 'Organization', name: SITE_NAME, url: SITE }, areaServed: { '@type': 'Place', name: 'Aruba' }, serviceType: 'Plumbing services marketplace', url: `${SITE}/services/plumbing` },
+        { '@type': 'BreadcrumbList', itemListElement: [{ '@type': 'ListItem', position: 1, name: 'Home', item: `${SITE}/` }, { '@type': 'ListItem', position: 2, name: 'Services', item: `${SITE}/services` }, { '@type': 'ListItem', position: 3, name: 'Plumbing', item: `${SITE}/services/plumbing` }] },
+        { '@type': 'FAQPage', mainEntity: [
+          { '@type': 'Question', name: 'How do I find a plumber in Aruba?', acceptedAnswer: { '@type': 'Answer', text: 'Submit a plumbing request through Hasi with the issue, area, and any helpful photos or videos. Available local professionals can respond, and you decide who to work with.' } },
+          { '@type': 'Question', name: 'Can I request drain cleaning through Hasi?', acceptedAnswer: { '@type': 'Answer', text: 'Yes. You can request help for slow, clogged, or recurring drain problems and share details that help a professional understand the job.' } },
+          { '@type': 'Question', name: 'Can I request urgent plumbing help?', acceptedAnswer: { '@type': 'Answer', text: 'Yes. Mark the request as urgent so available professionals can identify it as a priority request. Availability and response times are not guaranteed.' } },
+        ] },
+      ],
+    },
+  },
+  {
     path: '/plumbing-aruba',
     title: `Plumbing Services in Aruba | ${SITE_NAME}`,
     description:
-      'Need a plumber in Aruba? Submit a request and receive responses from local plumbing professionals for leaks, blocked drains, water heaters, and more.',
-    canonical: `${SITE}/plumbing-aruba`,
-    robots: 'index, follow',
-    schema: { '@context': 'https://schema.org', '@type': 'Service', name: 'Plumbing Services in Aruba', description: 'Hasi Aruba connects customers with local plumbers in Aruba for leaks, blocked drains, water heaters, and more.', provider: { '@type': 'Organization', name: SITE_NAME, url: SITE }, areaServed: { '@type': 'Place', name: 'Aruba' }, serviceType: 'Plumbing Services' },
+      'Request plumbing help in Aruba for drains, leaks, toilets, fixtures, water heaters, and more. Hasi connects you with available local professionals.',
+    canonical: `${SITE}/services/plumbing`,
+    robots: 'noindex, follow',
+    ogImageKey: 'plumbing-hero',
   },
   {
     path: '/electrical-services-aruba',
@@ -224,7 +245,7 @@ function escapeHtml(str) {
  * The prerender script adds them as static HTML for crawlers, including
  * JSON-LD structured data so bots receive it without executing JavaScript.
  */
-function injectHead(shell, { title, description, canonical, robots, schema }) {
+function injectHead(shell, { title, description, canonical, robots, schema, ogImage }) {
   const tags = [
     `    <title>${escapeHtml(title)}</title>`,
     `    <meta name="robots" content="${escapeHtml(robots)}" />`,
@@ -242,10 +263,17 @@ function injectHead(shell, { title, description, canonical, robots, schema }) {
     canonical
       ? `    <meta property="og:url" content="${escapeHtml(canonical)}" />`
       : '',
+    ogImage
+      ? `    <meta property="og:image" content="${escapeHtml(ogImage)}" />`
+      : '',
     // Twitter / X
+    `    <meta name="twitter:card" content="summary_large_image" />`,
     `    <meta name="twitter:title" content="${escapeHtml(title)}" />`,
     description
       ? `    <meta name="twitter:description" content="${escapeHtml(description)}" />`
+      : '',
+    ogImage
+      ? `    <meta name="twitter:image" content="${escapeHtml(ogImage)}" />`
       : '',
     // JSON-LD structured data — injected inline so crawlers receive it without JS
     schema
@@ -257,6 +285,21 @@ function injectHead(shell, { title, description, canonical, robots, schema }) {
 
   // Insert before </head>
   return shell.replace('</head>', `${tags}\n  </head>`);
+}
+
+async function resolveOgImage(key) {
+  if (!key) return undefined;
+
+  const prefixes = {
+    'plumbing-hero': 'hasi-plumbing-aruba-drain-cleaning-hero_1787575251198',
+  };
+  const prefix = prefixes[key];
+  if (!prefix) return undefined;
+
+  const assetDirectory = path.join(OUT_DIR, 'assets');
+  const files = await fs.readdir(assetDirectory);
+  const asset = files.find((file) => file.startsWith(prefix));
+  return asset ? `${SITE}/assets/${asset}` : undefined;
 }
 
 // ── Main ───────────────────────────────────────────────────────────────────────
@@ -275,7 +318,9 @@ async function main() {
   const results = [];
 
   for (const route of ROUTES) {
-    const html = injectHead(shell, route);
+    const ogImage = await resolveOgImage(route.ogImageKey);
+    const routeWithAssets = { ...route, ogImage };
+    const html = injectHead(shell, routeWithAssets);
 
     // Write path:
     //   '/'       → dist/public/index.html  (replaces the original shell for the root)

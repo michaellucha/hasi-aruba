@@ -64,7 +64,11 @@ export default function ServicesPage() {
           ) : filteredCategories && filteredCategories.length > 0 ? (
             <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-6">
               {filteredCategories.map((category) => (
-                <Link key={category.id} href={`/request?category=${category.id}`}>
+                <Link
+                  key={category.id}
+                  href={category.slug === 'plumbing' ? '/services/plumbing' : `/request?category=${category.id}`}
+                  data-testid={`link-service-category-${category.slug}`}
+                >
                   <div
                     className="group rounded-2xl p-6 cursor-pointer transition-all hover:shadow-md hover:-translate-y-0.5 h-full flex flex-col"
                     style={{ background: 'white', border: '1.5px solid rgba(6,43,79,0.08)' }}

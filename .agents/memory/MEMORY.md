@@ -12,3 +12,4 @@
 - [Direct invoice QR proof links](direct-invoice-qr-proof-links.md) — each work has its own proof QR; invoices also carry a revocable combined-proof QR
 - [Lucha private proof access](lucha-private-proof-access.md) — Lucha proof links require verified employee sessions; mixed invoices never expose combined work reports
 - [Organization provider access](organization-provider-access.md) — organization-level provider enablement is the source of truth for provider workspace access and protected Lucha rosters
+- [Prerendered SEO consistency](prerendered-seo-consistency.md) — crawler-facing static metadata must match client PageHead, sitemap, and legacy canonical rules

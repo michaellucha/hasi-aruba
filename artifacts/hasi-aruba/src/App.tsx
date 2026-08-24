@@ -14,7 +14,7 @@ import RequestPage from '@/pages/request';
 import MaintenanceArubaPage from '@/pages/seo/maintenance-aruba';
 import HandymanArubaPage from '@/pages/seo/handyman-aruba';
 import AcRepairArubaPage from '@/pages/seo/ac-repair-aruba';
-import PlumbingArubaPage from '@/pages/seo/plumbing-aruba';
+import PlumbingArubaPage from '@/pages/services/plumbing';
 import ElectricalServicesArubaPage from '@/pages/seo/electrical-services-aruba';
 import PropertyMaintenanceArubaPage from '@/pages/seo/property-maintenance-aruba';
 import VacationRentalMaintenanceArubaPage from '@/pages/seo/vacation-rental-maintenance-aruba';
@@ -168,6 +168,7 @@ function Router() {
       <Route path="/handyman-aruba" component={HandymanArubaPage} />
       <Route path="/ac-repair-aruba" component={AcRepairArubaPage} />
       <Route path="/plumbing-aruba" component={PlumbingArubaPage} />
+      <Route path="/services/plumbing" component={PlumbingArubaPage} />
       <Route path="/electrical-services-aruba" component={ElectricalServicesArubaPage} />
       <Route path="/property-maintenance-aruba" component={PropertyMaintenanceArubaPage} />
       <Route path="/vacation-rental-maintenance-aruba" component={VacationRentalMaintenanceArubaPage} />

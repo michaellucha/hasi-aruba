@@ -41,7 +41,7 @@ const SEO_SERVICE_LINKS = [
   { href: '/maintenance-aruba', label: 'Maintenance Services', icon: '🛠️' },
   { href: '/handyman-aruba', label: 'Handyman', icon: '🔨' },
   { href: '/ac-repair-aruba', label: 'AC Repair', icon: '❄️' },
-  { href: '/plumbing-aruba', label: 'Plumbing', icon: '🔧' },
+  { href: '/services/plumbing', label: 'Plumbing', icon: '🔧' },
   { href: '/electrical-services-aruba', label: 'Electrical', icon: '⚡' },
   { href: '/property-maintenance-aruba', label: 'Property Maintenance', icon: '🏠' },
   { href: '/vacation-rental-maintenance-aruba', label: 'Vacation Rental Maintenance', icon: '🏖️' },

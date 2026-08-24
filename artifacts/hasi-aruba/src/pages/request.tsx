@@ -1,4 +1,4 @@
-import { useState, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
@@ -28,7 +28,10 @@ const requestSchema = z.object({
   whatsapp: z.string().min(8, 'WhatsApp number is required'),
   email: z.string().email('Please enter a valid email address'),
   categoryId: z.string().min(1, 'Please select a service'),
+  subcategoryId: z.string().optional(),
   areaId: z.string().min(1, 'Please select an area'),
+  plumbingIssue: z.string().optional(),
+  plumbingLocation: z.string().optional(),
   description: z.string().min(10, 'Please describe what you need (at least 10 characters)'),
   preferredDate: z.string().optional(),
   budgetAwg: z.string().optional(),
@@ -57,6 +60,22 @@ const requestSchema = z.object({
       });
     }
   }
+  if (data.categoryId === 'cat-001') {
+    if (!data.plumbingIssue) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: 'Please select the plumbing issue',
+        path: ['plumbingIssue'],
+      });
+    }
+    if (!data.plumbingLocation) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: 'Please select where the problem is',
+        path: ['plumbingLocation'],
+      });
+    }
+  }
 });
 
 type RequestFormData = z.infer<typeof requestSchema>;
@@ -70,6 +89,33 @@ interface UploadedPhoto {
   uploading: boolean;
   error?: string;
   mimeType?: string; // used to detect video blob URLs for preview
+}
+
+const PLUMBING_ISSUES = [
+  'Clogged Drain',
+  'Drain Cleaning',
+  'Toilet Problem',
+  'Faucet / Sink',
+  'Water Leak',
+  'Shower',
+  'Pipe Problem',
+  'Water Heater',
+  'Water Pressure',
+  'Other',
+];
+
+const PLUMBING_LOCATIONS = [
+  'Kitchen',
+  'Bathroom',
+  'Shower',
+  'Laundry area',
+  'Outdoor area',
+  'Water heater area',
+  'Other',
+];
+
+function normalizeServiceValue(value: string) {
+  return value.toLowerCase().replace(/[^a-z0-9]+/g, '');
 }
 
 function PhotoUpload({
@@ -208,6 +254,9 @@ export default function RequestPage() {
   const searchParams = new URLSearchParams(search);
   const preferredProviderId = searchParams.get('provider') ?? undefined;
   const preferredProviderName = searchParams.get('providerName') ?? undefined;
+  const requestedCategory = searchParams.get('category') ?? undefined;
+  const requestedIssue = searchParams.get('issue') ?? undefined;
+  const [isUrgent, setIsUrgent] = useState(searchParams.get('priority') === 'urgent');
 
   const [step, setStep] = useState(1);
   const [timingType, setTimingType] = useState<'standard' | 'on_call'>('standard');
@@ -225,21 +274,64 @@ export default function RequestPage() {
     resolver: zodResolver(requestSchema),
     defaultValues: {
       preferredLanguage: lang,
+      categoryId: '',
+      subcategoryId: '',
+      areaId: '',
+      description: '',
+      plumbingIssue: '',
+      plumbingLocation: '',
       agreeToTerms: false,
       // inspectionAccepted intentionally has no default — customer must choose explicitly
     },
   });
 
   const selectedCategoryId = form.watch('categoryId');
+  const selectedAreaId = form.watch('areaId');
+  const description = form.watch('description');
+  const inspectionAccepted = form.watch('inspectionAccepted');
+  const plumbingIssue = form.watch('plumbingIssue');
+  const plumbingLocation = form.watch('plumbingLocation');
+  const numAcUnits = form.watch('numAcUnits');
   const selectedCategory = categories?.find((c) => c.id === selectedCategoryId);
 
   // Step 1 fields that must be valid before advancing
   const AC_CATEGORY_ID = 'cat-003';
+  const PLUMBING_CATEGORY_ID = 'cat-001';
   const isAcCategory = selectedCategoryId === AC_CATEGORY_ID;
+  const isPlumbingCategory = selectedCategoryId === PLUMBING_CATEGORY_ID || selectedCategory?.slug === 'plumbing';
+  const canContinue = Boolean(
+    selectedCategoryId &&
+    selectedAreaId &&
+    description?.trim().length >= 10 &&
+    typeof inspectionAccepted === 'boolean' &&
+    (!isAcCategory || (Number.isInteger(Number(numAcUnits)) && Number(numAcUnits) >= 1)) &&
+    (!isPlumbingCategory || (plumbingIssue && plumbingLocation))
+  );
+
+  useEffect(() => {
+    if (!categories || !requestedCategory) return;
+
+    const category = categories.find((item) =>
+      item.id === requestedCategory || item.slug === requestedCategory || normalizeServiceValue(item.name) === normalizeServiceValue(requestedCategory)
+    );
+
+    if (!category) return;
+
+    form.setValue('categoryId', category.id, { shouldValidate: true });
+
+    if (requestedIssue && PLUMBING_ISSUES.includes(requestedIssue)) {
+      form.setValue('plumbingIssue', requestedIssue, { shouldValidate: true });
+      const matchingSubcategory = category.subcategories?.find((item) =>
+        normalizeServiceValue(item.name) === normalizeServiceValue(requestedIssue)
+      );
+      form.setValue('subcategoryId', matchingSubcategory?.id);
+    }
+  }, [categories, form, requestedCategory, requestedIssue]);
 
   const step1Fields: Array<keyof RequestFormData> = [
     'categoryId', 'areaId', 'description', 'inspectionAccepted',
     ...(isAcCategory ? ['numAcUnits' as const] : []),
+    ...(isPlumbingCategory ? ['plumbingIssue' as const, 'plumbingLocation' as const] : []),
   ];
 
   const handleNext = async () => {
@@ -251,7 +343,16 @@ export default function RequestPage() {
     // Auto-generate a title the backend requires (min 5 chars)
     const categoryLabel =
       (lang === 'es' ? selectedCategory?.nameEs : selectedCategory?.name) ?? 'Service';
-    const autoTitle = `${categoryLabel} – ${data.description.slice(0, 50)}`.slice(0, 120);
+    const contextLines = isPlumbingCategory
+      ? [
+        `Plumbing issue: ${data.plumbingIssue}`,
+        `Problem location: ${data.plumbingLocation}`,
+      ]
+      : [];
+    const descriptionWithContext = contextLines.length > 0
+      ? `${contextLines.join('\n')}\n\n${data.description}`
+      : data.description;
+    const autoTitle = `${categoryLabel}${data.plumbingIssue ? ` – ${data.plumbingIssue}` : ''} – ${data.description.slice(0, 50)}`.slice(0, 120);
 
     const uploadTokenIds = photos
       .filter((p) => !p.uploading && !p.error && p.uploadTokenId)
@@ -261,12 +362,12 @@ export default function RequestPage() {
       {
         data: {
           ...data,
+          description: descriptionWithContext,
           title: autoTitle,
-          // removed fields default to safe values
-          subcategoryId: undefined,
+          subcategoryId: data.subcategoryId || undefined,
           address: undefined,
           isFlexibleDate: false,
-          isUrgent: false,
+          isUrgent: isUrgent || timingType === 'on_call',
           hasAccess: false,
           inspectionAccepted: data.inspectionAccepted,
           budgetAwg: data.budgetAwg ? Number(data.budgetAwg) : undefined,
@@ -480,6 +581,83 @@ export default function RequestPage() {
                         </FormItem>
                       )}
                     />
+
+                    {/* Plumbing-specific context */}
+                    {isPlumbingCategory && (
+                      <div className="space-y-4 rounded-xl border border-secondary/20 bg-secondary/5 p-4" data-testid="section-plumbing-request-details">
+                        <div>
+                          <p className="text-sm font-semibold text-secondary">Plumbing request details</p>
+                          <p className="mt-1 text-xs text-muted-foreground">This context is included with your request so local professionals can understand the job faster.</p>
+                        </div>
+                        <FormField
+                          control={form.control}
+                          name="plumbingIssue"
+                          render={({ field }) => (
+                            <FormItem>
+                              <FormLabel>What plumbing problem do you have?</FormLabel>
+                              <Select
+                                onValueChange={(value) => {
+                                  field.onChange(value);
+                                  const matchingSubcategory = selectedCategory?.subcategories?.find((item) =>
+                                    normalizeServiceValue(item.name) === normalizeServiceValue(value)
+                                  );
+                                  form.setValue('subcategoryId', matchingSubcategory?.id);
+                                }}
+                                value={field.value}
+                              >
+                                <FormControl>
+                                  <SelectTrigger className="h-12 text-base" data-testid="select-plumbing-issue">
+                                    <SelectValue placeholder="Select the closest issue" />
+                                  </SelectTrigger>
+                                </FormControl>
+                                <SelectContent>
+                                  {PLUMBING_ISSUES.map((issue) => (
+                                    <SelectItem key={issue} value={issue}>{issue}</SelectItem>
+                                  ))}
+                                </SelectContent>
+                              </Select>
+                              <FormMessage />
+                            </FormItem>
+                          )}
+                        />
+                        <FormField
+                          control={form.control}
+                          name="plumbingLocation"
+                          render={({ field }) => (
+                            <FormItem>
+                              <FormLabel>Where is the problem?</FormLabel>
+                              <Select onValueChange={field.onChange} value={field.value}>
+                                <FormControl>
+                                  <SelectTrigger className="h-12 text-base" data-testid="select-plumbing-location">
+                                    <SelectValue placeholder="Select the location" />
+                                  </SelectTrigger>
+                                </FormControl>
+                                <SelectContent>
+                                  {PLUMBING_LOCATIONS.map((location) => (
+                                    <SelectItem key={location} value={location}>{location}</SelectItem>
+                                  ))}
+                                </SelectContent>
+                              </Select>
+                              <FormMessage />
+                            </FormItem>
+                          )}
+                        />
+                        <button
+                          type="button"
+                          onClick={() => setIsUrgent((current) => !current)}
+                          className={`flex w-full items-start gap-3 rounded-lg border p-3 text-left transition-colors ${
+                            isUrgent ? 'border-destructive/40 bg-destructive/5' : 'border-border bg-background hover:border-primary/40'
+                          }`}
+                          data-testid="button-toggle-urgent-request"
+                        >
+                          <AlertCircle className={`mt-0.5 h-4 w-4 shrink-0 ${isUrgent ? 'text-destructive' : 'text-muted-foreground'}`} />
+                          <span>
+                            <span className="block text-sm font-semibold">Mark this as an urgent plumbing request</span>
+                            <span className="mt-0.5 block text-xs text-muted-foreground">Available professionals can identify it as a priority. Response times are not guaranteed.</span>
+                          </span>
+                        </button>
+                      </div>
+                    )}
 
                     {/* AC-specific fields */}
                     {isAcCategory && (
@@ -899,7 +1077,7 @@ export default function RequestPage() {
                 )}
 
                 {step === 1 ? (
-                  <Button type="button" onClick={handleNext} className="ml-auto gap-2 h-12 px-6">
+                  <Button type="button" onClick={handleNext} disabled={!canContinue} className="ml-auto gap-2 h-12 px-6" data-testid="button-request-next">
                     {t('common.next')}
                     <ArrowRight className="h-4 w-4" />
                   </Button>
