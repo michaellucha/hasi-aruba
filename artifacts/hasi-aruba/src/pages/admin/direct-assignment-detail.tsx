@@ -14,7 +14,7 @@ import {
   ArrowLeft, Building2, CalendarDays, User, AlertCircle, Clock,
   CheckCircle2, AlertTriangle, XCircle, ImageIcon, FileText, Star,
   X, UserPlus, Download, Pencil, Lock, ImagePlus, Loader2, Plus, Trash2,
-  MessageCircle, Home, ExternalLink, ShieldOff, Video,
+  MessageCircle, Home, ExternalLink, ShieldOff, Video, Undo2,
 } from 'lucide-react';
 import { useToast } from '@/hooks/use-toast';
 import { useAuth } from '@/contexts/auth-context';
@@ -410,6 +410,9 @@ export default function AdminDirectAssignmentDetailPage() {
   const [voidOpen, setVoidOpen] = useState(false);
   const [voidReason, setVoidReason] = useState('');
   const [voidBusy, setVoidBusy] = useState(false);
+  const [unapproveOpen, setUnapproveOpen] = useState(false);
+  const [unapproveReason, setUnapproveReason] = useState('');
+  const [unapproving, setUnapproving] = useState(false);
 
   // Completion review panel
   const [reviewAction, setReviewAction] = useState<'approve' | 'changes' | 'reject' | null>(null);
@@ -1244,6 +1247,17 @@ export default function AdminDirectAssignmentDetailPage() {
                         onClick={() => openEditPanel(data)}>
                         <Pencil className="h-3.5 w-3.5" />
                         Edit Details
+                      </Button>
+                    )}
+                    {data.status === 'admin_approved' && (
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        className="gap-1.5 border-amber-300 text-amber-700 hover:bg-amber-50 hover:text-amber-800 hover:border-amber-400"
+                        onClick={() => { setUnapproveReason(''); setUnapproveOpen(true); }}
+                      >
+                        <Undo2 className="h-3.5 w-3.5" />
+                        Unapprove
                       </Button>
                     )}
                     {!['invoiced', 'cancelled'].includes(data.status) && (
@@ -3169,6 +3183,68 @@ export default function AdminDirectAssignmentDetailPage() {
               }}
             >
               {voidBusy ? <><Loader2 className="h-4 w-4 animate-spin mr-1.5" />Voiding…</> : 'Void Assignment'}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+
+      {/* ── Reopen completion review confirmation dialog ── */}
+      <AlertDialog open={unapproveOpen} onOpenChange={setUnapproveOpen}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Reopen this completion review?</AlertDialogTitle>
+            <AlertDialogDescription>
+              This returns <strong>{data?.assignmentNumber}</strong> to <strong>Submitted for Review</strong>. Its unbilled fee, cancelled-invoice job link, and proof access will be removed. This action is blocked for active, finalized, or paid invoices.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <div className="px-1 pb-2">
+            <label className="text-sm font-medium text-foreground mb-1.5 block">Reason <span className="text-muted-foreground font-normal">(optional)</span></label>
+            <Textarea
+              value={unapproveReason}
+              onChange={e => setUnapproveReason(e.target.value)}
+              placeholder="e.g. Approval was applied before the final review was complete…"
+              rows={2}
+              className="resize-none text-sm"
+            />
+          </div>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={unapproving}>Cancel</AlertDialogCancel>
+            <AlertDialogAction
+              disabled={unapproving}
+              className="bg-amber-600 hover:bg-amber-700 focus-visible:ring-amber-600 text-white"
+              onClick={async (e) => {
+                e.preventDefault();
+                if (!data) return;
+                setUnapproving(true);
+                try {
+                  const res = await fetch(`/api/admin/direct/assignments/${data.id}/unapprove`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json', ...ah() },
+                    body: JSON.stringify(unapproveReason.trim() ? { reason: unapproveReason.trim() } : {}),
+                  });
+                  if (!res.ok) {
+                    const err = await res.json().catch(() => ({}));
+                    throw new Error((err as { error?: string }).error ?? 'Failed to reopen completion review');
+                  }
+                  toast({
+                    title: 'Completion returned to review',
+                    description: `${data.assignmentNumber} is now submitted for review again.`,
+                  });
+                  setUnapproveOpen(false);
+                  load();
+                  loadReview();
+                } catch (err) {
+                  toast({
+                    title: 'Could not reopen review',
+                    description: err instanceof Error ? err.message : 'Failed to reopen completion review',
+                    variant: 'destructive',
+                  });
+                } finally {
+                  setUnapproving(false);
+                }
+              }}
+            >
+              {unapproving ? <><Loader2 className="h-4 w-4 animate-spin mr-1.5" />Reopening…</> : 'Return to Review'}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>

@@ -2041,6 +2041,222 @@ router.post("/assignments/:id/approve", async (req, res) => {
   res.json({ ok: true, approvedAmount: finalApprovedAmount });
 });
 
+// POST /api/admin/direct/assignments/:id/unapprove
+// Reopens an approved completion for review. This is intentionally limited to
+// uninvoiced approvals so completed financial history can never be rewritten.
+router.post("/assignments/:id/unapprove", async (req, res) => {
+  const assignmentId = req.params.id;
+  const reason = typeof req.body?.reason === "string" ? req.body.reason.trim() : "";
+  const actor = actorEmail(req);
+  const now = new Date();
+
+  class AssignmentNotReversibleError extends Error {}
+  class InvoiceHistoryError extends Error {}
+  class BilledFeeError extends Error {}
+
+  let assignmentNumber = "";
+  let providerId: string | null = null;
+
+  try {
+    await db.transaction(async (tx) => {
+      const [assignment] = await tx
+        .select()
+        .from(directAssignmentsTable)
+        .where(eq(directAssignmentsTable.id, assignmentId))
+        .for("update")
+        .limit(1);
+
+      if (!assignment || assignment.status !== "admin_approved") {
+        throw new AssignmentNotReversibleError();
+      }
+
+      assignmentNumber = assignment.assignmentNumber;
+      providerId = assignment.assignedProviderId;
+
+      const [eligibleJob] = await tx
+        .select({
+          id: directEligibleJobsTable.id,
+          invoiceId: directEligibleJobsTable.invoiceId,
+          invoicedAt: directEligibleJobsTable.invoicedAt,
+        })
+        .from(directEligibleJobsTable)
+        .where(eq(directEligibleJobsTable.assignmentId, assignmentId))
+        .for("update")
+        .limit(1);
+
+      // An eligible job can be connected to at most one invoice, but inspect the
+      // junction table as well as the denormalized invoiceId before removing it.
+      const invoiceLinks = eligibleJob
+        ? await tx
+          .select({
+            invoiceId: directInvoicesTable.id,
+            status: directInvoicesTable.status,
+          })
+          .from(directInvoiceJobsTable)
+          .innerJoin(directInvoicesTable, eq(directInvoiceJobsTable.invoiceId, directInvoicesTable.id))
+          .where(eq(directInvoiceJobsTable.eligibleJobId, eligibleJob.id))
+          .for("update")
+        : [];
+
+      const linkedInvoiceIds = new Set(invoiceLinks.map(link => link.invoiceId));
+      if (eligibleJob?.invoiceId) linkedInvoiceIds.add(eligibleJob.invoiceId);
+
+      const linkedInvoices = linkedInvoiceIds.size > 0
+        ? await tx
+          .select({ id: directInvoicesTable.id, status: directInvoicesTable.status })
+          .from(directInvoicesTable)
+          .where(inArray(directInvoicesTable.id, [...linkedInvoiceIds]))
+          .for("update")
+        : [];
+
+      // A missing invoice row, an invoice in any state other than cancelled, or
+      // an invoiced timestamp means this approval has become financial history.
+      if (
+        eligibleJob?.invoicedAt ||
+        linkedInvoices.length !== linkedInvoiceIds.size ||
+        linkedInvoices.some(invoice => invoice.status !== "cancelled")
+      ) {
+        throw new InvoiceHistoryError();
+      }
+
+      const feeEntries = await tx
+        .select({
+          id: providerFeeEntriesTable.id,
+          amountAwg: providerFeeEntriesTable.amountAwg,
+          isBilled: providerFeeEntriesTable.isBilled,
+        })
+        .from(providerFeeEntriesTable)
+        .where(eq(providerFeeEntriesTable.directAssignmentId, assignmentId))
+        .for("update");
+
+      if (feeEntries.some(entry => entry.isBilled)) {
+        throw new BilledFeeError();
+      }
+
+      // Cancelled invoice rows are retained for audit, but their job links are
+      // obsolete once the completion is returned to review.
+      if (eligibleJob) {
+        await tx.delete(directInvoiceJobsTable)
+          .where(eq(directInvoiceJobsTable.eligibleJobId, eligibleJob.id));
+        await tx.delete(directEligibleJobsTable)
+          .where(eq(directEligibleJobsTable.id, eligibleJob.id));
+      }
+
+      if (linkedInvoiceIds.size > 0) {
+        await tx.update(directJobReceiptsTable)
+          .set({ invoiceId: null })
+          .where(and(
+            eq(directJobReceiptsTable.assignmentId, assignmentId),
+            inArray(directJobReceiptsTable.invoiceId, [...linkedInvoiceIds]),
+          ));
+
+        // A cancelled invoice can still have a stale combined proof page. It must
+        // not continue exposing a completion whose approval has been reopened.
+        await tx.update(directInvoiceProofTokensTable)
+          .set({ revokedAt: now, revokedBy: actor })
+          .where(and(
+            inArray(directInvoiceProofTokensTable.invoiceId, [...linkedInvoiceIds]),
+            isNull(directInvoiceProofTokensTable.revokedAt),
+          ));
+      }
+
+      if (feeEntries.length > 0) {
+        await tx.delete(providerFeeEntriesTable)
+          .where(eq(providerFeeEntriesTable.directAssignmentId, assignmentId));
+
+        // A zero-value Direct fee represents the founding-provider waiver used by
+        // the approval flow. Return that one slot when its approval is reopened.
+        if (providerId && feeEntries.some(entry => entry.amountAwg === 0)) {
+          await tx.update(providerProfilesTable)
+            .set({ foundingJobsUsed: sql`GREATEST(0, ${providerProfilesTable.foundingJobsUsed} - 1)` })
+            .where(eq(providerProfilesTable.id, providerId));
+        }
+      }
+
+      // A review only represents a completed, approved job. Preserve it for audit
+      // but hide it until the completion is approved again and reviewed anew.
+      await tx.update(reviewsTable)
+        .set({
+          isHidden: true,
+          hiddenReason: "Completion approval reopened",
+          hiddenBy: actor,
+          hiddenAt: now,
+        })
+        .where(and(
+          eq(reviewsTable.directAssignmentId, assignmentId),
+          eq(reviewsTable.reviewType, "admin_direct"),
+          eq(reviewsTable.isHidden, false),
+        ));
+
+      await tx.update(directProofTokensTable)
+        .set({ revokedAt: now, revokedBy: actor })
+        .where(and(
+          eq(directProofTokensTable.assignmentId, assignmentId),
+          isNull(directProofTokensTable.revokedAt),
+        ));
+
+      const [reopened] = await tx.update(directAssignmentsTable)
+        .set({
+          status: "provider_marked_complete",
+          adminApprovedAmount: null,
+          adminApprovedAmountReason: null,
+          adminApprovedAt: null,
+          adminApprovedBy: null,
+        })
+        .where(and(
+          eq(directAssignmentsTable.id, assignmentId),
+          eq(directAssignmentsTable.status, "admin_approved"),
+        ))
+        .returning({ id: directAssignmentsTable.id });
+
+      if (!reopened) throw new AssignmentNotReversibleError();
+
+      await tx.insert(directAssignmentAuditTable).values({
+        id: generateId(),
+        assignmentId,
+        actor,
+        actorRole: "admin",
+        action: "unapprove_completion",
+        description: `Completion approval reopened and returned to review${reason ? `: ${reason.slice(0, 300)}` : ""}`,
+      });
+    });
+  } catch (error) {
+    if (error instanceof AssignmentNotReversibleError) {
+      res.status(409).json({ error: "Only an approved, uninvoiced completion can be returned to review" });
+      return;
+    }
+    if (error instanceof InvoiceHistoryError) {
+      res.status(409).json({ error: "This completion is attached to an active or finalized invoice and cannot be unapproved" });
+      return;
+    }
+    if (error instanceof BilledFeeError) {
+      res.status(409).json({ error: "The Hasi fee for this completion has already been billed and cannot be reversed automatically" });
+      return;
+    }
+    throw error;
+  }
+
+  if (providerId) {
+    publishJobEvent({
+      directAssignmentId: assignmentId,
+      side: "provider",
+      eventKey: `direct_unapproved:${assignmentId}:${now.getTime()}`,
+      body: `The completion approval for ${assignmentNumber} has been reopened and is awaiting review.`,
+      notificationLevel: "normal",
+    }).catch(() => {});
+    notify({
+      recipientType: "provider",
+      recipientId: providerId,
+      eventKey: `direct:${assignmentId}:unapproved:${now.getTime()}`,
+      title: "Completion Review Reopened",
+      body: `${assignmentNumber} — completion approval reopened and returned to review`,
+      linkPath: `/provider/direct/${assignmentId}`,
+    }).catch(() => {});
+  }
+
+  res.json({ ok: true, status: "provider_marked_complete" });
+});
+
 // POST /api/admin/direct/assignments/:id/request-changes
 router.post("/assignments/:id/request-changes", async (req, res) => {
   const [row] = await db
@@ -3609,6 +3825,10 @@ router.post("/assignments/:id/review", async (req, res) => {
       professionalismRating: body.professionalismRating ?? null,
       reviewerAdminEmail: actor,
       editHistoryJson: JSON.stringify(editHistory),
+      isHidden: false,
+      hiddenReason: null,
+      hiddenBy: null,
+      hiddenAt: null,
     }).where(eq(reviewsTable.id, existing.id)).returning();
     await db.insert(directAssignmentAuditTable).values({
       id: generateId(), assignmentId, actor, actorRole: "admin",
