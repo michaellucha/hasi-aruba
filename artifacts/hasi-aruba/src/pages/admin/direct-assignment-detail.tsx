@@ -3194,7 +3194,7 @@ export default function AdminDirectAssignmentDetailPage() {
           <AlertDialogHeader>
             <AlertDialogTitle>Reopen this completion review?</AlertDialogTitle>
             <AlertDialogDescription>
-              This returns <strong>{data?.assignmentNumber}</strong> to <strong>Submitted for Review</strong>. Its unbilled fee, cancelled-invoice job link, and proof access will be removed. This action is blocked for active, finalized, or paid invoices.
+              This returns <strong>{data?.assignmentNumber}</strong> to <strong>Submitted for Review</strong>. Its unbilled fee, draft or cancelled-invoice job link, and proof access will be removed. This action is blocked for invoices being finalized, finalized, sent, corrected, or paid.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <div className="px-1 pb-2">

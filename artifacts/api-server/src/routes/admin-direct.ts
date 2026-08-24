@@ -2109,15 +2109,20 @@ router.post("/assignments/:id/unapprove", async (req, res) => {
           .for("update")
         : [];
 
-      // A missing invoice row, an invoice in any state other than cancelled, or
-      // an invoiced timestamp means this approval has become financial history.
+      // Drafts are editable, pre-financial workspaces. A cancellation may also
+      // be unwound. Any later invoice state is financial history and must not
+      // be rewritten by reopening a completion.
+      const reversibleInvoiceStatuses = new Set(["draft", "cancelled"]);
       if (
         eligibleJob?.invoicedAt ||
         linkedInvoices.length !== linkedInvoiceIds.size ||
-        linkedInvoices.some(invoice => invoice.status !== "cancelled")
+        linkedInvoices.some(invoice => !reversibleInvoiceStatuses.has(invoice.status))
       ) {
         throw new InvoiceHistoryError();
       }
+      const draftInvoiceIds = linkedInvoices
+        .filter(invoice => invoice.status === "draft")
+        .map(invoice => invoice.id);
 
       const feeEntries = await tx
         .select({
@@ -2140,6 +2145,24 @@ router.post("/assignments/:id/unapprove", async (req, res) => {
           .where(eq(directInvoiceJobsTable.eligibleJobId, eligibleJob.id));
         await tx.delete(directEligibleJobsTable)
           .where(eq(directEligibleJobsTable.id, eligibleJob.id));
+      }
+
+      // Draft invoices have no locked financial history. Once this job is
+      // removed, keep their displayed total accurate for the remaining jobs.
+      for (const invoiceId of draftInvoiceIds) {
+        const [draftTotal] = await tx
+          .select({
+            subtotal: sql<number>`COALESCE(SUM(${directInvoiceJobsTable.approvedAmount}), 0)`,
+          })
+          .from(directInvoiceJobsTable)
+          .where(eq(directInvoiceJobsTable.invoiceId, invoiceId));
+        const subtotal = Number(draftTotal?.subtotal ?? 0);
+        await tx.update(directInvoicesTable)
+          .set({ subtotal, taxAmount: 0, totalAmount: subtotal })
+          .where(and(
+            eq(directInvoicesTable.id, invoiceId),
+            eq(directInvoicesTable.status, "draft"),
+          ));
       }
 
       if (linkedInvoiceIds.size > 0) {
@@ -2226,7 +2249,7 @@ router.post("/assignments/:id/unapprove", async (req, res) => {
       return;
     }
     if (error instanceof InvoiceHistoryError) {
-      res.status(409).json({ error: "This completion is attached to an active or finalized invoice and cannot be unapproved" });
+      res.status(409).json({ error: "This completion is attached to an invoice that is being finalized, finalized, sent, corrected, or paid and cannot be unapproved" });
       return;
     }
     if (error instanceof BilledFeeError) {
