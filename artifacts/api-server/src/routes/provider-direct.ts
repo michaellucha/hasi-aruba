@@ -4,7 +4,7 @@
  * Additional guard: requires hasDirectApproved = true on the provider profile.
  */
 import { Router } from "express";
-import { db, directAssignmentsTable, directAssignmentInvitesTable, directAssignmentAuditTable, directAssignmentMediaTable, directClientOrganizationsTable, providerProfilesTable, directEligibleJobsTable, directInvoicesTable, directInvoiceJobsTable, invoiceSequenceTable, directAssignmentSequenceTable, providerInvoiceTemplatesTable, mediaUploadTokensTable, directLabourPriceRequestsTable, serviceCategoriesTable, directCategoriesTable, arubaAreasTable, directJobReceiptsTable, orgAccountsTable, directProofTokensTable, directInvoiceProofTokensTable, luchaPropertiesTable, jobConversationsTable, jobConversationParticipantsTable } from "@workspace/db";
+import { db, directAssignmentsTable, directAssignmentInvitesTable, directAssignmentAuditTable, directAssignmentMediaTable, directClientOrganizationsTable, directClientOrgProvidersTable, providerProfilesTable, directEligibleJobsTable, directInvoicesTable, directInvoiceJobsTable, invoiceSequenceTable, directAssignmentSequenceTable, providerInvoiceTemplatesTable, mediaUploadTokensTable, directLabourPriceRequestsTable, serviceCategoriesTable, directCategoriesTable, arubaAreasTable, directJobReceiptsTable, orgAccountsTable, directProofTokensTable, directInvoiceProofTokensTable, luchaPropertiesTable, jobConversationsTable, jobConversationParticipantsTable } from "@workspace/db";
 import { randomBytes } from "crypto";
 import { eq, desc, and, isNull, inArray, sql, or, ne, gte, lt, lte, notInArray, ilike } from "drizzle-orm";
 import { requireAuth, type AuthenticatedRequest } from "../lib/auth";
@@ -41,6 +41,18 @@ function providerId(req: AuthenticatedRequest): string {
   return req.auth.providerId ?? "";
 }
 
+async function providerHasOrganizationAccess(providerId: string, organizationId: string): Promise<boolean> {
+  const [access] = await db.select({ id: directClientOrgProvidersTable.id })
+    .from(directClientOrgProvidersTable)
+    .where(and(
+      eq(directClientOrgProvidersTable.providerId, providerId),
+      eq(directClientOrgProvidersTable.clientOrgId, organizationId),
+      eq(directClientOrgProvidersTable.enabled, true),
+    ))
+    .limit(1);
+  return !!access;
+}
+
 async function nextDirectAssignmentNumber(): Promise<string> {
   const [row] = await db
     .insert(directAssignmentSequenceTable)
@@ -73,24 +85,18 @@ router.get("/summary", async (req, res) => {
 });
 
 // ─── Provider job-creation context ────────────────────────────────────────────
-// There is no separate provider/org membership table in the Direct model.
-// Existing Direct invites and assignments are the source of truth for which
-// organizations a provider may use. Property matching is performed separately
-// so a provider never receives a complete property directory in the browser.
+// Organization access is explicitly granted by an admin. Property matching is
+// performed separately so a provider never receives a complete property directory.
 router.get("/creation-context", async (req, res) => {
   const pid = providerId(req as unknown as AuthenticatedRequest);
 
-  const acceptedAssignments = await db.select({
-    orgId: directAssignmentsTable.clientOrgId,
-    propertyId: directAssignmentsTable.luchaPropertyId,
-  })
-    .from(directAssignmentInvitesTable)
-    .innerJoin(directAssignmentsTable, eq(directAssignmentInvitesTable.assignmentId, directAssignmentsTable.id))
+  const accessibleRows = await db.select({ orgId: directClientOrgProvidersTable.clientOrgId })
+    .from(directClientOrgProvidersTable)
     .where(and(
-      eq(directAssignmentInvitesTable.providerId, pid),
-      eq(directAssignmentInvitesTable.status, "accepted"),
+      eq(directClientOrgProvidersTable.providerId, pid),
+      eq(directClientOrgProvidersTable.enabled, true),
     ));
-  const accessibleOrgIds = [...new Set(acceptedAssignments.map((row) => row.orgId))];
+  const accessibleOrgIds = [...new Set(accessibleRows.map((row) => row.orgId))];
 
   if (accessibleOrgIds.length === 0) {
     res.json({ organizations: [] });
@@ -133,16 +139,7 @@ router.get("/properties/search", async (req, res) => {
     return;
   }
 
-  const [acceptedAccess] = await db.select({ id: directAssignmentInvitesTable.id })
-    .from(directAssignmentInvitesTable)
-    .innerJoin(directAssignmentsTable, eq(directAssignmentInvitesTable.assignmentId, directAssignmentsTable.id))
-    .where(and(
-      eq(directAssignmentsTable.clientOrgId, organizationId),
-      eq(directAssignmentInvitesTable.providerId, pid),
-      eq(directAssignmentInvitesTable.status, "accepted"),
-    ))
-    .limit(1);
-  if (!acceptedAccess) {
+  if (!await providerHasOrganizationAccess(pid, organizationId)) {
     res.status(403).json({ error: "You do not have access to this organization" });
     return;
   }
@@ -250,16 +247,7 @@ router.post("/assignments/create", async (req, res) => {
     return;
   }
 
-  const [authorizedRelationship] = await db.select({ id: directAssignmentInvitesTable.id })
-    .from(directAssignmentInvitesTable)
-    .innerJoin(directAssignmentsTable, eq(directAssignmentInvitesTable.assignmentId, directAssignmentsTable.id))
-    .where(and(
-      eq(directAssignmentsTable.clientOrgId, organizationId),
-      eq(directAssignmentInvitesTable.providerId, pid),
-      eq(directAssignmentInvitesTable.status, "accepted"),
-    ))
-    .limit(1);
-  if (!authorizedRelationship) {
+  if (!await providerHasOrganizationAccess(pid, organizationId)) {
     res.status(403).json({ error: "You are not authorized to create jobs for this organization" });
     return;
   }

@@ -44,6 +44,16 @@ interface OrgProperty {
   mapLink: string | null; isActive: boolean;
 }
 
+interface OrgProvider {
+  id: string;
+  companyName: string;
+  displayName: string;
+  status: string;
+  isPaused: boolean;
+  hasDirectApproved: boolean;
+  enabled: boolean;
+}
+
 const STATUS_LABELS: Record<string, string> = {
   draft: 'Draft', invited: 'Invited', accepted: 'Accepted', declined: 'Declined',
   in_progress: 'In Progress', provider_marked_complete: 'Submitted',
@@ -67,6 +77,8 @@ export default function AdminPropertyOpsOrgDetailPage() {
   const [users, setUsers] = useState<OrgUser[]>([]);
   const [assignments, setAssignments] = useState<AssignmentSummary[]>([]);
   const [properties, setProperties] = useState<OrgProperty[]>([]);
+  const [providers, setProviders] = useState<OrgProvider[]>([]);
+  const [providerSavingId, setProviderSavingId] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
 
   // Invite user dialog
@@ -79,26 +91,51 @@ export default function AdminPropertyOpsOrgDetailPage() {
     if (!params.orgId || !token) return;
     setLoading(true);
     try {
-      const [orgRes, usersRes, assignRes, propsRes] = await Promise.all([
+      const [orgRes, usersRes, assignRes, propsRes, providersRes] = await Promise.all([
         fetch(`/api/admin/direct/client-orgs/${params.orgId}`, { headers: ah() }),
         fetch(`/api/admin/org/users?orgId=${params.orgId}`, { headers: ah() }),
         fetch(`/api/admin/direct/assignments?clientOrgId=${params.orgId}&limit=100`, { headers: ah() }),
         fetch(`/api/admin/direct/client-orgs/${params.orgId}/properties`, { headers: ah() }),
+        fetch(`/api/admin/direct/client-orgs/${params.orgId}/providers`, { headers: ah() }),
       ]);
-      const [orgData, usersData, assignData, propsData] = await Promise.all([
+      const [orgData, usersData, assignData, propsData, providersData] = await Promise.all([
         orgRes.ok ? orgRes.json() : null,
         usersRes.ok ? usersRes.json() : [],
         assignRes.ok ? assignRes.json() : [],
         propsRes.ok ? propsRes.json() : [],
+        providersRes.ok ? providersRes.json() : [],
       ]);
       if (orgData) setOrg(orgData);
       setUsers(Array.isArray(usersData) ? usersData : []);
       setAssignments(Array.isArray(assignData) ? assignData : []);
       setProperties(Array.isArray(propsData) ? propsData : []);
+      setProviders(Array.isArray(providersData) ? providersData : []);
     } catch {
       toast({ title: 'Failed to load org details', variant: 'destructive' });
     } finally {
       setLoading(false);
+    }
+  };
+
+  const handleToggleProvider = async (provider: OrgProvider) => {
+    if (!params.orgId) return;
+    setProviderSavingId(provider.id);
+    try {
+      const res = await fetch(`/api/admin/direct/client-orgs/${params.orgId}/providers/${provider.id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json', ...ah() },
+        body: JSON.stringify({ enabled: !provider.enabled }),
+      });
+      if (!res.ok) {
+        const body = await res.json().catch(() => ({})) as { error?: string };
+        throw new Error(body.error ?? 'Failed to update provider access');
+      }
+      setProviders(items => items.map(item => item.id === provider.id ? { ...item, enabled: !provider.enabled } : item));
+      toast({ title: provider.enabled ? 'Provider access disabled' : 'Provider access enabled', description: provider.companyName || provider.displayName });
+    } catch (error) {
+      toast({ title: 'Could not update provider access', description: error instanceof Error ? error.message : undefined, variant: 'destructive' });
+    } finally {
+      setProviderSavingId(null);
     }
   };
 
@@ -348,6 +385,52 @@ export default function AdminPropertyOpsOrgDetailPage() {
                     </Button>
                   </div>
                 ))}
+              </div>
+            )}
+          </CardContent>
+        </Card>
+
+        {/* ── Provider Access ── */}
+        <Card>
+          <CardHeader className="pb-3">
+            <CardTitle className="text-base flex items-center gap-2">
+              <Briefcase className="h-4 w-4 text-muted-foreground" />
+              Service Provider Access
+              <span className="text-xs font-normal text-muted-foreground ml-1">
+                ({providers.filter(provider => provider.enabled).length} enabled)
+              </span>
+            </CardTitle>
+            <p className="text-xs text-muted-foreground">
+              Enable a Hasi Direct provider to work with this organization and appear in its active Lucha provider list.
+            </p>
+          </CardHeader>
+          <CardContent>
+            {providers.length === 0 ? (
+              <p className="text-sm text-muted-foreground py-2">No approved providers are available yet.</p>
+            ) : (
+              <div className="divide-y">
+                {providers.map(provider => {
+                  const canEnable = provider.hasDirectApproved && !provider.isPaused;
+                  return (
+                    <div key={provider.id} className="py-3 flex items-center justify-between gap-3">
+                      <div className="min-w-0">
+                        <p className="text-sm font-medium truncate">{provider.companyName || 'Independent provider'}</p>
+                        <p className="text-xs text-muted-foreground truncate">Provider: {provider.displayName}</p>
+                        {!canEnable && (
+                          <p className="mt-1 text-xs text-amber-700">Approve Hasi Direct access and unpause this provider before enabling them here.</p>
+                        )}
+                      </div>
+                      <Button
+                        size="sm"
+                        variant={provider.enabled ? 'default' : 'outline'}
+                        disabled={providerSavingId === provider.id || (!canEnable && !provider.enabled)}
+                        onClick={() => handleToggleProvider(provider)}
+                      >
+                        {providerSavingId === provider.id ? <Loader2 className="h-4 w-4 animate-spin" /> : provider.enabled ? 'Enabled' : 'Enable'}
+                      </Button>
+                    </div>
+                  );
+                })}
               </div>
             )}
           </CardContent>

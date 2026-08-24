@@ -14,6 +14,31 @@ import { encryptCredential } from "./lib/credential-crypto";
 
 async function runSchemaMigrations(): Promise<void> {
   await db.execute(sql`
+    CREATE TABLE IF NOT EXISTS direct_client_org_providers (
+      id text PRIMARY KEY,
+      client_org_id text NOT NULL REFERENCES direct_client_organizations(id) ON DELETE CASCADE,
+      provider_id text NOT NULL REFERENCES provider_profiles(id) ON DELETE CASCADE,
+      enabled boolean NOT NULL DEFAULT true,
+      created_at timestamptz NOT NULL DEFAULT now(),
+      updated_at timestamptz NOT NULL DEFAULT now()
+    )
+  `);
+  await db.execute(sql`
+    CREATE UNIQUE INDEX IF NOT EXISTS direct_client_org_providers_unique
+    ON direct_client_org_providers(client_org_id, provider_id)
+  `);
+  await db.execute(sql`
+    INSERT INTO direct_client_org_providers (id, client_org_id, provider_id)
+    SELECT md5(a.client_org_id || ':' || a.assigned_provider_id),
+           a.client_org_id, a.assigned_provider_id
+    FROM direct_assignments a
+    JOIN provider_profiles p ON p.id = a.assigned_provider_id
+    WHERE a.assigned_provider_id IS NOT NULL
+      AND a.status IN ('accepted', 'in_progress', 'provider_marked_complete', 'changes_requested', 'completion_rejected', 'admin_approved', 'ready_for_invoice', 'invoiced', 'completed')
+    ON CONFLICT (client_org_id, provider_id) DO NOTHING
+  `);
+
+  await db.execute(sql`
     CREATE TABLE IF NOT EXISTS direct_categories (
       id text PRIMARY KEY,
       name text NOT NULL,

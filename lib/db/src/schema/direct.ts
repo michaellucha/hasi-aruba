@@ -53,6 +53,20 @@ export const directClientOrganizationsTable = pgTable("direct_client_organizatio
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow().$onUpdate(() => new Date()),
 });
 
+// ─── Organization/provider access ─────────────────────────────────────────────
+// Admin-managed allowlist for providers who may work with an organization.
+// Existing accepted assignments are backfilled during startup migration.
+export const directClientOrgProvidersTable = pgTable("direct_client_org_providers", {
+  id: text("id").primaryKey(),
+  clientOrgId: text("client_org_id").notNull().references(() => directClientOrganizationsTable.id, { onDelete: "cascade" }),
+  providerId: text("provider_id").notNull().references(() => providerProfilesTable.id, { onDelete: "cascade" }),
+  enabled: boolean("enabled").notNull().default(true),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow().$onUpdate(() => new Date()),
+}, (table) => ({
+  clientOrgProviderUnique: uniqueIndex("direct_client_org_providers_unique").on(table.clientOrgId, table.providerId),
+}));
+
 // ─── Assignment Sequence ─────────────────────────────────────────────────────
 
 export const directAssignmentSequenceTable = pgTable("direct_assignment_sequence", {

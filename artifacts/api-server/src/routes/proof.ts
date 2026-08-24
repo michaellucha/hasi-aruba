@@ -21,13 +21,14 @@
  *   No arbitrary path can be signed — the intersection of (a) and (b) acts as an allowlist.
  */
 import { Router, type Request, type Response } from "express";
-import { eq, and, inArray, isNotNull } from "drizzle-orm";
+import { eq, and, inArray } from "drizzle-orm";
 import {
   db,
   directProofTokensTable,
   directInvoiceProofTokensTable,
   directAssignmentsTable,
   directClientOrganizationsTable,
+  directClientOrgProvidersTable,
   directAssignmentMediaTable,
   providerProfilesTable,
   directInvoicesTable,
@@ -41,10 +42,6 @@ import {
 
 const router = Router();
 const PUBLIC_INVOICE_PROOF_STATUSES = ["finalized", "downloaded", "provider_marked_sent", "paid", "corrected"];
-const ACTIVE_LUCHA_ASSIGNMENT_STATUSES = [
-  "accepted", "in_progress", "provider_marked_complete", "changes_requested",
-  "completion_rejected",
-];
 const objectStorageService = new ObjectStorageService();
 router.use("/access", luchaProofAccessRouter);
 
@@ -165,27 +162,19 @@ async function getActiveLuchaProviders(clientOrgId: string) {
       companyName: providerProfilesTable.companyName,
       providerName: providerProfilesTable.displayName,
     })
-    .from(directAssignmentsTable)
-    .innerJoin(providerProfilesTable, eq(directAssignmentsTable.assignedProviderId, providerProfilesTable.id))
+    .from(directClientOrgProvidersTable)
+    .innerJoin(providerProfilesTable, eq(directClientOrgProvidersTable.providerId, providerProfilesTable.id))
     .where(and(
-      eq(directAssignmentsTable.clientOrgId, clientOrgId),
-      isNotNull(directAssignmentsTable.luchaPropertyId),
-      inArray(directAssignmentsTable.status, ACTIVE_LUCHA_ASSIGNMENT_STATUSES),
+      eq(directClientOrgProvidersTable.clientOrgId, clientOrgId),
+      eq(directClientOrgProvidersTable.enabled, true),
       eq(providerProfilesTable.status, "active"),
       eq(providerProfilesTable.isPaused, false),
       eq(providerProfilesTable.hasDirectApproved, true),
     ))
     .orderBy(providerProfilesTable.companyName, providerProfilesTable.displayName);
 
-  const seen = new Set<string>();
-  return rows
-    .filter(row => {
-      if (seen.has(row.id)) return false;
-      seen.add(row.id);
-      return true;
-    })
-    .map(row => ({
-      companyName: row.companyName?.trim() || row.providerName,
+  return rows.map(row => ({
+      companyName: row.companyName.trim() || null,
       providerName: row.providerName,
     }));
 }

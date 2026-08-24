@@ -3,7 +3,7 @@
  * Mounted at /api/admin/direct (inside the admin router which already guards admin/staff)
  */
 import { Router } from "express";
-import { db, directClientOrganizationsTable, directAssignmentsTable, directAssignmentInvitesTable, directAssignmentAuditTable, directAssignmentSequenceTable, directAssignmentMediaTable, providerProfilesTable, providerAccountsTable, providerFeeEntriesTable, pricingTiersTable, platformSettingsTable, directEligibleJobsTable, directInvoicesTable, directInvoiceJobsTable, providerInvoiceTemplatesTable, reviewsTable, directLabourPriceRequestsTable, directJobReceiptsTable, mediaUploadTokensTable, serviceCategoriesTable, directCategoriesTable, luchaPropertiesTable, jobPropertyAccessGrantsTable, directProofTokensTable, directInvoiceProofTokensTable } from "@workspace/db";
+import { db, directClientOrganizationsTable, directClientOrgProvidersTable, directAssignmentsTable, directAssignmentInvitesTable, directAssignmentAuditTable, directAssignmentSequenceTable, directAssignmentMediaTable, providerProfilesTable, providerAccountsTable, providerFeeEntriesTable, pricingTiersTable, platformSettingsTable, directEligibleJobsTable, directInvoicesTable, directInvoiceJobsTable, providerInvoiceTemplatesTable, reviewsTable, directLabourPriceRequestsTable, directJobReceiptsTable, mediaUploadTokensTable, serviceCategoriesTable, directCategoriesTable, luchaPropertiesTable, jobPropertyAccessGrantsTable, directProofTokensTable, directInvoiceProofTokensTable } from "@workspace/db";
 import { eq, desc, and, inArray, not, sql, isNull, count, avg, sum, ne, gte, lt, lte, notInArray } from "drizzle-orm";
 import { ObjectStorageService, ObjectNotFoundError } from "../lib/objectStorage";
 import { generateProofOfWorkPdf, generateInvoicePdf, generateWorkReportPdf } from "../lib/directInvoicePdf";
@@ -179,6 +179,91 @@ router.get("/client-orgs/:id/properties", async (req, res) => {
   });
 
   res.json(properties);
+});
+
+// GET /api/admin/direct/client-orgs/:id/providers
+// Lists active providers and whether they are enabled to work with this organization.
+router.get("/client-orgs/:id/providers", async (req, res) => {
+  const orgId = req.params.id;
+  const [org] = await db.select({ id: directClientOrganizationsTable.id })
+    .from(directClientOrganizationsTable)
+    .where(eq(directClientOrganizationsTable.id, orgId))
+    .limit(1);
+  if (!org) { res.status(404).json({ error: "Not found" }); return; }
+
+  const providers = await db.select({
+    id: providerProfilesTable.id,
+    companyName: providerProfilesTable.companyName,
+    displayName: providerProfilesTable.displayName,
+    status: providerProfilesTable.status,
+    isPaused: providerProfilesTable.isPaused,
+    hasDirectApproved: providerProfilesTable.hasDirectApproved,
+    enabled: directClientOrgProvidersTable.enabled,
+  })
+    .from(providerProfilesTable)
+    .leftJoin(
+      directClientOrgProvidersTable,
+      and(
+        eq(directClientOrgProvidersTable.providerId, providerProfilesTable.id),
+        eq(directClientOrgProvidersTable.clientOrgId, orgId),
+      ),
+    )
+    .where(eq(providerProfilesTable.status, "active"))
+    .orderBy(providerProfilesTable.companyName, providerProfilesTable.displayName);
+
+  res.json(providers.map(provider => ({
+    ...provider,
+    enabled: provider.enabled === true,
+  })));
+});
+
+// PATCH /api/admin/direct/client-orgs/:id/providers/:providerId
+router.patch("/client-orgs/:id/providers/:providerId", async (req, res) => {
+  const { enabled } = req.body as { enabled?: boolean };
+  if (typeof enabled !== "boolean") { res.status(400).json({ error: "enabled must be a boolean" }); return; }
+
+  const [[org], [provider]] = await Promise.all([
+    db.select({ id: directClientOrganizationsTable.id, name: directClientOrganizationsTable.name })
+      .from(directClientOrganizationsTable)
+      .where(eq(directClientOrganizationsTable.id, req.params.id))
+      .limit(1),
+    db.select({
+      id: providerProfilesTable.id,
+      displayName: providerProfilesTable.displayName,
+      status: providerProfilesTable.status,
+      isPaused: providerProfilesTable.isPaused,
+      hasDirectApproved: providerProfilesTable.hasDirectApproved,
+    })
+      .from(providerProfilesTable)
+      .where(eq(providerProfilesTable.id, req.params.providerId))
+      .limit(1),
+  ]);
+  if (!org) { res.status(404).json({ error: "Organization not found" }); return; }
+  if (!provider) { res.status(404).json({ error: "Provider not found" }); return; }
+  if (enabled && (provider.status !== "active" || provider.isPaused || !provider.hasDirectApproved)) {
+    res.status(400).json({ error: "Provider must be active, unpaused, and approved for Hasi Direct before organization access can be enabled" });
+    return;
+  }
+
+  await db.insert(directClientOrgProvidersTable).values({
+    id: generateId(),
+    clientOrgId: org.id,
+    providerId: provider.id,
+    enabled,
+  }).onConflictDoUpdate({
+    target: [directClientOrgProvidersTable.clientOrgId, directClientOrgProvidersTable.providerId],
+    set: { enabled, updatedAt: new Date() },
+  });
+
+  await logAudit({
+    actor: actorEmail(req),
+    actorRole: "admin",
+    action: enabled ? "grant_org_provider_access" : "revoke_org_provider_access",
+    entityType: "direct_client_org",
+    entityId: org.id,
+    description: `${enabled ? "Enabled" : "Disabled"} ${provider.displayName} for ${org.name}`,
+  });
+  res.json({ enabled });
 });
 
 // PATCH /api/admin/direct/client-orgs/:id

@@ -11,3 +11,4 @@
 - [Direct invoice paid-job protection](direct-invoice-paid-job-protection.md) — paid Direct invoice jobs are permanent history and must be excluded from future invoice drafts
 - [Direct invoice QR proof links](direct-invoice-qr-proof-links.md) — each work has its own proof QR; invoices also carry a revocable combined-proof QR
 - [Lucha private proof access](lucha-private-proof-access.md) — Lucha proof links require verified employee sessions; mixed invoices never expose combined work reports
+- [Organization provider access](organization-provider-access.md) — organization-level provider enablement is the source of truth for provider workspace access and protected Lucha rosters
