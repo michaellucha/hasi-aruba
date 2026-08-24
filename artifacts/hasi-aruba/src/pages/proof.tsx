@@ -9,7 +9,7 @@ import { useEffect, useState, useCallback, useMemo } from 'react';
 import {
   PlayCircle, AlertCircle, ShieldOff, CalendarDays, Building2, Hash,
   Download, X, ImageIcon, ChevronLeft, ChevronRight, UserCheck, FileText,
-  Wrench, HardHat, Home, ArrowRight,
+  Wrench, HardHat, Home, ArrowRight, Users,
 } from 'lucide-react';
 import { useAuth } from '@/contexts/auth-context';
 
@@ -18,6 +18,11 @@ import { useAuth } from '@/contexts/auth-context';
 interface ProofMedia {
   label: string;
   proxyUrl: string;
+}
+
+interface ActiveProvider {
+  companyName: string;
+  providerName: string;
 }
 
 interface ProofData {
@@ -29,6 +34,8 @@ interface ProofData {
   serviceDate: string | null;
   orgName: string | null;
   providerName: string | null;
+  providerCompanyName: string | null;
+  activeProviders: ActiveProvider[];
   pdfProxyUrl: string | null;
   beforePhotos: ProofMedia[];
   afterPhotos: ProofMedia[];
@@ -41,6 +48,8 @@ interface InvoiceProofJob {
   title: string | null;
   completionDescription: string | null;
   serviceDate: string | null;
+  providerName: string | null;
+  providerCompanyName: string | null;
   proofUrl: string | null;
   beforePhotos: ProofMedia[];
   afterPhotos: ProofMedia[];
@@ -51,7 +60,9 @@ interface InvoiceProofData {
   invoiceNumber: string | null;
   invoiceDate: string | null;
   providerName: string | null;
+  providerCompanyName: string | null;
   clientOrgName: string | null;
+  activeProviders: ActiveProvider[];
   pdfProxyUrl: string | null;
   jobs: InvoiceProofJob[];
 }
@@ -255,6 +266,43 @@ function PhotoGrid({
   );
 }
 
+function ActiveLuchaProviders({ providers }: { providers: ActiveProvider[] }) {
+  if (providers.length === 0) return null;
+
+  return (
+    <section className="rounded-xl border border-cyan-100 bg-cyan-50/50 p-4 shadow-sm">
+      <div className="flex gap-3">
+        <div className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-cyan-100 text-cyan-700">
+          <Users className="h-5 w-5" />
+        </div>
+        <div className="min-w-0 flex-1">
+          <h2 className="text-sm font-semibold text-slate-900">Active Lucha service providers</h2>
+          <p className="mt-1 text-xs leading-relaxed text-slate-600">
+            These providers are currently active on Lucha work. Hasi coordinates requests; independent providers perform their own services.
+          </p>
+        </div>
+      </div>
+      <ul className="mt-3 space-y-2">
+        {providers.map((provider, index) => {
+          const hasSeparateProviderName = provider.providerName.trim().toLowerCase() !== provider.companyName.trim().toLowerCase();
+          return (
+            <li key={`${provider.companyName}-${provider.providerName}-${index}`} className="flex items-center gap-3 rounded-lg border border-white bg-white px-3 py-2.5">
+              <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-slate-100 text-xs font-bold text-slate-600">
+                {provider.companyName.slice(0, 1).toUpperCase()}
+              </div>
+              <div className="min-w-0">
+                <p className="truncate text-sm font-medium text-slate-900">{provider.companyName}</p>
+                {hasSeparateProviderName && <p className="truncate text-xs text-slate-500">Provider: {provider.providerName}</p>}
+              </div>
+              <span className="ml-auto shrink-0 rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-semibold text-emerald-700">Active</span>
+            </li>
+          );
+        })}
+      </ul>
+    </section>
+  );
+}
+
 function LuchaAccessGate({ onVerified }: { onVerified: () => void }) {
   const [email, setEmail] = useState('');
   const [code, setCode] = useState('');
@@ -356,7 +404,7 @@ export default function ProofPage() {
 
   const loadProof = useCallback(() => {
     const token = params.token;
-    if (!token) { setError('Invalid link'); setLoading(false); return; }
+    if (!token || !/^[0-9a-f]{64}$/i.test(token)) { setError('Invalid link'); setLoading(false); return; }
     setLoading(true);
     setNeedsAccess(false);
     fetch(`/api/proof/${token}`, proofRequest)
@@ -371,9 +419,11 @@ export default function ProofPage() {
         // Normalize: older API responses may not have the photo arrays
         setData({
           ...d,
+          providerCompanyName: d.providerCompanyName ?? d.providerName ?? null,
           beforePhotos: d.beforePhotos ?? [],
           afterPhotos: d.afterPhotos ?? [],
           videos: d.videos ?? [],
+          activeProviders: d.activeProviders ?? [],
         });
       })
       .catch(() => setError('Failed to load proof'))
@@ -435,6 +485,8 @@ export default function ProofPage() {
   }
 
   const hasAfterContent = data.afterPhotos.length > 0 || data.videos.length > 0;
+  const hasSeparateProviderName = !!data.providerName
+    && data.providerName.trim().toLowerCase() !== (data.providerCompanyName ?? '').trim().toLowerCase();
 
   return (
     <div className="min-h-screen bg-gray-50 py-8 px-4">
@@ -474,10 +526,16 @@ export default function ProofPage() {
                 <span className="text-gray-700"><span className="font-medium">Organization:</span> {data.orgName}</span>
               </div>
             )}
-            {data.providerName && (
+            {data.providerCompanyName && (
               <div className="flex items-center gap-2 text-sm">
                 <UserCheck className="h-4 w-4 text-gray-400 shrink-0" />
-                <span className="text-gray-700"><span className="font-medium">Provider:</span> {data.providerName}</span>
+                <span className="text-gray-700"><span className="font-medium">Service provider:</span> {data.providerCompanyName}</span>
+              </div>
+            )}
+            {hasSeparateProviderName && (
+              <div className="flex items-center gap-2 text-sm">
+                <UserCheck className="h-4 w-4 text-gray-400 shrink-0" />
+                <span className="text-gray-700"><span className="font-medium">Completed by:</span> {data.providerName}</span>
               </div>
             )}
             {data.serviceDate && (
@@ -645,6 +703,8 @@ export default function ProofPage() {
           </div>
         </div>
 
+        <ActiveLuchaProviders providers={data.activeProviders} />
+
       </div>
     </div>
   );
@@ -670,7 +730,7 @@ export function InvoiceProofPage() {
 
   const loadProof = useCallback(() => {
     const token = params.token;
-    if (!token) { setError('Invalid link'); setLoading(false); return; }
+    if (!token || !/^[0-9a-f]{64}$/i.test(token)) { setError('Invalid link'); setLoading(false); return; }
     setLoading(true);
     setNeedsAccess(false);
     setError(null);
@@ -693,10 +753,12 @@ export function InvoiceProofPage() {
           ...result,
           jobs: (result.jobs ?? []).map(job => ({
             ...job,
+            providerCompanyName: job.providerCompanyName ?? job.providerName ?? null,
             beforePhotos: job.beforePhotos ?? [],
             afterPhotos: job.afterPhotos ?? [],
             videos: job.videos ?? [],
           })),
+          activeProviders: result.activeProviders ?? [],
         });
       })
       .catch(() => setError('Failed to load proof'))
@@ -747,7 +809,7 @@ export function InvoiceProofPage() {
         <div className="bg-white rounded-xl shadow-sm border p-5 space-y-3">
           <h1 className="text-lg font-bold text-gray-900">Invoice {data.invoiceNumber ?? 'work proof'}</h1>
           <div className="space-y-2 text-sm text-gray-700">
-            {data.providerName && <div className="flex items-center gap-2"><UserCheck className="h-4 w-4 text-gray-400 shrink-0" /><span><span className="font-medium">Provider:</span> {data.providerName}</span></div>}
+            {data.providerCompanyName && <div className="flex items-center gap-2"><UserCheck className="h-4 w-4 text-gray-400 shrink-0" /><span><span className="font-medium">Invoice provider:</span> {data.providerCompanyName}</span></div>}
             {data.clientOrgName && <div className="flex items-center gap-2"><Building2 className="h-4 w-4 text-gray-400 shrink-0" /><span><span className="font-medium">Organization:</span> {data.clientOrgName}</span></div>}
             {data.invoiceDate && <div className="flex items-center gap-2"><CalendarDays className="h-4 w-4 text-gray-400 shrink-0" /><span><span className="font-medium">Invoice date:</span> {data.invoiceDate}</span></div>}
           </div>
@@ -769,6 +831,8 @@ export function InvoiceProofPage() {
                   <h2 className="font-semibold text-gray-900">{job.title ?? 'Job completion record'}</h2>
                   <p className="mt-1 text-sm text-gray-600">{job.assignmentNumber} · {job.propertyName}</p>
                   {job.serviceDate && <p className="mt-0.5 text-xs text-gray-500">Completed {job.serviceDate}</p>}
+                   {job.providerCompanyName && <p className="mt-1.5 text-xs font-medium text-slate-700">Service provider: {job.providerCompanyName}</p>}
+                   {job.providerName && job.providerName.trim().toLowerCase() !== (job.providerCompanyName ?? '').trim().toLowerCase() && <p className="mt-0.5 text-xs text-slate-500">Completed by: {job.providerName}</p>}
                 </div>
                 {job.proofUrl && <a href={job.proofUrl} className="shrink-0 inline-flex items-center gap-1 text-xs font-medium text-blue-700" target="_blank" rel="noreferrer">Open job <ArrowRight className="h-3.5 w-3.5" /></a>}
               </div>
@@ -788,6 +852,7 @@ export function InvoiceProofPage() {
             </section>
           );
         })}
+        <ActiveLuchaProviders providers={data.activeProviders} />
       </div>
     </div>
   );

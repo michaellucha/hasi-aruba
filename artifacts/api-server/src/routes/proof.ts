@@ -21,7 +21,7 @@
  *   No arbitrary path can be signed — the intersection of (a) and (b) acts as an allowlist.
  */
 import { Router, type Request, type Response } from "express";
-import { eq, and, inArray } from "drizzle-orm";
+import { eq, and, inArray, isNotNull } from "drizzle-orm";
 import {
   db,
   directProofTokensTable,
@@ -41,6 +41,10 @@ import {
 
 const router = Router();
 const PUBLIC_INVOICE_PROOF_STATUSES = ["finalized", "downloaded", "provider_marked_sent", "paid", "corrected"];
+const ACTIVE_LUCHA_ASSIGNMENT_STATUSES = [
+  "accepted", "in_progress", "provider_marked_complete", "changes_requested",
+  "completion_rejected",
+];
 const objectStorageService = new ObjectStorageService();
 router.use("/access", luchaProofAccessRouter);
 
@@ -154,6 +158,38 @@ function proofMedia(token: string, section: "before" | "after" | "video", count:
   }));
 }
 
+async function getActiveLuchaProviders(clientOrgId: string) {
+  const rows = await db
+    .select({
+      id: providerProfilesTable.id,
+      companyName: providerProfilesTable.companyName,
+      providerName: providerProfilesTable.displayName,
+    })
+    .from(directAssignmentsTable)
+    .innerJoin(providerProfilesTable, eq(directAssignmentsTable.assignedProviderId, providerProfilesTable.id))
+    .where(and(
+      eq(directAssignmentsTable.clientOrgId, clientOrgId),
+      isNotNull(directAssignmentsTable.luchaPropertyId),
+      inArray(directAssignmentsTable.status, ACTIVE_LUCHA_ASSIGNMENT_STATUSES),
+      eq(providerProfilesTable.status, "active"),
+      eq(providerProfilesTable.isPaused, false),
+      eq(providerProfilesTable.hasDirectApproved, true),
+    ))
+    .orderBy(providerProfilesTable.companyName, providerProfilesTable.displayName);
+
+  const seen = new Set<string>();
+  return rows
+    .filter(row => {
+      if (seen.has(row.id)) return false;
+      seen.add(row.id);
+      return true;
+    })
+    .map(row => ({
+      companyName: row.companyName?.trim() || row.providerName,
+      providerName: row.providerName,
+    }));
+}
+
 async function authorizeInvoiceProof(
   req: Request,
   res: Response,
@@ -205,7 +241,9 @@ router.get("/invoice/:token", async (req, res) => {
       proofOfWorkPdfStorageKey: directInvoicesTable.proofOfWorkPdfStorageKey,
       status: directInvoicesTable.status,
       providerName: providerProfilesTable.displayName,
+      providerCompanyName: providerProfilesTable.companyName,
       clientOrgName: directClientOrganizationsTable.name,
+      clientOrgId: directInvoicesTable.clientOrgId,
     })
     .from(directInvoicesTable)
     .leftJoin(providerProfilesTable, eq(directInvoicesTable.providerId, providerProfilesTable.id))
@@ -213,7 +251,6 @@ router.get("/invoice/:token", async (req, res) => {
     .where(eq(directInvoicesTable.id, tokenRow.invoiceId))
     .limit(1);
   if (!invoice || !PUBLIC_INVOICE_PROOF_STATUSES.includes(invoice.status)) { res.status(404).json({ error: "Proof not found" }); return; }
-
   const jobs = await db
     .select({
       assignmentId: directAssignmentsTable.id,
@@ -224,14 +261,21 @@ router.get("/invoice/:token", async (req, res) => {
       completionDate: directAssignmentsTable.completionDate,
       mediaJson: directAssignmentsTable.mediaJson,
       completionImagesJson: directAssignmentsTable.completionImagesJson,
+      providerName: providerProfilesTable.displayName,
+      providerCompanyName: providerProfilesTable.companyName,
+      luchaPropertyId: directAssignmentsTable.luchaPropertyId,
       assignmentProofToken: directProofTokensTable.token,
       assignmentProofRevokedAt: directProofTokensTable.revokedAt,
     })
     .from(directInvoiceJobsTable)
     .innerJoin(directAssignmentsTable, eq(directInvoiceJobsTable.assignmentId, directAssignmentsTable.id))
+    .leftJoin(providerProfilesTable, eq(directAssignmentsTable.assignedProviderId, providerProfilesTable.id))
     .leftJoin(directProofTokensTable, eq(directProofTokensTable.assignmentId, directAssignmentsTable.id))
     .where(eq(directInvoiceJobsTable.invoiceId, tokenRow.invoiceId))
     .orderBy(directInvoiceJobsTable.createdAt);
+  const activeProviders = jobs.some(job => !!job.luchaPropertyId)
+    ? await getActiveLuchaProviders(invoice.clientOrgId)
+    : [];
 
   const serializedJobs = await Promise.all(jobs.map(async job => {
     const activeToken = job.assignmentProofToken && !job.assignmentProofRevokedAt
@@ -251,6 +295,8 @@ router.get("/invoice/:token", async (req, res) => {
       title: job.title ?? null,
       completionDescription: job.completionDescription ?? null,
       serviceDate: job.completionDate ?? null,
+      providerName: job.providerName ?? null,
+      providerCompanyName: job.providerCompanyName?.trim() || job.providerName || null,
       proofUrl: activeToken ? `/proof/${activeToken}` : null,
       beforePhotos: activeToken ? proofMedia(activeToken, "before", before.length) : [],
       afterPhotos: activeToken ? proofMedia(activeToken, "after", after.length) : [],
@@ -262,7 +308,9 @@ router.get("/invoice/:token", async (req, res) => {
     invoiceNumber: invoice.invoiceNumber ?? null,
     invoiceDate: invoice.invoiceDate ?? null,
     providerName: invoice.providerName ?? null,
+    providerCompanyName: invoice.providerCompanyName?.trim() || invoice.providerName || null,
     clientOrgName: invoice.clientOrgName ?? null,
+    activeProviders,
     pdfProxyUrl: invoice.proofOfWorkPdfStorageKey ? `/api/proof/invoice/${encodeURIComponent(token)}/pdf` : null,
     jobs: serializedJobs,
   });
@@ -335,6 +383,8 @@ router.get("/:token", async (req, res) => {
       completionImagesJson: directAssignmentsTable.completionImagesJson,
       orgName: directClientOrganizationsTable.name,
       providerDisplayName: providerProfilesTable.displayName,
+      providerCompanyName: providerProfilesTable.companyName,
+      clientOrgId: directAssignmentsTable.clientOrgId,
     })
     .from(directAssignmentsTable)
     .leftJoin(
@@ -349,6 +399,9 @@ router.get("/:token", async (req, res) => {
     .limit(1);
 
   if (!row) { res.status(404).json({ error: "Proof not found" }); return; }
+  const activeProviders = accessAssignment.luchaPropertyId
+    ? await getActiveLuchaProviders(row.clientOrgId)
+    : [];
 
   // Check whether a proof-of-work PDF exists for this assignment's invoice.
   // Wrapped in try/catch: a query failure must never crash the proof page — the
@@ -403,6 +456,8 @@ router.get("/:token", async (req, res) => {
     serviceDate: row.completionDate ?? null,
     orgName: row.orgName ?? null,
     providerName: row.providerDisplayName ?? null,
+    providerCompanyName: row.providerCompanyName?.trim() || row.providerDisplayName || null,
+    activeProviders,
     pdfProxyUrl: hasPdf ? `/api/proof/${enc(token)}/pdf` : null,
     beforePhotos,
     afterPhotos,
