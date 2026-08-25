@@ -1603,6 +1603,12 @@ export async function runSeed(): Promise<void> {
   `);
   logger.info("Schema migration applied: direct_invoices.invoice_type column");
 
+  // Migration: retain exact selected invoice period boundaries. Existing invoices
+  // remain untouched; their review page falls back to their YYYY-MM billing label.
+  await db.execute(sql`ALTER TABLE direct_invoices ADD COLUMN IF NOT EXISTS period_start_date text`);
+  await db.execute(sql`ALTER TABLE direct_invoices ADD COLUMN IF NOT EXISTS period_end_date text`);
+  logger.info("Schema migration applied: direct_invoices period boundary columns");
+
   // Migration: direct_job_receipts table
   // Receipt images and PDFs uploaded by providers for Hasi Direct jobs.
   // invoiceId is set at invoice finalization to lock receipts from deletion.

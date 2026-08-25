@@ -242,6 +242,11 @@ export const directInvoicesTable = pgTable("direct_invoices", {
   clientOrgId: text("client_org_id").notNull().references(() => directClientOrganizationsTable.id),
   invoiceNumber: text("invoice_number"),             // null until finalized
   billingPeriod: text("billing_period"),             // YYYY-MM, user-supplied
+  // Exact inclusive service-date bounds selected when the draft was created.
+  // Kept separately from the YYYY-MM display label so review diagnostics can
+  // explain why a job is in or out of an invoice.
+  periodStartDate: text("period_start_date"),
+  periodEndDate: text("period_end_date"),
   // status lifecycle: draft → finalizing (transient) → finalized → downloaded
   //                  → provider_marked_sent → paid | corrected | cancelled
   status: text("status").notNull().default("draft"),

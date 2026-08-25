@@ -50,6 +50,8 @@ interface InvoiceDetail {
   id: string;
   invoiceNumber: string | null;
   billingPeriod: string | null;
+  periodStartDate: string | null;
+  periodEndDate: string | null;
   invoiceDate: string | null;
   status: string;
   invoiceType: string;
@@ -70,6 +72,39 @@ interface InvoiceDetail {
   providerName: string | null;
   clientOrg: ClientOrg | null;
   jobs: InvoiceJob[];
+}
+
+interface InvoiceCoverageLine {
+  eligibleJobId: string;
+  assignmentId: string;
+  assignmentNumber: string | null;
+  propertyName: string | null;
+  completionDate: string | null;
+  assignmentStatus: string | null;
+  reason?: string;
+  approvedAmount: number;
+  labourAmount: number;
+  breakdownMaterialsAmount: number;
+  receiptsAmount: number;
+  materialsAmount: number;
+  totalAmount: number;
+}
+
+interface InvoiceCoverageTotals {
+  approvedAmount: number;
+  labourAmount: number;
+  breakdownMaterialsAmount: number;
+  receiptsAmount: number;
+  materialsAmount: number;
+  totalAmount: number;
+}
+
+interface InvoiceCoverage {
+  invoiceId: string;
+  period: { fromDate: string | null; toDate: string | null };
+  included: InvoiceCoverageLine[];
+  excluded: InvoiceCoverageLine[];
+  totals: { included: InvoiceCoverageTotals; excluded: InvoiceCoverageTotals };
 }
 
 // ─── Constants ────────────────────────────────────────────────────────────────
@@ -468,6 +503,57 @@ function FinalizeButton({ invoiceId, onDone }: { invoiceId: string; onDone: () =
   );
 }
 
+function CoverageTable({
+  rows,
+  currency,
+  showReason = false,
+}: {
+  rows: InvoiceCoverageLine[];
+  currency: string;
+  showReason?: boolean;
+}) {
+  if (rows.length === 0) {
+    return <p className="px-4 py-5 text-sm text-muted-foreground">No jobs in this group.</p>;
+  }
+
+  return (
+    <div className="overflow-x-auto">
+      <table className="w-full min-w-[700px] text-sm">
+        <thead>
+          <tr className="border-b bg-muted/30">
+            <th className="px-4 py-2 text-left font-medium text-muted-foreground">Assignment</th>
+            <th className="px-4 py-2 text-left font-medium text-muted-foreground">Property</th>
+            <th className="px-4 py-2 text-left font-medium text-muted-foreground">Service date</th>
+            <th className="px-4 py-2 text-right font-medium text-muted-foreground">Labour</th>
+            <th className="px-4 py-2 text-right font-medium text-muted-foreground">Materials</th>
+            <th className="px-4 py-2 text-right font-medium text-muted-foreground">Receipts</th>
+            <th className="px-4 py-2 text-right font-medium text-muted-foreground">Total</th>
+            {showReason && <th className="px-4 py-2 text-left font-medium text-muted-foreground">Reason</th>}
+          </tr>
+        </thead>
+        <tbody className="divide-y">
+          {rows.map(row => (
+            <tr key={row.eligibleJobId} className="hover:bg-muted/10">
+              <td className="px-4 py-2.5">
+                {row.assignmentNumber
+                  ? <code className="text-xs bg-muted px-1.5 py-0.5 rounded whitespace-nowrap">{row.assignmentNumber}</code>
+                  : <span className="text-muted-foreground">—</span>}
+              </td>
+              <td className="px-4 py-2.5 max-w-[150px] truncate" title={row.propertyName ?? undefined}>{row.propertyName ?? '—'}</td>
+              <td className="px-4 py-2.5 whitespace-nowrap text-muted-foreground">{row.completionDate ?? '—'}</td>
+              <td className="px-4 py-2.5 text-right tabular-nums whitespace-nowrap">{currency} {row.labourAmount.toFixed(2)}</td>
+              <td className="px-4 py-2.5 text-right tabular-nums whitespace-nowrap">{currency} {row.breakdownMaterialsAmount.toFixed(2)}</td>
+              <td className="px-4 py-2.5 text-right tabular-nums whitespace-nowrap">{currency} {row.receiptsAmount.toFixed(2)}</td>
+              <td className="px-4 py-2.5 text-right font-semibold tabular-nums whitespace-nowrap">{currency} {row.totalAmount.toFixed(2)}</td>
+              {showReason && <td className="px-4 py-2.5 text-muted-foreground">{row.reason}</td>}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
 // ─── Page ─────────────────────────────────────────────────────────────────────
 
 export default function AdminDirectInvoiceDetailPage() {
@@ -478,14 +564,23 @@ export default function AdminDirectInvoiceDetailPage() {
   const [data, setData] = useState<InvoiceDetail | null>(null);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
+  const [coverage, setCoverage] = useState<InvoiceCoverage | null>(null);
+  const [coverageError, setCoverageError] = useState<string | null>(null);
 
   const load = async () => {
     setLoading(true);
     setLoadError(null);
+    setCoverage(null);
+    setCoverageError(null);
     try {
-      const response = await fetchWithTimeout(`/api/admin/direct/invoices/${params.id}`, {
-        headers: { Authorization: `Bearer ${token}` },
-      }, INVOICE_LOAD_TIMEOUT_MS);
+      const [response, coverageResponse] = await Promise.all([
+        fetchWithTimeout(`/api/admin/direct/invoices/${params.id}`, {
+          headers: { Authorization: `Bearer ${token}` },
+        }, INVOICE_LOAD_TIMEOUT_MS),
+        fetchWithTimeout(`/api/admin/direct/invoices/${params.id}/coverage`, {
+          headers: { Authorization: `Bearer ${token}` },
+        }, INVOICE_LOAD_TIMEOUT_MS),
+      ]);
       if (!response.ok) {
         const body = await response.json().catch(() => ({})) as { error?: string };
         throw new Error(body.error ?? (response.status === 404
@@ -493,6 +588,11 @@ export default function AdminDirectInvoiceDetailPage() {
           : 'Could not load this invoice.'));
       }
       setData(await response.json() as InvoiceDetail);
+      if (coverageResponse.ok) {
+        setCoverage(await coverageResponse.json() as InvoiceCoverage);
+      } else {
+        setCoverageError('The job comparison could not be loaded. The invoice itself is still available.');
+      }
     } catch (error) {
       setData(null);
       setLoadError(error instanceof Error ? error.message : 'Could not load this invoice.');
@@ -510,6 +610,7 @@ export default function AdminDirectInvoiceDetailPage() {
   const canRegenerate = data && REGENERABLE_STATUSES.includes(data.status);
   const hasPdf = data?.pdfStorageKey;
   const hasProof = data?.proofOfWorkPdfStorageKey;
+  const displayedTotal = coverage?.totals.included.totalAmount ?? data?.totalAmount ?? 0;
 
   return (
     <AdminLayout>
@@ -566,7 +667,7 @@ export default function AdminDirectInvoiceDetailPage() {
                     )}
                   </div>
                   <div className="text-right">
-                    <div className="text-2xl font-bold tabular-nums">{currency} {data.totalAmount.toFixed(2)}</div>
+                    <div className="text-2xl font-bold tabular-nums">{currency} {displayedTotal.toFixed(2)}</div>
                     {data.taxAmount > 0 && (
                       <div className="text-xs text-muted-foreground">
                         Subtotal {currency} {data.subtotal.toFixed(2)} + Tax {currency} {data.taxAmount.toFixed(2)}
@@ -625,6 +726,71 @@ export default function AdminDirectInvoiceDetailPage() {
                     </div>
                   </div>
                   {canMarkPaid && <MarkPaidButton invoiceId={data.id} onPaid={load} />}
+                </CardContent>
+              </Card>
+            )}
+
+            {/* ── Reconciliation review ── */}
+            {coverage && (
+              <Card className="border-primary/20">
+                <CardHeader className="pb-3">
+                  <CardTitle className="text-base flex items-center gap-2">
+                    <Receipt className="h-4 w-4" />
+                    Invoice Reconciliation
+                  </CardTitle>
+                  <p className="text-sm text-muted-foreground">
+                    {coverage.period.fromDate && coverage.period.toDate
+                      ? <>Inclusive service-date period: <span className="font-medium text-foreground">{coverage.period.fromDate} to {coverage.period.toDate}</span></>
+                      : 'No service-date period was stored for this invoice.'}
+                  </p>
+                </CardHeader>
+                <CardContent className="space-y-5">
+                  <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+                    <div className="rounded-lg bg-muted/50 p-3">
+                      <p className="text-xs text-muted-foreground">Approved work</p>
+                      <p className="mt-1 font-semibold tabular-nums">{currency} {coverage.totals.included.approvedAmount.toFixed(2)}</p>
+                    </div>
+                    <div className="rounded-lg bg-muted/50 p-3">
+                      <p className="text-xs text-muted-foreground">Labour</p>
+                      <p className="mt-1 font-semibold tabular-nums">{currency} {coverage.totals.included.labourAmount.toFixed(2)}</p>
+                    </div>
+                    <div className="rounded-lg bg-muted/50 p-3">
+                      <p className="text-xs text-muted-foreground">Completion materials</p>
+                      <p className="mt-1 font-semibold tabular-nums">{currency} {coverage.totals.included.breakdownMaterialsAmount.toFixed(2)}</p>
+                    </div>
+                    <div className="rounded-lg bg-primary/10 p-3">
+                      <p className="text-xs text-muted-foreground">Receipts · Total</p>
+                      <p className="mt-1 font-semibold tabular-nums">{currency} {coverage.totals.included.receiptsAmount.toFixed(2)} · {currency} {coverage.totals.included.totalAmount.toFixed(2)}</p>
+                    </div>
+                  </div>
+
+                  <div className="rounded-lg border">
+                    <div className="flex items-center justify-between gap-3 border-b px-4 py-3">
+                      <p className="text-sm font-semibold">Included work ({coverage.included.length})</p>
+                      <p className="text-sm font-semibold tabular-nums">{currency} {coverage.totals.included.totalAmount.toFixed(2)}</p>
+                    </div>
+                    <CoverageTable rows={coverage.included} currency={currency} />
+                  </div>
+
+                  <div className="rounded-lg border">
+                    <div className="flex items-center justify-between gap-3 border-b px-4 py-3">
+                      <div>
+                        <p className="text-sm font-semibold">Excluded work ({coverage.excluded.length})</p>
+                        <p className="text-xs text-muted-foreground">Shown for review only; excluded work is not billed here.</p>
+                      </div>
+                      <p className="text-sm font-semibold tabular-nums">{currency} {coverage.totals.excluded.totalAmount.toFixed(2)}</p>
+                    </div>
+                    <CoverageTable rows={coverage.excluded} currency={currency} showReason />
+                  </div>
+                </CardContent>
+              </Card>
+            )}
+
+            {coverageError && (
+              <Card className="border-amber-200 bg-amber-50/50">
+                <CardContent className="flex items-center gap-3 py-4 text-sm text-amber-950">
+                  <AlertCircle className="h-4 w-4 shrink-0" />
+                  {coverageError}
                 </CardContent>
               </Card>
             )}

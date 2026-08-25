@@ -32,6 +32,14 @@ import { sendEmail, directAssignmentInviteEmail, directChangesRequestedEmail, di
 import type { Request } from "express";
 import { randomBytes } from "crypto";
 import { revokeLuchaProofSessions } from "../lib/lucha-proof-access";
+import {
+  DIRECT_INVOICE_OPEN_STATUSES,
+  DIRECT_INVOICE_TERMINAL_STATUSES,
+  calculateDirectInvoiceJobFinancials,
+  getDirectInvoicePeriodBounds,
+  isValidDirectInvoiceDateRange,
+  sumDirectInvoiceFinancials,
+} from "../lib/directInvoiceReconciliation";
 
 const router = Router();
 
@@ -2585,6 +2593,11 @@ router.post("/invoices", async (req, res) => {
   if (!clientOrgId) { res.status(400).json({ error: "clientOrgId is required" }); return; }
 
   const resolvedInvoiceType: string = "general_maintenance";
+  if ((fromDate != null || toDate != null)
+    && !isValidDirectInvoiceDateRange(fromDate, toDate)) {
+    res.status(400).json({ error: "fromDate and toDate must be valid YYYY-MM-DD values with fromDate on or before toDate" });
+    return;
+  }
 
   // Verify provider exists and has Direct approval
   const [provider] = await db.select({ id: providerProfilesTable.id, hasDirectApproved: providerProfilesTable.hasDirectApproved })
@@ -2596,7 +2609,7 @@ router.post("/invoices", async (req, res) => {
   // into the new draft. "Open" = anything that isn't already paid or cancelled.
   // Drafts are deleted entirely; finalized/downloaded/sent invoices are cancelled (preserving
   // their PDF and audit history) and their junction rows are freed so the jobs reappear.
-  const OPEN_STATUSES = ["draft", "finalizing", "finalized", "downloaded", "provider_marked_sent"];
+  const OPEN_STATUSES = [...DIRECT_INVOICE_OPEN_STATUSES];
   const openInvoices = await db
     .select({ id: directInvoicesTable.id, status: directInvoicesTable.status })
     .from(directInvoicesTable)
@@ -2664,7 +2677,7 @@ router.post("/invoices", async (req, res) => {
   }
 
   // Find job IDs already claimed by any OPEN (unpaid) invoice so we can exclude them.
-  const OPEN_INVOICE_STATUSES_ADMIN = ["draft", "finalizing", "finalized", "downloaded", "provider_marked_sent"];
+  const OPEN_INVOICE_STATUSES_ADMIN = [...DIRECT_INVOICE_OPEN_STATUSES];
   const ownedRows = await db
     .select({ eligibleJobId: directInvoiceJobsTable.eligibleJobId })
     .from(directInvoiceJobsTable)
@@ -2675,7 +2688,7 @@ router.post("/invoices", async (req, res) => {
   // Paid/corrected invoices are terminal. Their job links must remain attached to
   // the paid invoice so the payment history stays auditable, and those jobs must
   // never be included in a later draft.
-  const PAID_INVOICE_STATUSES_ADMIN = ["paid", "corrected"];
+  const PAID_INVOICE_STATUSES_ADMIN = [...DIRECT_INVOICE_TERMINAL_STATUSES];
   const paidInvoiceJobRows = await db
     .select({
       eligibleJobId: directInvoiceJobsTable.eligibleJobId,
@@ -2719,10 +2732,8 @@ router.post("/invoices", async (req, res) => {
     (!!r.completionDate && r.completionDate >= fromDate && r.completionDate <= toDate)
   ).length;
 
-  // Build eligible-job conditions.
-  // When fromDate + toDate are supplied, restrict to jobs whose completion date
-  // falls within the chosen range (inclusive).
-  // When no dates are supplied, include ALL uninvoiced jobs (original behaviour).
+  // Build eligible-job conditions. When a range is supplied, completion dates are
+  // inclusive. With no range, the legacy all-period admin action remains available.
   // We do not filter isNull(invoicedAt): open-invoice ownership and paid-history
   // ownership are the authoritative safeguards against double billing.
   const conditions: ReturnType<typeof eq>[] = [
@@ -2742,7 +2753,11 @@ router.post("/invoices", async (req, res) => {
   }
 
   const jobs = await db
-    .select({ eligibleJob: directEligibleJobsTable, categoryId: directAssignmentsTable.categoryId })
+    .select({
+      eligibleJob: directEligibleJobsTable,
+      categoryId: directAssignmentsTable.categoryId,
+      completionBreakdownJson: directAssignmentsTable.completionBreakdownJson,
+    })
     .from(directEligibleJobsTable)
     .leftJoin(directAssignmentsTable, eq(directEligibleJobsTable.assignmentId, directAssignmentsTable.id))
     .where(and(...conditions));
@@ -2760,7 +2775,30 @@ router.post("/invoices", async (req, res) => {
     .where(eq(providerInvoiceTemplatesTable.providerId, providerId)).limit(1);
   const currency = template?.defaultCurrency ?? "AWG";
 
-  const subtotal = jobs.reduce((s, r) => s + (r.eligibleJob.approvedAmount ?? 0), 0);
+  const assignmentIdsForTotals = jobs.map(r => r.eligibleJob.assignmentId);
+  const receiptRowsForTotals = assignmentIdsForTotals.length > 0
+    ? await db.select({
+        assignmentId: directJobReceiptsTable.assignmentId,
+        amountLocal: directJobReceiptsTable.amountLocal,
+        supplier: directJobReceiptsTable.supplier,
+        description: directJobReceiptsTable.description,
+      })
+      .from(directJobReceiptsTable)
+      .where(inArray(directJobReceiptsTable.assignmentId, assignmentIdsForTotals))
+    : [];
+  const receiptsByAssignmentForTotals = new Map<string, typeof receiptRowsForTotals>();
+  for (const receipt of receiptRowsForTotals) {
+    const rows = receiptsByAssignmentForTotals.get(receipt.assignmentId) ?? [];
+    rows.push(receipt);
+    receiptsByAssignmentForTotals.set(receipt.assignmentId, rows);
+  }
+  const jobFinancials = jobs.map(job => calculateDirectInvoiceJobFinancials({
+    approvedAmount: job.eligibleJob.approvedAmount,
+    completionBreakdownJson: job.completionBreakdownJson,
+    receipts: receiptsByAssignmentForTotals.get(job.eligibleJob.assignmentId),
+  }));
+  const financialTotals = sumDirectInvoiceFinancials(jobFinancials);
+  const subtotal = financialTotals.totalAmount;
   const taxAmount = 0;
   const totalAmount = subtotal + taxAmount;
   const eligibleIds = jobs.map(r => r.eligibleJob.id);
@@ -2775,6 +2813,8 @@ router.post("/invoices", async (req, res) => {
         providerId,
         clientOrgId,
         billingPeriod: resolvedBillingPeriod ?? null,
+         periodStartDate: fromDate ?? null,
+         periodEndDate: toDate ?? null,
         invoiceDate: invoiceDate ?? null,
         status: "draft",
         language: language ?? "en",
@@ -2806,7 +2846,17 @@ router.post("/invoices", async (req, res) => {
   }
 
   await logAudit({ actor: actorEmail(req), actorRole: "admin", action: "create_direct_invoice", entityType: "direct_invoice", entityId: invoice.id, description: `Admin created draft invoice for provider ${providerId}, org ${clientOrgId}, period ${resolvedBillingPeriod ?? fromDate}–${toDate}` });
-  res.status(201).json({ ...invoice, skippedPaidJobCount });
+  res.status(201).json({
+    ...invoice,
+    skippedPaidJobCount,
+    reconciliation: {
+      approvedAmount: financialTotals.approvedAmount,
+      labourAmount: financialTotals.labourAmount,
+      materialsAmount: financialTotals.materialsAmount,
+      receiptsAmount: financialTotals.receiptsAmount,
+      totalAmount: financialTotals.totalAmount,
+    },
+  });
 });
 
 // GET /api/admin/direct/invoices/:id  — invoice detail with jobs + receipts per job
@@ -2853,6 +2903,217 @@ router.get("/invoices/:id", async (req, res) => {
     jobs: jobsWithReceipts,
   });
 });
+
+// GET /api/admin/direct/invoices/:id/coverage
+// Read-only reconciliation view for reviewing the selected work before finalization.
+router.get("/invoices/:id/coverage", async (req, res) => {
+  const [inv] = await db.select().from(directInvoicesTable)
+    .where(eq(directInvoicesTable.id, req.params.id)).limit(1);
+  if (!inv) { res.status(404).json({ error: "Invoice not found" }); return; }
+
+  const includedRows = await db.select({
+    job: directInvoiceJobsTable,
+    assignmentNumber: directAssignmentsTable.assignmentNumber,
+    propertyName: directAssignmentsTable.propertyName,
+    completionDate: directAssignmentsTable.completionDate,
+    completionBreakdownJson: directAssignmentsTable.completionBreakdownJson,
+    assignmentStatus: directAssignmentsTable.status,
+  })
+    .from(directInvoiceJobsTable)
+    .leftJoin(directAssignmentsTable, eq(directInvoiceJobsTable.assignmentId, directAssignmentsTable.id))
+    .where(eq(directInvoiceJobsTable.invoiceId, inv.id))
+    .orderBy(directInvoiceJobsTable.createdAt);
+
+  const candidateRows = await db.select({
+    eligibleJob: directEligibleJobsTable,
+    assignmentNumber: directAssignmentsTable.assignmentNumber,
+    propertyName: directAssignmentsTable.propertyName,
+    completionDate: directAssignmentsTable.completionDate,
+    completionBreakdownJson: directAssignmentsTable.completionBreakdownJson,
+    assignmentStatus: directAssignmentsTable.status,
+  })
+    .from(directEligibleJobsTable)
+    .leftJoin(directAssignmentsTable, eq(directEligibleJobsTable.assignmentId, directAssignmentsTable.id))
+    .where(and(
+      eq(directEligibleJobsTable.providerId, inv.providerId),
+      eq(directEligibleJobsTable.clientOrgId, inv.clientOrgId),
+    ));
+
+  const assignmentIds = [...new Set([
+    ...includedRows.map(row => row.job.assignmentId),
+    ...candidateRows.map(row => row.eligibleJob.assignmentId),
+  ])];
+  const receiptRows = assignmentIds.length > 0
+    ? await db.select({
+        assignmentId: directJobReceiptsTable.assignmentId,
+        amountLocal: directJobReceiptsTable.amountLocal,
+        supplier: directJobReceiptsTable.supplier,
+        description: directJobReceiptsTable.description,
+      })
+      .from(directJobReceiptsTable)
+      .where(inArray(directJobReceiptsTable.assignmentId, assignmentIds))
+    : [];
+  const receiptsByAssignment = new Map<string, typeof receiptRows>();
+  for (const receipt of receiptRows) {
+    const rows = receiptsByAssignment.get(receipt.assignmentId) ?? [];
+    rows.push(receipt);
+    receiptsByAssignment.set(receipt.assignmentId, rows);
+  }
+
+  const candidateIds = candidateRows.map(row => row.eligibleJob.id);
+  const claimRows = candidateIds.length > 0
+    ? await db.select({
+        eligibleJobId: directInvoiceJobsTable.eligibleJobId,
+        invoiceId: directInvoicesTable.id,
+        invoiceStatus: directInvoicesTable.status,
+      })
+      .from(directInvoiceJobsTable)
+      .innerJoin(directInvoicesTable, eq(directInvoiceJobsTable.invoiceId, directInvoicesTable.id))
+      .where(inArray(directInvoiceJobsTable.eligibleJobId, candidateIds))
+    : [];
+  const legacyClaimRows = candidateIds.length > 0
+    ? await db.select({
+        eligibleJobId: directEligibleJobsTable.id,
+        invoiceId: directInvoicesTable.id,
+        invoiceStatus: directInvoicesTable.status,
+      })
+      .from(directEligibleJobsTable)
+      .innerJoin(directInvoicesTable, eq(directEligibleJobsTable.invoiceId, directInvoicesTable.id))
+      .where(inArray(directEligibleJobsTable.id, candidateIds))
+    : [];
+  const claimsByEligibleJob = new Map<string, Array<typeof claimRows[number]>>();
+  for (const claim of [...claimRows, ...legacyClaimRows]) {
+    const claims = claimsByEligibleJob.get(claim.eligibleJobId) ?? [];
+    claims.push(claim);
+    claimsByEligibleJob.set(claim.eligibleJobId, claims);
+  }
+
+  const includedEligibleIds = new Set(includedRows.map(row => row.job.eligibleJobId));
+  const period = getDirectInvoicePeriodBounds(
+    inv.periodStartDate,
+    inv.periodEndDate,
+    inv.billingPeriod,
+  );
+  const toFinancialSummary = (
+    approvedAmount: number,
+    completionBreakdownJson: string | null,
+    assignmentId: string,
+  ) => calculateDirectInvoiceJobFinancials({
+    approvedAmount,
+    completionBreakdownJson,
+    receipts: receiptsByAssignment.get(assignmentId),
+  });
+
+  const included = includedRows.map(row => {
+    const financials = toFinancialSummary(
+      row.job.approvedAmount,
+      row.completionBreakdownJson,
+      row.job.assignmentId,
+    );
+    return {
+      eligibleJobId: row.job.eligibleJobId,
+      assignmentId: row.job.assignmentId,
+      assignmentNumber: row.assignmentNumber,
+      propertyName: row.propertyName,
+      completionDate: row.completionDate,
+      assignmentStatus: row.assignmentStatus,
+      ...financials,
+    };
+  });
+
+  const excluded = candidateRows
+    .filter(row => !includedEligibleIds.has(row.eligibleJob.id))
+    .map(row => {
+      const financials = toFinancialSummary(
+        row.eligibleJob.approvedAmount,
+        row.completionBreakdownJson,
+        row.eligibleJob.assignmentId,
+      );
+      const claims = claimsByEligibleJob.get(row.eligibleJob.id) ?? [];
+      const terminalClaim = claims.find(claim =>
+        DIRECT_INVOICE_TERMINAL_STATUSES.includes(claim.invoiceStatus as typeof DIRECT_INVOICE_TERMINAL_STATUSES[number]),
+      );
+      const openClaim = claims.find(claim =>
+        claim.invoiceId !== inv.id
+        && DIRECT_INVOICE_OPEN_STATUSES.includes(claim.invoiceStatus as typeof DIRECT_INVOICE_OPEN_STATUSES[number]),
+      );
+      const outsidePeriod = !!period.fromDate
+        && !!period.toDate
+        && !!row.completionDate
+        && (row.completionDate < period.fromDate
+          || row.completionDate > period.toDate);
+      const reason = terminalClaim
+        ? "Already invoiced in paid or corrected history"
+        : openClaim
+          ? "Included in another open invoice"
+          : outsidePeriod
+            ? "Outside the selected service-date period"
+            : !row.completionDate
+              ? "Missing completion date"
+              : !["admin_approved", "invoiced"].includes(row.assignmentStatus ?? "")
+                ? "Job is no longer eligible for invoicing"
+                : "Not selected in this invoice";
+
+      return {
+        eligibleJobId: row.eligibleJob.id,
+        assignmentId: row.eligibleJob.assignmentId,
+        assignmentNumber: row.assignmentNumber,
+        propertyName: row.propertyName,
+        completionDate: row.completionDate,
+        assignmentStatus: row.assignmentStatus,
+        reason,
+        ...financials,
+      };
+    });
+
+  const includedTotals = sumDirectInvoiceFinancials(included);
+  const excludedTotals = sumDirectInvoiceFinancials(excluded);
+  res.json({
+    invoiceId: inv.id,
+    period,
+    included,
+    excluded,
+    totals: {
+      included: includedTotals,
+      excluded: excludedTotals,
+    },
+  });
+});
+
+async function refreshAdminDraftInvoiceTotal(invoiceId: string): Promise<void> {
+  const jobs = await db.select({
+    job: directInvoiceJobsTable,
+    completionBreakdownJson: directAssignmentsTable.completionBreakdownJson,
+  })
+    .from(directInvoiceJobsTable)
+    .leftJoin(directAssignmentsTable, eq(directInvoiceJobsTable.assignmentId, directAssignmentsTable.id))
+    .where(eq(directInvoiceJobsTable.invoiceId, invoiceId));
+  const assignmentIds = jobs.map(row => row.job.assignmentId);
+  const receipts = assignmentIds.length > 0
+    ? await db.select({
+        assignmentId: directJobReceiptsTable.assignmentId,
+        amountLocal: directJobReceiptsTable.amountLocal,
+        supplier: directJobReceiptsTable.supplier,
+        description: directJobReceiptsTable.description,
+      })
+      .from(directJobReceiptsTable)
+      .where(inArray(directJobReceiptsTable.assignmentId, assignmentIds))
+    : [];
+  const receiptsByAssignment = new Map<string, typeof receipts>();
+  for (const receipt of receipts) {
+    const rows = receiptsByAssignment.get(receipt.assignmentId) ?? [];
+    rows.push(receipt);
+    receiptsByAssignment.set(receipt.assignmentId, rows);
+  }
+  const totals = sumDirectInvoiceFinancials(jobs.map(job => calculateDirectInvoiceJobFinancials({
+    approvedAmount: job.job.approvedAmount,
+    completionBreakdownJson: job.completionBreakdownJson,
+    receipts: receiptsByAssignment.get(job.job.assignmentId),
+  })));
+  await db.update(directInvoicesTable)
+    .set({ subtotal: totals.totalAmount, taxAmount: 0, totalAmount: totals.totalAmount })
+    .where(and(eq(directInvoicesTable.id, invoiceId), eq(directInvoicesTable.status, "draft")));
+}
 
 // GET /api/admin/direct/assignments/:assignmentId/receipts
 // Returns { receipts, locked } — locked indicates the job is past the editable stage.
@@ -3073,18 +3334,14 @@ router.post("/invoices/:id/finalize", async (req, res) => {
   const adminFinalizeInvoiceProofPageUrl = adminFinalizeInvoiceProofToken
     ? `${process.env.PUBLIC_APP_URL ?? "https://hasiaruba.com"}/proof/invoice/${adminFinalizeInvoiceProofToken}`
     : undefined;
-  const adminFinalizeLineItems = await Promise.all(jobSnapshot.map(async r => {
-    const breakdownMaterials: { label: string; amount: number }[] = (() => {
-      try { return JSON.parse(r.completionBreakdownJson ?? "[]"); } catch { return []; }
-    })();
-    const breakdownMaterialsAmount = breakdownMaterials.reduce((s, m) => s + (m.amount ?? 0), 0);
-    const receiptItems = adminFinalizeReceiptsByAssignment.get(r.job.assignmentId ?? "") ?? [];
-    const receiptsAmount = receiptItems.reduce((s, i) => s + i.amount, 0);
-    const materialsAmount = breakdownMaterialsAmount + receiptsAmount;
+   const adminFinalizeLineItems = await Promise.all(jobSnapshot.map(async r => {
+     const financials = calculateDirectInvoiceJobFinancials({
+       approvedAmount: r.job.approvedAmount,
+       completionBreakdownJson: r.completionBreakdownJson,
+       receipts: adminFinalizeReceiptsByAssignment.get(r.job.assignmentId ?? ""),
+     });
     const proofToken = await adminEnsureProofToken(r.job.assignmentId);
-    // Labour = approvedAmount minus breakdown materials only; receipts are added on top.
-    const labourAmount = Math.max(0, r.job.approvedAmount - breakdownMaterialsAmount);
-    const allMaterials = [...breakdownMaterials, ...receiptItems];
+     const allMaterials = [...financials.breakdownMaterials, ...financials.receiptItems];
     return {
       assignmentNumber: r.assignmentNumber ?? "",
       propertyName: r.propertyName ?? "",
@@ -3096,9 +3353,9 @@ router.post("/invoices/:id/finalize", async (req, res) => {
         "assignment",
         proofToken,
       ),
-      labourAmount,
-      materialsAmount,
-      amount: labourAmount + materialsAmount,
+       labourAmount: financials.labourAmount,
+       materialsAmount: financials.materialsAmount,
+       amount: financials.totalAmount,
       materials: allMaterials.length > 0 ? allMaterials : undefined,
     };
   }));
@@ -3147,7 +3404,10 @@ router.post("/invoices/:id/finalize", async (req, res) => {
     }
 
     const proofJobs = await mapWithRegenerationConcurrency(jobSnapshot, 1, async r => {
-      const breakdownRaw: { label: string; amount: number }[] = (() => { try { return JSON.parse(r.completionBreakdownJson ?? "[]"); } catch { return []; } })();
+      const breakdownRaw = calculateDirectInvoiceJobFinancials({
+        approvedAmount: r.job.approvedAmount,
+        completionBreakdownJson: r.completionBreakdownJson,
+      }).breakdownMaterials;
       const beforeUrls = adminFinalizeExtractUrls(r.mediaJson).filter(u => !u.includes("document"));
       const progressNotes: Array<{ imagesJson?: Array<{ url: string; mediaType?: string } | string> }> = (() => { try { return JSON.parse(r.progressNotesJson ?? "[]"); } catch { return []; } })();
       const progressUrls = progressNotes.flatMap(n => (n.imagesJson ?? []).flatMap(e => typeof e === "string" ? [e] : e.mediaType === "video" ? [] : [e.url]));
@@ -3305,7 +3565,7 @@ router.post("/invoices/:id/finalize", async (req, res) => {
       // Reject only if a job is currently locked in a DIFFERENT open (unpaid) invoice.
       // invoiced_at IS NOT NULL is not the right guard — it blocks jobs from cancelled invoices.
       // Paid invoices do not block re-finalization of the same jobs in a new draft.
-      const OPEN_INVOICE_STATUSES_ADMIN_FINALIZE = ["draft", "finalizing", "finalized", "downloaded", "provider_marked_sent"];
+       const OPEN_INVOICE_STATUSES_ADMIN_FINALIZE = [...DIRECT_INVOICE_OPEN_STATUSES];
       const alreadyInvoiced = await tx
         .select({ ejId: directInvoiceJobsTable.eligibleJobId })
         .from(directInvoiceJobsTable)
@@ -3316,6 +3576,26 @@ router.post("/invoices/:id/finalize", async (req, res) => {
           inArray(directInvoicesTable.status, OPEN_INVOICE_STATUSES_ADMIN_FINALIZE),
         ));
       if (alreadyInvoiced.length > 0) throw Object.assign(new Error("ALREADY_INVOICED"), { code: "ALREADY_INVOICED" });
+       const terminalHistory = await tx
+         .select({ ejId: directInvoiceJobsTable.eligibleJobId })
+         .from(directInvoiceJobsTable)
+         .innerJoin(directInvoicesTable, eq(directInvoiceJobsTable.invoiceId, directInvoicesTable.id))
+         .where(and(
+           inArray(directInvoiceJobsTable.eligibleJobId, eligibleIds),
+           ne(directInvoicesTable.id, inv.id),
+           inArray(directInvoicesTable.status, [...DIRECT_INVOICE_TERMINAL_STATUSES]),
+         ));
+       if (terminalHistory.length > 0) throw Object.assign(new Error("PAID_HISTORY"), { code: "PAID_HISTORY" });
+       const terminalLegacyHistory = await tx
+         .select({ ejId: directEligibleJobsTable.id })
+         .from(directEligibleJobsTable)
+         .innerJoin(directInvoicesTable, eq(directEligibleJobsTable.invoiceId, directInvoicesTable.id))
+         .where(and(
+           inArray(directEligibleJobsTable.id, eligibleIds),
+           ne(directInvoicesTable.id, inv.id),
+           inArray(directInvoicesTable.status, [...DIRECT_INVOICE_TERMINAL_STATUSES]),
+         ));
+       if (terminalLegacyHistory.length > 0) throw Object.assign(new Error("PAID_HISTORY"), { code: "PAID_HISTORY" });
 
       await tx.update(directEligibleJobsTable)
         .set({ invoicedAt: finalizedAt, invoiceId: inv.id })
@@ -3361,6 +3641,7 @@ router.post("/invoices/:id/finalize", async (req, res) => {
     } catch { /* best-effort */ }
     await revertToDraft();
     if (err?.code === "ALREADY_INVOICED") { res.status(409).json({ error: "One or more jobs have already been invoiced. Refresh and try again." }); return; }
+    if (err?.code === "PAID_HISTORY") { res.status(409).json({ error: "One or more jobs are already part of paid or corrected invoice history." }); return; }
     if (err?.code === "LOCK_LOST") { res.status(409).json({ error: "Finalization state was unexpectedly modified. Please try again." }); return; }
     console.error("Admin invoice finalize: commit failed", err);
     res.status(500).json({ error: "Failed to finalize invoice. Please try again." });
@@ -3460,16 +3741,13 @@ router.post("/invoices/:id/regenerate-pdf", async (req, res) => {
   }
 
   const lineItems = await Promise.all(jobSnapshot.map(async r => {
-    const breakdownMaterials: { label: string; amount: number }[] = (() => {
-      try { return JSON.parse(r.completionBreakdownJson ?? "[]"); } catch { return []; }
-    })();
-    const breakdownMaterialsAmount = breakdownMaterials.reduce((s, m) => s + (m.amount ?? 0), 0);
-    const receiptItems = regenReceiptsByAssignment.get(r.job.assignmentId ?? "") ?? [];
-    const receiptsAmount = receiptItems.reduce((s, i) => s + i.amount, 0);
-    const materialsAmount = breakdownMaterialsAmount + receiptsAmount;
+    const financials = calculateDirectInvoiceJobFinancials({
+      approvedAmount: r.job.approvedAmount,
+      completionBreakdownJson: r.completionBreakdownJson,
+      receipts: regenReceiptsByAssignment.get(r.job.assignmentId ?? ""),
+    });
     const proofToken = await adminGetActiveProofToken(r.job.assignmentId);
-    const labourAmount = Math.max(0, r.job.approvedAmount - breakdownMaterialsAmount);
-    const allMaterials = [...breakdownMaterials, ...receiptItems];
+    const allMaterials = [...financials.breakdownMaterials, ...financials.receiptItems];
     return {
       assignmentNumber: r.assignmentNumber ?? "",
       propertyName: r.propertyName ?? "",
@@ -3481,9 +3759,9 @@ router.post("/invoices/:id/regenerate-pdf", async (req, res) => {
         "assignment",
         proofToken,
       ),
-      labourAmount,
-      materialsAmount,
-      amount: labourAmount + materialsAmount,
+      labourAmount: financials.labourAmount,
+      materialsAmount: financials.materialsAmount,
+      amount: financials.totalAmount,
       materials: allMaterials.length > 0 ? allMaterials : undefined,
     };
   }));
@@ -3547,9 +3825,10 @@ router.post("/invoices/:id/regenerate-pdf", async (req, res) => {
     }
 
     const proofJobs = await mapWithRegenerationConcurrency(jobSnapshot, 1, async r => {
-      const breakdownRaw: { label: string; amount: number }[] = (() => {
-        try { return JSON.parse(r.completionBreakdownJson ?? "[]"); } catch { return []; }
-      })();
+      const breakdownRaw = calculateDirectInvoiceJobFinancials({
+        approvedAmount: r.job.approvedAmount,
+        completionBreakdownJson: r.completionBreakdownJson,
+      }).breakdownMaterials;
       const beforeUrls = adminRegenExtractUrls(r.mediaJson).filter(u => !u.includes("document"));
       const progressNotesRegen: Array<{ imagesJson?: Array<{ url: string; mediaType?: string } | string> }> = (() => {
         try { return JSON.parse(r.progressNotesJson ?? "[]"); } catch { return []; }
@@ -4712,6 +4991,14 @@ router.patch("/receipts/:id", async (req, res) => {
     description: `Updated receipt amount from ${result.previousAmount ?? "blank"} to ${roundedAmount}`,
     metadata: { assignmentId: result.assignmentId, previousAmount: result.previousAmount, newAmount: roundedAmount },
   });
+  const draftInvoiceRows = await db.select({ invoiceId: directInvoicesTable.id })
+    .from(directInvoiceJobsTable)
+    .innerJoin(directInvoicesTable, eq(directInvoiceJobsTable.invoiceId, directInvoicesTable.id))
+    .where(and(
+      eq(directInvoiceJobsTable.assignmentId, result.assignmentId),
+      eq(directInvoicesTable.status, "draft"),
+    ));
+  await Promise.all(draftInvoiceRows.map(row => refreshAdminDraftInvoiceTotal(row.invoiceId)));
   res.json(result.updated);
 });
 
