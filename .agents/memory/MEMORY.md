@@ -15,3 +15,4 @@
 - [Prerendered SEO consistency](prerendered-seo-consistency.md) — crawler-facing static metadata must match client PageHead, sitemap, and legacy canonical rules
 - [Direct approval reversals](direct-approval-reversals.md) — reopen Direct completions only before financial history is posted, using the dedicated reversal flow
 - [Invoice description layout](invoice-description-layout.md) — keep invoice rows concise; detailed completion narratives belong in the linked work proof
+- [API base health checks](api-base-health-checks.md) — keep the API mount path healthy as well as the explicit health endpoint in multi-artifact deployments
