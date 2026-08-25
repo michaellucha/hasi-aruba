@@ -160,6 +160,63 @@ function buildColors(invoiceColor?: string) {
   return { ...BASE_COLORS, accent: invoiceColor || "#1a56db" };
 }
 
+/**
+ * Invoice line items should remain scannable. Completion narratives can be
+ * several pages long, but the invoice already carries a QR code to the full
+ * work proof. Keep a useful summary in the table and point readers to that
+ * proof instead of allowing one job to create a huge, mostly empty page.
+ */
+function compactInvoiceDescription(
+  doc: InstanceType<typeof PDFDocument>,
+  description: string,
+  width: number,
+  maxLines = 10,
+): string {
+  const paragraphs = description
+    .replace(/\r\n/g, "\n")
+    .split("\n")
+    .map(paragraph => paragraph.trim())
+    .filter(Boolean);
+  const lines: string[] = [];
+
+  for (const paragraph of paragraphs) {
+    let line = "";
+    for (const word of paragraph.split(/\s+/)) {
+      const candidate = line ? `${line} ${word}` : word;
+      if (line && doc.widthOfString(candidate) > width) {
+        lines.push(line);
+        line = word;
+      } else {
+        line = candidate;
+      }
+    }
+    if (line) lines.push(line);
+    if (lines.length < maxLines && paragraph !== paragraphs[paragraphs.length - 1]) {
+      lines.push("");
+    }
+    if (lines.length >= maxLines) break;
+  }
+
+  if (lines.length <= maxLines && lines.length > 0) {
+    const fullText = paragraphs.join("\n\n");
+    const renderedText = lines.join("\n");
+    if (renderedText.replace(/\n/g, " ") === fullText.replace(/\n/g, " ")) {
+      return renderedText;
+    }
+  }
+
+  const proofSuffix = "… Full details in work proof";
+  const clipped = lines.slice(0, maxLines);
+  let lastLine = clipped[clipped.length - 1] ?? "";
+  while (lastLine && doc.widthOfString(`${lastLine} ${proofSuffix}`) > width) {
+    lastLine = lastLine.replace(/\s+\S+$/, "");
+  }
+  clipped[clipped.length - 1] = lastLine
+    ? `${lastLine} ${proofSuffix}`
+    : proofSuffix;
+  return clipped.join("\n");
+}
+
 // Default palette used by work-report PDF (no per-provider accent color)
 const COLORS = buildColors();
 
@@ -348,8 +405,14 @@ export async function generateInvoicePdf(data: InvoicePdfData): Promise<Buffer> 
     const catH = item.serviceCategory
       ? doc.font(FONT_BOLD).fontSize(6.5).heightOfString(item.serviceCategory.toUpperCase(), { width: colW.description })
       : 0;
-    doc.font(FONT_REGULAR).fontSize(8);
-    const descH = doc.heightOfString(item.description || " ", { width: colW.description });
+    const DESCRIPTION_FONT_SIZE = 7.5;
+    doc.font(FONT_REGULAR).fontSize(DESCRIPTION_FONT_SIZE);
+    const compactDescription = compactInvoiceDescription(
+      doc,
+      item.description || " ",
+      colW.description,
+    );
+    const descH = doc.heightOfString(compactDescription, { width: colW.description });
     const materialDetailLines = (item.materials ?? []).map(material =>
       `• ${material.label}${material.amount > 0 ? ` — ${formatAmount(material.amount, data.currency)}` : ""}`,
     );
@@ -407,8 +470,8 @@ export async function generateInvoicePdf(data: InvoicePdfData): Promise<Buffer> 
         .text(item.serviceCategory.toUpperCase(), colX.description, descCellY, { width: colW.description });
       descCellY += catH;
     }
-    doc.font(FONT_REGULAR).fontSize(7.5).fillColor(COLORS.darkGray)
-      .text(item.description, colX.description, descCellY, { width: colW.description });
+    doc.font(FONT_REGULAR).fontSize(DESCRIPTION_FONT_SIZE).fillColor(COLORS.darkGray)
+      .text(compactDescription, colX.description, descCellY, { width: colW.description });
 
     // Materials list below description
     if (materialDetailLines.length > 0) {
