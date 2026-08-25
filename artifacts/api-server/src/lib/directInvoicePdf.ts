@@ -172,7 +172,13 @@ function compactInvoiceDescription(
   width: number,
   maxLines = 10,
 ): string {
-  const paragraphs = description
+  // The page-layout safeguard must not itself become an unbounded CPU loop when
+  // a completion narrative is unexpectedly large. The full narrative remains
+  // available in the linked work proof; the invoice is deliberately a summary.
+  const MAX_DESCRIPTION_CHARS = 4_000;
+  const source = description.slice(0, MAX_DESCRIPTION_CHARS);
+  const wasCharacterLimited = description.length > source.length;
+  const paragraphs = source
     .replace(/\r\n/g, "\n")
     .split("\n")
     .map(paragraph => paragraph.trim())
@@ -185,19 +191,23 @@ function compactInvoiceDescription(
       const candidate = line ? `${line} ${word}` : word;
       if (line && doc.widthOfString(candidate) > width) {
         lines.push(line);
+        if (lines.length >= maxLines) {
+          line = "";
+          break;
+        }
         line = word;
       } else {
         line = candidate;
       }
     }
-    if (line) lines.push(line);
+    if (line && lines.length < maxLines) lines.push(line);
     if (lines.length < maxLines && paragraph !== paragraphs[paragraphs.length - 1]) {
       lines.push("");
     }
     if (lines.length >= maxLines) break;
   }
 
-  if (lines.length <= maxLines && lines.length > 0) {
+  if (!wasCharacterLimited && lines.length <= maxLines && lines.length > 0) {
     const fullText = paragraphs.join("\n\n");
     const renderedText = lines.join("\n");
     if (renderedText.replace(/\n/g, " ") === fullText.replace(/\n/g, " ")) {
@@ -207,9 +217,15 @@ function compactInvoiceDescription(
 
   const proofSuffix = "… Full details in work proof";
   const clipped = lines.slice(0, maxLines);
+  if (clipped.length === 0) return "";
   let lastLine = clipped[clipped.length - 1] ?? "";
   while (lastLine && doc.widthOfString(`${lastLine} ${proofSuffix}`) > width) {
-    lastLine = lastLine.replace(/\s+\S+$/, "");
+    const shortened = lastLine.replace(/\s+\S+$/, "");
+    if (shortened === lastLine) {
+      lastLine = "";
+      break;
+    }
+    lastLine = shortened;
   }
   clipped[clipped.length - 1] = lastLine
     ? `${lastLine} ${proofSuffix}`

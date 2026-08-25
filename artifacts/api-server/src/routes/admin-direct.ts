@@ -3045,7 +3045,11 @@ router.post("/invoices/:id/finalize", async (req, res) => {
     : template?.persoonsnummer
       ? `Persoonsnummer: ${template.persoonsnummer}`
       : undefined;
+  let adminFinalizeTotalAmount = 0;
+  let invoicePdfBuffer: Buffer | null = null;
+  let proofPdfBuffer: Buffer | null = null;
 
+  try {
   // Batch-fetch receipts for all jobs so their amounts appear in the materials column
   // and the invoice total. Receipts are stored in directJobReceiptsTable and were
   // previously shown only as proof attachments, not included in financial totals.
@@ -3100,20 +3104,39 @@ router.post("/invoices/:id/finalize", async (req, res) => {
   }));
   const adminFinalizeLabourSubtotal = adminFinalizeLineItems.reduce((s, l) => s + l.labourAmount, 0);
   const adminFinalizeMaterialsSubtotal = adminFinalizeLineItems.reduce((s, l) => s + l.materialsAmount, 0);
-  const adminFinalizeTotalAmount = adminFinalizeLabourSubtotal + adminFinalizeMaterialsSubtotal;
+   adminFinalizeTotalAmount = adminFinalizeLabourSubtotal + adminFinalizeMaterialsSubtotal;
 
-  let invoicePdfBuffer: Buffer;
-  let proofPdfBuffer: Buffer;
-  try {
+    async function adminFinalizePrepareImage(
+      rawPath: string,
+      operationName: string,
+      flatten = false,
+    ): Promise<Buffer> {
+      const normalizedPath = adminObjectStorage.normalizeObjectEntityPath(rawPath);
+      if (!normalizedPath.startsWith("/objects/")) throw new Error("Image is not stored in private object storage");
+      const file = await adminObjectStorage.getObjectEntityFile(normalizedPath, false);
+      const downloaded = await adminObjectStorage.downloadFileToBuffer(file, {
+        maxBytes: REGENERATION_SOURCE_IMAGE_MAX_BYTES,
+        timeoutMs: REGENERATION_MEDIA_TIMEOUT_MS,
+      });
+      const image = sharp(downloaded, { limitInputPixels: REGENERATION_IMAGE_MAX_PIXELS })
+        .rotate()
+        .resize({ width: 1600, height: 1600, fit: "inside", withoutEnlargement: true });
+      if (flatten) image.flatten({ background: { r: 255, g: 255, b: 255 } });
+      return withRegenerationTimeout(
+        image.jpeg({ quality: flatten ? 80 : 75, progressive: true }).toBuffer(),
+        REGENERATION_MEDIA_TIMEOUT_MS,
+        `${operationName} processing`,
+        () => image.destroy(),
+      );
+    }
+
     async function adminFinalizeFetchPhotos(urls: string[], max = 6): Promise<{ buffer: Buffer; mimeType: string }[]> {
       const out: { buffer: Buffer; mimeType: string }[] = [];
       for (const u of urls.slice(0, max)) {
         const norm = adminObjectStorage.normalizeObjectEntityPath(u);
         if (!norm.startsWith("/objects/")) continue;
         try {
-          const file = await adminObjectStorage.getObjectEntityFile(norm);
-          const [dl] = await file.download();
-          out.push({ buffer: await sharp(dl as unknown as Buffer).jpeg({ quality: 85 }).toBuffer(), mimeType: "image/jpeg" });
+          out.push({ buffer: await adminFinalizePrepareImage(norm, "Proof photo"), mimeType: "image/jpeg" });
         } catch { /* skip */ }
       }
       return out;
@@ -3123,7 +3146,7 @@ router.post("/invoices/:id/finalize", async (req, res) => {
       return parsed.flatMap((e): string[] => typeof e === "string" ? [e] : (e && typeof (e as Record<string, unknown>).url === "string" ? [(e as Record<string, unknown>).url as string] : []));
     }
 
-    const proofJobs = await Promise.all(jobSnapshot.map(async r => {
+    const proofJobs = await mapWithRegenerationConcurrency(jobSnapshot, 1, async r => {
       const breakdownRaw: { label: string; amount: number }[] = (() => { try { return JSON.parse(r.completionBreakdownJson ?? "[]"); } catch { return []; } })();
       const beforeUrls = adminFinalizeExtractUrls(r.mediaJson).filter(u => !u.includes("document"));
       const progressNotes: Array<{ imagesJson?: Array<{ url: string; mediaType?: string } | string> }> = (() => { try { return JSON.parse(r.progressNotesJson ?? "[]"); } catch { return []; } })();
@@ -3135,20 +3158,16 @@ router.post("/invoices/:id/finalize", async (req, res) => {
         return [];
       });
 
-      const [beforePhotoBuffers, progressPhotoBuffers, completionPhotoBuffers] = await Promise.all([
-        adminFinalizeFetchPhotos(beforeUrls, 4),
-        adminFinalizeFetchPhotos(progressUrls, 6),
-        adminFinalizeFetchPhotos(completionUrls, 6),
-      ]);
+      const beforePhotoBuffers = await adminFinalizeFetchPhotos(beforeUrls, 3);
+      const progressPhotoBuffers = await adminFinalizeFetchPhotos(progressUrls, 3);
+      const completionPhotoBuffers = await adminFinalizeFetchPhotos(completionUrls, 3);
 
       let receiptPhotoBuffer: { buffer: Buffer; mimeType: string } | undefined;
       if (r.completionReceiptUrl) {
         const norm = adminObjectStorage.normalizeObjectEntityPath(r.completionReceiptUrl);
         if (norm.startsWith("/objects/")) {
           try {
-            const file = await adminObjectStorage.getObjectEntityFile(norm);
-            const [dl] = await file.download();
-            receiptPhotoBuffer = { buffer: await sharp(dl as unknown as Buffer).jpeg({ quality: 85 }).toBuffer(), mimeType: "image/jpeg" };
+            receiptPhotoBuffer = { buffer: await adminFinalizePrepareImage(norm, "Completion receipt"), mimeType: "image/jpeg" };
           } catch { /* skip */ }
         }
       }
@@ -3157,14 +3176,12 @@ router.post("/invoices/:id/finalize", async (req, res) => {
         .where(eq(directJobReceiptsTable.assignmentId, r.job.assignmentId))
         .orderBy(directJobReceiptsTable.createdAt);
       const jobReceiptBuffers: { buffer: Buffer; mimeType: string; filename: string }[] = [];
-      for (const receipt of dbReceipts) {
+      for (const receipt of dbReceipts.slice(0, 3)) {
         if (receipt.mimeType.startsWith("image/")) {
           const norm = adminObjectStorage.normalizeObjectEntityPath(receipt.storageKey);
           if (norm.startsWith("/objects/")) {
             try {
-              const file = await adminObjectStorage.getObjectEntityFile(norm);
-              const [dl] = await file.download();
-              jobReceiptBuffers.push({ buffer: await sharp(dl as unknown as Buffer).jpeg({ quality: 85 }).toBuffer(), mimeType: "image/jpeg", filename: receipt.supplier ? `${receipt.supplier} receipt` : `Receipt ${jobReceiptBuffers.length + 1}` });
+              jobReceiptBuffers.push({ buffer: await adminFinalizePrepareImage(norm, "Material receipt"), mimeType: "image/jpeg", filename: receipt.supplier ? `${receipt.supplier} receipt` : `Receipt ${jobReceiptBuffers.length + 1}` });
             } catch { /* skip */ }
           }
         } else {
@@ -3191,15 +3208,13 @@ router.post("/invoices/:id/finalize", async (req, res) => {
         videoCount: videoCount > 0 ? videoCount : undefined,
         proofPageUrl,
       };
-    }));
+    });
 
     let logoBuffer: Buffer | undefined;
     const rawLogoUrl = (template as unknown as { logoUrl?: string | null })?.logoUrl;
     if (rawLogoUrl) {
       try {
-        const logoFile = await adminObjectStorage.getObjectEntityFile(rawLogoUrl);
-        const [dl] = await logoFile.download();
-        logoBuffer = await sharp(dl as unknown as Buffer).flatten({ background: { r: 255, g: 255, b: 255 } }).jpeg({ quality: 90 }).toBuffer();
+        logoBuffer = await adminFinalizePrepareImage(rawLogoUrl, "Invoice logo", true);
       } catch { /* non-fatal */ }
     }
 
@@ -3207,8 +3222,17 @@ router.post("/invoices/:id/finalize", async (req, res) => {
     const legalName = profile?.legalFirstName ? [profile.legalFirstName, profile.legalLastName].filter(Boolean).join(" ") : undefined;
     const proofJobsWithProvider = proofJobs.map(pj => ({ ...pj, providerCompanyName: companyName, providerLegalName: legalName }));
 
-    [invoicePdfBuffer, proofPdfBuffer] = await Promise.all([
-      generateInvoicePdf({
+    proofPdfBuffer = await generateWorkReportPdf({
+      invoiceType: inv.invoiceType,
+      providerCompanyName: companyName,
+      providerLegalName: legalName,
+      clientOrgName: org.name,
+      invoiceNumber,
+      invoiceDate,
+      currency: inv.currency,
+      jobs: proofJobsWithProvider,
+    });
+    invoicePdfBuffer = await generateInvoicePdf({
         invoiceType: inv.invoiceType,
         companyName,
         contactPerson: legalName,
@@ -3239,18 +3263,7 @@ router.post("/invoices/:id/finalize", async (req, res) => {
         taxAmount: 0,
         taxDescription: undefined,
         totalAmount: adminFinalizeTotalAmount,
-      }),
-      generateWorkReportPdf({
-        invoiceType: inv.invoiceType,
-        providerCompanyName: companyName,
-        providerLegalName: legalName,
-        clientOrgName: org.name,
-        invoiceNumber,
-        invoiceDate,
-        currency: inv.currency,
-        jobs: proofJobsWithProvider,
-      }),
-    ]);
+      });
   } catch (err) {
     console.error("Admin invoice finalize: PDF generation failed", err);
     await revertToDraft();
@@ -3259,6 +3272,11 @@ router.post("/invoices/:id/finalize", async (req, res) => {
   }
 
   // ── Upload PDFs ────────────────────────────────────────────────────────────
+  if (!invoicePdfBuffer || !proofPdfBuffer) {
+    await revertToDraft();
+    res.status(500).json({ error: "Invoice PDF generation did not complete. Please try again." });
+    return;
+  }
   let invoicePdfKey: string;
   let proofPdfKey: string;
   try {
@@ -3349,7 +3367,13 @@ router.post("/invoices/:id/finalize", async (req, res) => {
     return;
   }
 
-  await logAudit({ actor: actorEmail(req), actorRole: "admin", action: "finalize_direct_invoice", entityType: "direct_invoice", entityId: inv.id, description: `Admin finalized invoice ${invoiceNumber} for provider ${inv.providerId}` });
+  try {
+    await logAudit({ actor: actorEmail(req), actorRole: "admin", action: "finalize_direct_invoice", entityType: "direct_invoice", entityId: inv.id, description: `Admin finalized invoice ${invoiceNumber} for provider ${inv.providerId}` });
+  } catch (err) {
+    // The invoice and PDFs are already committed. Audit availability must not turn
+    // a successful finalization into a failed browser response.
+    logger.error({ err, invoiceId: inv.id }, "Admin direct invoice finalized but audit logging failed");
+  }
   res.json(finalized);
 });
 

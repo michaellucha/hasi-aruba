@@ -421,14 +421,18 @@ function FinalizeButton({ invoiceId, onDone }: { invoiceId: string; onDone: () =
   const { token } = useAuth();
   const { toast } = useToast();
   const [busy, setBusy] = useState(false);
+  const FINALIZE_TIMEOUT_MS = 90_000;
 
   const handleClick = async () => {
     if (busy) return;
     setBusy(true);
+    const controller = new AbortController();
+    const timeout = window.setTimeout(() => controller.abort(), FINALIZE_TIMEOUT_MS);
     try {
       const res = await fetch(`/api/admin/direct/invoices/${invoiceId}/finalize`, {
         method: 'POST',
         headers: { Authorization: `Bearer ${token}` },
+        signal: controller.signal,
       });
       if (!res.ok) {
         const data = await res.json().catch(() => ({}));
@@ -437,12 +441,21 @@ function FinalizeButton({ invoiceId, onDone }: { invoiceId: string; onDone: () =
       toast({ title: 'Invoice finalized', description: 'PDFs have been generated successfully.' });
       onDone();
     } catch (err) {
+      if (err instanceof DOMException && err.name === 'AbortError') {
+        onDone();
+        toast({
+          title: 'Still checking invoice status',
+          description: 'PDF generation took longer than expected. The invoice has been refreshed; retry only if it is still a draft.',
+        });
+        return;
+      }
       toast({
         title: 'Finalization failed',
         description: err instanceof Error ? err.message : 'Could not finalize invoice.',
         variant: 'destructive',
       });
     } finally {
+      window.clearTimeout(timeout);
       setBusy(false);
     }
   };

@@ -2409,6 +2409,12 @@ router.post("/invoices/:id/finalize", async (req, res) => {
   }
 
   // ── Step D: generate PDFs using the locked job snapshot (pure, no IO side effects) ───
+  // Keep every operation after the status lock inside the recovery boundary. A
+  // receipt, token, or media failure must put the invoice back in draft state.
+  let finalizeTotal = 0;
+  let invoicePdfBuffer: Buffer | null = null;
+  let proofPdfBuffer: Buffer | null = null;
+  try {
   // Batch-fetch receipts so their amounts appear in the materials column and invoice total.
   const finalizeAssignmentIds = jobSnapshot.map(r => r.job.assignmentId).filter(Boolean) as string[];
   const finalizeReceiptRows = finalizeAssignmentIds.length > 0
@@ -2461,18 +2467,38 @@ router.post("/invoices/:id/finalize", async (req, res) => {
   }));
   const labourSubtotal = lineItems.reduce((s, l) => s + l.labourAmount, 0);
   const materialsSubtotal = lineItems.reduce((s, l) => s + l.materialsAmount, 0);
-  const finalizeTotal = labourSubtotal + materialsSubtotal;
+  finalizeTotal = labourSubtotal + materialsSubtotal;
 
   const kvkDisplay = template.kvkNumber
     ? `KVK: ${template.kvkNumber}`
     : template.persoonsnummer
       ? `Persoonsnummer: ${template.persoonsnummer}`
       : undefined;
+    async function prepareFinalizeImage(
+      rawPath: string,
+      operationName: string,
+      flatten = false,
+    ): Promise<Buffer> {
+      const normalizedPath = objectStorageService.normalizeObjectEntityPath(rawPath);
+      if (!normalizedPath.startsWith("/objects/")) throw new Error("Image is not stored in private object storage");
+      const file = await objectStorageService.getObjectEntityFile(normalizedPath, false);
+      const downloaded = await objectStorageService.downloadFileToBuffer(file, {
+        maxBytes: REGENERATION_SOURCE_IMAGE_MAX_BYTES,
+        timeoutMs: REGENERATION_MEDIA_TIMEOUT_MS,
+      });
+      const image = sharp(downloaded, { limitInputPixels: REGENERATION_IMAGE_MAX_PIXELS })
+        .rotate()
+        .resize({ width: 1600, height: 1600, fit: "inside", withoutEnlargement: true });
+      if (flatten) image.flatten({ background: { r: 255, g: 255, b: 255 } });
+      return withRegenerationTimeout(
+        image.jpeg({ quality: flatten ? 80 : 75, progressive: true }).toBuffer(),
+        REGENERATION_MEDIA_TIMEOUT_MS,
+        `${operationName} processing`,
+        () => image.destroy(),
+      );
+    }
 
-  let invoicePdfBuffer: Buffer;
-  let proofPdfBuffer: Buffer;
-  try {
-    const proofJobs = await Promise.all(jobSnapshot.map(async r => {
+    const proofJobs = await mapWithRegenerationConcurrency(jobSnapshot, 1, async r => {
       // Helper: convert a list of object-storage URLs to JPEG buffers
       async function fetchPhotoBuffers(urls: string[], maxPhotos = 6): Promise<{ buffer: Buffer; mimeType: string }[]> {
         const buffers: { buffer: Buffer; mimeType: string }[] = [];
@@ -2480,10 +2506,7 @@ router.post("/invoices/:id/finalize", async (req, res) => {
           const normalizedUrl = objectStorageService.normalizeObjectEntityPath(rawUrl);
           if (!normalizedUrl.startsWith("/objects/")) continue;
           try {
-            const file = await objectStorageService.getObjectEntityFile(normalizedUrl);
-            const [downloaded] = await file.download();
-            const jpegBuffer = await sharp(downloaded as unknown as Buffer).jpeg({ quality: 85 }).toBuffer();
-            buffers.push({ buffer: jpegBuffer, mimeType: "image/jpeg" });
+            buffers.push({ buffer: await prepareFinalizeImage(normalizedUrl, "Proof photo"), mimeType: "image/jpeg" });
           } catch { /* skip */ }
         }
         return buffers;
@@ -2527,11 +2550,9 @@ router.post("/invoices/:id/finalize", async (req, res) => {
         return [];
       });
 
-      const [beforePhotoBuffers, progressPhotoBuffers, completionPhotoBuffers] = await Promise.all([
-        fetchPhotoBuffers(beforeUrls, 4),
-        fetchPhotoBuffers(progressUrls, 6),
-        fetchPhotoBuffers(completionUrls, 6),
-      ]);
+      const beforePhotoBuffers = await fetchPhotoBuffers(beforeUrls, 3);
+      const progressPhotoBuffers = await fetchPhotoBuffers(progressUrls, 3);
+      const completionPhotoBuffers = await fetchPhotoBuffers(completionUrls, 3);
 
       // Fetch receipt image if present
       let receiptPhotoBuffer: { buffer: Buffer; mimeType: string } | undefined;
@@ -2540,10 +2561,7 @@ router.post("/invoices/:id/finalize", async (req, res) => {
         const normalizedReceiptUrl = objectStorageService.normalizeObjectEntityPath(receiptUrl);
         if (normalizedReceiptUrl.startsWith("/objects/")) {
           try {
-            const file = await objectStorageService.getObjectEntityFile(normalizedReceiptUrl);
-            const [downloaded] = await file.download();
-            const jpegBuffer = await sharp(downloaded as unknown as Buffer).jpeg({ quality: 85 }).toBuffer();
-            receiptPhotoBuffer = { buffer: jpegBuffer, mimeType: "image/jpeg" };
+            receiptPhotoBuffer = { buffer: await prepareFinalizeImage(normalizedReceiptUrl, "Completion receipt"), mimeType: "image/jpeg" };
           } catch (err) {
             console.warn(`Direct invoice proof: failed to fetch/convert receipt ${normalizedReceiptUrl} —`, err);
           }
@@ -2557,15 +2575,12 @@ router.post("/invoices/:id/finalize", async (req, res) => {
         .orderBy(directJobReceiptsTable.createdAt);
 
       const jobReceiptBuffers: { buffer: Buffer; mimeType: string; filename: string }[] = [];
-      for (const receipt of dbReceipts) {
+      for (const receipt of dbReceipts.slice(0, 3)) {
         if (receipt.mimeType.startsWith("image/")) {
           const norm = objectStorageService.normalizeObjectEntityPath(receipt.storageKey);
           if (norm.startsWith("/objects/")) {
             try {
-              const file = await objectStorageService.getObjectEntityFile(norm);
-              const [downloaded] = await file.download();
-              const jpegBuffer = await sharp(downloaded as unknown as Buffer).jpeg({ quality: 85 }).toBuffer();
-              jobReceiptBuffers.push({ buffer: jpegBuffer, mimeType: "image/jpeg", filename: receipt.supplier ? `${receipt.supplier} receipt` : `Receipt ${jobReceiptBuffers.length + 1}` });
+               jobReceiptBuffers.push({ buffer: await prepareFinalizeImage(norm, "Material receipt"), mimeType: "image/jpeg", filename: receipt.supplier ? `${receipt.supplier} receipt` : `Receipt ${jobReceiptBuffers.length + 1}` });
             } catch { /* skip receipt if download fails */ }
           }
         } else {
@@ -2596,20 +2611,14 @@ router.post("/invoices/:id/finalize", async (req, res) => {
         videoCount: videoCount > 0 ? videoCount : undefined,
         proofPageUrl,
       };
-    }));
+    });
 
     // Fetch logo buffer if available (non-fatal — invoice still generates without it)
     let logoBuffer: Buffer | undefined;
     const rawLogoUrl = (template as unknown as { logoUrl?: string | null }).logoUrl;
     if (rawLogoUrl) {
       try {
-        const logoFile = await objectStorageService.getObjectEntityFile(rawLogoUrl);
-        const [downloaded] = await logoFile.download();
-        // Convert to JPEG so PDFKit can always embed it
-        logoBuffer = await sharp(downloaded as unknown as Buffer)
-          .flatten({ background: { r: 255, g: 255, b: 255 } }) // fill transparency before JPEG (JPEG has no alpha)
-          .jpeg({ quality: 90 })
-          .toBuffer();
+        logoBuffer = await prepareFinalizeImage(rawLogoUrl, "Invoice logo", true);
       } catch {
         // Non-fatal: invoice generates without logo
       }
@@ -2627,8 +2636,17 @@ router.post("/invoices/:id/finalize", async (req, res) => {
     }
 
     const totalAmount = finalizeTotal; // includes approved amounts + receipt amounts
-    [invoicePdfBuffer, proofPdfBuffer] = await Promise.all([
-      generateInvoicePdf({
+    proofPdfBuffer = await generateWorkReportPdf({
+      invoiceType: inv.invoiceType,
+      providerCompanyName,
+      providerLegalName: providerContactPerson,
+      clientOrgName: org.name,
+      invoiceNumber,
+      invoiceDate,
+      currency: inv.currency,
+      jobs: proofJobs,
+    });
+    invoicePdfBuffer = await generateInvoicePdf({
         invoiceType: inv.invoiceType,
         companyName: providerCompanyName,
         contactPerson: providerContactPerson,
@@ -2659,18 +2677,7 @@ router.post("/invoices/:id/finalize", async (req, res) => {
         taxAmount: 0,
         taxDescription: undefined,
         totalAmount,
-      }),
-      generateWorkReportPdf({
-        invoiceType: inv.invoiceType,
-        providerCompanyName,
-        providerLegalName: providerContactPerson,
-        clientOrgName: org.name,
-        invoiceNumber,
-        invoiceDate,
-        currency: inv.currency,
-        jobs: proofJobs,
-      }),
-    ]);
+      });
   } catch (err) {
     console.error("Direct invoice: PDF generation failed", err);
     await revertToDraft();
@@ -2679,6 +2686,11 @@ router.post("/invoices/:id/finalize", async (req, res) => {
   }
 
   // ── Step E: upload PDFs to object storage ─────────────────────────────────────
+  if (!invoicePdfBuffer || !proofPdfBuffer) {
+    await revertToDraft();
+    res.status(500).json({ error: "Invoice PDF generation did not complete. Please try again." });
+    return;
+  }
   let invoicePdfKey: string;
   let proofPdfKey: string;
   try {
