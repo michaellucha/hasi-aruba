@@ -13,6 +13,7 @@ import {
   withRegenerationTimeout,
 } from "../lib/directInvoiceRegeneration.js";
 import { ObjectStorageService } from "../lib/objectStorage.js";
+import { generateWorkReportPdf } from "../lib/directInvoicePdf.js";
 
 describe("Direct invoice PDF regeneration safeguards", () => {
   it("keeps the already-issued financial values instead of recalculating them", () => {
@@ -84,6 +85,28 @@ describe("Direct invoice PDF regeneration safeguards", () => {
       new Date(now - ADMIN_INVOICE_FINALIZATION_STALE_MS),
       now,
     )).toBe(true);
+  });
+
+  it("keeps the property heading on the first job page", async () => {
+    const pdf = await generateWorkReportPdf({
+      invoiceType: "general_maintenance",
+      providerCompanyName: "Provider",
+      clientOrgName: "Client",
+      invoiceNumber: "INV-1",
+      invoiceDate: "2026-08-25",
+      currency: "AWG",
+      jobs: [{
+        assignmentNumber: "A-1",
+        propertyName: "One Property",
+        serviceDate: "2026-08-25",
+        description: "Completed work",
+        breakdownItems: [],
+        completionPhotoBuffers: [],
+      }],
+    });
+
+    const pageCount = (pdf.toString("latin1").match(/\/Type \/Page\b/g) ?? []).length;
+    expect(pageCount).toBe(2);
   });
 
   it("limits media preparation concurrency while preserving invoice-job order", async () => {

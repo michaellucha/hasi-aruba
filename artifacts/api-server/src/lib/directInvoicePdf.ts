@@ -679,20 +679,23 @@ export async function generateWorkReportPdf(data: WorkReportPdfData): Promise<Bu
   }
 
   for (const [propertyName, jobs] of propertyMap) {
-    doc.addPage();
-
-    // Property header
-    doc.font(FONT_BOLD).fontSize(16).fillColor(COLORS.black)
-      .text(propertyName, PAGE_MARGIN, PAGE_MARGIN, { width: contentWidth });
-    doc.moveTo(PAGE_MARGIN, doc.y + 6).lineTo(pageWidth - PAGE_MARGIN, doc.y + 6)
-      .strokeColor(COLORS.black).lineWidth(1).stroke();
-
-    for (const job of jobs) {
+    for (const [jobIndex, job] of jobs.entries()) {
       doc.addPage();
+
+      // Keep the property heading on the first job page instead of spending a
+      // mostly empty page on it.
+      let jobHeaderY = PAGE_MARGIN;
+      if (jobIndex === 0) {
+        doc.font(FONT_BOLD).fontSize(16).fillColor(COLORS.black)
+          .text(propertyName, PAGE_MARGIN, PAGE_MARGIN, { width: contentWidth });
+        doc.moveTo(PAGE_MARGIN, doc.y + 6).lineTo(pageWidth - PAGE_MARGIN, doc.y + 6)
+          .strokeColor(COLORS.black).lineWidth(1).stroke();
+        jobHeaderY = doc.y + 14;
+      }
 
       // Job header
       doc.font(FONT_BOLD).fontSize(13).fillColor(COLORS.black)
-        .text(job.propertyName, PAGE_MARGIN, PAGE_MARGIN, { width: contentWidth });
+        .text(job.propertyName, PAGE_MARGIN, jobHeaderY, { width: contentWidth });
 
       const jobMeta: string[] = [`Assignment ${job.assignmentNumber}`, `Date: ${job.serviceDate}`];
       if (job.serviceCategory) jobMeta.push(`Category: ${job.serviceCategory}`);
