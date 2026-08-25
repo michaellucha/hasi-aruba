@@ -47,6 +47,21 @@ export const REGENERATION_MEDIA_TIMEOUT_MS = 8_000;
 export const REGENERATION_UPLOAD_TIMEOUT_MS = 20_000;
 export const REGENERATION_SOURCE_IMAGE_MAX_BYTES = 8 * 1024 * 1024;
 export const REGENERATION_IMAGE_MAX_PIXELS = 16_000_000;
+export const ADMIN_INVOICE_FINALIZATION_MAX_DURATION_MS = 10 * 60 * 1_000;
+export const ADMIN_INVOICE_FINALIZATION_STALE_MS = 15 * 60 * 1_000;
+
+/**
+ * A finalization that has no active completion after this window was likely
+ * interrupted by a process restart or infrastructure failure. It is safe to
+ * return it to draft because the financial commit only happens after both PDFs
+ * have been stored and the invoice status is atomically transitioned.
+ */
+export function isAdminInvoiceFinalizationStale(
+  startedAt: Date | null | undefined,
+  now = Date.now(),
+): boolean {
+  return !startedAt || now - startedAt.getTime() >= ADMIN_INVOICE_FINALIZATION_STALE_MS;
+}
 
 const regeneratingInvoiceIds = new Set<string>();
 

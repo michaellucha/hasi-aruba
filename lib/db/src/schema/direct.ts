@@ -262,6 +262,12 @@ export const directInvoicesTable = pgTable("direct_invoices", {
   snapshotLegalLastName: text("snapshot_legal_last_name"),
   pdfStorageKey: text("pdf_storage_key"),            // set when finalized, never overwritten
   proofOfWorkPdfStorageKey: text("proof_of_work_pdf_storage_key"), // set when finalized
+  // Finalization can outlive a browser request while PDFs and proof media are
+  // prepared. Persist its lifecycle so the client can refresh safely.
+  finalizationStartedAt: timestamp("finalization_started_at", { withTimezone: true }),
+  finalizationAttemptId: text("finalization_attempt_id"),
+  finalizationPdfStorageKeysJson: text("finalization_pdf_storage_keys_json"),
+  finalizationError: text("finalization_error"),
   finalizedAt: timestamp("finalized_at", { withTimezone: true }),
   // Download tracking: first provider download moves status finalized→downloaded
   downloadedAt: timestamp("downloaded_at", { withTimezone: true }),

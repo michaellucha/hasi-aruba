@@ -62,6 +62,8 @@ interface InvoiceDetail {
   currency: string;
   pdfStorageKey: string | null;
   proofOfWorkPdfStorageKey: string | null;
+  finalizationStartedAt: string | null;
+  finalizationError: string | null;
   finalizedAt: string | null;
   downloadedAt: string | null;
   markedSentAt: string | null;
@@ -456,41 +458,34 @@ function FinalizeButton({ invoiceId, onDone }: { invoiceId: string; onDone: () =
   const { token } = useAuth();
   const { toast } = useToast();
   const [busy, setBusy] = useState(false);
-  const FINALIZE_TIMEOUT_MS = 90_000;
 
   const handleClick = async () => {
     if (busy) return;
     setBusy(true);
-    const controller = new AbortController();
-    const timeout = window.setTimeout(() => controller.abort(), FINALIZE_TIMEOUT_MS);
     try {
       const res = await fetch(`/api/admin/direct/invoices/${invoiceId}/finalize`, {
         method: 'POST',
         headers: { Authorization: `Bearer ${token}` },
-        signal: controller.signal,
       });
       if (!res.ok) {
         const data = await res.json().catch(() => ({}));
         throw new Error((data as { error?: string }).error ?? 'Finalization failed');
       }
-      toast({ title: 'Invoice finalized', description: 'PDFs have been generated successfully.' });
+      toast({
+        title: 'Finalization started',
+        description: 'The PDFs are being prepared. This page will update automatically when they are ready.',
+      });
       onDone();
     } catch (err) {
-      if (err instanceof DOMException && err.name === 'AbortError') {
-        onDone();
-        toast({
-          title: 'Still checking invoice status',
-          description: 'PDF generation took longer than expected. The invoice has been refreshed; retry only if it is still a draft.',
-        });
-        return;
-      }
+      onDone();
       toast({
-        title: 'Finalization failed',
-        description: err instanceof Error ? err.message : 'Could not finalize invoice.',
+        title: 'Checking invoice status',
+        description: err instanceof Error
+          ? `${err.message} The invoice has been refreshed to confirm whether finalization started.`
+          : 'The invoice has been refreshed to confirm whether finalization started.',
         variant: 'destructive',
       });
     } finally {
-      window.clearTimeout(timeout);
       setBusy(false);
     }
   };
@@ -567,8 +562,8 @@ export default function AdminDirectInvoiceDetailPage() {
   const [coverage, setCoverage] = useState<InvoiceCoverage | null>(null);
   const [coverageError, setCoverageError] = useState<string | null>(null);
 
-  const load = async () => {
-    setLoading(true);
+  const load = async ({ quiet = false }: { quiet?: boolean } = {}) => {
+    if (!quiet) setLoading(true);
     setLoadError(null);
     setCoverage(null);
     setCoverageError(null);
@@ -597,11 +592,16 @@ export default function AdminDirectInvoiceDetailPage() {
       setData(null);
       setLoadError(error instanceof Error ? error.message : 'Could not load this invoice.');
     } finally {
-      setLoading(false);
+      if (!quiet) setLoading(false);
     }
   };
 
   useEffect(() => { void load(); }, [params.id, token]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    if (data?.status !== 'finalizing') return;
+    const interval = window.setInterval(() => { void load({ quiet: true }); }, 3_000);
+    return () => window.clearInterval(interval);
+  }, [data?.status, params.id, token]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const currency = data?.currency ?? 'AWG';
 
@@ -719,13 +719,42 @@ export default function AdminDirectInvoiceDetailPage() {
                     <div>
                       <p className="font-semibold text-amber-950">Payment still outstanding</p>
                       <p className="text-sm text-amber-900/80 mt-0.5">
-                        {data.status === 'draft' || data.status === 'finalizing'
-                          ? 'Finalize this invoice before recording payment.'
+                        {data.status === 'finalizing'
+                          ? 'PDFs are being prepared. This page checks the finalization status automatically.'
+                          : data.status === 'draft'
+                            ? 'Finalize this invoice before recording payment.'
                           : 'This invoice has not been marked as paid yet.'}
                       </p>
                     </div>
                   </div>
                   {canMarkPaid && <MarkPaidButton invoiceId={data.id} onPaid={load} />}
+                </CardContent>
+              </Card>
+            )}
+
+            {data.status === 'finalizing' && (
+              <Card className="border-blue-200 bg-blue-50/60">
+                <CardContent className="flex items-start gap-3 p-4 text-blue-950">
+                  <Loader2 className="h-5 w-5 shrink-0 mt-0.5 animate-spin text-blue-700" />
+                  <div>
+                    <p className="font-semibold">Finalization in progress</p>
+                    <p className="mt-0.5 text-sm text-blue-900/80">
+                      The invoice and proof PDFs are being prepared. You can keep this page open or return later; it will refresh automatically when complete.
+                    </p>
+                  </div>
+                </CardContent>
+              </Card>
+            )}
+
+            {data.status === 'draft' && data.finalizationError && (
+              <Card className="border-red-200 bg-red-50/60">
+                <CardContent className="flex items-start gap-3 p-4 text-red-950">
+                  <AlertCircle className="h-5 w-5 shrink-0 mt-0.5 text-red-700" />
+                  <div>
+                    <p className="font-semibold">Previous finalization did not complete</p>
+                    <p className="mt-0.5 text-sm text-red-900/80">{data.finalizationError}</p>
+                    <p className="mt-1 text-xs text-red-900/70">No invoice was finalized, so you can safely retry after reviewing the invoice.</p>
+                  </div>
                 </CardContent>
               </Card>
             )}

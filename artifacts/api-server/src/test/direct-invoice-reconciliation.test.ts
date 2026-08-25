@@ -14,6 +14,7 @@ import {
 import app from "../app.js";
 import { signToken } from "../lib/auth.js";
 import { calculateDirectInvoiceJobFinancials } from "../lib/directInvoiceReconciliation.js";
+import { ADMIN_INVOICE_FINALIZATION_STALE_MS } from "../lib/directInvoiceRegeneration.js";
 
 function uid() {
   return Math.random().toString(36).slice(2, 10);
@@ -233,5 +234,43 @@ describe("Direct invoice reconciliation", () => {
       receiptsAmount: 20,
       totalAmount: 240,
     });
+
+    await db.update(directInvoicesTable)
+      .set({
+        status: "finalizing",
+        finalizationStartedAt: new Date(Date.now() - ADMIN_INVOICE_FINALIZATION_STALE_MS - 1),
+        finalizationAttemptId: "stale-finalization-attempt",
+        finalizationPdfStorageKeysJson: "[]",
+        finalizationError: null,
+      })
+      .where(eq(directInvoicesTable.id, draftInvoiceId));
+
+    const recovered = await request(app)
+      .get(`/api/admin/direct/invoices/${draftInvoiceId}`)
+      .set("Authorization", `Bearer ${adminToken()}`);
+
+    expect(recovered.status).toBe(200);
+    expect(recovered.body.status).toBe("draft");
+    expect(recovered.body.finalizationError).toContain("interrupted");
+    expect(recovered.body.finalizationAttemptId).toBeNull();
+    expect(recovered.body.finalizationPdfStorageKeysJson).toBeNull();
+
+    await db.update(directInvoicesTable)
+      .set({
+        status: "finalizing",
+        finalizationStartedAt: null,
+        finalizationAttemptId: null,
+        finalizationPdfStorageKeysJson: null,
+        finalizationError: null,
+      })
+      .where(eq(directInvoicesTable.id, draftInvoiceId));
+
+    const providerOwnedFinalization = await request(app)
+      .get(`/api/admin/direct/invoices/${draftInvoiceId}`)
+      .set("Authorization", `Bearer ${adminToken()}`);
+
+    expect(providerOwnedFinalization.status).toBe(200);
+    expect(providerOwnedFinalization.body.status).toBe("finalizing");
+    expect(providerOwnedFinalization.body.finalizationError).toBeNull();
   });
 });

@@ -1609,6 +1609,18 @@ export async function runSeed(): Promise<void> {
   await db.execute(sql`ALTER TABLE direct_invoices ADD COLUMN IF NOT EXISTS period_end_date text`);
   logger.info("Schema migration applied: direct_invoices period boundary columns");
 
+  // Finalization generates PDFs and prepares proof media, which can take longer
+  // than a mobile browser keeps a request open. Persist the attempt so a
+  // refreshed page can report the real result and recover an interrupted run.
+  await db.execute(sql`
+    ALTER TABLE direct_invoices
+      ADD COLUMN IF NOT EXISTS finalization_started_at timestamptz,
+      ADD COLUMN IF NOT EXISTS finalization_attempt_id text,
+      ADD COLUMN IF NOT EXISTS finalization_pdf_storage_keys_json text,
+      ADD COLUMN IF NOT EXISTS finalization_error text
+  `);
+  logger.info("Schema migration applied: direct_invoices finalization lifecycle columns");
+
   // Migration: direct_job_receipts table
   // Receipt images and PDFs uploaded by providers for Hasi Direct jobs.
   // invoiceId is set at invoice finalization to lock receipts from deletion.

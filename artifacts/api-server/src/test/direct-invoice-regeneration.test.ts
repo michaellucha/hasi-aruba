@@ -2,9 +2,11 @@ import { describe, expect, it } from "vitest";
 import { Readable } from "node:stream";
 import {
   ADMIN_DIRECT_INVOICE_REGEN_STATUSES,
+  ADMIN_INVOICE_FINALIZATION_STALE_MS,
   PROVIDER_DIRECT_INVOICE_REGEN_STATUSES,
   finishInvoiceRegeneration,
   getActiveProofPageUrl,
+  isAdminInvoiceFinalizationStale,
   getStoredInvoiceFinancials,
   mapWithRegenerationConcurrency,
   startInvoiceRegeneration,
@@ -69,6 +71,19 @@ describe("Direct invoice PDF regeneration safeguards", () => {
       5,
       "Object storage download",
     )).rejects.toThrow("Object storage download timed out");
+  });
+
+  it("treats missing or expired finalization attempts as recoverable", () => {
+    const now = Date.now();
+    expect(isAdminInvoiceFinalizationStale(null, now)).toBe(true);
+    expect(isAdminInvoiceFinalizationStale(
+      new Date(now - ADMIN_INVOICE_FINALIZATION_STALE_MS + 1),
+      now,
+    )).toBe(false);
+    expect(isAdminInvoiceFinalizationStale(
+      new Date(now - ADMIN_INVOICE_FINALIZATION_STALE_MS),
+      now,
+    )).toBe(true);
   });
 
   it("limits media preparation concurrency while preserving invoice-job order", async () => {

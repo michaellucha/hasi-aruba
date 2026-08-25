@@ -9,6 +9,8 @@ import { ObjectStorageService, ObjectNotFoundError } from "../lib/objectStorage"
 import { generateProofOfWorkPdf, generateInvoicePdf, generateWorkReportPdf } from "../lib/directInvoicePdf";
 import {
   ADMIN_DIRECT_INVOICE_REGEN_STATUSES,
+  ADMIN_INVOICE_FINALIZATION_MAX_DURATION_MS,
+  isAdminInvoiceFinalizationStale,
   REGENERATION_IMAGE_MAX_PIXELS,
   REGENERATION_MEDIA_TIMEOUT_MS,
   REGENERATION_SOURCE_IMAGE_MAX_BYTES,
@@ -2861,9 +2863,10 @@ router.post("/invoices", async (req, res) => {
 
 // GET /api/admin/direct/invoices/:id  — invoice detail with jobs + receipts per job
 router.get("/invoices/:id", async (req, res) => {
-  const [inv] = await db.select().from(directInvoicesTable)
+  let [inv] = await db.select().from(directInvoicesTable)
     .where(eq(directInvoicesTable.id, req.params.id)).limit(1);
   if (!inv) { res.status(404).json({ error: "Invoice not found" }); return; }
+  inv = await recoverStaleAdminInvoiceFinalization(inv);
 
   const jobs = await db.select({
     job: directInvoiceJobsTable,
@@ -3169,6 +3172,80 @@ async function getAdminInvoiceJobs(invoiceId: string) {
     .orderBy(directInvoiceJobsTable.createdAt);
 }
 
+function parseFinalizationPdfStorageKeys(raw: string | null): string[] {
+  try {
+    const parsed = JSON.parse(raw ?? "[]");
+    return Array.isArray(parsed)
+      ? parsed.filter((value): value is string => typeof value === "string" && value.startsWith("/objects/"))
+      : [];
+  } catch {
+    return [];
+  }
+}
+
+async function deleteTrackedAdminFinalizationPdfs(
+  invoiceId: string,
+  rawKeys: string | null,
+): Promise<void> {
+  const keys = parseFinalizationPdfStorageKeys(rawKeys);
+  await Promise.all(keys.map(async (key) => {
+    try {
+      const file = await adminObjectStorage.getObjectEntityFile(key);
+      await file.delete();
+    } catch (err) {
+      logger.warn({ err, invoiceId, key }, "Could not clean up pending admin Direct invoice PDF");
+    }
+  }));
+}
+
+async function recoverStaleAdminInvoiceFinalization(
+  invoice: typeof directInvoicesTable.$inferSelect,
+): Promise<typeof directInvoicesTable.$inferSelect> {
+  if (
+    invoice.status !== "finalizing"
+    // Provider-originated finalizations use the legacy lifecycle. They are not
+    // owned by this admin worker and must never be recovered from this route.
+    || !invoice.finalizationAttemptId
+    || !isAdminInvoiceFinalizationStale(invoice.finalizationStartedAt)
+  ) {
+    return invoice;
+  }
+
+  const [recovered] = await db.update(directInvoicesTable)
+    .set({
+      status: "draft",
+      finalizationError: "The previous finalization was interrupted before the PDFs were completed. You can retry safely.",
+    })
+    .where(and(
+      eq(directInvoicesTable.id, invoice.id),
+      eq(directInvoicesTable.status, "finalizing"),
+      invoice.finalizationAttemptId
+        ? eq(directInvoicesTable.finalizationAttemptId, invoice.finalizationAttemptId)
+        : isNull(directInvoicesTable.finalizationAttemptId),
+    ))
+    .returning();
+
+  if (recovered) {
+    await deleteTrackedAdminFinalizationPdfs(invoice.id, recovered.finalizationPdfStorageKeysJson);
+    const [cleared] = await db.update(directInvoicesTable)
+      .set({
+        finalizationAttemptId: null,
+        finalizationPdfStorageKeysJson: null,
+      })
+      .where(and(
+        eq(directInvoicesTable.id, invoice.id),
+        eq(directInvoicesTable.status, "draft"),
+        invoice.finalizationAttemptId
+          ? eq(directInvoicesTable.finalizationAttemptId, invoice.finalizationAttemptId)
+          : isNull(directInvoicesTable.finalizationAttemptId),
+      ))
+      .returning();
+    logger.warn({ invoiceId: invoice.id }, "Recovered stale admin Direct invoice finalization");
+    return cleared ?? recovered;
+  }
+  return invoice;
+}
+
 // GET /api/admin/direct/invoices/:id/pdf/invoice  — streams invoice PDF bytes
 router.get("/invoices/:id/pdf/invoice", async (req, res) => {
   const [inv] = await db.select().from(directInvoicesTable)
@@ -3215,11 +3292,16 @@ router.get("/invoices/:id/pdf/proof", async (req, res) => {
 // Does NOT change amounts, line items, invoice number, or status.
 // POST /api/admin/direct/invoices/:id/finalize  — finalize a draft invoice on behalf of the provider
 router.post("/invoices/:id/finalize", async (req, res) => {
-  const [inv] = await db.select().from(directInvoicesTable)
+  let [inv] = await db.select().from(directInvoicesTable)
     .where(eq(directInvoicesTable.id, req.params.id)).limit(1);
   if (!inv) { res.status(404).json({ error: "Invoice not found" }); return; }
+  inv = await recoverStaleAdminInvoiceFinalization(inv);
+  if (inv.status === "finalizing") {
+    res.status(202).json({ id: inv.id, status: inv.status, alreadyInProgress: true });
+    return;
+  }
   if (inv.status !== "draft") {
-    res.status(400).json({ error: inv.status === "finalizing" ? "Finalization already in progress" : `Cannot finalize an invoice with status '${inv.status}'` });
+    res.status(400).json({ error: `Cannot finalize an invoice with status '${inv.status}'` });
     return;
   }
 
@@ -3237,12 +3319,27 @@ router.post("/invoices/:id/finalize", async (req, res) => {
     legalLastName: providerProfilesTable.legalLastName,
   }).from(providerProfilesTable).where(eq(providerProfilesTable.id, inv.providerId)).limit(1);
 
+  const finalizationStartedAt = new Date();
+  const finalizationAttemptId = generateId();
+  const finalizationDeadline = finalizationStartedAt.getTime() + ADMIN_INVOICE_FINALIZATION_MAX_DURATION_MS;
+  const remainingFinalizationTime = (operationName: string): number => {
+    const remaining = finalizationDeadline - Date.now();
+    if (remaining <= 0) throw new Error(`${operationName} timed out`);
+    return remaining;
+  };
+
   // ── Lock draft→finalizing and snapshot jobs ────────────────────────────────
   let jobSnapshot: Awaited<ReturnType<typeof getAdminInvoiceJobs>>;
   try {
     jobSnapshot = await db.transaction(async tx => {
       const [locked] = await tx.update(directInvoicesTable)
-        .set({ status: "finalizing" })
+        .set({
+          status: "finalizing",
+          finalizationStartedAt,
+          finalizationAttemptId,
+          finalizationPdfStorageKeysJson: null,
+          finalizationError: null,
+        })
         .where(and(eq(directInvoicesTable.id, inv.id), eq(directInvoicesTable.status, "draft")))
         .returning({ id: directInvoicesTable.id });
       if (!locked) throw Object.assign(new Error("LOCK_FAILED"), { code: "LOCK_FAILED" });
@@ -3260,14 +3357,25 @@ router.post("/invoices/:id/finalize", async (req, res) => {
     if (err?.code === "LOCK_FAILED") {
       res.status(409).json({ error: "Invoice is no longer in draft state. Refresh and try again." });
     } else {
-      console.error("Admin invoice finalize: lock failed", err);
+      req.log.error({ err, invoiceId: inv.id }, "Admin Direct invoice finalization lock failed");
       res.status(500).json({ error: "Failed to begin finalization. Please try again." });
     }
     return;
   }
 
   if (jobSnapshot.length === 0) {
-    await db.update(directInvoicesTable).set({ status: "draft" }).where(eq(directInvoicesTable.id, inv.id)).catch(() => null);
+    await db.update(directInvoicesTable)
+      .set({
+        status: "draft",
+        finalizationAttemptId: null,
+        finalizationPdfStorageKeysJson: null,
+      })
+      .where(and(
+        eq(directInvoicesTable.id, inv.id),
+        eq(directInvoicesTable.status, "finalizing"),
+        eq(directInvoicesTable.finalizationAttemptId, finalizationAttemptId),
+      ))
+      .catch(() => null);
     res.status(422).json({ error: "Invoice has no jobs" });
     return;
   }
@@ -3278,8 +3386,46 @@ router.post("/invoices/:id/finalize", async (req, res) => {
   const eligibleIds = jobSnapshot.map(r => r.job.eligibleJobId);
   const assignmentIds = jobSnapshot.map(r => r.job.assignmentId);
 
-  const revertToDraft = () =>
-    db.update(directInvoicesTable).set({ status: "draft" }).where(eq(directInvoicesTable.id, inv.id)).catch(() => null);
+  const failFinalization = async (message: string, err?: unknown): Promise<void> => {
+    req.log.error({ err, invoiceId: inv.id }, "Admin Direct invoice finalization failed");
+    const [failed] = await db.update(directInvoicesTable)
+      .set({
+        status: "draft",
+        finalizationError: message,
+      })
+      .where(and(
+        eq(directInvoicesTable.id, inv.id),
+        eq(directInvoicesTable.status, "finalizing"),
+        eq(directInvoicesTable.finalizationAttemptId, finalizationAttemptId),
+      ))
+      .returning()
+      .catch((updateError) => {
+        logger.error({ err: updateError, invoiceId: inv.id }, "Could not record failed admin Direct invoice finalization");
+        return [];
+      });
+    if (!failed) return;
+
+    await deleteTrackedAdminFinalizationPdfs(inv.id, failed.finalizationPdfStorageKeysJson);
+    await db.update(directInvoicesTable)
+      .set({
+        finalizationAttemptId: null,
+        finalizationPdfStorageKeysJson: null,
+      })
+      .where(and(
+        eq(directInvoicesTable.id, inv.id),
+        eq(directInvoicesTable.status, "draft"),
+        eq(directInvoicesTable.finalizationAttemptId, finalizationAttemptId),
+      ));
+  };
+
+  // PDF generation and private object-storage operations can be slow. Return
+  // after the invoice is safely locked; the detail page polls this persisted
+  // state until finalization succeeds or becomes retryable.
+  res.status(202).json({
+    id: inv.id,
+    status: "finalizing",
+    finalizationStartedAt: finalizationStartedAt.toISOString(),
+  });
 
   // ── Allocate invoice number ────────────────────────────────────────────────
   let invoiceNumber: string;
@@ -3294,9 +3440,7 @@ router.post("/invoices/:id/finalize", async (req, res) => {
       return `${prefix}-${String(nextNum).padStart(4, "0")}`;
     });
   } catch (err) {
-    console.error("Admin invoice finalize: sequence failed", err);
-    await revertToDraft();
-    res.status(500).json({ error: "Failed to allocate invoice number. Please try again." });
+    await failFinalization("Could not allocate an invoice number. Please retry.", err);
     return;
   }
 
@@ -3368,12 +3512,16 @@ router.post("/invoices/:id/finalize", async (req, res) => {
       operationName: string,
       flatten = false,
     ): Promise<Buffer> {
+      const downloadTimeoutMs = Math.min(
+        REGENERATION_MEDIA_TIMEOUT_MS,
+        remainingFinalizationTime(`${operationName} download`),
+      );
       const normalizedPath = adminObjectStorage.normalizeObjectEntityPath(rawPath);
       if (!normalizedPath.startsWith("/objects/")) throw new Error("Image is not stored in private object storage");
       const file = await adminObjectStorage.getObjectEntityFile(normalizedPath, false);
       const downloaded = await adminObjectStorage.downloadFileToBuffer(file, {
         maxBytes: REGENERATION_SOURCE_IMAGE_MAX_BYTES,
-        timeoutMs: REGENERATION_MEDIA_TIMEOUT_MS,
+        timeoutMs: downloadTimeoutMs,
       });
       const image = sharp(downloaded, { limitInputPixels: REGENERATION_IMAGE_MAX_PIXELS })
         .rotate()
@@ -3381,7 +3529,10 @@ router.post("/invoices/:id/finalize", async (req, res) => {
       if (flatten) image.flatten({ background: { r: 255, g: 255, b: 255 } });
       return withRegenerationTimeout(
         image.jpeg({ quality: flatten ? 80 : 75, progressive: true }).toBuffer(),
-        REGENERATION_MEDIA_TIMEOUT_MS,
+        Math.min(
+          REGENERATION_MEDIA_TIMEOUT_MS,
+          remainingFinalizationTime(`${operationName} processing`),
+        ),
         `${operationName} processing`,
         () => image.destroy(),
       );
@@ -3404,6 +3555,7 @@ router.post("/invoices/:id/finalize", async (req, res) => {
     }
 
     const proofJobs = await mapWithRegenerationConcurrency(jobSnapshot, 1, async r => {
+      remainingFinalizationTime("Proof media preparation");
       const breakdownRaw = calculateDirectInvoiceJobFinancials({
         approvedAmount: r.job.approvedAmount,
         completionBreakdownJson: r.completionBreakdownJson,
@@ -3482,7 +3634,7 @@ router.post("/invoices/:id/finalize", async (req, res) => {
     const legalName = profile?.legalFirstName ? [profile.legalFirstName, profile.legalLastName].filter(Boolean).join(" ") : undefined;
     const proofJobsWithProvider = proofJobs.map(pj => ({ ...pj, providerCompanyName: companyName, providerLegalName: legalName }));
 
-    proofPdfBuffer = await generateWorkReportPdf({
+    proofPdfBuffer = await withRegenerationTimeout(generateWorkReportPdf({
       invoiceType: inv.invoiceType,
       providerCompanyName: companyName,
       providerLegalName: legalName,
@@ -3491,8 +3643,8 @@ router.post("/invoices/:id/finalize", async (req, res) => {
       invoiceDate,
       currency: inv.currency,
       jobs: proofJobsWithProvider,
-    });
-    invoicePdfBuffer = await generateInvoicePdf({
+    }), remainingFinalizationTime("Proof PDF generation"), "Proof PDF generation");
+    invoicePdfBuffer = await withRegenerationTimeout(generateInvoicePdf({
         invoiceType: inv.invoiceType,
         companyName,
         contactPerson: legalName,
@@ -3523,33 +3675,54 @@ router.post("/invoices/:id/finalize", async (req, res) => {
         taxAmount: 0,
         taxDescription: undefined,
         totalAmount: adminFinalizeTotalAmount,
-      });
+      }), remainingFinalizationTime("Invoice PDF generation"), "Invoice PDF generation");
   } catch (err) {
-    console.error("Admin invoice finalize: PDF generation failed", err);
-    await revertToDraft();
-    res.status(500).json({ error: "Failed to generate invoice PDFs. Please try again." });
+    await failFinalization("Could not generate the invoice PDFs. Please retry.", err);
     return;
   }
 
   // ── Upload PDFs ────────────────────────────────────────────────────────────
   if (!invoicePdfBuffer || !proofPdfBuffer) {
-    await revertToDraft();
-    res.status(500).json({ error: "Invoice PDF generation did not complete. Please try again." });
+    await failFinalization("Invoice PDF generation did not complete. Please retry.");
     return;
   }
   let invoicePdfKey: string;
   let proofPdfKey: string;
+  const uploadedPdfKeys: string[] = [];
+  const trackUploadedPdf = async (key: string): Promise<void> => {
+    uploadedPdfKeys.push(key);
+    const [tracked] = await db.update(directInvoicesTable)
+      .set({ finalizationPdfStorageKeysJson: JSON.stringify(uploadedPdfKeys) })
+      .where(and(
+        eq(directInvoicesTable.id, inv.id),
+        eq(directInvoicesTable.status, "finalizing"),
+        eq(directInvoicesTable.finalizationAttemptId, finalizationAttemptId),
+      ))
+      .returning({ id: directInvoicesTable.id });
+    if (!tracked) {
+      await deleteTrackedAdminFinalizationPdfs(inv.id, JSON.stringify([key]));
+      throw Object.assign(new Error("LOCK_LOST"), { code: "LOCK_LOST" });
+    }
+  };
   try {
     const uuid1 = generateId();
     const uuid2 = generateId();
-    [invoicePdfKey, proofPdfKey] = await Promise.all([
-      adminObjectStorage.saveBufferAsPrivateObject(invoicePdfBuffer, `direct-invoices/${inv.id}/${uuid1}-invoice.pdf`, "application/pdf"),
-      adminObjectStorage.saveBufferAsPrivateObject(proofPdfBuffer, `direct-invoices/${inv.id}/${uuid2}-proof.pdf`, "application/pdf"),
-    ]);
+    invoicePdfKey = await adminObjectStorage.saveBufferAsPrivateObject(
+      invoicePdfBuffer,
+      `direct-invoices/${inv.id}/${uuid1}-invoice.pdf`,
+      "application/pdf",
+      Math.min(REGENERATION_UPLOAD_TIMEOUT_MS, remainingFinalizationTime("Invoice PDF upload")),
+    );
+    await trackUploadedPdf(invoicePdfKey);
+    proofPdfKey = await adminObjectStorage.saveBufferAsPrivateObject(
+      proofPdfBuffer,
+      `direct-invoices/${inv.id}/${uuid2}-proof.pdf`,
+      "application/pdf",
+      Math.min(REGENERATION_UPLOAD_TIMEOUT_MS, remainingFinalizationTime("Proof PDF upload")),
+    );
+    await trackUploadedPdf(proofPdfKey);
   } catch (err) {
-    console.error("Admin invoice finalize: PDF upload failed", err);
-    await revertToDraft();
-    res.status(500).json({ error: "Failed to store invoice PDFs. Please try again." });
+    await failFinalization("Could not store the invoice PDFs. Please retry.", err);
     return;
   }
 
@@ -3616,6 +3789,9 @@ router.post("/invoices/:id/finalize", async (req, res) => {
         invoiceNumber,
         invoiceDate,
         status: "finalized",
+        finalizationError: null,
+        finalizationAttemptId: null,
+        finalizationPdfStorageKeysJson: null,
         finalizedAt,
         pdfStorageKey: invoicePdfKey,
         proofOfWorkPdfStorageKey: proofPdfKey,
@@ -3628,23 +3804,21 @@ router.post("/invoices/:id/finalize", async (req, res) => {
       }).where(and(
         eq(directInvoicesTable.id, inv.id),
         eq(directInvoicesTable.status, "finalizing"),
+        eq(directInvoicesTable.finalizationAttemptId, finalizationAttemptId),
       )).returning();
 
       if (!result) throw Object.assign(new Error("LOCK_LOST"), { code: "LOCK_LOST" });
       return result;
     });
   } catch (err: any) {
-    try {
-      const f1 = await adminObjectStorage.getObjectEntityFile(invoicePdfKey).catch(() => null);
-      const f2 = await adminObjectStorage.getObjectEntityFile(proofPdfKey).catch(() => null);
-      await Promise.all([f1?.delete().catch(() => null), f2?.delete().catch(() => null)]);
-    } catch { /* best-effort */ }
-    await revertToDraft();
-    if (err?.code === "ALREADY_INVOICED") { res.status(409).json({ error: "One or more jobs have already been invoiced. Refresh and try again." }); return; }
-    if (err?.code === "PAID_HISTORY") { res.status(409).json({ error: "One or more jobs are already part of paid or corrected invoice history." }); return; }
-    if (err?.code === "LOCK_LOST") { res.status(409).json({ error: "Finalization state was unexpectedly modified. Please try again." }); return; }
-    console.error("Admin invoice finalize: commit failed", err);
-    res.status(500).json({ error: "Failed to finalize invoice. Please try again." });
+    const message = err?.code === "ALREADY_INVOICED"
+      ? "One or more jobs were invoiced elsewhere before this invoice could be finalized. Refresh and review the invoice."
+      : err?.code === "PAID_HISTORY"
+        ? "One or more jobs are already part of paid or corrected invoice history. Refresh and review the invoice."
+        : err?.code === "LOCK_LOST"
+          ? "The finalization state changed unexpectedly. Please retry."
+          : "Could not finalize the invoice. Please retry.";
+    await failFinalization(message, err);
     return;
   }
 
@@ -3655,7 +3829,10 @@ router.post("/invoices/:id/finalize", async (req, res) => {
     // a successful finalization into a failed browser response.
     logger.error({ err, invoiceId: inv.id }, "Admin direct invoice finalized but audit logging failed");
   }
-  res.json(finalized);
+  req.log.info({
+    invoiceId: finalized.id,
+    invoiceNumber: finalized.invoiceNumber,
+  }, "Admin Direct invoice finalization completed");
 });
 
 router.post("/invoices/:id/regenerate-pdf", async (req, res) => {
