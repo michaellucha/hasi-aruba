@@ -109,12 +109,32 @@ function InvoiceTypeBadge({ invoiceType }: { invoiceType: string }) {
   );
 }
 
+async function fetchAdminList<T>(url: string, token: string, label: string): Promise<T[]> {
+  const response = await fetch(url, {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  const payload = await response.json().catch(() => null) as unknown;
+  if (!response.ok) {
+    const message = payload && typeof payload === 'object' && 'error' in payload
+      ? String((payload as { error?: unknown }).error)
+      : `${label} request failed (${response.status})`;
+    throw new Error(message);
+  }
+  if (!Array.isArray(payload)) {
+    throw new Error(`${label} returned an unexpected response`);
+  }
+  return payload as T[];
+}
+
 // ─── Generate Invoice Modal ───────────────────────────────────────────────────
 
 function GenerateInvoiceModal({
   open,
   onClose,
   providers,
+  providersLoading,
+  providersError,
+  onRetryProviders,
   invoices,
   token,
   onCreated,
@@ -122,6 +142,9 @@ function GenerateInvoiceModal({
   open: boolean;
   onClose: () => void;
   providers: Provider[];
+  providersLoading: boolean;
+  providersError: string | null;
+  onRetryProviders: () => void;
   invoices: AdminDirectInvoice[];
   token: string | null;
   onCreated: (invoiceId: string, skippedPaidJobCount: number) => void;
@@ -138,6 +161,8 @@ function GenerateInvoiceModal({
   const [invoiceDate, setInvoiceDate] = useState(today);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [clientOrgsLoading, setClientOrgsLoading] = useState(false);
+  const [clientOrgsError, setClientOrgsError] = useState<string | null>(null);
 
   // Reset form when opened
   useEffect(() => {
@@ -145,6 +170,7 @@ function GenerateInvoiceModal({
       setSelectedProviderId('');
       setClientOrgs([]);
       setSelectedOrgId('');
+       setClientOrgsError(null);
       setFromDate(firstOfMonth);
       setToDate(today);
       setInvoiceDate(today);
@@ -152,14 +178,32 @@ function GenerateInvoiceModal({
     }
   }, [open]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Load client orgs once (all orgs — admin picks freely)
+  // Load client orgs once per dialog open (all orgs — admin picks freely).
+  const loadClientOrgs = useCallback(async () => {
+    if (!token) {
+      setClientOrgs([]);
+      setClientOrgsError('Your admin session is still loading. Please close and reopen this dialog.');
+      return;
+    }
+    setClientOrgsLoading(true);
+    setClientOrgsError(null);
+    try {
+      setClientOrgs(await fetchAdminList<ClientOrg>(
+        '/api/admin/direct/client-orgs',
+        token,
+        'Client organisations',
+      ));
+    } catch (loadError) {
+      setClientOrgs([]);
+      setClientOrgsError(loadError instanceof Error ? loadError.message : 'Could not load client organisations');
+    } finally {
+      setClientOrgsLoading(false);
+    }
+  }, [token]);
+
   useEffect(() => {
-    if (!open) return;
-    fetch('/api/admin/direct/client-orgs', { headers: { Authorization: `Bearer ${token}` } })
-      .then(r => r.ok ? r.json() : [])
-      .then((orgs: ClientOrg[]) => setClientOrgs(Array.isArray(orgs) ? orgs : []))
-      .catch(() => {});
-  }, [open, token]);
+    if (open) void loadClientOrgs();
+  }, [open, loadClientOrgs]);
 
   const handleSubmit = async () => {
     if (!selectedProviderId || !selectedOrgId) return;
@@ -219,31 +263,67 @@ function GenerateInvoiceModal({
           {/* Provider */}
           <div className="space-y-1.5">
             <Label>Provider</Label>
-            <Select value={selectedProviderId} onValueChange={setSelectedProviderId}>
+             <Select
+               value={selectedProviderId}
+               onValueChange={setSelectedProviderId}
+               disabled={providersLoading || !!providersError || providers.length === 0}
+             >
               <SelectTrigger>
                 <SelectValue placeholder="Select a provider…" />
               </SelectTrigger>
               <SelectContent>
-                {providers.map(p => (
+                 {providersLoading && (
+                   <SelectItem value="__providers_loading" disabled>Loading providers…</SelectItem>
+                 )}
+                 {!providersLoading && !providersError && providers.length === 0 && (
+                   <SelectItem value="__providers_empty" disabled>No approved Direct providers found</SelectItem>
+                 )}
+                 {providers.map(p => (
                   <SelectItem key={p.id} value={p.id}>{p.displayName}</SelectItem>
                 ))}
               </SelectContent>
             </Select>
+             {providersError && (
+               <p className="text-xs text-destructive">
+                 {providersError}{' '}
+                 <button type="button" className="font-medium underline" onClick={onRetryProviders}>
+                   Try again
+                 </button>
+               </p>
+             )}
           </div>
 
           {/* Client org */}
           <div className="space-y-1.5">
             <Label>Client Organisation</Label>
-            <Select value={selectedOrgId} onValueChange={setSelectedOrgId}>
+             <Select
+               value={selectedOrgId}
+               onValueChange={setSelectedOrgId}
+               disabled={clientOrgsLoading || !!clientOrgsError || clientOrgs.length === 0}
+             >
               <SelectTrigger>
                 <SelectValue placeholder="Select a client org…" />
               </SelectTrigger>
               <SelectContent>
-                {clientOrgs.map(o => (
+                 {clientOrgsLoading && (
+                   <SelectItem value="__client_orgs_loading" disabled>Loading client organisations…</SelectItem>
+                 )}
+                 {!clientOrgsLoading && !clientOrgsError && clientOrgs.length === 0 && (
+                   <SelectItem value="__client_orgs_empty" disabled>No client organisations found</SelectItem>
+                 )}
+                 {clientOrgs.map(o => (
                   <SelectItem key={o.id} value={o.id}>{o.name}</SelectItem>
                 ))}
               </SelectContent>
             </Select>
+             {clientOrgsError && (
+               <p className="text-xs text-destructive">
+                 {clientOrgsError}{' '}
+                 <button type="button" className="font-medium underline" onClick={() => void loadClientOrgs()}>
+                   Try again
+                 </button>
+               </p>
+             )}
           </div>
 
           {/* Date range */}
@@ -305,6 +385,8 @@ export default function AdminDirectInvoicesPage() {
   const [invoices, setInvoices] = useState<AdminDirectInvoice[]>([]);
   const [providers, setProviders] = useState<Provider[]>([]);
   const [loading, setLoading] = useState(true);
+  const [providersLoading, setProvidersLoading] = useState(true);
+  const [providersError, setProvidersError] = useState<string | null>(null);
 
   const [statusFilter, setStatusFilter] = useState(() => (
     new URLSearchParams(window.location.search).get('status') ?? ''
@@ -326,15 +408,33 @@ export default function AdminDirectInvoicesPage() {
     }
   }, [token]);
 
+  const loadProviders = useCallback(async () => {
+    if (!token) {
+      setProviders([]);
+      setProvidersError('Your admin session is still loading. Please refresh this page.');
+      setProvidersLoading(false);
+      return;
+    }
+    setProvidersLoading(true);
+    setProvidersError(null);
+    try {
+      setProviders(await fetchAdminList<Provider>(
+        '/api/admin/direct/providers?approved=true',
+        token,
+        'Providers',
+      ));
+    } catch (loadError) {
+      setProviders([]);
+      setProvidersError(loadError instanceof Error ? loadError.message : 'Could not load providers');
+    } finally {
+      setProvidersLoading(false);
+    }
+  }, [token]);
+
   useEffect(() => {
-    fetchInvoices();
-    fetch('/api/admin/direct/providers?approved=true', {
-      headers: { Authorization: `Bearer ${token}` },
-    })
-      .then(r => r.ok ? r.json() : [])
-      .then((ps: Provider[]) => setProviders(Array.isArray(ps) ? ps : []))
-      .catch(() => {});
-  }, [fetchInvoices, token]);
+    void fetchInvoices();
+    void loadProviders();
+  }, [fetchInvoices, loadProviders]);
 
   // Client-side filter (all data is loaded at once)
   const filtered = invoices.filter(inv => {
@@ -367,6 +467,9 @@ export default function AdminDirectInvoicesPage() {
           open={showGenerate}
           onClose={() => setShowGenerate(false)}
           providers={providers}
+          providersLoading={providersLoading}
+          providersError={providersError}
+          onRetryProviders={() => void loadProviders()}
           invoices={invoices}
           token={token}
           onCreated={(invoiceId) => {
