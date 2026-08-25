@@ -7,7 +7,19 @@ import { db, directClientOrganizationsTable, directClientOrgProvidersTable, dire
 import { eq, desc, and, inArray, not, sql, isNull, count, avg, sum, ne, gte, lt, lte, notInArray } from "drizzle-orm";
 import { ObjectStorageService, ObjectNotFoundError } from "../lib/objectStorage";
 import { generateProofOfWorkPdf, generateInvoicePdf, generateWorkReportPdf } from "../lib/directInvoicePdf";
-import { ADMIN_DIRECT_INVOICE_REGEN_STATUSES, getActiveProofPageUrl, getStoredInvoiceFinancials } from "../lib/directInvoiceRegeneration";
+import {
+  ADMIN_DIRECT_INVOICE_REGEN_STATUSES,
+  REGENERATION_IMAGE_MAX_PIXELS,
+  REGENERATION_MEDIA_TIMEOUT_MS,
+  REGENERATION_SOURCE_IMAGE_MAX_BYTES,
+  REGENERATION_UPLOAD_TIMEOUT_MS,
+  finishInvoiceRegeneration,
+  getActiveProofPageUrl,
+  getStoredInvoiceFinancials,
+  mapWithRegenerationConcurrency,
+  startInvoiceRegeneration,
+  withRegenerationTimeout,
+} from "../lib/directInvoiceRegeneration";
 import sharp from "sharp";
 import { calculateDirectBreakdown } from "../lib/pricing";
 import { generateId } from "../lib/tokens";
@@ -3346,6 +3358,22 @@ router.post("/invoices/:id/regenerate-pdf", async (req, res) => {
     .where(eq(directInvoicesTable.id, req.params.id)).limit(1);
   if (!inv) { res.status(404).json({ error: "Invoice not found" }); return; }
 
+  if (!startInvoiceRegeneration(inv.id)) {
+    res.status(409).json({ error: "PDF regeneration is already in progress for this invoice. Please wait for it to finish." });
+    return;
+  }
+  const regenerationStartedAt = Date.now();
+  const releaseRegeneration = () => finishInvoiceRegeneration(inv.id);
+  res.once("finish", () => {
+    logger.info({
+      invoiceId: inv.id,
+      statusCode: res.statusCode,
+      durationMs: Date.now() - regenerationStartedAt,
+    }, "Admin Direct invoice PDF regeneration finished");
+  });
+  logger.info({ invoiceId: inv.id }, "Admin Direct invoice PDF regeneration started");
+
+  try {
   if (!ADMIN_DIRECT_INVOICE_REGEN_STATUSES.includes(inv.status as typeof ADMIN_DIRECT_INVOICE_REGEN_STATUSES[number])) {
     res.status(400).json({ error: `Cannot regenerate PDF for an invoice with status '${inv.status}'` });
     return;
@@ -3448,15 +3476,37 @@ router.post("/invoices/:id/regenerate-pdf", async (req, res) => {
   let invoicePdfBuffer: Buffer;
   let proofPdfBuffer: Buffer;
   try {
+    async function adminRegenPrepareImage(
+      rawPath: string,
+      operationName: string,
+      flatten = false,
+    ): Promise<Buffer> {
+      const normalizedPath = adminObjectStorage.normalizeObjectEntityPath(rawPath);
+      if (!normalizedPath.startsWith("/objects/")) throw new Error("Image is not stored in private object storage");
+      const file = await adminObjectStorage.getObjectEntityFile(normalizedPath, false);
+      const downloaded = await adminObjectStorage.downloadFileToBuffer(file, {
+        maxBytes: REGENERATION_SOURCE_IMAGE_MAX_BYTES,
+        timeoutMs: REGENERATION_MEDIA_TIMEOUT_MS,
+      });
+      const image = sharp(downloaded, { limitInputPixels: REGENERATION_IMAGE_MAX_PIXELS })
+        .rotate()
+        .resize({ width: 1600, height: 1600, fit: "inside", withoutEnlargement: true });
+      if (flatten) image.flatten({ background: { r: 255, g: 255, b: 255 } });
+      return withRegenerationTimeout(
+        image.jpeg({ quality: flatten ? 80 : 75, progressive: true }).toBuffer(),
+        REGENERATION_MEDIA_TIMEOUT_MS,
+        `${operationName} processing`,
+        () => image.destroy(),
+      );
+    }
+
     async function adminRegenFetchPhotoBuffers(urls: string[], maxPhotos = 6): Promise<{ buffer: Buffer; mimeType: string }[]> {
       const buffers: { buffer: Buffer; mimeType: string }[] = [];
       for (const rawUrl of urls.slice(0, maxPhotos)) {
         const normalizedUrl = adminObjectStorage.normalizeObjectEntityPath(rawUrl);
         if (!normalizedUrl.startsWith("/objects/")) continue;
         try {
-          const file = await adminObjectStorage.getObjectEntityFile(normalizedUrl);
-          const [downloaded] = await file.download();
-          const jpegBuffer = await sharp(downloaded as unknown as Buffer).jpeg({ quality: 85 }).toBuffer();
+          const jpegBuffer = await adminRegenPrepareImage(normalizedUrl, "Proof photo");
           buffers.push({ buffer: jpegBuffer, mimeType: "image/jpeg" });
         } catch { /* skip */ }
       }
@@ -3472,7 +3522,7 @@ router.post("/invoices/:id/regenerate-pdf", async (req, res) => {
       });
     }
 
-    const proofJobs = await Promise.all(jobSnapshot.map(async r => {
+    const proofJobs = await mapWithRegenerationConcurrency(jobSnapshot, 1, async r => {
       const breakdownRaw: { label: string; amount: number }[] = (() => {
         try { return JSON.parse(r.completionBreakdownJson ?? "[]"); } catch { return []; }
       })();
@@ -3496,11 +3546,9 @@ router.post("/invoices/:id/regenerate-pdf", async (req, res) => {
         return [];
       });
 
-      const [beforePhotoBuffers, progressPhotoBuffers, completionPhotoBuffers] = await Promise.all([
-        adminRegenFetchPhotoBuffers(beforeUrls, 4),
-        adminRegenFetchPhotoBuffers(progressUrls, 6),
-        adminRegenFetchPhotoBuffers(completionUrls, 6),
-      ]);
+      const beforePhotoBuffers = await adminRegenFetchPhotoBuffers(beforeUrls, 3);
+      const progressPhotoBuffers = await adminRegenFetchPhotoBuffers(progressUrls, 3);
+      const completionPhotoBuffers = await adminRegenFetchPhotoBuffers(completionUrls, 3);
 
       let receiptPhotoBuffer: { buffer: Buffer; mimeType: string } | undefined;
       const receiptUrl = r.completionReceiptUrl;
@@ -3508,9 +3556,10 @@ router.post("/invoices/:id/regenerate-pdf", async (req, res) => {
         const normalizedReceiptUrl = adminObjectStorage.normalizeObjectEntityPath(receiptUrl);
         if (normalizedReceiptUrl.startsWith("/objects/")) {
           try {
-            const file = await adminObjectStorage.getObjectEntityFile(normalizedReceiptUrl);
-            const [downloaded] = await file.download();
-            receiptPhotoBuffer = { buffer: await sharp(downloaded as unknown as Buffer).jpeg({ quality: 85 }).toBuffer(), mimeType: "image/jpeg" };
+            receiptPhotoBuffer = {
+              buffer: await adminRegenPrepareImage(normalizedReceiptUrl, "Completion receipt"),
+              mimeType: "image/jpeg",
+            };
           } catch { /* skip */ }
         }
       }
@@ -3521,14 +3570,12 @@ router.post("/invoices/:id/regenerate-pdf", async (req, res) => {
         .orderBy(directJobReceiptsTable.createdAt);
 
       const jobReceiptBuffers: { buffer: Buffer; mimeType: string; filename: string }[] = [];
-      for (const receipt of dbReceipts) {
+      for (const receipt of dbReceipts.slice(0, 3)) {
         if (receipt.mimeType.startsWith("image/")) {
           const norm = adminObjectStorage.normalizeObjectEntityPath(receipt.storageKey);
           if (norm.startsWith("/objects/")) {
             try {
-              const file = await adminObjectStorage.getObjectEntityFile(norm);
-              const [downloaded] = await file.download();
-              const jpegBuffer = await sharp(downloaded as unknown as Buffer).jpeg({ quality: 85 }).toBuffer();
+              const jpegBuffer = await adminRegenPrepareImage(norm, "Material receipt");
               jobReceiptBuffers.push({ buffer: jpegBuffer, mimeType: "image/jpeg", filename: receipt.supplier ? `${receipt.supplier} receipt` : `Receipt ${jobReceiptBuffers.length + 1}` });
             } catch { /* skip */ }
           }
@@ -3561,18 +3608,13 @@ router.post("/invoices/:id/regenerate-pdf", async (req, res) => {
         videoCount: adminRegenVideoCount > 0 ? adminRegenVideoCount : undefined,
         proofPageUrl: adminRegenProofPageUrl,
       };
-    }));
+    });
 
     let logoBuffer: Buffer | undefined;
     const rawLogoUrl = (template as unknown as { logoUrl?: string | null }).logoUrl;
     if (rawLogoUrl) {
       try {
-        const logoFile = await adminObjectStorage.getObjectEntityFile(rawLogoUrl);
-        const [downloaded] = await logoFile.download();
-        logoBuffer = await sharp(downloaded as unknown as Buffer)
-          .flatten({ background: { r: 255, g: 255, b: 255 } })
-          .jpeg({ quality: 90 })
-          .toBuffer();
+        logoBuffer = await adminRegenPrepareImage(rawLogoUrl, "Invoice logo", true);
       } catch { /* non-fatal */ }
     }
 
@@ -3589,8 +3631,17 @@ router.post("/invoices/:id/regenerate-pdf", async (req, res) => {
       providerLegalName: regenContactPerson,
     }));
 
-    [invoicePdfBuffer, proofPdfBuffer] = await Promise.all([
-      generateInvoicePdf({
+    proofPdfBuffer = await generateWorkReportPdf({
+        invoiceType: inv.invoiceType,
+        providerCompanyName: regenCompanyName,
+        providerLegalName: regenContactPerson,
+        clientOrgName: org.name,
+        invoiceNumber,
+        invoiceDate,
+        currency: inv.currency,
+        jobs: proofJobsWithProvider,
+      });
+    invoicePdfBuffer = await generateInvoicePdf({
         invoiceType: inv.invoiceType,
         companyName: regenCompanyName,
         contactPerson: regenContactPerson,
@@ -3621,18 +3672,7 @@ router.post("/invoices/:id/regenerate-pdf", async (req, res) => {
         taxAmount: storedFinancials.taxAmount,
         taxDescription: undefined,
         totalAmount: storedFinancials.totalAmount,
-      }),
-      generateWorkReportPdf({
-        invoiceType: inv.invoiceType,
-        providerCompanyName: regenCompanyName,
-        providerLegalName: regenContactPerson,
-        clientOrgName: org.name,
-        invoiceNumber,
-        invoiceDate,
-        currency: inv.currency,
-        jobs: proofJobsWithProvider,
-      }),
-    ]);
+      });
   } catch (err) {
     console.error("Admin direct invoice: PDF regeneration failed", err);
     res.status(500).json({ error: "Failed to regenerate invoice PDFs. Please try again." });
@@ -3644,19 +3684,19 @@ router.post("/invoices/:id/regenerate-pdf", async (req, res) => {
   // document pointers.
   let invoicePdfKey: string | undefined;
   let proofPdfKey: string | undefined;
+  const invoicePdfPath = `direct-invoices/${inv.id}/${generateId()}-invoice.pdf`;
+  const proofPdfPath = `direct-invoices/${inv.id}/${generateId()}-proof.pdf`;
   try {
-    const uuid1 = generateId();
-    const uuid2 = generateId();
     invoicePdfKey = await adminObjectStorage.saveBufferAsPrivateObject(
-      invoicePdfBuffer, `direct-invoices/${inv.id}/${uuid1}-invoice.pdf`, "application/pdf",
+      invoicePdfBuffer, invoicePdfPath, "application/pdf", REGENERATION_UPLOAD_TIMEOUT_MS,
     );
     proofPdfKey = await adminObjectStorage.saveBufferAsPrivateObject(
-      proofPdfBuffer, `direct-invoices/${inv.id}/${uuid2}-proof.pdf`, "application/pdf",
+      proofPdfBuffer, proofPdfPath, "application/pdf", REGENERATION_UPLOAD_TIMEOUT_MS,
     );
   } catch (err) {
     const uploadedFiles = await Promise.all([
-      invoicePdfKey ? adminObjectStorage.getObjectEntityFile(invoicePdfKey).catch(() => null) : null,
-      proofPdfKey ? adminObjectStorage.getObjectEntityFile(proofPdfKey).catch(() => null) : null,
+      adminObjectStorage.getObjectEntityFile(`/objects/${invoicePdfPath}`).catch(() => null),
+      adminObjectStorage.getObjectEntityFile(`/objects/${proofPdfPath}`).catch(() => null),
     ]);
     await Promise.all(uploadedFiles.map(file => file?.delete().catch(() => null)));
     console.error("Admin direct invoice: PDF upload failed during regeneration", err);
@@ -3695,6 +3735,9 @@ router.post("/invoices/:id/regenerate-pdf", async (req, res) => {
 
   await logAudit({ actor: actorEmail(req), actorRole: "admin", action: "regenerate_invoice_pdf", entityType: "direct_invoice", entityId: inv.id, description: `Regenerated PDFs for invoice ${inv.invoiceNumber ?? inv.id}` });
   res.json({ ok: true });
+  } finally {
+    releaseRegeneration();
+  }
 });
 
 // POST /api/admin/direct/invoices/:id/mark-paid

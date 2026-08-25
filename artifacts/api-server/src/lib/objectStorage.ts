@@ -124,14 +124,53 @@ export class ObjectStorageService {
     buffer: Buffer,
     subPath: string,
     contentType: string,
+    timeoutMs?: number,
   ): Promise<string> {
     const privateObjectDir = this.getPrivateObjectDir();
     const fullPath = `${privateObjectDir.replace(/\/$/, '')}/${subPath}`;
     const { bucketName, objectName } = parseObjectPath(fullPath);
     const bucket = objectStorageClient.bucket(bucketName);
     const file = bucket.file(objectName);
-    await file.save(buffer, { contentType, resumable: false });
+    await file.save(buffer, { contentType, resumable: false, ...(timeoutMs ? { timeout: timeoutMs } : {}) });
     return `/objects/${subPath}`;
+  }
+
+  /**
+   * Download a media object with a strict byte and time budget. Unlike a
+   * Promise timeout around File#download, destroying this stream actually
+   * stops the underlying transfer when the object is too large or too slow.
+   */
+  async downloadFileToBuffer(
+    file: File,
+    { maxBytes, timeoutMs }: { maxBytes: number; timeoutMs: number },
+  ): Promise<Buffer> {
+    return new Promise<Buffer>((resolve, reject) => {
+      const stream = file.createReadStream();
+      const chunks: Buffer[] = [];
+      let receivedBytes = 0;
+      let settled = false;
+
+      const settle = (callback: () => void) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        callback();
+      };
+      const timer = setTimeout(() => {
+        stream.destroy(new Error("Media download timed out"));
+      }, timeoutMs);
+
+      stream.on("data", (chunk: Buffer) => {
+        receivedBytes += chunk.length;
+        if (receivedBytes > maxBytes) {
+          stream.destroy(new Error(`Media object exceeds the ${maxBytes}-byte regeneration limit`));
+          return;
+        }
+        chunks.push(chunk);
+      });
+      stream.once("error", error => settle(() => reject(error)));
+      stream.once("end", () => settle(() => resolve(Buffer.concat(chunks))));
+    });
   }
 
   /**
@@ -180,7 +219,7 @@ export class ObjectStorageService {
     return { contentType, size };
   }
 
-  async getObjectEntityFile(objectPath: string): Promise<File> {
+  async getObjectEntityFile(objectPath: string, verifyExists = true): Promise<File> {
     if (!objectPath.startsWith('/objects/')) {
       throw new ObjectNotFoundError();
     }
@@ -199,9 +238,11 @@ export class ObjectStorageService {
     const { bucketName, objectName } = parseObjectPath(objectEntityPath);
     const bucket = objectStorageClient.bucket(bucketName);
     const objectFile = bucket.file(objectName);
-    const [exists] = await objectFile.exists();
-    if (!exists) {
-      throw new ObjectNotFoundError();
+    if (verifyExists) {
+      const [exists] = await objectFile.exists();
+      if (!exists) {
+        throw new ObjectNotFoundError();
+      }
     }
     return objectFile;
   }

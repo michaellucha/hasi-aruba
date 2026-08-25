@@ -42,3 +42,74 @@ export function getActiveProofPageUrl(
     ? `${baseUrl}/proof/invoice/${token}`
     : `${baseUrl}/proof/${token}`;
 }
+
+export const REGENERATION_MEDIA_TIMEOUT_MS = 8_000;
+export const REGENERATION_UPLOAD_TIMEOUT_MS = 20_000;
+export const REGENERATION_SOURCE_IMAGE_MAX_BYTES = 8 * 1024 * 1024;
+export const REGENERATION_IMAGE_MAX_PIXELS = 16_000_000;
+
+const regeneratingInvoiceIds = new Set<string>();
+
+/**
+ * Only one document refresh per invoice can run in this API process at a time.
+ * Duplicate clicks must fail fast instead of doubling the memory and media work.
+ */
+export function startInvoiceRegeneration(invoiceId: string): boolean {
+  if (regeneratingInvoiceIds.has(invoiceId)) return false;
+  regeneratingInvoiceIds.add(invoiceId);
+  return true;
+}
+
+export function finishInvoiceRegeneration(invoiceId: string): void {
+  regeneratingInvoiceIds.delete(invoiceId);
+}
+
+/**
+ * Object storage and image processing are external/expensive operations. A
+ * timeout lets the request fail cleanly rather than leaving the admin API tied
+ * up indefinitely when one media object is unavailable.
+ */
+export async function withRegenerationTimeout<T>(
+  operation: Promise<T>,
+  timeoutMs: number,
+  operationName: string,
+  cancel?: () => void,
+): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      operation,
+      new Promise<T>((_, reject) => {
+        timer = setTimeout(() => {
+          cancel?.();
+          reject(new Error(`${operationName} timed out`));
+        }, timeoutMs);
+      }),
+    ]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
+/**
+ * Bound the number of jobs processed in parallel so a large invoice cannot
+ * load every original image into memory at once.
+ */
+export async function mapWithRegenerationConcurrency<T, U>(
+  values: readonly T[],
+  concurrency: number,
+  mapper: (value: T) => Promise<U>,
+): Promise<U[]> {
+  const results = new Array<U>(values.length);
+  let nextIndex = 0;
+  const workerCount = Math.min(Math.max(1, concurrency), values.length);
+
+  await Promise.all(Array.from({ length: workerCount }, async () => {
+    while (nextIndex < values.length) {
+      const currentIndex = nextIndex++;
+      results[currentIndex] = await mapper(values[currentIndex]);
+    }
+  }));
+
+  return results;
+}

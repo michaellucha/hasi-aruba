@@ -1,10 +1,16 @@
 import { describe, expect, it } from "vitest";
+import { Readable } from "node:stream";
 import {
   ADMIN_DIRECT_INVOICE_REGEN_STATUSES,
   PROVIDER_DIRECT_INVOICE_REGEN_STATUSES,
+  finishInvoiceRegeneration,
   getActiveProofPageUrl,
   getStoredInvoiceFinancials,
+  mapWithRegenerationConcurrency,
+  startInvoiceRegeneration,
+  withRegenerationTimeout,
 } from "../lib/directInvoiceRegeneration.js";
+import { ObjectStorageService } from "../lib/objectStorage.js";
 
 describe("Direct invoice PDF regeneration safeguards", () => {
   it("keeps the already-issued financial values instead of recalculating them", () => {
@@ -43,5 +49,52 @@ describe("Direct invoice PDF regeneration safeguards", () => {
     expect(getActiveProofPageUrl("https://hasiaruba.com", "invoice", undefined)).toBeUndefined();
     expect(getActiveProofPageUrl("https://hasiaruba.com", "invoice", "active-token"))
       .toBe("https://hasiaruba.com/proof/invoice/active-token");
+  });
+
+  it("rejects a duplicate regeneration for the same invoice until the first one finishes", () => {
+    const invoiceId = "invoice-regeneration-lock-test";
+    finishInvoiceRegeneration(invoiceId);
+
+    expect(startInvoiceRegeneration(invoiceId)).toBe(true);
+    expect(startInvoiceRegeneration(invoiceId)).toBe(false);
+
+    finishInvoiceRegeneration(invoiceId);
+    expect(startInvoiceRegeneration(invoiceId)).toBe(true);
+    finishInvoiceRegeneration(invoiceId);
+  });
+
+  it("fails a stalled regeneration operation instead of waiting indefinitely", async () => {
+    await expect(withRegenerationTimeout(
+      new Promise<never>(() => {}),
+      5,
+      "Object storage download",
+    )).rejects.toThrow("Object storage download timed out");
+  });
+
+  it("limits media preparation concurrency while preserving invoice-job order", async () => {
+    let active = 0;
+    let maximumActive = 0;
+    const result = await mapWithRegenerationConcurrency([1, 2, 3], 1, async value => {
+      active += 1;
+      maximumActive = Math.max(maximumActive, active);
+      await Promise.resolve();
+      active -= 1;
+      return value * 2;
+    });
+
+    expect(maximumActive).toBe(1);
+    expect(result).toEqual([2, 4, 6]);
+  });
+
+  it("stops a media stream when it exceeds the regeneration byte budget", async () => {
+    const file = {
+      getMetadata: async () => [{ size: "4" }],
+      createReadStream: () => Readable.from([Buffer.from("abc"), Buffer.from("def")]),
+    };
+
+    await expect(new ObjectStorageService().downloadFileToBuffer(file as never, {
+      maxBytes: 5,
+      timeoutMs: 100,
+    })).rejects.toThrow("regeneration limit");
   });
 });

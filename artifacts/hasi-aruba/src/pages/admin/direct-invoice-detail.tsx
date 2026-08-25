@@ -180,7 +180,7 @@ function RegeneratePdfsButton({ invoiceId, onDone }: { invoiceId: string; onDone
         : success
           ? <CheckCircle className="h-4 w-4 text-green-600" />
           : <RefreshCw className="h-4 w-4" />}
-      {success ? 'PDFs Regenerated' : 'Regenerate PDFs'}
+      {busy ? 'Regenerating PDFs…' : success ? 'PDFs Regenerated' : 'Regenerate PDFs'}
     </Button>
   );
 }
