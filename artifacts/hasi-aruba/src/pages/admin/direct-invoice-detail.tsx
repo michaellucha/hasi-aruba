@@ -97,9 +97,27 @@ const STATUS_LABELS: Record<string, string> = {
 };
 
 const UNPAID_STATUSES = ['draft', 'finalizing', 'finalized', 'downloaded', 'provider_marked_sent'];
+const REGENERABLE_STATUSES = ['finalized', 'downloaded', 'provider_marked_sent', 'paid'];
+const INVOICE_LOAD_TIMEOUT_MS = 20_000;
+const PDF_REGENERATION_TIMEOUT_MS = 90_000;
 
 function isUnpaidInvoice(status: string): boolean {
   return UNPAID_STATUSES.includes(status);
+}
+
+async function fetchWithTimeout(url: string, init: RequestInit, timeoutMs: number): Promise<Response> {
+  const controller = new AbortController();
+  const timeoutId = window.setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetch(url, { ...init, signal: controller.signal });
+  } catch (error) {
+    if (controller.signal.aborted) {
+      throw new Error("The server is taking too long to respond. Please try again.");
+    }
+    throw error;
+  } finally {
+    window.clearTimeout(timeoutId);
+  }
 }
 
 // ─── Invoice type badge ───────────────────────────────────────────────────────
@@ -133,10 +151,10 @@ function RegeneratePdfsButton({ invoiceId, onDone }: { invoiceId: string; onDone
     setBusy(true);
     setSuccess(false);
     try {
-      const res = await fetch(`/api/admin/direct/invoices/${invoiceId}/regenerate-pdf`, {
+      const res = await fetchWithTimeout(`/api/admin/direct/invoices/${invoiceId}/regenerate-pdf`, {
         method: 'POST',
         headers: { Authorization: `Bearer ${token}` },
-      });
+      }, PDF_REGENERATION_TIMEOUT_MS);
       if (!res.ok) {
         const data = await res.json().catch(() => ({}));
         throw new Error((data as { error?: string }).error ?? 'Regeneration failed');
@@ -446,23 +464,37 @@ export default function AdminDirectInvoiceDetailPage() {
 
   const [data, setData] = useState<InvoiceDetail | null>(null);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
 
-  const load = () => {
+  const load = async () => {
     setLoading(true);
-    fetch(`/api/admin/direct/invoices/${params.id}`, {
-      headers: { Authorization: `Bearer ${token}` },
-    })
-      .then(r => r.ok ? r.json() : Promise.reject())
-      .then((d: InvoiceDetail) => { setData(d); setLoading(false); })
-      .catch(() => setLoading(false));
+    setLoadError(null);
+    try {
+      const response = await fetchWithTimeout(`/api/admin/direct/invoices/${params.id}`, {
+        headers: { Authorization: `Bearer ${token}` },
+      }, INVOICE_LOAD_TIMEOUT_MS);
+      if (!response.ok) {
+        const body = await response.json().catch(() => ({})) as { error?: string };
+        throw new Error(body.error ?? (response.status === 404
+          ? 'Invoice not found.'
+          : 'Could not load this invoice.'));
+      }
+      setData(await response.json() as InvoiceDetail);
+    } catch (error) {
+      setData(null);
+      setLoadError(error instanceof Error ? error.message : 'Could not load this invoice.');
+    } finally {
+      setLoading(false);
+    }
   };
 
-  useEffect(() => { load(); }, [params.id, token]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { void load(); }, [params.id, token]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const currency = data?.currency ?? 'AWG';
 
   const isUnpaid = data ? isUnpaidInvoice(data.status) : false;
   const canMarkPaid = data && isUnpaid && !['draft', 'finalizing'].includes(data.status);
+  const canRegenerate = data && REGENERABLE_STATUSES.includes(data.status);
   const hasPdf = data?.pdfStorageKey;
   const hasProof = data?.proofOfWorkPdfStorageKey;
 
@@ -481,11 +513,15 @@ export default function AdminDirectInvoiceDetailPage() {
 
         {loading && <div className="h-64 rounded-xl bg-muted animate-pulse" />}
 
-        {!loading && !data && (
+        {!loading && loadError && (
           <Card>
-            <CardContent className="flex items-center gap-3 py-10 text-muted-foreground">
+            <CardContent className="flex flex-wrap items-center gap-3 py-10 text-muted-foreground">
               <AlertCircle className="h-5 w-5 shrink-0" />
-              Invoice not found.
+              <div className="flex-1">
+                <p className="font-medium text-foreground">Could not load invoice</p>
+                <p className="text-sm">{loadError}</p>
+              </div>
+              <Button variant="outline" onClick={() => void load()}>Try again</Button>
             </CardContent>
           </Card>
         )}
@@ -599,7 +635,7 @@ export default function AdminDirectInvoiceDetailPage() {
                   icon={FileText}
                 />
               )}
-              {hasPdf && !['draft', 'finalizing', 'cancelled'].includes(data.status) && (
+              {hasPdf && canRegenerate && (
                 <RegeneratePdfsButton invoiceId={data.id} onDone={load} />
               )}
               {hasProof && !['draft', 'finalizing', 'cancelled'].includes(data.status) && (

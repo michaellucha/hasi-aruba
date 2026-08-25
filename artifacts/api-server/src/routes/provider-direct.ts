@@ -16,6 +16,7 @@ import { logAudit } from "../lib/audit";
 import { sendEmail, sendEmailWithAttachments, directChangesRequestedEmail, directCompletionApprovedEmail, directCompletionRejectedEmail } from "../lib/email";
 import { ObjectStorageService, ObjectNotFoundError } from "../lib/objectStorage";
 import { generateInvoicePdf, generateWorkReportPdf } from "../lib/directInvoicePdf";
+import { PROVIDER_DIRECT_INVOICE_REGEN_STATUSES, getActiveProofPageUrl, getStoredInvoiceFinancials } from "../lib/directInvoiceRegeneration";
 import sharp from "sharp";
 
 const router = Router();
@@ -1715,6 +1716,22 @@ async function ensureProofToken(assignmentId: string): Promise<string> {
   return newToken;
 }
 
+/**
+ * Regeneration can refresh document layout, not proof permissions. This
+ * read-only lookup intentionally leaves missing and revoked proof links alone.
+ */
+async function getActiveProofToken(assignmentId: string): Promise<string | null> {
+  const [existing] = await db
+    .select({ token: directProofTokensTable.token })
+    .from(directProofTokensTable)
+    .where(and(
+      eq(directProofTokensTable.assignmentId, assignmentId),
+      isNull(directProofTokensTable.revokedAt),
+    ))
+    .limit(1);
+  return existing?.token ?? null;
+}
+
 async function ensureInvoiceProofToken(invoiceId: string): Promise<string | null> {
   const invoiceAssignments = await db
     .select({ luchaPropertyId: directAssignmentsTable.luchaPropertyId })
@@ -1754,6 +1771,18 @@ async function ensureInvoiceProofToken(invoiceId: string): Promise<string | null
     .limit(1);
   if (!stored) throw new Error("Unable to create invoice proof token");
   return stored.token;
+}
+
+async function getActiveInvoiceProofToken(invoiceId: string): Promise<string | null> {
+  const [existing] = await db
+    .select({ token: directInvoiceProofTokensTable.token })
+    .from(directInvoiceProofTokensTable)
+    .where(and(
+      eq(directInvoiceProofTokensTable.invoiceId, invoiceId),
+      isNull(directInvoiceProofTokensTable.revokedAt),
+    ))
+    .limit(1);
+  return existing?.token ?? null;
 }
 
 /** Count video entries in a completionImagesJson string. */
@@ -2407,7 +2436,11 @@ router.post("/invoices/:id/finalize", async (req, res) => {
       serviceDate: r.completionDate ?? invoiceDate,
       serviceCategory: r.categoryName ?? undefined,
       description: r.completionDescription ?? "",
-      proofPageUrl: `${process.env.PUBLIC_APP_URL ?? "https://hasiaruba.com"}/proof/${proofToken}`,
+      proofPageUrl: getActiveProofPageUrl(
+        process.env.PUBLIC_APP_URL ?? "https://hasiaruba.com",
+        "assignment",
+        proofToken,
+      ),
       labourAmount,
       materialsAmount,
       amount: labourAmount + materialsAmount,
@@ -2809,8 +2842,7 @@ router.post("/invoices/:id/regenerate-pdf", async (req, res) => {
   const inv = await getProviderInvoice(req.params.id, pid);
   if (!inv) { res.status(404).json({ error: "Invoice not found" }); return; }
 
-  const ALLOWED_STATUSES = ["finalized", "downloaded", "provider_marked_sent"];
-  if (!ALLOWED_STATUSES.includes(inv.status)) {
+  if (!PROVIDER_DIRECT_INVOICE_REGEN_STATUSES.includes(inv.status as typeof PROVIDER_DIRECT_INVOICE_REGEN_STATUSES[number])) {
     res.status(400).json({ error: `Cannot regenerate PDF for an invoice with status '${inv.status}'` });
     return;
   }
@@ -2847,6 +2879,7 @@ router.post("/invoices/:id/regenerate-pdf", async (req, res) => {
 
   const invoiceNumber = inv.invoiceNumber ?? "";
   const invoiceDate = inv.invoiceDate ?? new Date().toISOString().slice(0, 10);
+  const storedFinancials = getStoredInvoiceFinancials(inv);
 
   const kvkDisplay = template.kvkNumber
     ? `KVK: ${template.kvkNumber}`
@@ -2879,7 +2912,7 @@ router.post("/invoices/:id/regenerate-pdf", async (req, res) => {
     const receiptItems = regenReceiptsByAssignment.get(r.job.assignmentId ?? "") ?? [];
     const receiptsAmount = receiptItems.reduce((s, i) => s + i.amount, 0);
     const materialsAmount = breakdownMaterialsAmount + receiptsAmount;
-    const proofToken = await ensureProofToken(r.job.assignmentId);
+    const proofToken = await getActiveProofToken(r.job.assignmentId);
     const labourAmount = Math.max(0, r.job.approvedAmount - breakdownMaterialsAmount);
     const allMaterials = [...breakdownMaterials, ...receiptItems];
     return {
@@ -2888,24 +2921,29 @@ router.post("/invoices/:id/regenerate-pdf", async (req, res) => {
       serviceDate: r.completionDate ?? invoiceDate,
       serviceCategory: r.categoryName ?? undefined,
       description: r.completionDescription ?? "",
-      proofPageUrl: `${process.env.PUBLIC_APP_URL ?? "https://hasiaruba.com"}/proof/${proofToken}`,
+      proofPageUrl: getActiveProofPageUrl(
+        process.env.PUBLIC_APP_URL ?? "https://hasiaruba.com",
+        "assignment",
+        proofToken,
+      ),
       labourAmount,
       materialsAmount,
       amount: labourAmount + materialsAmount,
       materials: allMaterials.length > 0 ? allMaterials : undefined,
     };
   }));
-  const regenInvoiceProofToken = await ensureInvoiceProofToken(inv.id);
-  const regenInvoiceProofPageUrl = regenInvoiceProofToken
-    ? `${process.env.PUBLIC_APP_URL ?? "https://hasiaruba.com"}/proof/invoice/${regenInvoiceProofToken}`
-    : undefined;
+  const regenInvoiceProofToken = await getActiveInvoiceProofToken(inv.id);
+  const regenInvoiceProofPageUrl = getActiveProofPageUrl(
+    process.env.PUBLIC_APP_URL ?? "https://hasiaruba.com",
+    "invoice",
+    regenInvoiceProofToken,
+  );
   const regenLabourSubtotal = lineItems.reduce((s, l) => s + l.labourAmount, 0);
   const regenMaterialsSubtotal = lineItems.reduce((s, l) => s + l.materialsAmount, 0);
 
   // Generate PDFs
   let invoicePdfBuffer: Buffer;
   let proofPdfBuffer: Buffer;
-  let regenTotalAmount = inv.totalAmount ?? 0;
   try {
     // Helper: convert a list of object-storage URLs to JPEG buffers
     async function regenFetchPhotoBuffers(urls: string[], maxPhotos = 6): Promise<{ buffer: Buffer; mimeType: string }[]> {
@@ -3002,8 +3040,12 @@ router.post("/invoices/:id/regenerate-pdf", async (req, res) => {
       }
 
       const regenVideoCount = countVideosInJson(r.completionImagesJson);
-      const regenProofToken = await ensureProofToken(r.job.assignmentId);
-      const regenProofPageUrl = `${process.env.PUBLIC_APP_URL ?? "https://hasiaruba.com"}/proof/${regenProofToken}`;
+      const regenProofToken = await getActiveProofToken(r.job.assignmentId);
+      const regenProofPageUrl = getActiveProofPageUrl(
+        process.env.PUBLIC_APP_URL ?? "https://hasiaruba.com",
+        "assignment",
+        regenProofToken,
+      );
 
       return {
         assignmentNumber: r.assignmentNumber ?? "",
@@ -3051,7 +3093,6 @@ router.post("/invoices/:id/regenerate-pdf", async (req, res) => {
       providerLegalName: regenContactPerson,
     }));
 
-    regenTotalAmount = regenLabourSubtotal + regenMaterialsSubtotal;
     [invoicePdfBuffer, proofPdfBuffer] = await Promise.all([
       generateInvoicePdf({
         invoiceType: inv.invoiceType,
@@ -3080,10 +3121,10 @@ router.post("/invoices/:id/regenerate-pdf", async (req, res) => {
         invoiceProofPageUrl: regenInvoiceProofPageUrl,
         labourSubtotal: regenLabourSubtotal,
         materialsSubtotal: regenMaterialsSubtotal,
-        subtotal: regenTotalAmount,
-        taxAmount: 0,
+        subtotal: storedFinancials.subtotal,
+        taxAmount: storedFinancials.taxAmount,
         taxDescription: undefined,
-        totalAmount: regenTotalAmount,
+        totalAmount: storedFinancials.totalAmount,
       }),
       generateWorkReportPdf({
         invoiceType: inv.invoiceType,
@@ -3102,39 +3143,45 @@ router.post("/invoices/:id/regenerate-pdf", async (req, res) => {
     return;
   }
 
-  // Upload new PDFs to object storage
-  let invoicePdfKey: string;
-  let proofPdfKey: string;
+  // Upload both replacements before changing the invoice record. If either
+  // upload fails, remove the successful partial upload and retain both existing
+  // document pointers.
+  let invoicePdfKey: string | undefined;
+  let proofPdfKey: string | undefined;
   try {
     const uuid1 = generateId();
     const uuid2 = generateId();
-    [invoicePdfKey, proofPdfKey] = await Promise.all([
-      objectStorageService.saveBufferAsPrivateObject(
-        invoicePdfBuffer, `direct-invoices/${inv.id}/${uuid1}-invoice.pdf`, "application/pdf"
-      ),
-      objectStorageService.saveBufferAsPrivateObject(
-        proofPdfBuffer, `direct-invoices/${inv.id}/${uuid2}-proof.pdf`, "application/pdf"
-      ),
-    ]);
+    invoicePdfKey = await objectStorageService.saveBufferAsPrivateObject(
+      invoicePdfBuffer, `direct-invoices/${inv.id}/${uuid1}-invoice.pdf`, "application/pdf",
+    );
+    proofPdfKey = await objectStorageService.saveBufferAsPrivateObject(
+      proofPdfBuffer, `direct-invoices/${inv.id}/${uuid2}-proof.pdf`, "application/pdf",
+    );
   } catch (err) {
+    const uploadedFiles = await Promise.all([
+      invoicePdfKey ? objectStorageService.getObjectEntityFile(invoicePdfKey).catch(() => null) : null,
+      proofPdfKey ? objectStorageService.getObjectEntityFile(proofPdfKey).catch(() => null) : null,
+    ]);
+    await Promise.all(uploadedFiles.map(file => file?.delete().catch(() => null)));
     console.error("Direct invoice: PDF upload failed during regeneration", err);
+    res.status(500).json({ error: "Failed to store regenerated PDFs. Please try again." });
+    return;
+  }
+  if (!invoicePdfKey || !proofPdfKey) {
     res.status(500).json({ error: "Failed to store regenerated PDFs. Please try again." });
     return;
   }
 
   // Update the invoice record with the new PDF keys — conditional on status still being
   // in the allowed set so a concurrent admin mark-paid cannot be silently overwritten.
-  const REGEN_ALLOWED = ["finalized", "downloaded", "provider_marked_sent"];
   const [updated] = await db.update(directInvoicesTable)
     .set({
       pdfStorageKey: invoicePdfKey,
       proofOfWorkPdfStorageKey: proofPdfKey,
-      subtotal: regenTotalAmount,
-      totalAmount: regenTotalAmount,
     })
     .where(and(
       eq(directInvoicesTable.id, inv.id),
-      inArray(directInvoicesTable.status, REGEN_ALLOWED),
+      inArray(directInvoicesTable.status, PROVIDER_DIRECT_INVOICE_REGEN_STATUSES),
     ))
     .returning();
 
