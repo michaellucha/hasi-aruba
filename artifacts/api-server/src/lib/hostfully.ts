@@ -279,7 +279,23 @@ async function apiGet(path: string, query: Record<string, string | undefined>): 
       const code = response.status === 429 ? "RATE_LIMITED" : `HTTP_${response.status}`;
       throw new HostfullyApiError(`Hostfully request failed with status ${response.status}`, code, response.status);
     }
-    return await response.json();
+    const body = await response.text();
+    if (!body.trim()) {
+      throw new HostfullyApiError(
+        "Hostfully returned an empty response",
+        "EMPTY_RESPONSE",
+        response.status,
+      );
+    }
+    try {
+      return JSON.parse(body) as unknown;
+    } catch {
+      throw new HostfullyApiError(
+        "Hostfully returned an unsupported response",
+        "INVALID_RESPONSE",
+        response.status,
+      );
+    }
   } catch (error) {
     if (error instanceof HostfullyApiError) throw error;
     if (error instanceof DOMException && error.name === "AbortError") {
@@ -402,6 +418,18 @@ export async function syncHostfully(): Promise<{ properties: number; reservation
       lastSyncCompletedAt: new Date(),
     }).where(eq(hostfullyIntegrationTable.id, "singleton"));
     throw new HostfullyApiError("Hostfully API access is not configured", "NOT_CONFIGURED");
+  }
+  if (!config.agencyUid) {
+    await db.update(hostfullyIntegrationTable).set({
+      syncStatus: "not_configured",
+      lastSyncError: "Hostfully Agency UID is not configured",
+      lastSyncErrorCode: "AGENCY_UID_NOT_CONFIGURED",
+      lastSyncCompletedAt: new Date(),
+    }).where(eq(hostfullyIntegrationTable.id, "singleton"));
+    throw new HostfullyApiError(
+      "Hostfully Agency UID is not configured",
+      "AGENCY_UID_NOT_CONFIGURED",
+    );
   }
 
   const startedAt = new Date();
@@ -638,17 +666,22 @@ export async function getHostfullyHealth() {
   ]);
   const linked = new Set(links.map((item) => item.propertyUid));
   const config = getHostfullyRuntimeConfig();
+  const configurationError = !config.configured
+    ? { code: "NOT_CONFIGURED", message: "Hostfully API access is not configured" }
+    : !config.agencyUid
+      ? { code: "AGENCY_UID_NOT_CONFIGURED", message: "Hostfully Agency UID is not configured" }
+      : null;
   return {
     configured: config.configured,
     agencyUidConfigured: Boolean(config.agencyUid),
     webhookConfigured: config.webhookConfigured,
     environment: config.apiBaseUrl.includes("sandbox") ? "sandbox" : "production",
-    syncStatus: integration?.syncStatus ?? "not_configured",
+    syncStatus: configurationError ? "not_configured" : integration?.syncStatus ?? "not_configured",
     lastSyncStartedAt: integration?.lastSyncStartedAt ?? null,
     lastSyncCompletedAt: integration?.lastSyncCompletedAt ?? null,
     lastSuccessfulSyncAt: integration?.lastSuccessfulSyncAt ?? null,
-    lastSyncError: integration?.lastSyncError ?? null,
-    lastSyncErrorCode: integration?.lastSyncErrorCode ?? null,
+    lastSyncError: configurationError?.message ?? integration?.lastSyncError ?? null,
+    lastSyncErrorCode: configurationError?.code ?? integration?.lastSyncErrorCode ?? null,
     lastWebhookAt: integration?.lastWebhookAt ?? null,
     propertyCount: properties.length,
     linkedPropertyCount: properties.filter((item) => linked.has(item.propertyUid)).length,
@@ -772,7 +805,7 @@ let scheduledSyncRunning = false;
 /** Starts a lightweight reconciliation loop after startup migrations succeed. */
 export function startHostfullySyncJob(): void {
   const config = getHostfullyRuntimeConfig();
-  if (!config.configured) {
+  if (!config.configured || !config.agencyUid) {
     logger.info("Hostfully sync job disabled: integration is not configured");
     return;
   }

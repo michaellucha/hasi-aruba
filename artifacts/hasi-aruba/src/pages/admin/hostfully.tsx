@@ -157,7 +157,11 @@ export default function AdminHostfullyPage() {
               Property and reservation context for Lucha operations. Hostfully remains read-only.
             </p>
           </div>
-          <Button onClick={() => void sync()} disabled={!health?.configured || syncing || loading} className="gap-2">
+          <Button
+            onClick={() => void sync()}
+            disabled={!health?.configured || !health?.agencyUidConfigured || syncing || loading}
+            className="gap-2"
+          >
             {syncing ? <Loader2 className="h-4 w-4 animate-spin" /> : <RefreshCcw className="h-4 w-4" />}
             Sync now
           </Button>
@@ -175,6 +179,20 @@ export default function AdminHostfullyPage() {
                     <p className="text-sm font-semibold text-amber-900">Hostfully is not configured</p>
                     <p className="text-xs text-amber-800 mt-1">
                       Add the server-side Hostfully connection settings in the workspace environment. No API key is stored or shown in this portal.
+                    </p>
+                  </div>
+                </CardContent>
+              </Card>
+            )}
+            {health?.configured && !health.agencyUidConfigured && (
+              <Card className="border-amber-300 bg-amber-50">
+                <CardContent className="p-4 flex gap-3">
+                  <Unplug className="h-5 w-5 text-amber-700 shrink-0 mt-0.5" />
+                  <div>
+                    <p className="text-sm font-semibold text-amber-900">Hostfully Agency UID is missing</p>
+                    <p className="text-xs text-amber-800 mt-1">
+                      Add <span className="font-mono">HOSTFULLY_AGENCY_UID</span> to the workspace environment before syncing.
+                      The API key is already configured.
                     </p>
                   </div>
                 </CardContent>
