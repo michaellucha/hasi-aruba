@@ -14,6 +14,7 @@
  * Routes:
  *   GET    /api/org/me
  *   PATCH  /api/org/me
+ *   GET    /api/org/members
  *   GET    /api/org/assignments
  *   POST   /api/org/assignments
  *   GET    /api/org/assignments/:id
@@ -52,7 +53,7 @@ import {
 import { eq, desc, and, sql, ilike, or, inArray, sum, count, isNotNull, isNull, lte, gte } from "drizzle-orm";
 import { requireOrgAuth, type AuthenticatedRequest } from "../lib/auth";
 import { generateId } from "../lib/tokens";
-import { fanOutSse, serializeMessage } from "../lib/chatService";
+import { addOrgUserToExistingConversations, fanOutSse, serializeMessage } from "../lib/chatService";
 import { logAudit } from "../lib/audit";
 import { logger } from "../lib/logger";
 import { ObjectStorageService, ObjectNotFoundError } from "../lib/objectStorage";
@@ -191,7 +192,7 @@ async function requireOrgConversationAccess(
   }
 
   // Verify participant row
-  const [participant] = await db
+  let [participant] = await db
     .select()
     .from(jobConversationParticipantsTable)
     .where(
@@ -206,8 +207,34 @@ async function requireOrgConversationAccess(
     .limit(1);
 
   if (!participant) {
-    res.status(403).json({ error: "Not a participant in this conversation" });
-    return null;
+    await db
+      .insert(jobConversationParticipantsTable)
+      .values({
+        id: generateId(),
+        conversationId,
+        participantType: "org_user",
+        userId,
+        guestAccessId: null,
+        organizationId: orgId,
+      })
+      .onConflictDoNothing();
+    [participant] = await db
+      .select()
+      .from(jobConversationParticipantsTable)
+      .where(
+        and(
+          eq(jobConversationParticipantsTable.conversationId, conversationId),
+          eq(jobConversationParticipantsTable.participantType, "org_user"),
+          eq(jobConversationParticipantsTable.userId, userId),
+          eq(jobConversationParticipantsTable.organizationId, orgId),
+          isNull(jobConversationParticipantsTable.removedAt),
+        ),
+      )
+      .limit(1);
+    if (!participant) {
+      res.status(403).json({ error: "Unable to join this organization conversation" });
+      return null;
+    }
   }
 
   return conversation;
@@ -322,6 +349,26 @@ router.patch("/me", requireOrgAuth(), async (req, res) => {
   res.json(updated);
 });
 
+// ─── GET /api/org/members ─────────────────────────────────────────────────────
+// Managers may view only accounts belonging to their own organization.
+router.get("/members", requireOrgAuth("manager"), async (req, res) => {
+  const auth = (req as unknown as AuthenticatedRequest).auth;
+  const members = await db
+    .select({
+      id: orgAccountsTable.id,
+      email: orgAccountsTable.email,
+      name: orgAccountsTable.name,
+      phone: orgAccountsTable.phone,
+      role: orgAccountsTable.role,
+      isActive: orgAccountsTable.isActive,
+      createdAt: orgAccountsTable.createdAt,
+    })
+    .from(orgAccountsTable)
+    .where(eq(orgAccountsTable.orgId, auth.orgId!))
+    .orderBy(orgAccountsTable.name, orgAccountsTable.email);
+  res.json({ members });
+});
+
 // ─── GET /api/org/assignments ─────────────────────────────────────────────────
 // Lists direct assignments for the authenticated user's org, newest first.
 // Supports filter by: status, propertyName, categoryId, priority, search (title/description),
@@ -348,7 +395,11 @@ router.get("/assignments", requireOrgAuth(), async (req, res) => {
 
   const conditions = [eq(directAssignmentsTable.clientOrgId, auth.orgId!)];
 
-  if (status) conditions.push(eq(directAssignmentsTable.status, status));
+  if (status) {
+    const statuses = status.split(",").map((value) => value.trim()).filter(Boolean);
+    if (statuses.length === 1) conditions.push(eq(directAssignmentsTable.status, statuses[0]));
+    if (statuses.length > 1) conditions.push(inArray(directAssignmentsTable.status, statuses));
+  }
   if (propertyName) conditions.push(ilike(directAssignmentsTable.propertyName, `%${propertyName}%`));
   if (categoryId) conditions.push(eq(directAssignmentsTable.categoryId, categoryId));
   if (priority) conditions.push(eq(directAssignmentsTable.priority, priority));
@@ -396,6 +447,51 @@ router.get("/assignments", requireOrgAuth(), async (req, res) => {
       conversationId: r.conversationId ?? null,
     })),
   );
+});
+
+// ─── GET /api/org/assignments/summary ─────────────────────────────────────────
+// Complete status counts and the five most recent completed assignments.
+// Counts are calculated in PostgreSQL so they never truncate at a list page boundary.
+router.get("/assignments/summary", requireOrgAuth(), async (req, res) => {
+  const auth = (req as unknown as AuthenticatedRequest).auth;
+  const result = await db.execute<{
+    open_count: string;
+    waiting_count: string;
+    scheduled_count: string;
+    in_progress_count: string;
+    completed_count: string;
+  }>(sql`
+    SELECT
+      COUNT(*) FILTER (WHERE status IN ('draft', 'quoted', 'quote_declined', 'changes_requested')) AS open_count,
+      COUNT(*) FILTER (WHERE status = 'invited') AS waiting_count,
+      COUNT(*) FILTER (WHERE status IN ('accepted', 'inspection_scheduled', 'inspection_done', 'quote_accepted')) AS scheduled_count,
+      COUNT(*) FILTER (WHERE status IN ('in_progress', 'provider_marked_complete')) AS in_progress_count,
+      COUNT(*) FILTER (WHERE status IN ('admin_approved', 'ready_for_invoice', 'invoiced', 'completed')) AS completed_count
+    FROM direct_assignments
+    WHERE client_org_id = ${auth.orgId!}
+  `);
+  const counts = result.rows[0];
+
+  const recentlyCompleted = await db
+    .select()
+    .from(directAssignmentsTable)
+    .where(and(
+      eq(directAssignmentsTable.clientOrgId, auth.orgId!),
+      inArray(directAssignmentsTable.status, ["admin_approved", "ready_for_invoice", "invoiced", "completed"]),
+    ))
+    .orderBy(desc(directAssignmentsTable.updatedAt))
+    .limit(5);
+
+  res.json({
+    counts: {
+      open: Number(counts?.open_count ?? 0),
+      waiting: Number(counts?.waiting_count ?? 0),
+      scheduled: Number(counts?.scheduled_count ?? 0),
+      inProgress: Number(counts?.in_progress_count ?? 0),
+      completed: Number(counts?.completed_count ?? 0),
+    },
+    recentlyCompleted: recentlyCompleted.map((assignment) => toOrgSafeAssignment(assignment)),
+  });
 });
 
 // ─── POST /api/org/assignments ────────────────────────────────────────────────
@@ -469,12 +565,25 @@ router.post("/assignments", requireOrgAuth(), async (req, res) => {
   let resolvedLuchaPropertyId: string | null = null;
   if (luchaPropertyId && typeof luchaPropertyId === "string" && luchaPropertyId.trim()) {
     const [prop] = await db
-      .select({ id: luchaPropertiesTable.id, isActive: luchaPropertiesTable.isActive })
+      .select({ id: luchaPropertiesTable.id })
       .from(luchaPropertiesTable)
-      .where(eq(luchaPropertiesTable.id, luchaPropertyId.trim()))
+      .innerJoin(
+        directAssignmentsTable,
+        and(
+          eq(directAssignmentsTable.luchaPropertyId, luchaPropertiesTable.id),
+          eq(directAssignmentsTable.clientOrgId, auth.orgId!),
+        ),
+      )
+      .where(and(
+        eq(luchaPropertiesTable.id, luchaPropertyId.trim()),
+        eq(luchaPropertiesTable.isActive, true),
+      ))
       .limit(1);
-    if (prop && prop.isActive) {
+    if (prop) {
       resolvedLuchaPropertyId = prop.id;
+    } else {
+      res.status(400).json({ error: "Property is not available to this organization" });
+      return;
     }
   }
 
@@ -654,6 +763,9 @@ router.get("/assignments/:id", requireOrgAuth(), async (req, res) => {
       conversationId: jobConversationsTable.id,
       directCategoryName: directCategoriesTable.name,
       legacyCategoryName: serviceCategoriesTable.name,
+      providerDisplayName: providerProfilesTable.displayName,
+      providerCompanyName: providerProfilesTable.companyName,
+      providerPhone: providerProfilesTable.whatsapp,
     })
     .from(directAssignmentsTable)
     .leftJoin(
@@ -665,6 +777,7 @@ router.get("/assignments/:id", requireOrgAuth(), async (req, res) => {
     )
     .leftJoin(directCategoriesTable, eq(directAssignmentsTable.directCategoryId, directCategoriesTable.id))
     .leftJoin(serviceCategoriesTable, eq(directAssignmentsTable.categoryId, serviceCategoriesTable.id))
+    .leftJoin(providerProfilesTable, eq(directAssignmentsTable.assignedProviderId, providerProfilesTable.id))
     .where(
       and(
         eq(directAssignmentsTable.id, String(req.params.id)),
@@ -712,6 +825,12 @@ router.get("/assignments/:id", requireOrgAuth(), async (req, res) => {
     ...toOrgSafeAssignment(row.assignment, row.directCategoryName ?? row.legacyCategoryName ?? null),
     conversationId: row.conversationId ?? null,
     luchaProperty,
+    assignedProvider: row.assignment.assignedProviderId
+      ? {
+          name: row.providerCompanyName || row.providerDisplayName || "Assigned provider",
+          phone: row.providerPhone ?? null,
+        }
+      : null,
     proofPageUrl,
   });
 });
@@ -722,6 +841,7 @@ router.get("/assignments/:id", requireOrgAuth(), async (req, res) => {
 
 router.get("/conversations", requireOrgAuth(), async (req, res) => {
   const auth = (req as unknown as AuthenticatedRequest).auth;
+  await addOrgUserToExistingConversations(auth.sub, auth.orgId!);
 
   // Find all active conversations for assignments owned by this org
   const rows = await db
@@ -939,11 +1059,10 @@ router.post("/conversations/:conversationId/messages", requireOrgAuth(), async (
 // Lists Lucha properties that appear in this org's assignments.
 // Credentials (smartLockCode, keyboxCode, alarmCode) are never returned.
 
-router.get("/properties", requireOrgAuth(), async (_req, res) => {
-  // Return all active Lucha properties so org users can select any property
-  // when submitting a job — not just those already used in past assignments.
+router.get("/properties", requireOrgAuth(), async (req, res) => {
+  const auth = (req as unknown as AuthenticatedRequest).auth;
   const properties = await db
-    .select({
+    .selectDistinct({
       id: luchaPropertiesTable.id,
       name: luchaPropertiesTable.name,
       address: luchaPropertiesTable.address,
@@ -952,6 +1071,13 @@ router.get("/properties", requireOrgAuth(), async (_req, res) => {
       isActive: luchaPropertiesTable.isActive,
     })
     .from(luchaPropertiesTable)
+    .innerJoin(
+      directAssignmentsTable,
+      and(
+        eq(directAssignmentsTable.luchaPropertyId, luchaPropertiesTable.id),
+        eq(directAssignmentsTable.clientOrgId, auth.orgId!),
+      ),
+    )
     .where(eq(luchaPropertiesTable.isActive, true))
     .orderBy(luchaPropertiesTable.name);
 

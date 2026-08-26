@@ -631,8 +631,8 @@ export async function sendChatFallbackEmails(): Promise<void> {
       AND (
         jcp.last_fallback_email_at IS NULL
         OR jcp.last_fallback_email_at < CASE
-          WHEN jcp.participant_type = 'org_user' THEN ${orgCooldownAgo}
-          ELSE ${cooldownAgo}
+          WHEN jcp.participant_type = 'org_user' THEN CAST(${orgCooldownAgo} AS timestamptz)
+          ELSE CAST(${cooldownAgo} AS timestamptz)
         END
       )
   `);

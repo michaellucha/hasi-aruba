@@ -11,7 +11,7 @@
 import { Router } from "express";
 import { db, notificationsTable, pushSubscriptionsTable } from "@workspace/db";
 import { eq, and, desc, or, isNull } from "drizzle-orm";
-import { requireAuth, type AuthenticatedRequest } from "../lib/auth";
+import { requireAuth, requireOrgAuth, extractBearerToken, verifyToken, type AuthenticatedRequest } from "../lib/auth";
 import { generateId } from "../lib/tokens";
 import { logger } from "../lib/logger";
 
@@ -29,7 +29,17 @@ router.get("/vapid-public-key", (_req, res) => {
 
 // All remaining routes require authentication.
 // org_user is included so org portal users can read their chat notifications and register push.
-router.use(requireAuth("provider", "admin", "staff", "org_user"));
+router.use((req, res, next) => {
+  const token = extractBearerToken(req);
+  const payload = token ? verifyToken(token) : null;
+  // Org JWTs require the same active-account/org-binding recheck as the portal.
+  // Other callers retain the existing shared notification authentication flow.
+  if (payload?.role === "org_user") {
+    requireOrgAuth()(req, res, next);
+    return;
+  }
+  requireAuth("provider", "admin", "staff")(req, res, next);
+});
 
 // ── Ownership predicate helpers ───────────────────────────────────────────────
 

@@ -18,3 +18,4 @@
 - [Direct invoice reconciliation](direct-invoice-reconciliation.md) — keep every Direct billing path on one capped calculation and preserve terminal invoice history
 - [Admin invoice finalization fencing](admin-invoice-finalization-fencing.md) — recover/commit only the persisted attempt that acquired the admin finalization lock
 - [API base health checks](api-base-health-checks.md) — keep the API mount path healthy as well as the explicit health endpoint in multi-artifact deployments
+- [PostgreSQL timestamp CASE typing](postgres-timestamp-case-typing.md) — cast bound dates inside SQL CASE branches or PostgreSQL may infer text and reject timestamp comparisons

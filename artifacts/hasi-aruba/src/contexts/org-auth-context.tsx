@@ -148,7 +148,16 @@ export function RequireOrgAuth({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isAuthenticated, redirectTo, setLocation]);
 
-  if (!isAuthenticated) return null;
+  if (!isAuthenticated) {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-background px-4">
+        <div className="text-center">
+          <div className="mx-auto h-7 w-7 rounded-full border-2 border-muted border-t-primary animate-spin" />
+          <p className="mt-3 text-sm text-muted-foreground">Checking organization access…</p>
+        </div>
+      </div>
+    );
+  }
 
   return <>{children}</>;
 }

@@ -2,6 +2,7 @@
   "name": "Hasi Aruba",
   "short_name": "Hasi",
   "description": "Find trusted home-service professionals in Aruba",
+  "id": "./",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",

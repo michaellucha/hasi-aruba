@@ -19,7 +19,7 @@
  *   Any cross-origin request (except Google Fonts)
  */
 
-const CACHE_NAME = 'hasi-aruba-shell-v1';
+const CACHE_NAME = 'hasi-aruba-shell-v2';
 
 const PRIVATE_PATH_PREFIXES = [
   '/api/',
@@ -27,6 +27,7 @@ const PRIVATE_PATH_PREFIXES = [
   '/comparison/',
   '/status/',
   '/admin/',
+  '/org/',
 ];
 
 function getScopePath() {
@@ -97,7 +98,7 @@ self.addEventListener('activate', event => {
 // ── Push notifications ────────────────────────────────────────────────────────
 
 self.addEventListener('push', event => {
-  let data = { title: 'Hasi Aruba', body: 'You have a new notification.', url: '/provider/dashboard' };
+  let data = { title: 'Hasi Aruba', body: 'You have a new notification.', url: '/' };
   try {
     if (event.data) {
       const parsed = event.data.json();
@@ -129,7 +130,7 @@ self.addEventListener('push', event => {
 
 self.addEventListener('notificationclick', event => {
   event.notification.close();
-  const url = event.notification.data?.url ?? '/provider/dashboard';
+  const url = event.notification.data?.url ?? '/';
   event.waitUntil(
     clients.matchAll({ type: 'window', includeUncontrolled: true }).then(clientList => {
       // Focus an existing tab if one is open

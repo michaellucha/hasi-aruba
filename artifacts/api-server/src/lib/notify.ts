@@ -12,7 +12,7 @@
  *  - Missing VAPID credentials do not crash startup — push is simply skipped.
  */
 import webpush from "web-push";
-import { db, notificationsTable, pushSubscriptionsTable, customerPushSubscriptionsTable, customerRequestsTable, jobConversationsTable, jobConversationParticipantsTable, directAssignmentsTable, providerProfilesTable, providerAccountsTable, adminAccountsTable, conversationMutesTable } from "@workspace/db";
+import { db, notificationsTable, pushSubscriptionsTable, customerPushSubscriptionsTable, customerRequestsTable, jobConversationsTable, jobConversationParticipantsTable, directAssignmentsTable, providerProfilesTable, providerAccountsTable, adminAccountsTable, conversationMutesTable, orgAccountsTable } from "@workspace/db";
 import { eq, and, sql, isNull, gt } from "drizzle-orm";
 import { generateId } from "./tokens";
 import { logger } from "./logger";
@@ -32,7 +32,7 @@ if (VAPID_PUBLIC && VAPID_PRIVATE) {
 }
 
 export interface NotifyOptions {
-  recipientType: "provider" | "admin";
+  recipientType: "provider" | "admin" | "org_user";
   /** Provider UUID for provider notifications. Null/undefined = all admins. */
   recipientId?: string | null;
   /**
@@ -88,7 +88,7 @@ export async function notify(opts: NotifyOptions): Promise<void> {
             .from(pushSubscriptionsTable)
             .where(
               and(
-                eq(pushSubscriptionsTable.recipientType, "provider"),
+                eq(pushSubscriptionsTable.recipientType, opts.recipientType),
                 eq(pushSubscriptionsTable.recipientId, opts.recipientId),
               ),
             )
@@ -128,6 +128,42 @@ export async function notify(opts: NotifyOptions): Promise<void> {
 /** Convenience: notify all admins with one call. */
 export async function notifyAdmin(opts: Omit<NotifyOptions, "recipientType" | "recipientId">): Promise<void> {
   return notify({ ...opts, recipientType: "admin", recipientId: null });
+}
+
+/**
+ * Notify every active account in the organization that owns a Direct assignment.
+ * Recipient IDs are org account IDs, allowing the shared notification bell and
+ * push subscription system to preserve individual read state and device choice.
+ */
+export async function notifyOrgAssignmentParticipants(
+  assignmentId: string,
+  opts: Omit<NotifyOptions, "recipientType" | "recipientId" | "linkPath">,
+): Promise<void> {
+  try {
+    const [assignment] = await db
+      .select({ clientOrgId: directAssignmentsTable.clientOrgId })
+      .from(directAssignmentsTable)
+      .where(eq(directAssignmentsTable.id, assignmentId))
+      .limit(1);
+    if (!assignment?.clientOrgId) return;
+
+    const accounts = await db
+      .select({ id: orgAccountsTable.id })
+      .from(orgAccountsTable)
+      .where(and(
+        eq(orgAccountsTable.orgId, assignment.clientOrgId),
+        eq(orgAccountsTable.isActive, true),
+      ));
+    await Promise.all(accounts.map((account) => notify({
+      ...opts,
+      recipientType: "org_user",
+      recipientId: account.id,
+      eventKey: `${opts.eventKey}:org:${account.id}`,
+      linkPath: `/org/requests/${assignmentId}`,
+    })));
+  } catch (err) {
+    logger.error({ err, assignmentId, eventKey: opts.eventKey }, "notifyOrgAssignmentParticipants() internal error");
+  }
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -300,7 +336,7 @@ export async function notifyChatMessage(
           : `/provider/direct/${conversation.directAssignmentId}`;
       } else if (participant.participantType === "org_user") {
         // Org users navigate to the org portal, not the admin panel
-        linkPath = `/org/assignments/${conversation.directAssignmentId}`;
+        linkPath = `/org/requests/${conversation.directAssignmentId}`;
       } else {
         // admin / staff
         linkPath = conversation.requestId
@@ -430,7 +466,7 @@ async function _fireChatPush(
         : `/provider/direct/${conversation.directAssignmentId}`;
     } else if (participant.participantType === "org_user") {
       // Org users navigate to the org portal
-      url = `/org/assignments/${conversation.directAssignmentId}`;
+      url = `/org/requests/${conversation.directAssignmentId}`;
     } else if (participant.participantType === "admin") {
       url = conversation.requestId
         ? `/admin/requests`

@@ -10,9 +10,11 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import {
-  Loader2, ArrowLeft, Clock, Building2, AlertCircle,
+  Loader2, ArrowLeft, Clock, AlertCircle, RefreshCcw,
   MessageSquare, Send, CheckCircle2, MapPin, Calendar,
   User, Phone, FileText, Image as ImageIcon, ExternalLink,
+  Wrench,
+  Banknote
 } from 'lucide-react';
 import { format, formatDistanceToNow } from 'date-fns';
 
@@ -33,6 +35,9 @@ interface OrgAssignment {
   locationNote: string | null;
   numAcUnits: number | null;
   acDetails: string | null;
+  categoryName?: string;
+  agreedAmount?: number;
+  assignedProvider?: { name: string; phone?: string; } | null;
   /** Flat JSON string from DB, parsed below */
   mediaJson: string | { key: string; name: string }[] | null;
   progressNotesJson: string | { text: string; createdAt: string }[] | null;
@@ -96,7 +101,7 @@ const STATUS_TIMELINE = [
 ];
 
 export default function OrgRequestDetailPage() {
-  const { token } = useOrgAuth();
+  const { token, logout } = useOrgAuth();
   const params = useParams<{ id: string }>();
   const id = params.id;
 
@@ -105,37 +110,58 @@ export default function OrgRequestDetailPage() {
   const [messageText, setMessageText] = useState('');
   const [sending, setSending] = useState(false);
   const [loading, setLoading] = useState(true);
-  const [notFound, setNotFound] = useState(false);
+  const [errorType, setErrorType] = useState<'404' | 'network' | null>(null);
   const msgEndRef = useRef<HTMLDivElement>(null);
   const intervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
   const authHeaders = { Authorization: `Bearer ${token}` };
 
   const fetchAssignment = useCallback(async () => {
-    const res = await fetch(`${API}/api/org/assignments/${id}`, { headers: authHeaders });
-    if (!res.ok) { setNotFound(true); setLoading(false); return; }
-    const data = await res.json() as OrgAssignment;
-    setAssignment(data);
-    setLoading(false);
-  }, [id, token]); // eslint-disable-line react-hooks/exhaustive-deps
+    if (!token) return;
+    setLoading(true);
+    setErrorType(null);
+    try {
+      const res = await fetch(`${API}/api/org/assignments/${id}`, { headers: authHeaders });
+      if (res.status === 401 || res.status === 403) {
+        logout();
+        return;
+      }
+      if (res.status === 404) {
+        setErrorType('404');
+        return;
+      }
+      if (!res.ok) throw new Error('Failed to load');
+      const data = await res.json() as Partial<OrgAssignment>;
+      if (!data.id || !data.status || !data.title) throw new Error('Invalid request response');
+      setAssignment(data as OrgAssignment);
+    } catch {
+      setErrorType('network');
+    } finally {
+      setLoading(false);
+    }
+  }, [id, token, logout]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const fetchMessages = useCallback(async () => {
     if (!assignment?.conversationId) return;
-    const res = await fetch(`${API}/api/org/conversations/${assignment.conversationId}/messages?limit=100`, { headers: authHeaders });
-    if (!res.ok) return;
-    // API returns a flat array already in chronological order (oldest-first)
-    const data = await res.json() as OrgMessage[];
-    const list = Array.isArray(data) ? data : [];
-    setMessages(list);
+    try {
+      const res = await fetch(`${API}/api/org/conversations/${assignment.conversationId}/messages?limit=100`, { headers: authHeaders });
+      if (!res.ok) return;
+      const data = await res.json() as OrgMessage[];
+      setMessages(Array.isArray(data) ? data : []);
+    } catch {
+      // Background fetch error, silently ignore
+    }
   }, [assignment?.conversationId, token]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => { void fetchAssignment(); }, [fetchAssignment]);
+
   useEffect(() => {
     if (!assignment?.conversationId) return;
     void fetchMessages();
     intervalRef.current = setInterval(() => void fetchMessages(), 15_000);
     return () => { if (intervalRef.current) clearInterval(intervalRef.current); };
   }, [fetchMessages]);
+
   useEffect(() => { msgEndRef.current?.scrollIntoView({ behavior: 'smooth' }); }, [messages]);
 
   const sendMessage = async () => {
@@ -158,24 +184,50 @@ export default function OrgRequestDetailPage() {
     return (
       <OrgLayout title="Request">
         <div className="flex justify-center py-24">
-          <Loader2 className="h-7 w-7 animate-spin" style={{ color: '#10A6A6' }} />
+          <Loader2 className="h-7 w-7 animate-spin text-primary" />
         </div>
       </OrgLayout>
     );
   }
 
-  if (notFound || !assignment) {
+  if (errorType) {
     return (
-      <OrgLayout title="Not found">
+      <OrgLayout title="Request">
         <div className="flex flex-col items-center justify-center py-24 gap-4 text-center px-4">
           <AlertCircle className="h-10 w-10 text-muted-foreground/40" />
           <div>
-            <p className="font-medium">Request not found</p>
-            <p className="text-sm text-muted-foreground mt-1">This request may have been removed or doesn't belong to your organization.</p>
+            <p className="font-medium text-foreground">
+              {errorType === '404' ? 'Request not found' : 'Failed to load request'}
+            </p>
+            <p className="text-sm text-muted-foreground mt-1">
+              {errorType === '404'
+                ? "This request may have been removed or doesn't belong to your organization."
+                : "Please check your connection and try again."}
+            </p>
           </div>
-          <Link href="/org/requests">
-            <Button variant="outline">Back to requests</Button>
-          </Link>
+          {errorType === 'network' ? (
+             <Button variant="outline" onClick={() => void fetchAssignment()} className="gap-2">
+               <RefreshCcw className="h-4 w-4" /> Retry
+             </Button>
+          ) : (
+            <Link href="/org/requests">
+              <Button variant="outline">Back to requests</Button>
+            </Link>
+          )}
+        </div>
+      </OrgLayout>
+    );
+  }
+
+  if (!assignment) {
+    return (
+      <OrgLayout title="Request">
+        <div className="flex flex-col items-center justify-center py-24 gap-4 text-center px-4">
+          <AlertCircle className="h-10 w-10 text-muted-foreground/40" />
+          <p className="font-medium text-foreground">Request data is unavailable</p>
+          <Button variant="outline" onClick={() => void fetchAssignment()} className="gap-2">
+            <RefreshCcw className="h-4 w-4" /> Retry
+          </Button>
         </div>
       </OrgLayout>
     );
@@ -185,8 +237,6 @@ export default function OrgRequestDetailPage() {
   const isCancelled = assignment.status === 'cancelled';
   const isCompleted = ['admin_approved', 'ready_for_invoice', 'invoiced', 'completed'].includes(assignment.status);
 
-  // mediaJson and progressNotesJson are stored as JSON strings in the DB.
-  // Parse them safely for rendering.
   const mediaFiles: { key: string; name: string }[] = (() => {
     try {
       if (!assignment.mediaJson) return [];
@@ -205,27 +255,29 @@ export default function OrgRequestDetailPage() {
 
   return (
     <OrgLayout title={`Request ${assignment.assignmentNumber ?? ''}`}>
-      <div className="container mx-auto px-4 sm:px-6 max-w-2xl py-6 space-y-5">
+      <div className="container mx-auto px-4 sm:px-6 max-w-2xl py-6 space-y-6">
         {/* Back + header */}
         <div>
-          <Link href="/org/requests" className="inline-flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground">
-            <ArrowLeft className="h-3.5 w-3.5" /> All requests
+          <Link href="/org/requests" className="inline-flex items-center gap-1.5 text-sm text-muted-foreground hover:text-foreground mb-4">
+            <ArrowLeft className="h-3.5 w-3.5" /> All Requests
           </Link>
-          <div className="flex items-start justify-between gap-3 mt-2">
+          <div className="flex items-start justify-between gap-3">
             <div>
-              <div className="flex items-center gap-2 flex-wrap">
+              <div className="flex items-center gap-2 flex-wrap mb-1">
                 {assignment.assignmentNumber && (
-                  <span className="font-mono text-sm font-bold text-muted-foreground">{assignment.assignmentNumber}</span>
+                  <span className="font-mono text-[11px] font-bold text-muted-foreground bg-muted px-2 py-0.5 rounded">
+                    {assignment.assignmentNumber}
+                  </span>
                 )}
                 {assignment.propertyName && (
-                  <span className="text-sm text-muted-foreground">· {assignment.propertyName}</span>
+                  <span className="text-[13px] font-medium text-muted-foreground">· {assignment.propertyName}</span>
                 )}
               </div>
-              <h1 className="font-display text-xl font-bold mt-1" style={{ color: '#062B4F' }}>
+              <h1 className="font-display text-xl sm:text-2xl font-bold text-foreground">
                 {assignment.title}
               </h1>
             </div>
-            <span className={`inline-flex items-center px-2.5 py-1 rounded-full text-xs font-medium border shrink-0 ${STATUS_COLORS[assignment.status] ?? 'bg-gray-50 text-gray-600 border-gray-200'}`}>
+            <span className={`inline-flex items-center px-2.5 py-1 rounded-md text-[11px] font-bold uppercase tracking-wider border shrink-0 ${STATUS_COLORS[assignment.status] ?? 'bg-gray-50 text-gray-600 border-gray-200'}`}>
               {statusLabel(assignment.status)}
             </span>
           </div>
@@ -233,7 +285,7 @@ export default function OrgRequestDetailPage() {
 
         {/* Status timeline */}
         {!isCancelled && (
-          <Card>
+          <Card className="bg-muted/10 border-transparent shadow-none">
             <CardContent className="p-4">
               <div className="flex items-center gap-0">
                 {STATUS_TIMELINE.map((step, idx) => {
@@ -244,20 +296,17 @@ export default function OrgRequestDetailPage() {
                       <div className="flex flex-col items-center">
                         <div
                           className={`h-6 w-6 rounded-full flex items-center justify-center text-xs font-bold border-2 transition-colors ${
-                            done ? 'border-transparent text-white' : 'border-gray-200 text-gray-400 bg-white'
+                            done ? 'border-primary bg-primary text-primary-foreground' : 'border-border text-muted-foreground bg-background'
                           }`}
-                          style={done ? { background: '#10A6A6' } : {}}
                         >
-                          {done ? <CheckCircle2 className="h-4 w-4" /> : <span>{idx + 1}</span>}
+                          {done ? <CheckCircle2 className="h-3.5 w-3.5" /> : <span>{idx + 1}</span>}
                         </div>
-                        <span className={`text-[10px] font-medium mt-1 text-center ${done ? '' : 'text-muted-foreground'}`}
-                          style={done ? { color: '#10A6A6' } : {}}>
+                        <span className={`text-[10px] font-medium mt-1.5 text-center ${done ? 'text-primary' : 'text-muted-foreground'}`}>
                           {step.label}
                         </span>
                       </div>
                       {!isLast && (
-                        <div className={`flex-1 h-0.5 mb-4 mx-1 ${idx < currentStepIdx ? '' : 'bg-gray-100'}`}
-                          style={idx < currentStepIdx ? { background: '#10A6A6' } : {}} />
+                        <div className={`flex-1 h-[2px] mb-5 mx-2 rounded-full ${idx < currentStepIdx ? 'bg-primary' : 'bg-border'}`} />
                       )}
                     </div>
                   );
@@ -267,54 +316,116 @@ export default function OrgRequestDetailPage() {
           </Card>
         )}
 
-        {/* Details */}
-        <Card>
-          <CardHeader className="pb-3">
-            <CardTitle className="text-sm">Request details</CardTitle>
-          </CardHeader>
-          <CardContent className="space-y-3 text-sm">
-            <div className="grid grid-cols-2 gap-3">
-              <div>
-                <div className="text-xs text-muted-foreground">Submitted</div>
-                <div className="font-medium">{format(new Date(assignment.createdAt), 'MMM d, yyyy')}</div>
+        {/* Details Grid */}
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          <Card>
+            <CardHeader className="pb-3">
+              <CardTitle className="text-sm flex items-center gap-2">
+                <FileText className="h-4 w-4 text-primary" /> Info
+              </CardTitle>
+            </CardHeader>
+            <CardContent className="space-y-4 text-sm">
+              <div className="grid grid-cols-2 gap-4">
+                <div>
+                  <div className="text-[11px] font-medium text-muted-foreground uppercase tracking-wider mb-1">Submitted</div>
+                  <div className="font-medium text-foreground">{format(new Date(assignment.createdAt), 'MMM d, yyyy')}</div>
+                </div>
+                {assignment.priority && (
+                  <div>
+                    <div className="text-[11px] font-medium text-muted-foreground uppercase tracking-wider mb-1">Priority</div>
+                    <div className="font-medium text-foreground capitalize">{assignment.priority}</div>
+                  </div>
+                )}
+                {assignment.requestedCompletionDate && (
+                  <div>
+                    <div className="text-[11px] font-medium text-muted-foreground uppercase tracking-wider mb-1">Requested by</div>
+                    <div className="font-medium text-foreground">{format(new Date(assignment.requestedCompletionDate), 'MMM d, yyyy')}</div>
+                  </div>
+                )}
+                {assignment.categoryName && (
+                  <div>
+                    <div className="text-[11px] font-medium text-muted-foreground uppercase tracking-wider mb-1">Category</div>
+                    <div className="font-medium text-foreground">{assignment.categoryName}</div>
+                  </div>
+                )}
               </div>
-              {assignment.requestedCompletionDate && (
-                <div>
-                  <div className="text-xs text-muted-foreground">Requested by</div>
-                  <div className="font-medium">{format(new Date(assignment.requestedCompletionDate), 'MMM d, yyyy')}</div>
-                </div>
-              )}
-              {assignment.appointmentDatetime && (
-                <div>
-                  <div className="text-xs text-muted-foreground flex items-center gap-1"><Calendar className="h-3 w-3" /> Appointment</div>
-                  <div className="font-medium">{format(new Date(assignment.appointmentDatetime), 'MMM d, yyyy HH:mm')}</div>
-                </div>
-              )}
-              {assignment.priority && (
-                <div>
-                  <div className="text-xs text-muted-foreground">Priority</div>
-                  <div className="font-medium capitalize">{assignment.priority}</div>
-                </div>
-              )}
-            </div>
+            </CardContent>
+          </Card>
 
+          <Card>
+            <CardHeader className="pb-3">
+              <CardTitle className="text-sm flex items-center gap-2">
+                <Wrench className="h-4 w-4 text-primary" /> Service & Provider
+              </CardTitle>
+            </CardHeader>
+            <CardContent className="space-y-4 text-sm">
+              <div className="space-y-3">
+                {assignment.appointmentDatetime && (
+                  <div className="flex gap-3 items-start">
+                    <Calendar className="h-4 w-4 text-muted-foreground shrink-0 mt-0.5" />
+                    <div>
+                      <div className="text-[11px] font-medium text-muted-foreground uppercase tracking-wider mb-0.5">Appointment</div>
+                      <div className="font-medium text-foreground">{format(new Date(assignment.appointmentDatetime), 'MMM d, yyyy h:mm a')}</div>
+                    </div>
+                  </div>
+                )}
+
+                {assignment.agreedAmount !== undefined && assignment.agreedAmount !== null && (
+                  <div className="flex gap-3 items-start">
+                    <Banknote className="h-4 w-4 text-muted-foreground shrink-0 mt-0.5" />
+                    <div>
+                      <div className="text-[11px] font-medium text-muted-foreground uppercase tracking-wider mb-0.5">Agreed Amount</div>
+                      <div className="font-medium text-foreground font-mono">AWG {assignment.agreedAmount.toFixed(2)}</div>
+                    </div>
+                  </div>
+                )}
+
+                {assignment.assignedProvider && (
+                  <div className="flex gap-3 items-start pt-1">
+                    <div className="h-8 w-8 rounded-full bg-primary/10 text-primary flex items-center justify-center shrink-0">
+                      <User className="h-4 w-4" />
+                    </div>
+                    <div>
+                      <div className="text-[11px] font-medium text-muted-foreground uppercase tracking-wider mb-0.5">Assigned Provider</div>
+                      <div className="font-medium text-foreground">{assignment.assignedProvider.name}</div>
+                      {assignment.assignedProvider.phone && (
+                        <a href={`tel:${assignment.assignedProvider.phone}`} className="text-xs text-primary hover:underline flex items-center gap-1 mt-0.5">
+                          <Phone className="h-3 w-3" /> {assignment.assignedProvider.phone}
+                        </a>
+                      )}
+                    </div>
+                  </div>
+                )}
+              </div>
+            </CardContent>
+          </Card>
+        </div>
+
+        {/* Description & Location */}
+        <Card>
+          <CardContent className="p-4 space-y-4 text-sm">
             {assignment.description && (
               <div>
-                <div className="text-xs text-muted-foreground mb-1">Description</div>
-                <div className="text-sm bg-muted/40 rounded-lg p-3 whitespace-pre-wrap">{assignment.description}</div>
+                <div className="text-[11px] font-medium text-muted-foreground uppercase tracking-wider mb-2">Description</div>
+                <div className="text-sm bg-muted/30 rounded-lg p-3 whitespace-pre-wrap leading-relaxed">{assignment.description}</div>
               </div>
             )}
 
-            {assignment.mapLink && (
-              <div className="flex items-start gap-2">
-                <MapPin className="h-4 w-4 text-muted-foreground mt-0.5 shrink-0" />
-                <div>
-                  <a href={assignment.mapLink} target="_blank" rel="noreferrer" className="text-sm underline" style={{ color: '#10A6A6' }}>
-                    View on map
-                  </a>
-                  {assignment.locationNote && (
-                    <p className="text-xs text-muted-foreground mt-0.5">{assignment.locationNote}</p>
-                  )}
+            {(assignment.mapLink || assignment.locationNote) && (
+              <div className="pt-2">
+                <div className="text-[11px] font-medium text-muted-foreground uppercase tracking-wider mb-2">Location</div>
+                <div className="flex items-start gap-2 bg-muted/30 rounded-lg p-3">
+                  <MapPin className="h-4 w-4 text-muted-foreground mt-0.5 shrink-0" />
+                  <div>
+                    {assignment.mapLink && (
+                      <a href={assignment.mapLink} target="_blank" rel="noreferrer" className="text-sm font-medium text-primary hover:underline block mb-1">
+                        View on Map
+                      </a>
+                    )}
+                    {assignment.locationNote && (
+                      <p className="text-sm text-foreground">{assignment.locationNote}</p>
+                    )}
+                  </div>
                 </div>
               </div>
             )}
@@ -324,16 +435,16 @@ export default function OrgRequestDetailPage() {
         {/* Progress notes from provider */}
         {progressNotes.length > 0 && (
           <Card>
-            <CardHeader className="pb-3">
-              <CardTitle className="text-sm">Progress updates</CardTitle>
+            <CardHeader className="pb-3 border-b">
+              <CardTitle className="text-sm">Progress Updates</CardTitle>
             </CardHeader>
-            <CardContent className="space-y-3">
+            <CardContent className="pt-4 space-y-4">
               {progressNotes.map((note, i) => (
                 <div key={i} className="flex gap-3">
-                  <div className="h-2 w-2 rounded-full mt-2 shrink-0" style={{ background: '#10A6A6' }} />
+                  <div className="h-2 w-2 rounded-full mt-1.5 shrink-0 bg-primary" />
                   <div>
-                    <p className="text-sm">{note.text}</p>
-                    <p className="text-xs text-muted-foreground mt-0.5">
+                    <p className="text-sm text-foreground">{note.text}</p>
+                    <p className="text-xs text-muted-foreground mt-1">
                       {formatDistanceToNow(new Date(note.createdAt), { addSuffix: true })}
                     </p>
                   </div>
@@ -345,19 +456,19 @@ export default function OrgRequestDetailPage() {
 
         {/* Completion info + proof link */}
         {isCompleted && (assignment.completionDescription || assignment.completionDate || assignment.proofPageUrl) && (
-          <Card>
-            <CardContent className="p-4 space-y-3">
+          <Card className="border-green-200 bg-green-50/50">
+            <CardContent className="p-4 space-y-4">
               <div className="flex items-start gap-3">
                 <CheckCircle2 className="h-5 w-5 text-green-600 shrink-0 mt-0.5" />
                 <div>
-                  <div className="font-semibold text-sm text-green-700">Work completed</div>
-                  {assignment.completionDescription && (
-                    <p className="text-sm mt-1">{assignment.completionDescription}</p>
-                  )}
+                  <div className="font-semibold text-sm text-green-800">Work Completed</div>
                   {assignment.completionDate && (
-                    <p className="text-xs text-muted-foreground mt-1">
+                    <p className="text-[11px] font-medium text-green-700 mt-0.5 uppercase tracking-wider">
                       {format(new Date(assignment.completionDate), 'MMM d, yyyy')}
                     </p>
+                  )}
+                  {assignment.completionDescription && (
+                    <p className="text-sm text-green-900 mt-2 bg-white/50 p-3 rounded-md">{assignment.completionDescription}</p>
                   )}
                 </div>
               </div>
@@ -366,14 +477,13 @@ export default function OrgRequestDetailPage() {
                   href={assignment.proofPageUrl}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="flex items-center justify-between w-full rounded-xl px-4 py-3.5 text-sm font-semibold transition-colors"
-                  style={{ background: '#f0fdfc', border: '1.5px solid #10A6A6', color: '#0a7272' }}
+                  className="flex items-center justify-between w-full rounded-lg px-4 py-3 text-sm font-semibold transition-colors bg-white border border-green-200 text-green-700 hover:bg-green-50"
                 >
-                  <span className="flex items-center gap-2.5">
+                  <span className="flex items-center gap-2">
                     <ExternalLink className="h-4 w-4 shrink-0" />
                     View Completion Proof
                   </span>
-                  <span className="text-xs font-normal opacity-70">Before &amp; after photos →</span>
+                  <span className="text-xs font-medium opacity-70">Before &amp; after photos →</span>
                 </a>
               )}
             </CardContent>
@@ -383,24 +493,24 @@ export default function OrgRequestDetailPage() {
         {/* Attachments */}
         {mediaFiles.length > 0 && (
           <Card>
-            <CardHeader className="pb-3">
+            <CardHeader className="pb-3 border-b">
               <CardTitle className="text-sm">Attachments</CardTitle>
             </CardHeader>
-            <CardContent className="flex flex-wrap gap-2">
+            <CardContent className="pt-4 flex flex-wrap gap-2">
               {mediaFiles.map(f => (
                 <a
                   key={f.key}
                   href={`${API}/api/storage/objects/${f.key}`}
                   target="_blank"
                   rel="noreferrer"
-                  className="flex items-center gap-2 text-xs bg-muted hover:bg-muted/80 rounded-lg px-3 py-2 transition-colors"
+                  className="flex items-center gap-2 text-xs bg-muted hover:bg-muted/80 rounded-lg px-3 py-2 transition-colors border shadow-sm"
                 >
                   {f.name.match(/\.(jpg|jpeg|png|webp|gif)$/i) ? (
                     <ImageIcon className="h-3.5 w-3.5 text-muted-foreground" />
                   ) : (
                     <FileText className="h-3.5 w-3.5 text-muted-foreground" />
                   )}
-                  <span className="truncate max-w-[160px]">{f.name}</span>
+                  <span className="truncate max-w-[160px] font-medium">{f.name}</span>
                 </a>
               ))}
             </CardContent>
@@ -410,26 +520,25 @@ export default function OrgRequestDetailPage() {
         {/* Embedded conversation */}
         {assignment.conversationId && (
           <Card>
-            <CardHeader className="pb-3">
+            <CardHeader className="pb-3 border-b">
               <CardTitle className="text-sm flex items-center gap-2">
-                <MessageSquare className="h-4 w-4" style={{ color: '#10A6A6' }} />
+                <MessageSquare className="h-4 w-4 text-primary" />
                 Messages
               </CardTitle>
             </CardHeader>
             <CardContent className="p-0">
               {/* Message list */}
-              <div className="max-h-[400px] overflow-y-auto px-4 py-3 space-y-3">
+              <div className="max-h-[400px] overflow-y-auto px-4 py-4 space-y-4 bg-muted/10">
                 {messages.length === 0 ? (
-                  <div className="text-center py-6 text-sm text-muted-foreground">
+                  <div className="text-center py-8 text-sm text-muted-foreground">
                     No messages yet. Start the conversation below.
                   </div>
                 ) : (
                   messages.map(msg => {
-                    // System/status events shown as inline cards
                     if (msg.messageType === 'system_event') {
                       return (
-                        <div key={msg.id} className="flex justify-center">
-                          <div className="inline-flex items-center gap-2 text-xs text-muted-foreground bg-muted rounded-full px-3 py-1">
+                        <div key={msg.id} className="flex justify-center my-4">
+                          <div className="inline-flex items-center gap-2 text-[11px] font-medium text-muted-foreground bg-muted rounded-full px-3 py-1 shadow-sm">
                             <span>{msg.body}</span>
                           </div>
                         </div>
@@ -438,17 +547,18 @@ export default function OrgRequestDetailPage() {
                     const isOrg = msg.senderType === 'org_user';
                     return (
                       <div key={msg.id} className={`flex flex-col ${isOrg ? 'items-end' : 'items-start'}`}>
-                        <div className={`max-w-[80%] rounded-2xl px-3 py-2 text-sm ${
+                        <div className={`max-w-[85%] sm:max-w-[75%] rounded-2xl px-4 py-2.5 text-sm shadow-sm ${
                           isOrg
-                            ? 'text-white'
-                            : 'bg-muted text-foreground'
-                        }`} style={isOrg ? { background: '#10A6A6' } : {}}>
+                            ? 'bg-primary text-primary-foreground rounded-br-sm'
+                            : 'bg-white border text-foreground rounded-bl-sm'
+                        }`}>
                           {msg.body}
                         </div>
-                        <div className="flex items-center gap-1.5 mt-0.5 text-[10px] text-muted-foreground">
+                        <div className="flex items-center gap-1.5 mt-1.5 text-[10px] text-muted-foreground font-medium px-1">
                           {!isOrg && (
-                            <span className="font-medium">HASI</span>
+                            <span className="text-foreground">HASI Ops</span>
                           )}
+                          {!isOrg && <span>•</span>}
                           <span>{formatDistanceToNow(new Date(msg.createdAt), { addSuffix: true })}</span>
                         </div>
                       </div>
@@ -459,21 +569,20 @@ export default function OrgRequestDetailPage() {
               </div>
 
               {/* Message input */}
-              <div className="border-t px-4 py-3 flex gap-2">
+              <div className="border-t px-4 py-3 flex gap-2 bg-white rounded-b-lg">
                 <Input
                   value={messageText}
                   onChange={e => setMessageText(e.target.value)}
                   onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); void sendMessage(); } }}
-                  placeholder="Type a message…"
-                  className="flex-1 h-10"
+                  placeholder="Type a message..."
+                  className="flex-1 h-10 shadow-sm"
                   disabled={sending}
                 />
                 <Button
                   size="icon"
                   disabled={sending || !messageText.trim()}
                   onClick={() => void sendMessage()}
-                  style={{ background: '#10A6A6' }}
-                  className="h-10 w-10 shrink-0"
+                  className="h-10 w-10 shrink-0 shadow-sm"
                 >
                   {sending ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />}
                 </Button>

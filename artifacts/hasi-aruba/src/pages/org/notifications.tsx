@@ -1,13 +1,15 @@
 /**
  * /org/notifications — List of org notifications with mark-as-read.
  */
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback } from 'react';
+import { useLocation } from 'wouter';
 import { OrgLayout } from '@/components/org/org-layout';
 import { useOrgAuth } from '@/contexts/org-auth-context';
 import { Card, CardContent } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
-import { Loader2, Bell, CheckCheck } from 'lucide-react';
+import { Loader2, Bell, CheckCheck, AlertCircle, RefreshCcw } from 'lucide-react';
 import { formatDistanceToNow } from 'date-fns';
+import { usePushNotifications } from '@/hooks/use-push-notifications';
 
 const API = import.meta.env.BASE_URL.replace(/\/$/, '');
 
@@ -18,7 +20,7 @@ interface OrgNotification {
   body: string | null;
   isRead: boolean;
   createdAt: string;
-  linkUrl: string | null;
+  linkPath: string | null;
 }
 
 function relativeTime(iso: string): string {
@@ -26,26 +28,47 @@ function relativeTime(iso: string): string {
 }
 
 export default function OrgNotificationsPage() {
-  const { token } = useOrgAuth();
+  const { token, logout } = useOrgAuth();
+  const [, setLocation] = useLocation();
   const [notifications, setNotifications] = useState<OrgNotification[]>([]);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState(false);
+
+  const push = usePushNotifications();
 
   const authHeaders = { Authorization: `Bearer ${token}` };
 
-  const fetchNotifications = () =>
+  const fetchNotifications = useCallback(() => {
+    if (!token) return;
+    setLoading(true);
+    setError(false);
     fetch(`${API}/api/org/notifications`, { headers: authHeaders })
-      .then(r => r.ok ? r.json() : [])
+      .then(async r => {
+        if (r.status === 401 || r.status === 403) {
+          logout();
+          return;
+        }
+        if (!r.ok) throw new Error('Failed to load notifications');
+        return r.json();
+      })
       .then((data: unknown) => setNotifications(Array.isArray(data) ? data as OrgNotification[] : []))
+      .catch(() => setError(true))
       .finally(() => setLoading(false));
+  }, [token, logout]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  useEffect(() => { if (token) void fetchNotifications(); }, [token]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { fetchNotifications(); }, [fetchNotifications]);
 
   const markRead = async (id: string) => {
-    await fetch(`${API}/api/org/notifications/${id}/read`, {
-      method: 'PATCH',
-      headers: authHeaders,
-    });
-    setNotifications(prev => prev.map(n => n.id === id ? { ...n, isRead: true } : n));
+    try {
+      await fetch(`${API}/api/org/notifications/${id}/read`, {
+        method: 'PATCH',
+        headers: authHeaders,
+        keepalive: true,
+      });
+      setNotifications(prev => prev.map(n => n.id === id ? { ...n, isRead: true } : n));
+    } catch {
+      // Background action, fail silently
+    }
   };
 
   const markAllRead = async () => {
@@ -60,27 +83,58 @@ export default function OrgNotificationsPage() {
       <div className="container mx-auto px-4 sm:px-6 max-w-2xl py-6">
         <div className="flex items-center justify-between mb-5">
           <div>
-            <h1 className="font-display text-xl font-bold" style={{ color: '#062B4F' }}>Notifications</h1>
+            <h1 className="font-display text-xl font-bold text-foreground">Notifications</h1>
             {unreadCount > 0 && (
-              <p className="text-xs text-muted-foreground mt-0.5">{unreadCount} unread</p>
+              <p className="text-xs font-medium text-muted-foreground mt-0.5">{unreadCount} unread</p>
             )}
           </div>
           {unreadCount > 0 && (
-            <Button variant="outline" size="sm" className="gap-1.5" onClick={markAllRead}>
-              <CheckCheck className="h-3.5 w-3.5" /> Mark all read
+            <Button variant="outline" size="sm" className="gap-2" onClick={markAllRead}>
+              <CheckCheck className="h-4 w-4" /> <span className="hidden sm:inline">Mark all read</span>
             </Button>
           )}
         </div>
 
+        {/* Push notifications prompt */}
+        {push.supported && !push.isSubscribed && !push.permissionDenied && (
+          <div className="bg-primary/5 border border-primary/20 rounded-lg p-4 mb-6 flex flex-col sm:flex-row gap-4 items-start sm:items-center justify-between">
+            <div className="flex items-center gap-3">
+              <div className="h-10 w-10 rounded-full bg-primary/10 text-primary flex items-center justify-center shrink-0">
+                <Bell className="h-5 w-5" />
+              </div>
+              <div>
+                <p className="font-medium text-sm text-foreground">Enable Push Notifications</p>
+                <p className="text-xs text-muted-foreground mt-0.5">Get instantly notified when requests are updated.</p>
+              </div>
+            </div>
+            <Button size="sm" onClick={push.handleEnable} disabled={push.isLoading} className="shrink-0 w-full sm:w-auto">
+              {push.isLoading ? <Loader2 className="h-4 w-4 animate-spin" /> : 'Enable'}
+            </Button>
+          </div>
+        )}
+
         {loading ? (
           <div className="flex justify-center py-16">
-            <Loader2 className="h-7 w-7 animate-spin" style={{ color: '#10A6A6' }} />
+            <Loader2 className="h-7 w-7 animate-spin text-primary" />
           </div>
+        ) : error ? (
+           <Card className="border-dashed">
+             <CardContent className="py-12 text-center flex flex-col items-center">
+               <AlertCircle className="h-10 w-10 text-muted-foreground/40 mb-3" />
+               <p className="font-medium mb-1 text-foreground">Failed to load notifications</p>
+               <p className="text-sm text-muted-foreground mb-4">
+                 Please check your connection and try again.
+               </p>
+               <Button variant="outline" onClick={fetchNotifications} className="gap-2">
+                 <RefreshCcw className="h-4 w-4" /> Retry
+               </Button>
+             </CardContent>
+           </Card>
         ) : notifications.length === 0 ? (
-          <Card className="border-dashed">
+          <Card className="border-dashed bg-muted/10">
             <CardContent className="py-12 text-center">
-              <Bell className="h-10 w-10 mx-auto text-muted-foreground mb-3" />
-              <p className="font-medium mb-1">No notifications</p>
+              <Bell className="h-10 w-10 mx-auto text-muted-foreground/40 mb-3" />
+              <p className="font-medium mb-1 text-foreground">No notifications</p>
               <p className="text-sm text-muted-foreground">You're all caught up!</p>
             </CardContent>
           </Card>
@@ -89,26 +143,24 @@ export default function OrgNotificationsPage() {
             {notifications.map(n => (
               <Card
                 key={n.id}
-                className={`transition-colors cursor-pointer hover:shadow-sm ${!n.isRead ? 'border-l-2' : ''}`}
-                style={!n.isRead ? { borderLeftColor: '#10A6A6' } : {}}
+                className={`transition-all cursor-pointer hover:shadow-sm border-l-[3px] ${!n.isRead ? 'border-l-primary bg-primary/5' : 'border-l-transparent bg-background'}`}
                 onClick={() => {
-                  if (!n.isRead) void markRead(n.id);
-                  if (n.linkUrl) window.location.href = n.linkUrl;
+                   if (!n.isRead) void markRead(n.id);
+                   if (n.linkPath) setLocation(n.linkPath);
                 }}
               >
                 <CardContent className="p-4 flex items-start gap-3">
                   <div
-                    className={`h-2 w-2 rounded-full mt-1.5 shrink-0 ${n.isRead ? 'bg-muted-foreground/20' : ''}`}
-                    style={!n.isRead ? { background: '#10A6A6' } : {}}
+                    className={`h-2.5 w-2.5 rounded-full mt-1.5 shrink-0 ${!n.isRead ? 'bg-primary' : 'bg-transparent'}`}
                   />
                   <div className="flex-1 min-w-0">
-                    <p className={`text-sm font-medium ${n.isRead ? 'text-muted-foreground' : ''}`}>
+                    <p className={`text-[15px] font-medium leading-tight ${n.isRead ? 'text-muted-foreground' : 'text-foreground'}`}>
                       {n.title}
                     </p>
                     {n.body && (
-                      <p className="text-xs text-muted-foreground mt-0.5">{n.body}</p>
+                      <p className={`text-sm mt-1 ${n.isRead ? 'text-muted-foreground/80' : 'text-muted-foreground'}`}>{n.body}</p>
                     )}
-                    <p className="text-[10px] text-muted-foreground mt-1">{relativeTime(n.createdAt)}</p>
+                    <p className="text-[11px] font-medium text-muted-foreground mt-2 uppercase tracking-wider">{relativeTime(n.createdAt)}</p>
                   </div>
                 </CardContent>
               </Card>

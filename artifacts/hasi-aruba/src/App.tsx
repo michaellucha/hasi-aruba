@@ -1,4 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { Component, type ErrorInfo, type ReactNode } from 'react';
 import { Toaster } from '@/components/ui/toaster';
 import { TooltipProvider } from '@/components/ui/tooltip';
 import { I18nProvider } from '@/contexts/i18n-context';
@@ -126,6 +127,56 @@ const queryClient = new QueryClient({
     },
   },
 });
+
+class AppErrorBoundary extends Component<
+  { children: ReactNode },
+  { error: Error | null }
+> {
+  state = { error: null as Error | null };
+
+  static getDerivedStateFromError(error: Error) {
+    return { error };
+  }
+
+  componentDidCatch(error: Error, info: ErrorInfo) {
+    console.error('Application render failed', error, info);
+  }
+
+  render() {
+    if (!this.state.error) return this.props.children;
+    const isOrgRoute = window.location.pathname.startsWith('/org');
+    return (
+      <main className="min-h-screen flex items-center justify-center bg-background px-4">
+        <div className="max-w-sm text-center">
+          <h1 className="text-xl font-semibold">
+            {isOrgRoute ? 'This organization page could not load' : 'This page could not load'}
+          </h1>
+          <p className="mt-2 text-sm text-muted-foreground">
+            Your data is safe. Reload the page, or return to the organization dashboard.
+          </p>
+          <div className="mt-5 flex flex-col sm:flex-row justify-center gap-2">
+            <button
+              type="button"
+              className="rounded-md bg-primary px-4 py-2 text-sm font-medium text-primary-foreground"
+              onClick={() => window.location.reload()}
+            >
+              Retry
+            </button>
+            {isOrgRoute && (
+              <button
+                type="button"
+                className="rounded-md border px-4 py-2 text-sm font-medium"
+                onClick={() => { window.location.href = '/org'; }}
+              >
+                Organization dashboard
+              </button>
+            )}
+          </div>
+        </div>
+      </main>
+    );
+  }
+}
 
 /**
  * Root route: when the app is launched in standalone (installed) mode
@@ -531,7 +582,9 @@ function App() {
           <OrgAuthProvider>
             <TooltipProvider>
               <WouterRouter base={import.meta.env.BASE_URL.replace(/\/$/, '')}>
-                <Router />
+                <AppErrorBoundary>
+                  <Router />
+                </AppErrorBoundary>
               </WouterRouter>
               <Toaster />
             </TooltipProvider>

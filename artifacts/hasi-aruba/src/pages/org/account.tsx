@@ -1,10 +1,10 @@
 /**
- * /org/account — Org user profile page.
+ * /org/account — Organization Settings page.
  * Shows name, email, phone, change-password; org name and role.
- * Org managers can see a read-only list of org users.
+ * Show members if api returns them. Support push notifications section.
  */
 import { useState, useEffect } from 'react';
-import { Link, useLocation } from 'wouter';
+import { useLocation } from 'wouter';
 import { useOrgAuth } from '@/contexts/org-auth-context';
 import { OrgLayout } from '@/components/org/org-layout';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -14,8 +14,10 @@ import { Label } from '@/components/ui/label';
 import {
   Loader2, CheckCircle2, Eye, EyeOff, LogOut,
   Users, Shield, Building2, AlertCircle, Smartphone, Share,
+  Bell
 } from 'lucide-react';
 import { useInstallPrompt } from '@/hooks/use-install-prompt';
+import { usePushNotifications } from '@/hooks/use-push-notifications';
 import {
   Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription,
 } from '@/components/ui/dialog';
@@ -50,7 +52,9 @@ export default function OrgAccountPage() {
   const [orgUsers, setOrgUsers] = useState<OrgUser[]>([]);
   const [loading, setLoading] = useState(true);
   const [showIosSheet, setShowIosSheet] = useState(false);
-  const { canInstall, isIos, triggerInstall } = useInstallPrompt();
+  const { canInstall, isIos, isStandalone, triggerInstall } = useInstallPrompt();
+
+  const push = usePushNotifications();
 
   // Profile form state
   const [form, setForm] = useState({ name: '', phone: '' });
@@ -72,28 +76,19 @@ export default function OrgAccountPage() {
     if (!token) return;
     Promise.all([
       fetch(`${API}/api/org/me`, { headers: authHeaders }).then(r => r.ok ? r.json() : null),
-    ]).then(([meData]) => {
+      orgRole === 'manager'
+        ? fetch(`${API}/api/org/members`, { headers: authHeaders }).then(r => r.ok ? r.json() : { members: [] })
+        : Promise.resolve({ members: [] })
+    ]).then(([meData, usersData]) => {
       if (meData) {
         setMe(meData as OrgMe);
         setForm({ name: (meData as OrgMe).name ?? '', phone: (meData as OrgMe).phone ?? '' });
       }
+      const members = (usersData as { members?: OrgUser[] })?.members;
+      setOrgUsers(Array.isArray(members) ? members : []);
     }).finally(() => setLoading(false));
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [token]);
-
-  // Load org users for managers
-  useEffect(() => {
-    if (orgRole !== 'manager' || !token) return;
-    fetch(`${API}/api/org/me`, { headers: authHeaders })
-      .then(r => r.ok ? r.json() : null)
-      .then((meData: OrgMe | null) => {
-        if (!meData?.orgId) return;
-        // Org managers can see their org users via admin route only if they have admin access.
-        // Since this is the org portal, we skip this and show a placeholder.
-        // The org-portal API does not currently expose a user list endpoint.
-      });
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [orgRole, token]);
 
   const handleSave = async () => {
     setProfileError(null);
@@ -155,61 +150,111 @@ export default function OrgAccountPage() {
 
   if (loading) {
     return (
-      <OrgLayout title="Account">
+      <OrgLayout title="Organization Settings">
         <div className="flex justify-center py-24">
-          <Loader2 className="h-7 w-7 animate-spin" style={{ color: '#10A6A6' }} />
+          <Loader2 className="h-7 w-7 animate-spin text-primary" />
         </div>
       </OrgLayout>
     );
   }
 
   return (
-    <OrgLayout title="Account" orgName={me?.orgName ?? undefined}>
-      <div className="container mx-auto px-4 sm:px-6 max-w-lg py-6 space-y-4">
-        <h1 className="font-display text-xl font-bold" style={{ color: '#062B4F' }}>Account</h1>
+    <OrgLayout title="Organization Settings" orgName={me?.orgName ?? undefined}>
+      <div className="container mx-auto px-4 sm:px-6 max-w-lg py-6 space-y-6">
+        <h1 className="font-display text-xl sm:text-2xl font-bold text-foreground">Organization Settings</h1>
 
         {/* Org info */}
         {me?.orgName && (
           <Card>
-            <CardContent className="p-4 flex items-center gap-3">
-              <div className="h-9 w-9 rounded-lg flex items-center justify-center shrink-0" style={{ background: '#EAF9F7' }}>
-                <Building2 className="h-5 w-5" style={{ color: '#10A6A6' }} />
+            <CardContent className="p-5 flex items-center gap-4">
+              <div className="h-12 w-12 rounded-xl flex items-center justify-center shrink-0 bg-primary/10 text-primary">
+                <Building2 className="h-6 w-6" />
               </div>
               <div>
-                <div className="font-semibold text-sm">{me.orgName}</div>
-                <div className="flex items-center gap-1.5 mt-0.5">
-                  <Shield className="h-3 w-3 text-muted-foreground" />
-                  <span className="text-xs text-muted-foreground capitalize">{me.orgRole ?? 'agent'}</span>
+                <div className="font-bold text-base text-foreground">{me.orgName}</div>
+                <div className="flex items-center gap-1.5 mt-1">
+                  <Shield className="h-3.5 w-3.5 text-muted-foreground" />
+                  <span className="text-xs text-muted-foreground capitalize font-medium">{me.orgRole ?? 'agent'}</span>
                 </div>
               </div>
             </CardContent>
           </Card>
         )}
 
+        {/* Notifications */}
+        <Card>
+          <CardHeader className="pb-3 border-b">
+            <CardTitle className="text-base flex items-center gap-2">
+              <Bell className="h-4 w-4 text-primary" />
+              Push Notifications
+            </CardTitle>
+          </CardHeader>
+          <CardContent className="pt-4 space-y-4">
+            {!push.supported ? (
+              <div className="text-sm text-muted-foreground bg-muted p-3 rounded-md">
+                Push notifications are not supported on this device/browser.
+              </div>
+            ) : push.permissionDenied ? (
+              <div className="text-sm text-destructive bg-destructive/10 p-3 rounded-md">
+                Notifications are blocked by your browser. You must allow them in your site settings to enable push notifications.
+              </div>
+            ) : push.isSubscribed ? (
+              <div className="flex items-center justify-between gap-4 bg-muted/20 p-3 rounded-lg border">
+                <div>
+                  <p className="text-sm font-medium text-foreground">Notifications Enabled</p>
+                  <p className="text-xs text-muted-foreground mt-0.5">You will receive updates for new activity.</p>
+                </div>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={push.handleDisable}
+                  disabled={push.isLoading}
+                >
+                  {push.isLoading ? <Loader2 className="h-3 w-3 animate-spin" /> : 'Disable'}
+                </Button>
+              </div>
+            ) : (
+              <div className="flex items-center justify-between gap-4 bg-primary/5 p-3 rounded-lg border border-primary/20">
+                <div>
+                  <p className="text-sm font-medium text-foreground">Notifications Disabled</p>
+                  <p className="text-xs text-muted-foreground mt-0.5">Stay updated when request status changes.</p>
+                </div>
+                <Button
+                  size="sm"
+                  onClick={push.handleEnable}
+                  disabled={push.isLoading}
+                >
+                  {push.isLoading ? <Loader2 className="h-3 w-3 animate-spin" /> : 'Enable'}
+                </Button>
+              </div>
+            )}
+          </CardContent>
+        </Card>
+
         {/* Profile */}
         <Card>
-          <CardHeader className="pb-3">
+          <CardHeader className="pb-3 border-b">
             <CardTitle className="text-base">Profile</CardTitle>
           </CardHeader>
-          <CardContent className="space-y-4">
+          <CardContent className="pt-4 space-y-4">
             <div className="space-y-1.5">
               <Label>Name</Label>
               <Input
                 value={form.name}
                 onChange={e => setForm(f => ({ ...f, name: e.target.value }))}
-                className="h-11"
+                className="h-10"
               />
             </div>
             <div className="space-y-1.5">
-              <Label>Email <span className="text-muted-foreground text-xs">(cannot be changed)</span></Label>
-              <Input value={me?.email ?? ''} disabled className="h-11 opacity-60" />
+              <Label>Email <span className="text-muted-foreground text-xs font-normal">(cannot be changed)</span></Label>
+              <Input value={me?.email ?? ''} disabled className="h-10 bg-muted/50 opacity-70" />
             </div>
             <div className="space-y-1.5">
-              <Label>Phone <span className="text-muted-foreground text-xs">(optional)</span></Label>
+              <Label>Phone <span className="text-muted-foreground text-xs font-normal">(optional)</span></Label>
               <Input
                 value={form.phone}
                 onChange={e => setForm(f => ({ ...f, phone: e.target.value }))}
-                className="h-11"
+                className="h-10"
                 type="tel"
                 placeholder="+297 ..."
               />
@@ -219,16 +264,15 @@ export default function OrgAccountPage() {
                 <AlertCircle className="h-4 w-4 shrink-0" /> {profileError}
               </div>
             )}
-            <div className="flex items-center gap-3">
+            <div className="flex items-center gap-3 pt-2">
               <Button
                 onClick={handleSave}
                 disabled={saving}
-                style={{ background: '#10A6A6' }}
               >
-                {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : 'Save changes'}
+                {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : 'Save Profile'}
               </Button>
               {saved && (
-                <div className="flex items-center gap-1.5 text-sm text-green-700">
+                <div className="flex items-center gap-1.5 text-sm text-green-700 font-medium">
                   <CheckCircle2 className="h-4 w-4" /> Saved
                 </div>
               )}
@@ -236,12 +280,38 @@ export default function OrgAccountPage() {
           </CardContent>
         </Card>
 
+        {/* Organization Members (if available) */}
+        {orgUsers.length > 0 && (
+          <Card>
+            <CardHeader className="pb-3 border-b">
+              <CardTitle className="text-base flex items-center gap-2">
+                <Users className="h-4 w-4 text-primary" /> Members
+              </CardTitle>
+            </CardHeader>
+            <CardContent className="p-0">
+              <div className="divide-y">
+                {orgUsers.map(user => (
+                  <div key={user.id} className="p-4 flex items-center justify-between">
+                    <div>
+                      <p className="text-sm font-medium text-foreground">{user.name} {user.id === me?.id ? <span className="text-xs text-muted-foreground font-normal">(You)</span> : ''}</p>
+                      <p className="text-xs text-muted-foreground">{user.email}</p>
+                    </div>
+                    <span className="text-[10px] uppercase tracking-wider font-bold text-muted-foreground bg-muted px-2 py-1 rounded">
+                      {user.role}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </CardContent>
+          </Card>
+        )}
+
         {/* Change password */}
         <Card>
-          <CardHeader className="pb-3">
-            <CardTitle className="text-base">Change password</CardTitle>
+          <CardHeader className="pb-3 border-b">
+            <CardTitle className="text-base">Security</CardTitle>
           </CardHeader>
-          <CardContent className="space-y-4">
+          <CardContent className="pt-4 space-y-4">
             <div className="space-y-1.5">
               <Label>Current password</Label>
               <div className="relative">
@@ -249,7 +319,7 @@ export default function OrgAccountPage() {
                   type={showCurrentPw ? 'text' : 'password'}
                   value={pwForm.current}
                   onChange={e => setPwForm(f => ({ ...f, current: e.target.value }))}
-                  className="h-11 pr-10"
+                  className="h-10 pr-10"
                   placeholder="••••••••"
                 />
                 <button
@@ -268,7 +338,7 @@ export default function OrgAccountPage() {
                   type={showNewPw ? 'text' : 'password'}
                   value={pwForm.newPw}
                   onChange={e => setPwForm(f => ({ ...f, newPw: e.target.value }))}
-                  className="h-11 pr-10"
+                  className="h-10 pr-10"
                   placeholder="At least 8 characters"
                 />
                 <button
@@ -286,7 +356,7 @@ export default function OrgAccountPage() {
                 type="password"
                 value={pwForm.confirm}
                 onChange={e => setPwForm(f => ({ ...f, confirm: e.target.value }))}
-                className="h-11"
+                className="h-10"
                 placeholder="••••••••"
               />
             </div>
@@ -295,82 +365,83 @@ export default function OrgAccountPage() {
                 <AlertCircle className="h-4 w-4 shrink-0" /> {pwError}
               </div>
             )}
-            <div className="flex items-center gap-3">
+            <div className="flex items-center gap-3 pt-2">
               <Button
                 onClick={handleChangePassword}
                 disabled={pwSaving || !pwForm.current || !pwForm.newPw || !pwForm.confirm}
                 variant="outline"
               >
-                {pwSaving ? <Loader2 className="h-4 w-4 animate-spin" /> : 'Update password'}
+                {pwSaving ? <Loader2 className="h-4 w-4 animate-spin" /> : 'Update Password'}
               </Button>
               {pwSaved && (
-                <div className="flex items-center gap-1.5 text-sm text-green-700">
-                  <CheckCircle2 className="h-4 w-4" /> Password updated
+                <div className="flex items-center gap-1.5 text-sm text-green-700 font-medium">
+                  <CheckCircle2 className="h-4 w-4" /> Updated
                 </div>
               )}
             </div>
           </CardContent>
         </Card>
 
-        {/* Add to home screen */}
-        <Card>
-          <CardHeader className="pb-3">
-            <CardTitle className="text-base flex items-center gap-2">
-              <Smartphone className="h-4 w-4" style={{ color: '#10A6A6' }} />
-              Add to Home Screen
-            </CardTitle>
-          </CardHeader>
-          <CardContent className="space-y-3">
-            <p className="text-sm text-muted-foreground">
-              Install HASI on your device for quick one-tap access to Property Operations.
-            </p>
-            <Button
-              variant="outline"
-              className="gap-1.5"
-              onClick={() => {
-                if (canInstall && !isIos) {
-                  triggerInstall();
-                } else {
-                  setShowIosSheet(true);
-                }
-              }}
-            >
-              <Smartphone className="h-4 w-4" />
-              Add HASI to Home Screen
-            </Button>
-          </CardContent>
-        </Card>
+        {/* Add to home screen - only if not standalone and supported */}
+        {!isStandalone && (canInstall || isIos) && (
+          <Card>
+            <CardHeader className="pb-3 border-b">
+              <CardTitle className="text-base flex items-center gap-2">
+                <Smartphone className="h-4 w-4 text-primary" />
+                App Install
+              </CardTitle>
+            </CardHeader>
+            <CardContent className="pt-4 space-y-4">
+              <p className="text-sm text-muted-foreground">
+                Install HASI on your device for quick one-tap access to Property Operations.
+              </p>
+              <Button
+                variant="outline"
+                className="gap-2 w-full sm:w-auto"
+                onClick={() => {
+                  if (canInstall && !isIos) {
+                    triggerInstall();
+                  } else {
+                    setShowIosSheet(true);
+                  }
+                }}
+              >
+                <Smartphone className="h-4 w-4" />
+                Add to Home Screen
+              </Button>
+            </CardContent>
+          </Card>
+        )}
 
         {/* iOS install instructions dialog */}
         <Dialog open={showIosSheet} onOpenChange={setShowIosSheet}>
           <DialogContent className="max-w-sm">
             <DialogHeader>
               <DialogTitle className="flex items-center gap-2">
-                <Smartphone className="h-5 w-5" style={{ color: '#10A6A6' }} />
+                <Smartphone className="h-5 w-5 text-primary" />
                 Add to Home Screen
               </DialogTitle>
-              <DialogDescription className="text-left space-y-3 pt-2">
-                <p>To install HASI on your iPhone or iPad:</p>
-                <ol className="space-y-2 text-sm">
-                  <li className="flex items-start gap-2">
-                    <span className="flex h-5 w-5 items-center justify-center rounded-full text-xs font-bold text-white shrink-0 mt-0.5" style={{ background: '#10A6A6' }}>1</span>
-                    <span>Tap the <Share className="inline h-4 w-4 mx-0.5 align-text-bottom" /> <strong>Share</strong> button in Safari's toolbar</span>
+              <DialogDescription className="text-left space-y-4 pt-4">
+                <p className="text-foreground">To install HASI on your iPhone or iPad:</p>
+                <ol className="space-y-3 text-sm">
+                  <li className="flex items-start gap-3">
+                    <span className="flex h-6 w-6 items-center justify-center rounded-full text-xs font-bold bg-primary text-primary-foreground shrink-0">1</span>
+                    <span className="mt-0.5">Tap the <Share className="inline h-4 w-4 mx-0.5 align-text-bottom" /> <strong>Share</strong> button in Safari's toolbar</span>
                   </li>
-                  <li className="flex items-start gap-2">
-                    <span className="flex h-5 w-5 items-center justify-center rounded-full text-xs font-bold text-white shrink-0 mt-0.5" style={{ background: '#10A6A6' }}>2</span>
-                    <span>Scroll down and tap <strong>"Add to Home Screen"</strong></span>
+                  <li className="flex items-start gap-3">
+                    <span className="flex h-6 w-6 items-center justify-center rounded-full text-xs font-bold bg-primary text-primary-foreground shrink-0">2</span>
+                    <span className="mt-0.5">Scroll down and tap <strong>"Add to Home Screen"</strong></span>
                   </li>
-                  <li className="flex items-start gap-2">
-                    <span className="flex h-5 w-5 items-center justify-center rounded-full text-xs font-bold text-white shrink-0 mt-0.5" style={{ background: '#10A6A6' }}>3</span>
-                    <span>Tap <strong>"Add"</strong> — HASI will appear on your home screen</span>
+                  <li className="flex items-start gap-3">
+                    <span className="flex h-6 w-6 items-center justify-center rounded-full text-xs font-bold bg-primary text-primary-foreground shrink-0">3</span>
+                    <span className="mt-0.5">Tap <strong>"Add"</strong> — HASI will appear on your home screen</span>
                   </li>
                 </ol>
               </DialogDescription>
             </DialogHeader>
             <Button
               onClick={() => setShowIosSheet(false)}
-              style={{ background: '#10A6A6' }}
-              className="w-full mt-2"
+              className="w-full mt-4"
             >
               Got it
             </Button>
@@ -378,21 +449,16 @@ export default function OrgAccountPage() {
         </Dialog>
 
         {/* Sign out */}
-        <Card>
-          <CardHeader className="pb-3">
-            <CardTitle className="text-base text-destructive">Sign out</CardTitle>
-          </CardHeader>
-          <CardContent>
-            <Button
-              variant="outline"
-              className="border-destructive/30 text-destructive hover:bg-destructive/5 gap-1.5"
-              onClick={handleLogout}
-            >
-              <LogOut className="h-4 w-4" />
-              Sign out of Property Operations
-            </Button>
-          </CardContent>
-        </Card>
+        <div className="pt-4 flex justify-center">
+          <Button
+            variant="ghost"
+            className="text-destructive hover:bg-destructive/10 hover:text-destructive gap-2"
+            onClick={handleLogout}
+          >
+            <LogOut className="h-4 w-4" />
+            Sign Out
+          </Button>
+        </div>
       </div>
     </OrgLayout>
   );

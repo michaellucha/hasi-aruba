@@ -9,7 +9,7 @@ import { randomBytes } from "crypto";
 import { eq, desc, and, isNull, inArray, sql, or, ne, gte, lt, lte, notInArray, ilike } from "drizzle-orm";
 import { requireAuth, type AuthenticatedRequest } from "../lib/auth";
 import { generateId } from "../lib/tokens";
-import { notify, notifyAdmin } from "../lib/notify";
+import { notify, notifyAdmin, notifyOrgAssignmentParticipants } from "../lib/notify";
 import { openJobConversation, postSystemMessage, publishJobEvent } from "../lib/chatService";
 import { logger } from "../lib/logger";
 import { logAudit } from "../lib/audit";
@@ -521,6 +521,12 @@ router.post("/assignments/create", async (req, res) => {
     title: "New Hasi Direct job",
     body: `${assignmentNumber} was added by a provider`,
     linkPath: `/admin/direct/assignments/${assignmentId}`,
+    type: "quote",
+  }).catch(() => {});
+  notifyOrgAssignmentParticipants(assignmentId, {
+    eventKey: `direct:${assignmentId}:provider_created`,
+    title: "New Hasi Direct assignment",
+    body: `${assignmentNumber} was added by your provider`,
     type: "quote",
   }).catch(() => {});
 
@@ -1456,6 +1462,12 @@ router.post("/assignments/:id/complete", async (req, res) => {
     title: "Hasi Direct — Completion Submitted",
     body: `${row.assignment.assignmentNumber} — completion submitted`,
     linkPath: `/admin/direct/assignments/${req.params.id}`,
+  }).catch(() => {});
+  notifyOrgAssignmentParticipants(req.params.id, {
+    eventKey: `direct:${req.params.id}:completion_submitted:${now.getTime()}`,
+    title: "Completion submitted",
+    body: `${row.assignment.assignmentNumber} has been submitted for review`,
+    type: "quote",
   }).catch(() => {});
 
   publishJobEvent({

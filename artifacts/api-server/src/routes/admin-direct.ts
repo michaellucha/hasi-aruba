@@ -28,7 +28,7 @@ import { calculateRuleFee } from "../lib/providerFeeSettlement";
 import { generateId } from "../lib/tokens";
 import { logAudit } from "../lib/audit";
 import { requireAuth, type AuthenticatedRequest } from "../lib/auth";
-import { notify } from "../lib/notify";
+import { notify, notifyOrgAssignmentParticipants } from "../lib/notify";
 import { logger } from "../lib/logger";
 import { publishJobEvent, fanOutSse } from "../lib/chatService";
 import { sendEmail, directAssignmentInviteEmail, directChangesRequestedEmail, directCompletionApprovedEmail, directCompletionRejectedEmail, directAssignmentCancelledEmail } from "../lib/email";
@@ -582,6 +582,12 @@ router.post("/assignments", async (req, res) => {
       notifyProviderInvited(pid, assignmentId, assignmentNumber, propertyName, title, org.name).catch(() => {});
     }
   }
+  notifyOrgAssignmentParticipants(assignmentId, {
+    eventKey: `direct:${assignmentId}:created`,
+    title: "New Hasi Direct assignment",
+    body: `${assignmentNumber} is available in Property Operations`,
+    type: "quote",
+  }).catch(() => {});
 
   res.status(201).json(assignment);
 });
@@ -1146,6 +1152,12 @@ router.patch("/assignments/:id", async (req, res) => {
         sendEmail({ to: email, subject: `Assignment cancelled — ${assignment.assignmentNumber}`, html }).catch(() => {});
       }
     }
+    notifyOrgAssignmentParticipants(assignmentId, {
+      eventKey: `direct:${assignmentId}:cancelled:${ts}`,
+      title: "Assignment cancelled",
+      body: `${assignment.assignmentNumber} has been cancelled`,
+      type: "quote",
+    }).catch(() => {});
 
     // Post cancellation event to the direct conversation (fire-and-forget)
     publishJobEvent({
@@ -1338,6 +1350,14 @@ router.patch("/assignments/:id", async (req, res) => {
         title: "Job details updated",
         body: `The details for ${current.assignmentNumber} have been updated by the organiser. Please review the latest information.`,
         linkPath: `/provider/direct/${assignmentId}`,
+      }).catch(() => {});
+    }
+    if (changedKeys.length > 0 && current.clientOrgId) {
+      notifyOrgAssignmentParticipants(assignmentId, {
+        eventKey: `direct:${assignmentId}:details_updated:${generateId()}`,
+        title: "Assignment updated",
+        body: `${assignment.assignmentNumber} has been updated`,
+        type: "quote",
       }).catch(() => {});
     }
   }
@@ -2102,6 +2122,12 @@ router.post("/assignments/:id/approve", async (req, res) => {
       sendEmail({ to: row.provider.email, subject: `Completion approved — ${row.assignment.assignmentNumber}`, html }).catch(() => {});
     }
   }
+  notifyOrgAssignmentParticipants(assignmentId, {
+    eventKey: `direct:${assignmentId}:approved:${now.getTime()}`,
+    title: "Completion approved",
+    body: `${row.assignment.assignmentNumber} has been approved`,
+    type: "quote",
+  }).catch(() => {});
 
   res.json({ ok: true, approvedAmount: finalApprovedAmount });
 });
@@ -2408,6 +2434,12 @@ router.post("/assignments/:id/request-changes", async (req, res) => {
       sendEmail({ to: row.provider.email, subject: `Changes requested — ${row.assignment.assignmentNumber}`, html }).catch(() => {});
     }
   }
+  notifyOrgAssignmentParticipants(req.params.id, {
+    eventKey: `direct:${req.params.id}:changes_requested:${now.getTime()}`,
+    title: "Completion changes requested",
+    body: `${row.assignment.assignmentNumber} requires completion updates`,
+    type: "quote",
+  }).catch(() => {});
 
   res.json({ ok: true });
 });
@@ -2474,6 +2506,12 @@ router.post("/assignments/:id/reject", async (req, res) => {
       sendEmail({ to: row.provider.email, subject: `Completion rejected — ${row.assignment.assignmentNumber}`, html }).catch(() => {});
     }
   }
+  notifyOrgAssignmentParticipants(req.params.id, {
+    eventKey: `direct:${req.params.id}:rejected:${now.getTime()}`,
+    title: "Completion rejected",
+    body: `${row.assignment.assignmentNumber} requires a new completion submission`,
+    type: "quote",
+  }).catch(() => {});
 
   res.json({ ok: true });
 });
