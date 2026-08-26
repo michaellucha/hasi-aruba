@@ -1152,12 +1152,18 @@ export async function runSeed(): Promise<void> {
         providerId: coolair.id,
         clientOrgId: "org-lucha-aruba",
         categoryId: plumbing.id,
-        name: "Lucha Plumbing → Coolair 50% of labour",
+        name: "Plumbing Fee",
         percentage: 50,
         feeBasis: "labor_only",
         isActive: true,
       });
       logger.info("Seeded Lucha Plumbing → Coolair settlement rule");
+    } else {
+      // Keep the seeded rule's customer-facing label stable after an earlier
+      // startup may have created it with the longer internal description.
+      await db.update(providerFeeRulesTable)
+        .set({ name: "Plumbing Fee" })
+        .where(eq(providerFeeRulesTable.id, existingRule.id));
     }
   }
 

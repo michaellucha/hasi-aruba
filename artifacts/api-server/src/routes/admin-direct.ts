@@ -2036,7 +2036,7 @@ router.post("/assignments/:id/approve", async (req, res) => {
           directAssignmentId: assignmentId,
           entryType: "hasi_fee",
           amountAwg: configuredFee ?? feeBreakdown!.amountDueToHasi,
-          description: `Hasi Direct fee — ${current.assignmentNumber} (${row.org?.name ?? "direct"}) ${billingPeriod}`,
+          description: `${configuredFeeRule?.name === "Plumbing Fee" ? "Plumbing Fee" : "Hasi Direct fee"} — ${current.assignmentNumber} (${row.org?.name ?? "direct"}) ${billingPeriod}`,
           isBilled: false,
           source: "hasi_direct",
           clientOrgId: current.clientOrgId,
