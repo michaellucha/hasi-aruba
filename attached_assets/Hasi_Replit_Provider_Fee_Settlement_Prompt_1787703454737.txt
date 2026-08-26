@@ -1,0 +1,1021 @@
+Hasi Provider Fee + Settlement System – Full Lean Replit Prompt
+
+Please implement the following feature set in the existing Hasi application.
+
+IMPORTANT: KEEP REPLIT DEVELOPMENT COST AND CREDIT USAGE AS LOW AS POSSIBLE.
+
+Before coding anything, inspect the existing Hasi architecture and reuse the current systems wherever possible.
+
+Do NOT rebuild features that already exist.
+
+Do NOT redesign unrelated pages.
+
+Do NOT add analytics, charts, AI features, advanced accounting, automatic payment reconciliation, or unnecessary dashboards.
+
+Do NOT introduce new paid services if the current system already has email, PDF, database, authentication, provider, or payment-related functionality that can be reused.
+
+Use the smallest clean implementation possible.
+
+Once the requested workflow works correctly, STOP. Do not continue adding optional improvements.
+
+---
+
+1. Lucha Plumbing Automatic Routing
+
+For the Lucha organization inside Hasi Direct, all Plumbing requests should automatically be routed directly to:
+
+Coolair Solution and Cleaning Services
+
+Correct provider name everywhere:
+
+Coolair Solution and Cleaning Services
+
+Do not call the provider Helward, Hayward, or any other name in the UI.
+
+Routing rule:
+
+Lucha
+→ Plumbing
+→ Coolair Solution and Cleaning Services
+
+This automatic routing applies only when:
+
+Organization = Lucha
+Category = Plumbing
+
+Do NOT affect:
+
+- Other organizations
+- Other categories
+- Hasi Public jobs
+- Existing marketplace behavior
+- Other provider routing
+
+The admin should still be able to manually change the provider when necessary.
+
+If possible, use a small configurable organization/category/provider routing rule instead of hardcoding provider IDs throughout the application.
+
+---
+
+2. Coolair Special Hasi Fee Agreement
+
+For eligible Lucha Plumbing jobs assigned to Coolair Solution and Cleaning Services:
+
+Hasi receives:
+
+50% of the LABOR amount only.
+
+Materials must NOT be included.
+
+Example:
+
+Labor: AWG 100
+Materials: AWG 75
+Total job: AWG 175
+
+Hasi Fee:
+
+AWG 100 × 50% = AWG 50
+
+The AWG 75 materials are completely excluded from the 50% calculation.
+
+This rule applies only where the configured provider/organization/category rule matches.
+
+Do not apply the Coolair 50% rule to unrelated Coolair jobs.
+
+---
+
+3. Keep Provider Fee Rules Configurable
+
+Do not build this only for Coolair.
+
+Create or extend a small reusable provider fee-rule system.
+
+Minimum fields/configuration needed:
+
+- Provider
+- Organization
+- Category
+- Percentage
+- Calculation basis
+- Active/inactive
+- Effective date if easy using the current architecture
+
+For the initial rule:
+
+Provider:
+Coolair Solution and Cleaning Services
+
+Organization:
+Lucha
+
+Category:
+Plumbing
+
+Percentage:
+50%
+
+Calculation basis:
+Labor only
+
+Materials:
+Excluded
+
+Active:
+Yes
+
+For now, percentage of labor is enough.
+
+Do not build a complicated collection of fee types unless Hasi already has that functionality.
+
+---
+
+4. Save the Hasi Fee Per Job
+
+When an eligible job is completed/finalized, save the Hasi Fee calculation connected to that job.
+
+Do not rely on recalculating historical jobs later.
+
+Store enough information to preserve:
+
+- Job/request ID
+- Provider
+- Organization
+- Property
+- Category/service
+- Job source
+- Completion date
+- Labor amount
+- Materials amount
+- Fee percentage used
+- Calculation basis
+- Calculated Hasi Fee
+- Settlement ID/status
+
+Example:
+
+Property: Bakval 7B
+Service: Drain Clearing
+Source: Hasi Direct
+Labor: AWG 90
+Materials: AWG 0
+Rule: 50% of labor
+Hasi Fee: AWG 45
+
+Financial calculations must happen on the backend/server.
+
+Use money-safe decimal calculations.
+
+Do not trust fee totals submitted by the frontend.
+
+---
+
+5. Hasi Direct + Hasi Public Must Share the Same Fee System
+
+This is very important.
+
+The Hasi Fee, monthly settlement, payment link, PDF, and payment status system must support BOTH:
+
+- Hasi Direct
+- Hasi Public
+
+Do NOT create one payment system for Direct and another for Public.
+
+Use one shared Provider Settlement / Hasi Fee system.
+
+A provider's monthly statement can contain:
+
+- Only Hasi Direct jobs
+- Only Hasi Public jobs
+- Both Hasi Direct and Hasi Public jobs
+
+Every fee/job must identify its source.
+
+Possible source values:
+
+- Hasi Direct
+- Hasi Public
+
+The source should appear in:
+
+- Admin settlement details
+- Provider settlement details
+- PDF statement
+
+Example:
+
+Source: Hasi Direct
+Bakval 7B – Drain Clearing
+Hasi Fee: AWG 45
+
+Source: Hasi Public
+AC Service Request #1842
+Hasi Fee: AWG XX
+
+---
+
+6. Preserve Existing Hasi Public Fee Rules
+
+Do NOT replace the existing Hasi Public provider fee/pricing logic.
+
+Hasi Public jobs should continue using their existing applicable fee calculation.
+
+The new shared settlement system should use the resulting fee produced by the existing Hasi Public logic.
+
+For example:
+
+Hasi Direct Lucha Plumbing job
+→ Coolair special 50% labor rule
+
+Hasi Public job
+→ Existing Hasi Public fee rule
+
+Both resulting fees can then appear on the same provider's monthly Hasi Fee statement.
+
+Do not accidentally apply the Coolair 50% Lucha Plumbing rule to Hasi Public jobs unless a future configured rule explicitly says so.
+
+---
+
+7. NO Admin Earnings Dashboard
+
+Do NOT build an Admin Earnings Dashboard.
+
+I do not need:
+
+- Charts
+- Lifetime earnings widgets
+- Monthly earnings comparison
+- Provider ranking
+- Organization revenue analytics
+- Advanced financial reporting
+- Fancy statistics
+
+This is unnecessary and will waste development credits.
+
+Admin only needs a simple operational:
+
+Provider Payments / Settlements
+
+section.
+
+---
+
+8. Minimal Admin Provider Payments Page
+
+Create or extend a simple admin page for Provider Payments / Settlements.
+
+Minimum list information:
+
+- Provider
+- Month/period
+- Amount due
+- Status
+- View settlement
+- Download PDF
+
+Inside the settlement show:
+
+- Provider
+- Period
+- Statement number
+- Jobs included
+- Source of each job: Hasi Direct or Hasi Public
+- Fee for each job
+- Total Hasi Fee
+- Payment Link field
+- Send Payment Request button
+- View PDF
+- Download PDF
+- Mark as Paid
+- Payment information/history
+
+Keep the screen simple.
+
+Reuse the current admin design and components.
+
+Do not build charts or advanced finance pages.
+
+---
+
+9. Monthly Provider Settlement
+
+At the end of the month, admin should be able to create a settlement from all eligible unpaid Hasi Fees for that provider.
+
+The system should pull fees from BOTH Hasi Direct and Hasi Public when applicable.
+
+Example:
+
+Coolair Solution and Cleaning Services
+August 2026
+
+Hasi Direct
+Bakval 7B – Drain Clearing
+Hasi Fee: AWG 45
+
+Hasi Direct
+Mesa Vista – Plumbing
+Hasi Fee: AWG 100
+
+Hasi Public
+AC Service Request #1842
+Hasi Fee: AWG 20
+
+TOTAL HASI FEE DUE: AWG 165
+
+The system should calculate the total from actual fee records.
+
+I should not manually calculate the monthly total.
+
+---
+
+10. Admin Must Review Before Sending
+
+Do NOT automatically email providers at the end of the month.
+
+Required flow:
+
+System calculates fees
+→ Admin creates/reviews settlement
+→ Admin checks included jobs
+→ Admin adds external payment link
+→ Admin sends payment request
+
+The admin must remain in control before anything is sent.
+
+---
+
+11. Ability to Exclude a Job Before Sending
+
+Before sending a Draft settlement, allow admin to exclude an individual job if necessary.
+
+Keep this simple.
+
+Do not build complicated adjustment/accounting functionality.
+
+If excluding a Draft settlement job, that fee should remain eligible for a future settlement unless it has already been settled elsewhere.
+
+---
+
+12. External Payment Link
+
+Do NOT build a new payment gateway.
+
+Do NOT add automatic payment verification right now.
+
+The admin will paste an external payment URL.
+
+Inside the settlement provide:
+
+Payment Link
+
+The admin pastes the link there.
+
+Then admin clicks:
+
+Send Payment Request
+
+Hasi uses that external URL for the provider's:
+
+Pay Now
+
+button.
+
+The payment link may be different each month.
+
+The provider should not need to log into Hasi just to click the external Pay Now link.
+
+---
+
+13. Settlement Statuses
+
+Keep statuses simple:
+
+- Draft
+- Pending Payment
+- Paid
+
+Optional only if extremely easy using existing functionality:
+
+- Overdue
+- Cancelled
+
+Definitions:
+
+Draft:
+Settlement exists but has not been sent.
+
+Pending Payment:
+Payment request has been emailed to provider.
+
+Paid:
+Admin manually confirmed payment was received.
+
+Do not mark a settlement Paid because the provider clicked or opened the payment URL.
+
+---
+
+14. Send Payment Request Email
+
+When admin clicks:
+
+Send Payment Request
+
+Hasi should:
+
+1. Save the payment link.
+2. Change settlement status to Pending Payment.
+3. Send the provider an email.
+
+Reuse the existing Hasi email infrastructure.
+
+Do not introduce another email service.
+
+Example:
+
+Subject:
+
+Hasi Fee Statement – August 2026
+
+Hello [Provider Name],
+
+Your Hasi Fee statement for August 2026 is ready.
+
+Amount Due: AWG XXX.XX
+
+The statement includes the jobs and Hasi Fees included in this amount.
+
+Buttons:
+
+Pay Now
+
+View / Download Statement
+
+Thank you,
+Hasi Aruba
+
+Keep the email professional and mobile friendly.
+
+---
+
+15. One Hasi Fee PDF for Direct + Public
+
+Every settlement must have one professional Hasi Fee PDF.
+
+Do NOT create separate Direct and Public PDFs.
+
+If the provider owes fees from both systems, both should appear on the same monthly statement.
+
+PDF title:
+
+Hasi Fee Statement
+
+Include:
+
+- Hasi branding
+- Statement number
+- Provider name
+- Billing period
+- Issue date
+- Status
+- Due date if used
+- Currency
+- Job source
+- Property/job
+- Job/request number if available
+- Service/category
+- Completion date
+- Labor
+- Materials
+- Fee rule
+- Hasi Fee for each job
+- Total amount due
+
+Example:
+
+Source: Hasi Direct
+Job: Bakval 7B – Drain Clearing
+Labor: AWG 90
+Materials: AWG 0
+Rule: 50% of Labor
+Hasi Fee: AWG 45
+
+Source: Hasi Direct
+Job: Mesa Vista – Plumbing
+Labor: AWG 200
+Materials: AWG 75
+Rule: 50% of Labor
+Hasi Fee: AWG 100
+
+Source: Hasi Public
+Job: AC Service Request #1842
+Fee Rule: Existing Public Fee
+Hasi Fee: AWG 20
+
+TOTAL HASI FEE: AWG 165
+
+For labor-only rules, materials may still appear for transparency, but they must clearly not be included in the fee calculation.
+
+The purpose of the PDF is that the provider can immediately understand exactly why the fee has that amount.
+
+---
+
+16. Unique Statement Number
+
+Give every settlement a unique permanent statement number.
+
+Example:
+
+HF-2026-08-0042
+
+It should appear in:
+
+- Admin settlement
+- Provider settlement
+- PDF
+- Payment request email
+- Paid confirmation email
+
+Do not reuse statement numbers.
+
+Keep the numbering implementation simple.
+
+---
+
+17. Admin PDF Access
+
+Inside Admin → Provider Payments / Settlements allow:
+
+- View PDF
+- Download PDF
+
+The PDF must remain available after the settlement has been paid.
+
+---
+
+18. Provider View
+
+Do not build a complicated finance dashboard for providers.
+
+Add only a small:
+
+Hasi Fees
+
+or
+
+Statements
+
+section.
+
+Provider should see:
+
+- Period
+- Amount
+- Status
+- View Statement
+- Download PDF
+
+When opening the statement, they should see the included jobs and fee calculations.
+
+Providers should only see their own financial information.
+
+---
+
+19. Secure Statement Link From Email
+
+If the payment-request email contains a statement link that works without login, use a secure unguessable read-only link/token.
+
+It must:
+
+- Only expose that specific statement
+- Be read-only
+- Not expose another provider
+- Not expose admin data
+- Not allow settlement editing
+
+If Hasi already has secure public/share-link functionality, reuse it.
+
+---
+
+20. Mark as Paid
+
+The external payment link does not automatically tell Hasi whether the provider paid.
+
+Admin confirms payment manually.
+
+Inside the settlement provide:
+
+Mark as Paid
+
+When clicked, optionally allow:
+
+- Payment date
+- Payment reference
+- Note
+
+Do not make this more complicated than necessary.
+
+Once confirmed:
+
+Status → Paid
+
+Those job fees should no longer be considered outstanding.
+
+---
+
+21. Paid Confirmation Email
+
+When admin marks the settlement Paid, automatically email the provider.
+
+Reuse the existing Hasi email infrastructure.
+
+Example subject:
+
+Payment Received – Hasi Fee August 2026
+
+Example message:
+
+Hello [Provider Name],
+
+Thank you for your payment.
+
+Your Hasi Fee payment for August 2026 has been received.
+
+Amount Paid: AWG XXX.XX
+
+Statement: HF-2026-08-0042
+
+Your statement has now been marked as paid.
+
+Button:
+
+Download Paid Statement
+
+Thank you,
+Hasi Aruba
+
+Do not send this email until admin actually marks the settlement Paid.
+
+---
+
+22. Paid PDF
+
+Reuse the SAME PDF/statement system.
+
+Do not build a second complicated receipt system.
+
+When status = Paid, the PDF should clearly show:
+
+PAID
+
+Also include:
+
+- Amount paid
+- Payment date
+- Payment reference if available
+- Remaining balance: AWG 0.00
+
+The original job breakdown must remain visible.
+
+---
+
+23. Prevent Duplicate Billing Across Direct + Public
+
+This is very important.
+
+A provider fee must not accidentally appear in two settlements.
+
+This applies to BOTH:
+
+- Hasi Direct fees
+- Hasi Public fees
+
+Track whether each fee is:
+
+- Available/unsettled
+- Included in a settlement
+- Pending
+- Paid
+
+Once a fee is part of a valid settlement, do not add it to another settlement.
+
+A Paid fee remains permanently settled.
+
+If a Draft settlement is cancelled/deleted before being sent and the fee is released, it may become available again.
+
+---
+
+24. Historical Accuracy
+
+Historical fee calculations must never change automatically.
+
+Example:
+
+Coolair's August jobs use:
+
+50% of labor
+
+If the agreement later changes to 40%, old August jobs and statements must remain 50%.
+
+Store the percentage and calculation used for the job at the time it was created/finalized.
+
+Likewise, preserve the applicable Hasi Public fee used for historical Public jobs.
+
+---
+
+25. Permissions
+
+ADMIN CAN:
+
+- Configure provider fee rules
+- View settlements
+- Create settlement
+- Review included jobs
+- Exclude a Draft settlement job
+- Paste payment link
+- Send payment request
+- View/download PDF
+- Mark as Paid
+- View historical settlements
+
+PROVIDER CAN:
+
+- View own statements
+- View own included jobs
+- See whether each fee is Direct or Public
+- Download own PDF
+- Open payment link
+
+PROVIDER CANNOT:
+
+- Change their fee percentage
+- Edit fee calculations
+- Edit settlement totals
+- Mark themselves Paid
+- View another provider's statements
+- View admin-only information
+
+---
+
+26. Database — Minimum Changes Only
+
+Do NOT automatically create many new tables.
+
+First inspect the existing database.
+
+If existing models can support this cleanly, extend them.
+
+Conceptually, the system needs to preserve information equivalent to:
+
+Provider fee rule:
+- provider
+- organization/category when applicable
+- percentage
+- calculation basis
+- active
+
+Job fee:
+- source: Hasi Direct / Hasi Public
+- job
+- provider
+- labor/material information if applicable
+- fee rule used
+- percentage used if applicable
+- calculated fee
+- settlement
+
+Settlement:
+- provider
+- period
+- statement number
+- total
+- payment URL
+- status
+- sent date
+- paid date
+- payment reference
+
+But use existing tables/structures wherever possible.
+
+Do not duplicate current finance, provider, payment, or job structures.
+
+---
+
+27. Existing Hasi Features Must Keep Working
+
+Do not break or replace:
+
+- Hasi Direct
+- Hasi Public
+- Lucha organization
+- Existing organizations
+- Provider profiles
+- Direct provider requests
+- Public Jobs
+- Marketplace behavior
+- Quotations
+- Chat
+- Job pricing
+- Labor/material amounts
+- Existing Hasi Public fee logic
+- Provider navigation
+- Service categories
+- Existing jobs
+- Customer flow
+
+This feature should be an extension of the current system.
+
+---
+
+28. Implementation Order — Keep It Lean
+
+Implement in this order to reduce unnecessary work:
+
+STEP 1
+Inspect the existing database/code and identify what can be reused.
+
+STEP 2
+Add:
+
+Lucha + Plumbing
+→ Coolair Solution and Cleaning Services
+
+automatic Direct routing.
+
+STEP 3
+Add/save the Coolair 50% labor fee calculation.
+
+STEP 4
+Connect the shared fee model to existing Hasi Public fees.
+
+STEP 5
+Build the minimal Provider Payments / Settlements admin page.
+
+STEP 6
+Build monthly settlement creation using both Direct and Public fees.
+
+STEP 7
+Add external payment-link field and Send Payment Request.
+
+STEP 8
+Generate the shared Hasi Fee PDF.
+
+STEP 9
+Add payment request + paid confirmation emails.
+
+STEP 10
+Add the simple provider statement/history view.
+
+After each stage, run targeted checks only on the affected functionality.
+
+Do not repeatedly rebuild/test unrelated sections unless required.
+
+---
+
+29. Required End-to-End Example
+
+Lucha creates Plumbing request
+
+↓
+
+Hasi Direct automatically assigns:
+
+Coolair Solution and Cleaning Services
+
+↓
+
+Coolair completes job
+
+↓
+
+Labor and materials are recorded separately
+
+↓
+
+Hasi calculates:
+
+50% of LABOR only
+
+↓
+
+That Hasi Fee is stored
+
+↓
+
+During the same month, the provider may also complete Hasi Public jobs
+
+↓
+
+Existing Hasi Public fee logic calculates those fees
+
+↓
+
+At month end, admin creates ONE provider settlement
+
+↓
+
+Settlement includes eligible unpaid:
+
+Hasi Direct fees + Hasi Public fees
+
+↓
+
+Every job clearly identifies:
+
+Source = Direct or Public
+
+↓
+
+Admin reviews settlement
+
+↓
+
+Hasi generates ONE monthly Hasi Fee PDF
+
+↓
+
+Admin pastes external payment URL
+
+↓
+
+Admin clicks:
+
+Send Payment Request
+
+↓
+
+Provider receives email containing:
+
+Amount Due
+Pay Now
+View / Download PDF
+
+↓
+
+Settlement becomes:
+
+Pending Payment
+
+↓
+
+Provider pays through external link
+
+↓
+
+Admin verifies payment
+
+↓
+
+Admin clicks:
+
+Mark as Paid
+
+↓
+
+Settlement becomes:
+
+Paid
+
+↓
+
+Included Direct and Public fees are no longer owed
+
+↓
+
+Provider receives paid confirmation email
+
+↓
+
+PDF displays PAID
+
+↓
+
+Statement remains permanently available in history.
+
+---
+
+FINAL COST-CONTROL INSTRUCTION
+
+Once everything above works correctly, STOP DEVELOPMENT.
+
+DO NOT:
+
+- Add charts
+- Add an earnings dashboard
+- Add advanced analytics
+- Add animations
+- Redesign pages
+- Build advanced accounting
+- Add automatic payment reconciliation
+- Add a new payment processor
+- Add AI features
+- Refactor unrelated code
+- Create unnecessary tables/components
+- Add features I did not request
+
+Reuse the current architecture, implement the required workflow, run targeted tests, and then give me a short summary of:
+
+1. What existing systems were reused
+2. What files/models were changed
+3. What new functionality was added
+4. Any database migration performed
+5. How I can test the complete workflow
