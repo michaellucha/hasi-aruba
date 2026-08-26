@@ -1,0 +1,805 @@
+Hasi Aruba → Lucha Hostfully Operations Integration – Full Replit Version
+
+Please update the existing Hasi Aruba → Lucha organization system with the following functionality.
+
+Do not rebuild unrelated parts of Hasi. First audit the current structure and reuse the existing organization, property, Hasi Direct, provider, organizer, admin, notification, invoice and proof-of-work systems.
+
+The goal is to connect Lucha to Hostfully so Hasi understands the real operational status of each property.
+
+Keep the implementation focused and avoid unnecessary redesign so development credits are not wasted.
+
+1. System Structure
+
+Use this structure:
+
+Hostfully = property and reservation/calendar source of truth
+
+Hasi = Lucha operations, maintenance, organizers, providers and proof of work
+
+Keep these areas separate:
+
+Hasi Public
+Public marketplace jobs.
+
+Hasi Direct
+Direct jobs sent from organizations to selected/approved providers.
+
+Lucha Organization
+Lucha's property operations system that uses Hasi Direct for maintenance requests.
+
+Do not mix Hasi Public into the Lucha property dashboard.
+
+2. Hostfully Integration
+
+Add a secure Hostfully API integration for the Lucha organization.
+
+The Hostfully API key must remain server-side only.
+
+Never expose it in:
+- frontend code
+- browser storage
+- public API responses
+- HTML
+- client-side requests
+
+Synchronize relevant data such as:
+- Property UID
+- Property name
+- Address
+- Main property photo when available
+- Active/inactive status
+- Reservations
+- Reservation status
+- Check-in date/time
+- Check-out date/time
+- Current occupancy
+- Upcoming reservation
+- Vacant periods
+- Calendar blocks
+- Block reason when available
+- Reservation changes
+- Reservation cancellations
+
+Use the Hostfully Property UID as the permanent external identifier.
+
+3. Existing Lucha Properties
+
+Lucha already has properties inside Hasi.
+
+Do not delete or recreate them.
+
+Match existing properties with Hostfully and store something similar to:
+
+hostfully_property_uid
+
+Preserve all existing Hasi information:
+- maintenance history
+- requests
+- notes
+- photos
+- assigned organizers
+- approved providers
+- completed jobs
+- invoices
+- proof pages
+- property history
+
+If automatic matching is uncertain, allow an admin to manually select the matching Hostfully property.
+
+Prevent duplicate properties.
+
+4. Property Status System
+
+Every Lucha property should have a clear operational status.
+
+Use simple wording.
+
+🟠 Guest In House
+
+A guest is currently staying at the property.
+
+Show:
+
+Guest In House
+Checkout: [date/time]
+
+🟣 Check-in Today
+
+Show:
+
+Check-in Today
+Expected: 4:00 PM
+
+🟡 Check-out Today
+
+Show:
+
+Check-out Today
+Expected checkout: 11:00 AM
+
+🔴 Checkout & New Check-in Today
+
+Do not use "Same-Day Turnover."
+
+Show:
+
+Previous guest checkout: 11:00 AM
+Next guest check-in: 4:00 PM
+Available service window: 11:15 AM – 3:30 PM
+
+🟢 Vacant
+
+Show:
+
+Vacant
+Next guest check-in: [date/time]
+
+🔵 Blocked
+
+Show the reason where available:
+- Owner Stay
+- Maintenance
+- Renovation
+- Personal Use
+- Property Unavailable
+- Other
+
+If Hostfully does not provide a clear reason, allow Lucha admin/organizer to classify it inside Hasi.
+
+5. Lucha Operations Dashboard
+
+Upgrade the existing Lucha organization dashboard.
+
+At the top show:
+- Guest In House
+- Check-ins Today
+- Check-outs Today
+- Checkout & New Check-in Today
+- Vacant Properties
+- Blocked Properties
+- Open Maintenance
+- Urgent Maintenance
+
+Example property list:
+
+Property | Status | Next Event | Maintenance
+Mesa Vista 17 | Guest In House | Checkout Aug 28 11:00 | 1 Open
+Bakval 7B | Checkout & New Check-in Today | Check-in 4:00 PM | 2 Open
+Safir 43 | Blocked – Owner Stay | Available Sep 2 | None
+Kamay 92 | Vacant | Check-in Aug 30 | 1 Open
+
+Add filters:
+- All
+- Guest In House
+- Check-in Today
+- Check-out Today
+- Checkout & New Check-in Today
+- Vacant
+- Blocked
+- Open Maintenance
+- Urgent
+
+Also support:
+- Today
+- Tomorrow
+- Next 7 Days
+
+Make this mobile friendly.
+
+6. Property Operations Page
+
+Each Lucha property should have one operational page.
+
+Example:
+
+Mesa Vista 17
+
+Current Status
+🟠 Guest In House
+
+Current Stay
+Check-in: August 24
+Checkout: August 28 – 11:00 AM
+
+Next Stay
+Check-in: August 28 – 4:00 PM
+
+Available Maintenance Window
+11:15 AM – 3:30 PM
+
+Then show:
+- Open Maintenance
+- Completed Maintenance
+- Upcoming Work
+- Cleaning
+- Inspection
+- Check-in
+- Checkout
+- Property Notes
+- Photos
+- Service History
+- Assigned Organizer
+- Approved Providers
+- Recent invoices/proofs
+
+The goal is to understand the property quickly without needing to open Hostfully separately.
+
+7. Hasi Direct Property Awareness
+
+When Lucha creates a Hasi Direct request, Hasi should automatically check the selected property's Hostfully status.
+
+If Guest In House
+
+Show:
+
+⚠ Guest currently staying at this property
+
+Checkout: August 28 – 11:00 AM
+
+Allow:
+- Schedule after checkout
+- Provider approved to attend while guest is present
+- Emergency – immediate attendance required
+
+If work will happen while the guest is present, require organizer/admin authorization.
+
+If Vacant
+
+Show:
+
+✓ Property currently vacant
+
+Next check-in: August 30 – 4:00 PM
+
+Available service period:
+
+Now until August 30 – 4:00 PM
+
+If Checkout & New Check-in Today
+
+Show:
+
+🔴 Checkout & New Check-in Today
+
+Previous guest checkout: 11:00 AM
+Next guest check-in: 4:00 PM
+Recommended service window: 11:15 AM – 3:30 PM
+
+Make the completion deadline clear.
+
+8. Guest-In-House Provider Rules
+
+Keep this short.
+
+When a guest is currently staying at the property, show:
+
+🟠 Guest In House – Professional Conduct
+
+The provider must:
+- Park neatly and never block the garage, driveway, entrance or guest vehicle.
+- Arrive presentable, polite and professional.
+- Enter only during the approved service time.
+- Keep noise and disruption to a minimum.
+- Only access areas required for the job.
+- Respect guest privacy and do not photograph guests or personal belongings.
+- Keep tools and materials organized.
+- Do not discuss pricing, owners or internal Lucha information with guests.
+- If the guest requests additional work or there is an issue, contact the Lucha organizer.
+- Clean the work area and leave the property neat before leaving.
+
+Do not create an unnecessarily long policy page.
+
+9. Provider Acknowledgment
+
+If Guest In House applies, require:
+
+I understand this property is currently occupied and I will follow the Lucha Guest-In-House Professional Conduct rules.
+
+Button:
+
+Acknowledge & Continue
+
+Only after acknowledgment should:
+
+Start Job
+
+become available.
+
+Store:
+- provider ID
+- request ID
+- property ID
+- acknowledgment timestamp
+- property status
+- protocol version
+
+Keep a small visible reminder while the job is active:
+
+🟠 GUEST IN HOUSE
+
+Be professional · Do not block parking · Minimize disruption · Respect privacy · Contact Lucha if needed.
+
+10. Provider Permissions
+
+Approved providers should only see information necessary for their assigned job.
+
+They may see:
+- Property name
+- Address
+- Request details
+- Property status
+- Approved access time
+- Checkout time when relevant
+- Next check-in when relevant
+- Completion deadline
+- Assigned organizer
+- Approved access instructions
+
+Do not automatically expose:
+- Guest phone number
+- Guest email
+- Guest payment information
+- Reservation price
+- Booking financial information
+- Owner financial information
+- Hostfully login/API information
+
+Use role-based permissions.
+
+11. Organizer Permissions
+
+Lucha organizers/managers should see:
+- Assigned properties
+- Current property status
+- Guest In House
+- Check-in
+- Checkout
+- Checkout & New Check-in Today
+- Vacant periods
+- Blocks
+- Owner Stay when available
+- Upcoming arrivals
+- Upcoming departures
+- Open maintenance
+- Urgent maintenance
+- Assigned provider
+- Job status
+- Cleaning status where applicable
+- Inspection status where applicable
+- Property notes
+
+Make this mobile friendly.
+
+12. Admin Permissions
+
+Lucha admin should be able to:
+- Configure Hostfully integration
+- View sync status
+- Match Hostfully properties to Hasi properties
+- Manage organizers
+- Manage approved providers
+- View property occupancy
+- View blocks
+- View maintenance
+- View invoices/proofs
+- Override block classifications
+- Retry failed sync
+- View sync errors
+- Manage provider access
+
+13. Operational Warnings
+
+Add simple automatic warnings.
+
+Guest arriving with unresolved maintenance
+
+⚠ Guest arriving tomorrow
+
+Mesa Vista 17 still has an unresolved plumbing request.
+
+Checkout & New Check-in Today
+
+🔴 PROPERTY MUST BE READY BEFORE NEXT GUEST
+
+Checkout: 11:00 AM
+Maintenance: Pending
+Cleaning: Pending
+Next guest check-in: 4:00 PM
+
+Provider scheduled while guest is staying
+
+⚠ Guest In House
+
+Professional Conduct rules apply.
+
+Completion deadline
+
+⚠ Complete before 3:30 PM
+
+Next guest check-in: 4:00 PM
+
+14. Check-in / Checkout Structure
+
+Prepare the data model so Lucha can later expand these workflows.
+
+Do not build unnecessary duplicate systems if something already exists.
+
+Checkout
+
+Support fields/statuses for:
+- Expected checkout
+- Assigned organizer/ambassador
+- Guest departed
+- Key received where applicable
+- Property inspected
+- Damage reported
+- Maintenance issue created
+- Checkout completed
+
+Between Guest Stays
+
+Use this wording instead of "Same-Day Turnover."
+
+Support:
+- Cleaning pending
+- Cleaning in progress
+- Cleaning completed
+- Maintenance pending
+- Maintenance completed
+- Inspection pending
+- Inspection completed
+- Property ready
+- Next guest check-in
+
+Check-in
+
+Support:
+- Expected arrival
+- Assigned organizer/ambassador
+- Property ready
+- Guest arrival
+- Check-in completed
+
+15. Invoice / Proof-of-Work Integration
+
+Update the existing invoice/proof page to include relevant property operational context.
+
+Do not create a second proof system.
+
+The proof should show what was true when the service was performed.
+
+Include, where applicable:
+- Property
+- Request ID
+- Service category
+- Provider
+- Lucha organizer
+- Service date
+- Arrival time
+- Start time
+- Completion time
+- Work description
+- Materials
+- Provider notes
+- Before photos
+- After photos
+- Property status during service
+- Access type
+- Guest-In-House acknowledgment
+- Organizer authorization if required
+- Completion before next guest check-in
+- Invoice total
+- Existing Hasi fees/source information
+
+16. Historical Property Status Snapshot
+
+This is important.
+
+Do not calculate old proof pages using the property's current Hostfully status.
+
+When a service happens, save a snapshot of the operational context against that job.
+
+For example:
+
+If the property was vacant when the provider worked, the proof should permanently show:
+
+Property Status During Service: Vacant
+
+even if a guest is staying there later.
+
+Likewise, Guest In House, Between Guest Stays or Blocked status should remain historically accurate.
+
+17. Proof Page Examples
+
+Guest In House
+
+Operational Context
+
+Property Status During Service:
+Guest In House
+
+Service Date:
+August 26, 2026
+
+Access Type:
+Approved while guest was present
+
+Guest-In-House Protocol:
+Acknowledged
+
+Provider arrival:
+10:25 AM
+
+Job started:
+10:32 AM
+
+Job completed:
+11:42 AM
+
+Do not show unnecessary guest personal details.
+
+Between Guest Stays
+
+Use:
+
+Property Status During Service: Between Guest Stays
+
+Then show:
+
+Previous guest checkout: 11:00 AM
+Next guest check-in: 4:00 PM
+Approved service window: 11:15 AM – 3:30 PM
+Job completed: 1:46 PM
+Completed before next guest check-in: Yes
+
+Vacant
+
+Property Status During Service: Vacant
+
+Next guest check-in: August 30 – 4:00 PM
+Work completed: August 26 – 2:45 PM
+
+Blocked
+
+Property Status During Service: Blocked – Owner Stay
+
+Maintenance access authorized by Lucha: Yes
+
+18. Proof Privacy
+
+Do not expose unnecessary guest information on proof pages.
+
+Do not include:
+- Guest phone
+- Guest email
+- Payment information
+- Reservation price
+- Booking financial information
+
+The proof is about:
+
+Property status + service activity + completion
+
+19. Proof Page Layout
+
+Keep the proof professional and readable.
+
+Suggested order:
+
+Service Information
+
+Property
+Request
+Category
+Provider
+Service date
+
+Work Completed
+
+Issue
+Work performed
+Materials
+Notes
+
+Operational Context
+
+Property status during service
+Approved access
+Guest-In-House acknowledgment when applicable
+Service window
+Next check-in deadline when applicable
+
+Timeline
+
+Assigned
+Arrived
+Started
+Completed
+
+Photos
+
+Before
+After
+
+Financial Information
+
+Labor
+Materials
+Fees
+Total
+
+Do not overload the top of the invoice/proof page.
+
+20. Hostfully Sync
+
+Use an efficient sync structure:
+
+1. Initial property/reservation synchronization
+2. Scheduled reconciliation
+3. Hostfully webhooks where supported
+
+Use webhooks for relevant events such as:
+- New booking
+- Booking update
+- Booking cancellation
+- Blocked dates
+- Property availability update
+- New property
+- Property update
+
+Make webhook processing:
+- secure
+- idempotent
+- safe against duplicate delivery
+
+Store useful processing information such as:
+- event type
+- external event ID where available
+- received timestamp
+- processing status
+- error
+
+21. Integration Status Page
+
+Admin should have a simple Hostfully integration status.
+
+Example:
+
+Hostfully
+
+Connected ✓
+
+Last successful sync:
+August 26, 2026 – 4:35 PM
+
+Properties linked:
+35
+
+Unmatched properties:
+0
+
+Webhook:
+Active ✓
+
+If there is a problem:
+
+⚠ Hostfully synchronization requires attention
+
+Allow retry.
+
+Never display the API key.
+
+22. Hostfully Failure Fallback
+
+Hasi must remain usable if Hostfully temporarily fails.
+
+Keep the most recently synchronized information.
+
+Show:
+
+Last updated: [date/time]
+
+If refresh fails:
+
+⚠ Hostfully information could not be refreshed. Showing the last synchronized property information.
+
+Still allow emergency/direct maintenance requests.
+
+23. Notifications
+
+Reuse the existing Hasi notification system where possible.
+
+Prepare notifications such as:
+- Guest arriving soon and maintenance is still open
+- Checkout completed and property is available for maintenance
+- Provider appointment while Guest In House
+- Next guest check-in approaching while maintenance remains incomplete
+
+Do not build a separate notification infrastructure unless absolutely necessary.
+
+24. Mobile Experience
+
+Provider mobile view should immediately show:
+- Property
+- Request
+- Priority
+- Guest In House / Vacant / Blocked
+- Approved access time
+- Completion deadline
+- Organizer
+- Start Job
+
+Organizer mobile view should immediately show:
+- Property
+- Current status
+- Checkout
+- Next check-in
+- Open maintenance
+- Provider
+- Deadline
+- Important warnings
+
+Do not bury property status below multiple screens.
+
+25. Development Requirements
+
+Before modifying code, audit the existing:
+- Lucha organization architecture
+- Properties
+- Hasi Direct
+- Hasi Public
+- Provider roles
+- Organizer roles
+- Admin roles
+- Requests
+- Notifications
+- Invoice/proof system
+- Existing fee/payment logic
+- Property history
+
+Reuse existing architecture.
+
+Do not create duplicate:
+- property systems
+- organizations
+- provider accounts
+- request systems
+- invoice systems
+- proof systems
+- notifications
+
+Do not remove working functionality.
+
+Do not redesign unrelated parts of Hasi.
+
+Implement this incrementally and efficiently.
+
+Final Goal
+
+After this integration, Lucha should be able to open Hasi and immediately know:
+- Which properties currently have guests
+- Which properties are vacant
+- Who checks in today
+- Who checks out today
+- Which properties have a checkout and another check-in the same day
+- Which properties are blocked
+- Which maintenance requests remain open
+- Whether a provider can safely attend a property now
+- Whether Guest-In-House rules apply
+- When work must be finished
+- Whether work was completed before the next guest arrival
+- The historical property status attached to every completed job/proof
+
+For providers, Hasi should answer these questions immediately:
+
+Can I work here now?
+
+Is there a guest inside?
+
+Where should I park?
+
+What conduct is expected?
+
+When must I finish?
+
+For Lucha, Hasi should become the operational layer connecting Hostfully property/calendar information with Hasi Direct maintenance and service activity.
