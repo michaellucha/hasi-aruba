@@ -4,10 +4,25 @@
  * API shapes (actual):
  *   GET /api/org/assignments   → OrgAssignment[]  (flat array, page/limit)
  */
-import { useState, useEffect, useCallback } from 'react';
+import {
+  Component,
+  useState,
+  useEffect,
+  useCallback,
+  useRef,
+  type ErrorInfo,
+  type ReactNode,
+} from 'react';
 import { Link } from 'wouter';
 import { OrgLayout } from '@/components/org/org-layout';
 import { useOrgAuth } from '@/contexts/org-auth-context';
+import {
+  normalizeOrgMe,
+  normalizeOrgSummary,
+  type OrgMe,
+  type OrgAssignment,
+  type OrgAssignmentSummary,
+} from '@/lib/org-dashboard-data';
 import { Card, CardContent } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import {
@@ -17,26 +32,6 @@ import {
 import { format } from 'date-fns';
 
 const API = import.meta.env.BASE_URL.replace(/\/$/, '');
-
-interface OrgMe {
-  id: string;
-  name: string;
-  email: string;
-  orgRole: string;
-  orgName: string | null;
-}
-
-/** Shape returned by toOrgSafeAssignment */
-interface OrgAssignment {
-  id: string;
-  assignmentNumber: string | null;
-  title: string;
-  status: string;
-  propertyName: string | null;
-  priority: string | null;
-  createdAt: string;
-  requestedCompletionDate: string | null;
-}
 
 const STATUS_COLORS: Record<string, string> = {
   draft: 'bg-gray-50 text-gray-600 border-gray-200',
@@ -70,61 +65,117 @@ function statusLabel(s: string) {
   return map[s] ?? s.replace(/_/g, ' ').replace(/\b\w/g, c => c.toUpperCase());
 }
 
-interface OrgAssignmentSummary {
-  counts: {
-    open: number;
-    waiting: number;
-    scheduled: number;
-    inProgress: number;
-    completed: number;
-  };
-  recentlyCompleted: OrgAssignment[];
+class OrgDashboardErrorBoundary extends Component<
+  { children: ReactNode },
+  { error: Error | null }
+> {
+  state = { error: null as Error | null };
+
+  static getDerivedStateFromError(error: Error) {
+    return { error };
+  }
+
+  componentDidCatch(error: Error, info: ErrorInfo) {
+    console.error('Organization dashboard render failed', error, info);
+  }
+
+  render() {
+    if (!this.state.error) return this.props.children;
+    return (
+      <OrgLayout title="Dashboard">
+        <div className="container mx-auto px-4 sm:px-6 max-w-3xl py-6">
+          <div className="flex flex-col items-center justify-center py-24 text-center">
+            <AlertCircle className="h-10 w-10 text-muted-foreground/40 mb-4" />
+            <p className="font-medium text-foreground">Failed to load dashboard</p>
+            <p className="text-sm text-muted-foreground mb-4">
+              Please try again, or continue to your requests.
+            </p>
+            <div className="flex flex-col sm:flex-row gap-2">
+              <Button
+                onClick={() => this.setState({ error: null })}
+                variant="outline"
+                className="gap-2"
+              >
+                <RefreshCcw className="h-4 w-4" /> Retry
+              </Button>
+              <Link href="/org/requests">
+                <Button>View requests</Button>
+              </Link>
+            </div>
+          </div>
+        </div>
+      </OrgLayout>
+    );
+  }
 }
 
-export default function OrgHomePage() {
+function OrgHomeContent() {
   const { token, logout } = useOrgAuth();
   const [me, setMe] = useState<OrgMe | null>(null);
   const [summary, setSummary] = useState<OrgAssignmentSummary | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(false);
+  const requestIdRef = useRef(0);
+  const abortRef = useRef<AbortController | null>(null);
 
-  const authHeaders = { Authorization: `Bearer ${token}` };
-
-  const loadData = useCallback(() => {
+  const loadData = useCallback(async () => {
     if (!token) return;
+    const requestId = ++requestIdRef.current;
+    abortRef.current?.abort();
+    const controller = new AbortController();
+    abortRef.current = controller;
     setLoading(true);
     setError(false);
-    Promise.all([
-      fetch(`${API}/api/org/me`, { headers: authHeaders }),
-      fetch(`${API}/api/org/assignments/summary`, { headers: authHeaders }),
-    ])
-    .then(async ([meRes, summaryRes]) => {
-      if (meRes.status === 401 || meRes.status === 403) {
+
+    try {
+      const requestInit: RequestInit = {
+        headers: {
+          Authorization: `Bearer ${token}`,
+          Accept: 'application/json',
+        },
+        cache: 'no-store',
+        signal: controller.signal,
+      };
+      const [meRes, summaryRes] = await Promise.all([
+        fetch(`${API}/api/org/me`, requestInit),
+        fetch(`${API}/api/org/assignments/summary`, requestInit),
+      ]);
+
+      if ([meRes.status, summaryRes.status].some((status) => status === 401 || status === 403)) {
         logout();
         return;
       }
       if (!meRes.ok || !summaryRes.ok) throw new Error('Failed to load dashboard');
 
-      const meData = await meRes.json();
-      const summaryData = await summaryRes.json();
+      const [rawMe, rawSummary] = await Promise.all([meRes.json(), summaryRes.json()]);
+      const meData = normalizeOrgMe(rawMe);
+      const summaryData = normalizeOrgSummary(rawSummary);
+      if (!meData || !summaryData) throw new Error('Invalid dashboard response');
+      if (requestId !== requestIdRef.current) return;
 
-      setMe(meData as OrgMe);
-      setSummary(summaryData as OrgAssignmentSummary);
-    })
-    .catch(() => setError(true))
-    .finally(() => setLoading(false));
+      setMe(meData);
+      setSummary(summaryData);
+    } catch (loadError) {
+      if (loadError instanceof DOMException && loadError.name === 'AbortError') return;
+      if (requestId === requestIdRef.current) setError(true);
+    } finally {
+      if (requestId === requestIdRef.current) setLoading(false);
+    }
   }, [token, logout]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
-    loadData();
+    void loadData();
+    return () => abortRef.current?.abort();
   }, [loadData]);
 
-  const openCount = summary?.counts.open ?? 0;
-  const waitingCount = summary?.counts.waiting ?? 0;
-  const scheduledCount = summary?.counts.scheduled ?? 0;
-  const inProgressCount = summary?.counts.inProgress ?? 0;
-  const completedCount = summary?.counts.completed ?? 0;
-  const recentAssignments = summary?.recentlyCompleted ?? [];
+  const openCount = summary?.counts?.open ?? 0;
+  const waitingCount = summary?.counts?.waiting ?? 0;
+  const scheduledCount = summary?.counts?.scheduled ?? 0;
+  const inProgressCount = summary?.counts?.inProgress ?? 0;
+  const completedCount = summary?.counts?.completed ?? 0;
+  const recentAssignments = Array.isArray(summary?.recentlyCompleted)
+    ? summary.recentlyCompleted
+    : [];
   const firstName = me?.name?.split(' ')[0] ?? 'there';
 
   return (
@@ -285,5 +336,13 @@ export default function OrgHomePage() {
         )}
       </div>
     </OrgLayout>
+  );
+}
+
+export default function OrgHomePage() {
+  return (
+    <OrgDashboardErrorBoundary>
+      <OrgHomeContent />
+    </OrgDashboardErrorBoundary>
   );
 }
