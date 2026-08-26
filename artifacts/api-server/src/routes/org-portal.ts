@@ -46,8 +46,10 @@ import {
   directAssignmentMediaTable,
   mediaUploadTokensTable,
   directProofTokensTable,
+  providerFeeRulesTable,
+  providerProfilesTable,
 } from "@workspace/db";
-import { eq, desc, and, sql, ilike, or, inArray, sum, count, isNotNull, isNull } from "drizzle-orm";
+import { eq, desc, and, sql, ilike, or, inArray, sum, count, isNotNull, isNull, lte, gte } from "drizzle-orm";
 import { requireOrgAuth, type AuthenticatedRequest } from "../lib/auth";
 import { generateId } from "../lib/tokens";
 import { fanOutSse, serializeMessage } from "../lib/chatService";
@@ -489,6 +491,18 @@ router.post("/assignments", requireOrgAuth(), async (req, res) => {
 
   const assignmentNumber = await nextAssignmentNumber();
   const assignmentId = generateId();
+  const today = new Date().toISOString().slice(0, 10);
+  const [routingRule] = categoryId ? await db.select({ providerId: providerFeeRulesTable.providerId })
+    .from(providerFeeRulesTable)
+    .innerJoin(providerProfilesTable, eq(providerFeeRulesTable.providerId, providerProfilesTable.id))
+    .where(and(
+      eq(providerFeeRulesTable.clientOrgId, auth.orgId!),
+      eq(providerFeeRulesTable.categoryId, categoryId),
+      eq(providerFeeRulesTable.isActive, true),
+      eq(providerProfilesTable.hasDirectApproved, true),
+      or(isNull(providerFeeRulesTable.effectiveFrom), lte(providerFeeRulesTable.effectiveFrom, today)),
+      or(isNull(providerFeeRulesTable.effectiveTo), gte(providerFeeRulesTable.effectiveTo, today)),
+    )).orderBy(desc(providerFeeRulesTable.createdAt)).limit(1) : [];
 
   const [assignment] = await db
     .insert(directAssignmentsTable)
@@ -513,7 +527,7 @@ router.post("/assignments", requireOrgAuth(), async (req, res) => {
       luchaPropertyId: resolvedLuchaPropertyId,
       adminNotes: null,
       mediaJson: "[]",
-      assignedProviderId: null,
+      assignedProviderId: routingRule?.providerId ?? null,
       numAcUnits: categoryId === "cat-003" && typeof numAcUnits === "number" ? numAcUnits : null,
       acDetails: categoryId === "cat-003" && typeof acDetails === "string" && acDetails.trim() ? acDetails.trim() : null,
       // Source traceability: admin detail pages can see this was org-submitted

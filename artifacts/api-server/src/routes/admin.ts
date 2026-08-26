@@ -1,21 +1,81 @@
 import { Router } from "express";
-import { db, customerRequestsTable, providerAccountsTable, providerProfilesTable, providerServicesTable, providerAreasTable, requestProviderInvitesTable, providerResponsesTable, jobsTable, reviewsTable, monthlyStatementsTable, statementItemsTable, providerFeeEntriesTable, auditLogsTable, requestStatusHistoryTable, jobStatusHistoryTable, serviceCategoriesTable, arubaAreasTable, platformSettingsTable, requestMediaTable, requestOpportunityEventsTable, jobOriginRecordsTable, providerAgreementsTable, providerInvoiceTemplatesTable, jobConversationsTable, jobConversationParticipantsTable, jobMessagesTable, jobMessageAttachmentsTable, jobMessageReportsTable, jobChatAdminAccessTable, directAssignmentInvitesTable, directAssignmentsTable, directInvoicesTable, customerAccountsTable, customerPropertiesTable } from "@workspace/db";
+import { db, customerRequestsTable, providerAccountsTable, providerProfilesTable, providerServicesTable, providerAreasTable, requestProviderInvitesTable, providerResponsesTable, jobsTable, reviewsTable, monthlyStatementsTable, statementItemsTable, providerFeeEntriesTable, providerFeeRulesTable, statementShareTokensTable, statementSequenceTable, auditLogsTable, requestStatusHistoryTable, jobStatusHistoryTable, serviceCategoriesTable, arubaAreasTable, platformSettingsTable, requestMediaTable, requestOpportunityEventsTable, jobOriginRecordsTable, providerAgreementsTable, providerInvoiceTemplatesTable, jobConversationsTable, jobConversationParticipantsTable, jobMessagesTable, jobMessageAttachmentsTable, jobMessageReportsTable, jobChatAdminAccessTable, directAssignmentInvitesTable, directAssignmentsTable, directInvoicesTable, customerAccountsTable, customerPropertiesTable } from "@workspace/db";
 import { eq, and, desc, count, sum, sql, gte, lt, lte, like, or, inArray, isNull, isNotNull } from "drizzle-orm";
 import { requireAuth, type AuthenticatedRequest } from "../lib/auth";
-import { generateId, generateSecureToken } from "../lib/tokens";
-import { sendEmail, providerInviteEmail, quotesReadyEmail, reviewInvitationEmail, buildEmail, customerRequestStatusEmail } from "../lib/email";
+import { generateId, generateSecureToken, formatStatementNumber } from "../lib/tokens";
+import { sendEmail, providerInviteEmail, quotesReadyEmail, reviewInvitationEmail, buildEmail, customerRequestStatusEmail, providerSettlementPaymentRequestEmail, providerSettlementPaidEmail } from "../lib/email";
 import { logAudit } from "../lib/audit";
 import { calculatePricingBreakdown } from "../lib/pricing";
 import { AGREEMENT_VERSION } from "../lib/agreement";
 import { deactivateCustomerPushSubscriptions } from "../lib/notify";
 import { submitToIndexNow, providerProfileUrl } from "../lib/indexnow";
 import { publishJobEvent } from "../lib/chatService";
+import { ObjectStorageService } from "../lib/objectStorage";
+import { generateProviderFeeStatementPdf, hashStatementShareToken, roundAwg, calculateRuleFee, type SettlementPdfItem } from "../lib/providerFeeSettlement";
 
 const router = Router();
 router.use(requireAuth("admin", "staff"));
 
 function actorEmail(req: Express.Request): string {
   return (req as AuthenticatedRequest).auth.email;
+}
+
+type StatementItemRecord = typeof statementItemsTable.$inferSelect;
+
+function statementPdfItems(items: StatementItemRecord[]): SettlementPdfItem[] {
+  return items.map((item) => ({
+    source: item.source === "hasi_direct" ? "hasi_direct" : "hasi_public",
+    jobNumber: item.jobNumber ?? "—",
+    propertyName: item.propertyName ?? "",
+    serviceDate: item.serviceDate ?? "",
+    description: item.description,
+    labourAmount: Number(item.labourAmount ?? item.finalPrice ?? 0),
+    materialsAmount: Number(item.materialsAmount ?? 0),
+    feeRate: item.feeRate,
+    feeBasis: item.feeBasis,
+    amountDue: Number(item.amountDue),
+  }));
+}
+
+async function statementDetails(statementId: string) {
+  const [statement] = await db.select().from(monthlyStatementsTable)
+    .where(eq(monthlyStatementsTable.id, statementId)).limit(1);
+  if (!statement) return null;
+  const [provider] = await db.select({
+    displayName: providerProfilesTable.displayName,
+    email: providerProfilesTable.email,
+    accountId: providerProfilesTable.accountId,
+  }).from(providerProfilesTable).where(eq(providerProfilesTable.id, statement.providerId)).limit(1);
+  const items = await db.select().from(statementItemsTable)
+    .where(eq(statementItemsTable.statementId, statementId))
+    .orderBy(statementItemsTable.createdAt);
+  return { statement, provider, items };
+}
+
+async function saveStatementPdf(
+  statement: typeof monthlyStatementsTable.$inferSelect,
+  providerName: string,
+  items: StatementItemRecord[],
+) {
+  const pdf = await generateProviderFeeStatementPdf({
+    statementNumber: statement.statementNumber,
+    periodStart: statement.periodStart,
+    periodEnd: statement.periodEnd,
+    providerName,
+    status: statement.status,
+    paymentReference: statement.paymentReference,
+    paidDate: statement.paidDate,
+    totalDueAwg: Number(statement.totalDueAwg),
+    items: statementPdfItems(items),
+  });
+  const storageKey = await new ObjectStorageService().saveBufferAsPrivateObject(
+    pdf,
+    `provider-fee-statements/${statement.id}.pdf`,
+    "application/pdf",
+  );
+  await db.update(monthlyStatementsTable).set({ pdfUrl: storageKey, pdfStorageKey: storageKey })
+    .where(eq(monthlyStatementsTable.id, statement.id));
+  return storageKey;
 }
 
 // GET /api/admin/overview
@@ -743,57 +803,96 @@ router.get("/statements", async (req, res) => {
   const limitNum = Math.min(100, Math.max(1, parseInt(limit)));
   const offset = (pageNum - 1) * limitNum;
   const whereClause = status ? eq(monthlyStatementsTable.status, status) : undefined;
-  const statements = await db.select().from(monthlyStatementsTable)
+  const statements = await db.select({
+    statement: monthlyStatementsTable,
+    providerName: providerProfilesTable.displayName,
+  }).from(monthlyStatementsTable)
+    .leftJoin(providerProfilesTable, eq(monthlyStatementsTable.providerId, providerProfilesTable.id))
     .where(whereClause)
     .orderBy(desc(monthlyStatementsTable.createdAt))
     .limit(limitNum)
     .offset(offset);
   const [totalRow] = await db.select({ count: count() }).from(monthlyStatementsTable).where(whereClause);
-  res.json({ statements, total: totalRow.count, page: pageNum, limit: limitNum });
+  res.json({ statements: statements.map(row => ({ ...row.statement, providerName: row.providerName })), total: totalRow.count, page: pageNum, limit: limitNum });
 });
 
-// POST /api/admin/statements/generate
+// POST /api/admin/statements/generate — creates reviewable drafts only.
 router.post("/statements/generate", async (req, res) => {
-  // Generate statements for all providers with unbilled fees
-  const providers = await db.selectDistinct({ pid: providerFeeEntriesTable.providerId })
-    .from(providerFeeEntriesTable).where(eq(providerFeeEntriesTable.isBilled, false));
+  const { month } = req.body as { month?: string };
+  // Backlog is intentional: fees released from an old draft or created before
+  // this settlement system must remain eligible instead of being stranded by a
+  // calendar boundary. A supplied month narrows the new-fee portion only.
+  const hasMonthFilter = /^\d{4}-\d{2}$/.test(month ?? "");
+  const parsedMonth = hasMonthFilter ? month! : new Date().toISOString().slice(0, 7);
+  const [year, mon] = parsedMonth.split("-").map(Number);
+  const periodStart = `${parsedMonth}-01`;
+  const periodEnd = new Date(Date.UTC(year, mon, 0)).toISOString().slice(0, 10);
+  const start = new Date(`${periodStart}T00:00:00.000Z`);
+  const end = new Date(Date.UTC(year, mon, 1));
+  const candidates = await db.selectDistinct({ providerId: providerFeeEntriesTable.providerId })
+    .from(providerFeeEntriesTable)
+    .where(and(eq(providerFeeEntriesTable.isBilled, false), isNull(providerFeeEntriesTable.statementId), ...(hasMonthFilter ? [gte(providerFeeEntriesTable.createdAt, start), lt(providerFeeEntriesTable.createdAt, end)] : [])));
+  const statementIds: string[] = [];
 
-  const now = new Date();
-  const year = now.getFullYear();
-  const month = String(now.getMonth() + 1).padStart(2, "0");
-  const periodStart = `${year}-${month}-01`;
-  const periodEnd = `${year}-${month}-26`;
-  const results: string[] = [];
-
-  for (const { pid } of providers) {
-    const entries = await db.select().from(providerFeeEntriesTable)
-      .where(and(eq(providerFeeEntriesTable.providerId, pid), eq(providerFeeEntriesTable.isBilled, false)));
-    if (entries.length === 0) continue;
-
-    const total = entries.reduce((sum, e) => sum + e.amountAwg, 0);
-    const statementId = generateId();
-    const statementNumber = `HS-${year}-${String(Math.floor(Math.random() * 9999)).padStart(4, "0")}`;
-
-    await db.insert(monthlyStatementsTable).values({
-      id: statementId, providerId: pid, statementNumber,
-      periodStart, periodEnd, totalDueAwg: Math.round(total * 100) / 100,
-      status: "issued",
+  for (const { providerId } of candidates) {
+    const statementId = await db.transaction(async tx => {
+      const entries = await tx.select().from(providerFeeEntriesTable).where(and(
+        eq(providerFeeEntriesTable.providerId, providerId),
+        eq(providerFeeEntriesTable.isBilled, false),
+        isNull(providerFeeEntriesTable.statementId),
+        ...(hasMonthFilter ? [gte(providerFeeEntriesTable.createdAt, start), lt(providerFeeEntriesTable.createdAt, end)] : []),
+      )).for("update");
+      if (entries.length === 0) return null;
+      await tx.insert(statementSequenceTable).values({ id: "singleton", lastNumber: "0" }).onConflictDoNothing();
+      const [sequence] = await tx.update(statementSequenceTable)
+        .set({ lastNumber: sql`(CAST(${statementSequenceTable.lastNumber} AS integer) + 1)::text` })
+        .where(eq(statementSequenceTable.id, "singleton")).returning({ lastNumber: statementSequenceTable.lastNumber });
+      const id = generateId();
+      const total = roundAwg(entries.reduce((total, entry) => total + Number(entry.amountAwg), 0));
+      await tx.insert(monthlyStatementsTable).values({
+        id, providerId, statementNumber: formatStatementNumber(year, Number(sequence.lastNumber)),
+        periodStart, periodEnd, totalDueAwg: total, status: "draft",
+      });
+      await tx.insert(statementItemsTable).values(entries.map(entry => ({
+        id: generateId(), statementId: id, jobId: entry.jobId, jobNumber: entry.jobNumber ?? entry.directAssignmentId ?? "—",
+        description: entry.description, finalPrice: Number(entry.labourAmount ?? 0), hasiFee: Number(entry.amountAwg),
+        foundingDiscount: 0, amountDue: Number(entry.amountAwg), providerFeeEntryId: entry.id,
+        directAssignmentId: entry.directAssignmentId, source: entry.source, propertyName: entry.propertyName,
+        serviceDate: entry.createdAt.toISOString().slice(0, 10), labourAmount: entry.labourAmount,
+        materialsAmount: entry.materialsAmount, feeRate: entry.feeRate, feeBasis: entry.feeBasis, feeRuleId: entry.feeRuleId,
+      })));
+      await tx.update(providerFeeEntriesTable).set({ statementId: id }).where(inArray(providerFeeEntriesTable.id, entries.map(entry => entry.id)));
+      return id;
     });
-
-    for (const e of entries) {
-      await db.update(providerFeeEntriesTable).set({ isBilled: true, statementId }).where(eq(providerFeeEntriesTable.id, e.id));
-    }
-    results.push(statementId);
+    if (statementId) statementIds.push(statementId);
   }
-
-  await logAudit({ actor: actorEmail(req), actorRole: "admin", action: "generate_statements", entityType: "statement", description: `Generated ${results.length} statements` });
-  res.json({ generated: results.length, statementIds: results });
+  await logAudit({ actor: actorEmail(req), actorRole: "admin", action: "generate_statement_drafts", entityType: "statement", description: `Generated ${statementIds.length} settlement draft(s) for ${parsedMonth}` });
+  res.json({ generated: statementIds.length, statementIds, month: hasMonthFilter ? parsedMonth : null });
 });
 
-// POST /api/admin/statements/:id/void
-// Cancels an accidentally-generated statement and resets its fee entries to
-// unbilled so they can be included in the next Generate Statements run.
-// Only allowed for statements in 'draft' or 'issued' status.
+router.get("/statements/:id", async (req, res) => {
+  const detail = await statementDetails(req.params.id);
+  if (!detail) { res.status(404).json({ error: "Statement not found" }); return; }
+  res.json(detail);
+});
+
+router.post("/statements/:id/items/:itemId/exclude", async (req, res) => {
+  const detail = await statementDetails(req.params.id);
+  if (!detail) { res.status(404).json({ error: "Statement not found" }); return; }
+  if (detail.statement.status !== "draft") { res.status(409).json({ error: "Only draft items can be excluded" }); return; }
+  const item = detail.items.find(row => row.id === req.params.itemId);
+  if (!item?.providerFeeEntryId) { res.status(404).json({ error: "Statement item not found" }); return; }
+  await db.transaction(async tx => {
+    await tx.delete(statementItemsTable).where(eq(statementItemsTable.id, item.id));
+    await tx.update(providerFeeEntriesTable).set({ statementId: null })
+      .where(and(eq(providerFeeEntriesTable.id, item.providerFeeEntryId!), eq(providerFeeEntriesTable.statementId, req.params.id), eq(providerFeeEntriesTable.isBilled, false)));
+    const [remaining] = await tx.select({ total: sum(statementItemsTable.amountDue) }).from(statementItemsTable).where(eq(statementItemsTable.statementId, req.params.id));
+    await tx.update(monthlyStatementsTable).set({ totalDueAwg: roundAwg(Number(remaining.total ?? 0)) }).where(eq(monthlyStatementsTable.id, req.params.id));
+  });
+  res.json({ status: "excluded" });
+});
+
+// POST /api/admin/statements/:id/void — only a review draft can release fees.
 router.post("/statements/:id/void", async (req, res) => {
   const [stmt] = await db
     .select()
@@ -802,25 +901,20 @@ router.post("/statements/:id/void", async (req, res) => {
     .limit(1);
 
   if (!stmt) { res.status(404).json({ error: "Statement not found" }); return; }
-  if (!["draft", "issued"].includes(stmt.status)) {
+  if (stmt.status !== "draft") {
     res.status(409).json({
-      error: `Cannot void a statement with status '${stmt.status}'. Only draft or issued statements can be voided.`,
+      error: `Cannot void a statement with status '${stmt.status}'. Only draft statements can be voided.`,
     });
     return;
   }
 
-  // Reset all linked fee entries back to unbilled
-  await db
-    .update(providerFeeEntriesTable)
-    .set({ isBilled: false, statementId: null })
-    .where(eq(providerFeeEntriesTable.statementId, req.params.id));
-
-  // Mark the statement cancelled (keep the record for audit trail)
-  const [voided] = await db
-    .update(monthlyStatementsTable)
-    .set({ status: "cancelled" })
-    .where(eq(monthlyStatementsTable.id, req.params.id))
-    .returning();
+  const [voided] = await db.transaction(async tx => {
+    await tx.update(providerFeeEntriesTable).set({ statementId: null })
+      .where(and(eq(providerFeeEntriesTable.statementId, req.params.id), eq(providerFeeEntriesTable.isBilled, false)));
+    await tx.delete(statementItemsTable).where(eq(statementItemsTable.statementId, req.params.id));
+    return tx.update(monthlyStatementsTable).set({ status: "cancelled" })
+      .where(eq(monthlyStatementsTable.id, req.params.id)).returning();
+  });
 
   await logAudit({
     actor: actorEmail(req),
@@ -834,11 +928,103 @@ router.post("/statements/:id/void", async (req, res) => {
   res.json({ status: "cancelled", statement: voided });
 });
 
+router.post("/statements/:id/issue", async (req, res) => {
+  const { paymentUrl } = req.body as { paymentUrl?: string };
+  if (!paymentUrl || !/^https?:\/\//i.test(paymentUrl)) { res.status(400).json({ error: "A valid payment URL is required" }); return; }
+  const detail = await statementDetails(req.params.id);
+  if (!detail) { res.status(404).json({ error: "Statement not found" }); return; }
+  if (detail.statement.status !== "draft") { res.status(409).json({ error: "Only draft statements can be released" }); return; }
+  if (detail.items.length === 0) { res.status(400).json({ error: "A statement must include at least one fee item" }); return; }
+  const shareToken = generateSecureToken(32);
+  const publicUrl = process.env.PUBLIC_APP_URL ?? "https://hasiaruba.com";
+  const shareUrl = `${publicUrl.replace(/\/$/, "")}/api/statements/share/${shareToken}`;
+  const pendingStatement = { ...detail.statement, status: "pending_payment", paymentUrl };
+  await saveStatementPdf(pendingStatement, detail.provider?.displayName ?? "Provider", detail.items);
+  await db.transaction(async tx => {
+    await tx.update(providerFeeEntriesTable).set({ isBilled: true }).where(and(eq(providerFeeEntriesTable.statementId, req.params.id), eq(providerFeeEntriesTable.isBilled, false)));
+    await tx.insert(statementShareTokensTable).values({ id: generateId(), statementId: req.params.id, tokenHash: hashStatementShareToken(shareToken) });
+    await tx.update(monthlyStatementsTable).set({
+      status: "pending_payment", paymentUrl, paymentRequestedAt: new Date(), paymentSentAt: null,
+    }).where(and(eq(monthlyStatementsTable.id, req.params.id), eq(monthlyStatementsTable.status, "draft")));
+  });
+  const email = detail.provider?.email ?? (detail.provider?.accountId
+    ? (await db.select({ email: providerAccountsTable.email }).from(providerAccountsTable).where(eq(providerAccountsTable.id, detail.provider.accountId)).limit(1))[0]?.email
+    : null);
+  const emailResult = email ? await sendEmail({
+      to: email, subject: `Hasi fee statement ${detail.statement.statementNumber}`,
+      html: providerSettlementPaymentRequestEmail(detail.provider?.displayName ?? "Provider", detail.statement.statementNumber, Number(detail.statement.totalDueAwg), shareUrl, paymentUrl),
+      idempotencyKey: `statement-payment-request-${req.params.id}`,
+    }) : null;
+  if (emailResult && emailResult.status !== "failed") {
+    await db.update(monthlyStatementsTable).set({ paymentSentAt: new Date() }).where(eq(monthlyStatementsTable.id, req.params.id));
+  }
+  await logAudit({ actor: actorEmail(req), actorRole: "admin", action: "issue_provider_settlement", entityType: "statement", entityId: req.params.id, description: `Released ${detail.statement.statementNumber} for payment` });
+  res.json({ status: "pending_payment", shareUrl, emailStatus: emailResult?.status ?? "failed" });
+});
+
+// POST /api/admin/statements/:id/send-payment-request — recover from a
+// delivery failure without re-billing the settlement. A fresh scoped link is
+// generated each time; the DB stores only its hash.
+router.post("/statements/:id/send-payment-request", async (req, res) => {
+  const detail = await statementDetails(req.params.id);
+  if (!detail) { res.status(404).json({ error: "Statement not found" }); return; }
+  if (!["pending_payment", "issued", "payment_submitted", "overdue"].includes(detail.statement.status) || !detail.statement.paymentUrl) {
+    res.status(409).json({ error: "This statement is not ready for a payment request" }); return;
+  }
+  const email = detail.provider?.email ?? (detail.provider?.accountId
+    ? (await db.select({ email: providerAccountsTable.email }).from(providerAccountsTable).where(eq(providerAccountsTable.id, detail.provider.accountId)).limit(1))[0]?.email
+    : null);
+  if (!email) { res.status(400).json({ error: "This provider has no email address for the payment request" }); return; }
+  const token = generateSecureToken(32);
+  const shareUrl = `${(process.env.PUBLIC_APP_URL ?? "https://hasiaruba.com").replace(/\/$/, "")}/api/statements/share/${token}`;
+  const emailResult = await sendEmail({
+    to: email,
+    subject: `Hasi fee statement ${detail.statement.statementNumber}`,
+    html: providerSettlementPaymentRequestEmail(detail.provider?.displayName ?? "Provider", detail.statement.statementNumber, Number(detail.statement.totalDueAwg), shareUrl, detail.statement.paymentUrl),
+    idempotencyKey: `statement-payment-request-${req.params.id}`,
+  });
+  if (emailResult.status === "failed") {
+    res.status(502).json({ error: "The payment request could not be delivered. Try again after checking the provider email.", emailStatus: "failed" }); return;
+  }
+  await db.transaction(async tx => {
+    await tx.update(statementShareTokensTable).set({ tokenHash: hashStatementShareToken(token), revokedAt: null })
+      .where(eq(statementShareTokensTable.statementId, req.params.id));
+    await tx.update(monthlyStatementsTable).set({ paymentSentAt: new Date() }).where(eq(monthlyStatementsTable.id, req.params.id));
+  });
+  await logAudit({ actor: actorEmail(req), actorRole: "admin", action: "resend_provider_settlement_request", entityType: "statement", entityId: req.params.id, description: `Resent payment request for ${detail.statement.statementNumber}` });
+  res.json({ status: "sent" });
+});
+
+router.get("/statements/:id/pdf", async (req, res) => {
+  const detail = await statementDetails(req.params.id);
+  if (!detail?.statement.pdfStorageKey && !detail?.statement.pdfUrl) { res.status(404).json({ error: "Statement PDF not available" }); return; }
+  const url = await new ObjectStorageService().getSignedDownloadURL(detail.statement.pdfStorageKey ?? detail.statement.pdfUrl!, 300);
+  res.json({ url });
+});
+
 // PATCH /api/admin/statements/:id/paid
 router.patch("/statements/:id/paid", async (req, res) => {
-  const [stmt] = await db.update(monthlyStatementsTable).set({ status: "paid", paidAt: new Date(), paidVerifiedBy: actorEmail(req) }).where(eq(monthlyStatementsTable.id, req.params.id)).returning();
-  if (!stmt) { res.status(404).json({ error: "Not found" }); return; }
-  await logAudit({ actor: actorEmail(req), actorRole: "admin", action: "mark_statement_paid", entityType: "statement", entityId: req.params.id, description: "Marked as paid" });
+  const { paidDate, paymentReference, paidNote } = req.body as { paidDate?: string; paymentReference?: string; paidNote?: string };
+  const detail = await statementDetails(req.params.id);
+  if (!detail) { res.status(404).json({ error: "Not found" }); return; }
+  if (!["pending_payment", "issued", "payment_submitted", "overdue"].includes(detail.statement.status)) { res.status(409).json({ error: "Only an issued statement can be marked paid" }); return; }
+  const updated = { ...detail.statement, status: "paid", paidDate: paidDate ?? new Date().toISOString().slice(0, 10), paymentReference: paymentReference ?? null, paidNote: paidNote ?? null };
+  await saveStatementPdf(updated, detail.provider?.displayName ?? "Provider", detail.items);
+  await db.update(monthlyStatementsTable).set({ status: "paid", paidAt: new Date(), paidVerifiedBy: actorEmail(req), paidDate: updated.paidDate, paymentReference: updated.paymentReference, paidNote: updated.paidNote }).where(eq(monthlyStatementsTable.id, req.params.id));
+  const email = detail.provider?.email;
+  if (email) await sendEmail({
+    to: email,
+    subject: `Payment confirmed: ${detail.statement.statementNumber}`,
+    // A paid email does not receive the raw share token (only the issue event
+    // gets one). The provider portal enforces ownership before showing its PDF.
+    html: providerSettlementPaidEmail(
+      detail.provider?.displayName ?? "Provider",
+      detail.statement.statementNumber,
+      `${(process.env.PUBLIC_APP_URL ?? "https://hasiaruba.com").replace(/\/$/, "")}/provider/statements`,
+    ),
+    idempotencyKey: `statement-paid-${req.params.id}`,
+  });
+  await logAudit({ actor: actorEmail(req), actorRole: "admin", action: "mark_statement_paid", entityType: "statement", entityId: req.params.id, description: "Marked settlement as paid" });
   res.json({ status: "paid" });
 });
 
@@ -946,7 +1132,7 @@ router.get("/billing-summary", async (req, res) => {
   const stmtRows = await db
     .select({
       providerId: monthlyStatementsTable.providerId,
-      invoiced: sql<number>`SUM(CASE WHEN ${monthlyStatementsTable.status} IN ('issued','payment_submitted','overdue') THEN ${monthlyStatementsTable.totalDueAwg} ELSE 0 END)`,
+      invoiced: sql<number>`SUM(CASE WHEN ${monthlyStatementsTable.status} IN ('pending_payment','issued','payment_submitted','overdue') THEN ${monthlyStatementsTable.totalDueAwg} ELSE 0 END)`,
       paid:     sql<number>`SUM(CASE WHEN ${monthlyStatementsTable.status} = 'paid' THEN ${monthlyStatementsTable.totalDueAwg} ELSE 0 END)`,
     })
     .from(monthlyStatementsTable)

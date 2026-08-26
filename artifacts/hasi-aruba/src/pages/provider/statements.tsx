@@ -4,7 +4,8 @@ import { Card, CardContent } from '@/components/ui/card';
 import { EmptyState } from '@/components/empty-state';
 import { useAuth } from '@/contexts/auth-context';
 import { useI18n } from '@/contexts/i18n-context';
-import { Receipt, Calendar, DollarSign } from 'lucide-react';
+import { Receipt, Calendar, DollarSign, FileDown, ExternalLink } from 'lucide-react';
+import { Button } from '@/components/ui/button';
 
 // ─── Types (matches monthlyStatementsTable schema) ────────────────────────────
 
@@ -19,6 +20,7 @@ interface Statement {
   paidAt: string | null;
   notes: string | null;
   createdAt: string;
+  paymentUrl?: string | null;
 }
 
 // ─── Status config ────────────────────────────────────────────────────────────
@@ -47,7 +49,12 @@ function StatementBadge({ status }: { status: string }) {
 
 function StatementCard({ stmt }: { stmt: Statement }) {
   const { t } = useI18n();
+  const { token } = useAuth();
   const periodStr = `${new Date(stmt.periodStart).toLocaleDateString()} – ${new Date(stmt.periodEnd).toLocaleDateString()}`;
+  const download = async () => {
+    const response = await fetch(`/api/provider/statements/${stmt.id}/pdf`, { headers: { Authorization: `Bearer ${token}` } });
+    if (response.ok) { const { url } = await response.json(); window.open(url, '_blank', 'noopener,noreferrer'); }
+  };
 
   return (
     <Card className="hover:shadow-sm transition-shadow">
@@ -87,6 +94,13 @@ function StatementCard({ stmt }: { stmt: Statement }) {
             {stmt.notes && (
               <p className="text-xs text-muted-foreground mt-1 italic">{stmt.notes}</p>
             )}
+            {(stmt.status === 'pending_payment' || stmt.status === 'issued' || stmt.status === 'payment_submitted') && (
+              <div className="flex gap-2 mt-3">
+                {stmt.pdfUrl && <Button variant="outline" size="sm" onClick={download}><FileDown className="h-3.5 w-3.5 mr-1.5" /> Statement PDF</Button>}
+                {stmt.paymentUrl && <Button size="sm" asChild><a href={stmt.paymentUrl} target="_blank" rel="noreferrer">Pay now <ExternalLink className="h-3.5 w-3.5 ml-1.5" /></a></Button>}
+              </div>
+            )}
+            {stmt.status === 'paid' && stmt.pdfUrl && <Button variant="outline" size="sm" onClick={download} className="mt-3"><FileDown className="h-3.5 w-3.5 mr-1.5" /> Paid statement PDF</Button>}
           </div>
         </div>
       </CardContent>
@@ -96,7 +110,7 @@ function StatementCard({ stmt }: { stmt: Statement }) {
 
 // ─── Grouping helpers ─────────────────────────────────────────────────────────
 
-const OUTSTANDING_STATUSES = new Set(['issued', 'payment_submitted', 'overdue', 'disputed']);
+const OUTSTANDING_STATUSES = new Set(['pending_payment', 'issued', 'payment_submitted', 'overdue', 'disputed']);
 const SETTLED_STATUSES = new Set(['paid', 'cancelled']);
 // 'draft' is shown separately
 

@@ -218,6 +218,35 @@ body { font-family: Arial, sans-serif; background: #f5f5f5; margin: 0; padding: 
 </html>`;
 }
 
+export function providerSettlementPaymentRequestEmail(
+  providerName: string,
+  statementNumber: string,
+  totalDueAwg: number,
+  viewUrl: string,
+  paymentUrl: string,
+): string {
+  return buildEmail("en", "Hasi fee statement ready", `
+    <h2>Your Hasi fee statement is ready</h2>
+    <p>Hi ${providerName},</p>
+    <p>Statement <strong>${statementNumber}</strong> has a balance of <strong>AWG ${Number(totalDueAwg).toFixed(2)}</strong>.</p>
+    <p><a class="btn" href="${viewUrl}">View statement</a></p>
+    <p>Use this payment link: <a href="${paymentUrl}">${paymentUrl}</a></p>
+  `);
+}
+
+export function providerSettlementPaidEmail(
+  providerName: string,
+  statementNumber: string,
+  viewUrl: string,
+): string {
+  return buildEmail("en", "Hasi fee payment confirmed", `
+    <h2>Payment confirmed</h2>
+    <p>Hi ${providerName},</p>
+    <p>Thank you. Statement <strong>${statementNumber}</strong> has been marked paid.</p>
+    <p><a class="btn" href="${viewUrl}">View paid statement</a></p>
+  `);
+}
+
 // ─────────────────────────────────────────────────────────────────────────────
 // Chat message fallback email
 // ─────────────────────────────────────────────────────────────────────────────

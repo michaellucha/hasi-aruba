@@ -21,6 +21,7 @@ import customerRouter from "./customer";
 import adminOrgUsersRouter from "./admin-org-users";
 import orgPortalRouter from "./org-portal";
 import proofRouter from "./proof";
+import statementShareRouter from "./statement-share";
 import { requireAuth } from "../lib/auth";
 
 const router: IRouter = Router();
@@ -49,5 +50,6 @@ router.use("/admin/org/users", adminOrgUsersRouter);
 router.use("/org", orgPortalRouter);
 // Public video proof page — no auth required
 router.use("/proof", proofRouter);
+router.use("/statements", statementShareRouter);
 
 export default router;

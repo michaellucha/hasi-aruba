@@ -3,8 +3,8 @@
  * Mounted at /api/admin/direct (inside the admin router which already guards admin/staff)
  */
 import { Router } from "express";
-import { db, directClientOrganizationsTable, directClientOrgProvidersTable, directAssignmentsTable, directAssignmentInvitesTable, directAssignmentAuditTable, directAssignmentSequenceTable, directAssignmentMediaTable, providerProfilesTable, providerAccountsTable, providerFeeEntriesTable, pricingTiersTable, platformSettingsTable, directEligibleJobsTable, directInvoicesTable, directInvoiceJobsTable, providerInvoiceTemplatesTable, reviewsTable, directLabourPriceRequestsTable, directJobReceiptsTable, mediaUploadTokensTable, serviceCategoriesTable, directCategoriesTable, luchaPropertiesTable, jobPropertyAccessGrantsTable, directProofTokensTable, directInvoiceProofTokensTable } from "@workspace/db";
-import { eq, desc, and, inArray, not, sql, isNull, count, avg, sum, ne, gte, lt, lte, notInArray } from "drizzle-orm";
+import { db, directClientOrganizationsTable, directClientOrgProvidersTable, directAssignmentsTable, directAssignmentInvitesTable, directAssignmentAuditTable, directAssignmentSequenceTable, directAssignmentMediaTable, providerProfilesTable, providerAccountsTable, providerFeeEntriesTable, providerFeeRulesTable, pricingTiersTable, platformSettingsTable, directEligibleJobsTable, directInvoicesTable, directInvoiceJobsTable, providerInvoiceTemplatesTable, reviewsTable, directLabourPriceRequestsTable, directJobReceiptsTable, mediaUploadTokensTable, serviceCategoriesTable, directCategoriesTable, luchaPropertiesTable, jobPropertyAccessGrantsTable, directProofTokensTable, directInvoiceProofTokensTable } from "@workspace/db";
+import { eq, desc, and, or, inArray, not, sql, isNull, count, avg, sum, ne, gte, lt, lte, notInArray } from "drizzle-orm";
 import { ObjectStorageService, ObjectNotFoundError } from "../lib/objectStorage";
 import { generateProofOfWorkPdf, generateInvoicePdf, generateWorkReportPdf } from "../lib/directInvoicePdf";
 import {
@@ -24,6 +24,7 @@ import {
 } from "../lib/directInvoiceRegeneration";
 import sharp from "sharp";
 import { calculateDirectBreakdown } from "../lib/pricing";
+import { calculateRuleFee } from "../lib/providerFeeSettlement";
 import { generateId } from "../lib/tokens";
 import { logAudit } from "../lib/audit";
 import { requireAuth, type AuthenticatedRequest } from "../lib/auth";
@@ -429,6 +430,23 @@ router.post("/assignments", async (req, res) => {
 
   const [org] = await db.select({ id: directClientOrganizationsTable.id, name: directClientOrganizationsTable.name }).from(directClientOrganizationsTable).where(eq(directClientOrganizationsTable.id, clientOrgId)).limit(1);
   if (!org) { res.status(400).json({ error: "Client org not found" }); return; }
+  // A matching active settlement rule also acts as the safe default routing
+  // rule. Explicit admin selections always win, preserving override control.
+  if (type === "direct" && ids.length === 0 && categoryId) {
+    const today = new Date().toISOString().slice(0, 10);
+    const [routeRule] = await db.select({ providerId: providerFeeRulesTable.providerId })
+      .from(providerFeeRulesTable)
+      .innerJoin(providerProfilesTable, eq(providerFeeRulesTable.providerId, providerProfilesTable.id))
+      .where(and(
+        eq(providerFeeRulesTable.clientOrgId, clientOrgId),
+        eq(providerFeeRulesTable.categoryId, categoryId),
+        eq(providerFeeRulesTable.isActive, true),
+        eq(providerProfilesTable.hasDirectApproved, true),
+        or(isNull(providerFeeRulesTable.effectiveFrom), lte(providerFeeRulesTable.effectiveFrom, today)),
+        or(isNull(providerFeeRulesTable.effectiveTo), gte(providerFeeRulesTable.effectiveTo, today)),
+      )).orderBy(desc(providerFeeRulesTable.createdAt)).limit(1);
+    if (routeRule) ids = [routeRule.providerId];
+  }
 
   const assignmentNumber = await nextAssignmentNumber();
   const assignmentId = generateId();
@@ -1952,6 +1970,20 @@ router.post("/assignments/:id/approve", async (req, res) => {
         labourForFee && current.assignedProviderId
           ? calculateDirectBreakdown(labourForFee, foundingCtx)
           : null;
+      const today = now.toISOString().slice(0, 10);
+      const [configuredFeeRule] = current.assignedProviderId && current.clientOrgId && current.categoryId
+        ? await tx.select().from(providerFeeRulesTable).where(and(
+            eq(providerFeeRulesTable.providerId, current.assignedProviderId),
+            eq(providerFeeRulesTable.clientOrgId, current.clientOrgId),
+            eq(providerFeeRulesTable.categoryId, current.categoryId),
+            eq(providerFeeRulesTable.isActive, true),
+            or(isNull(providerFeeRulesTable.effectiveFrom), lte(providerFeeRulesTable.effectiveFrom, today)),
+            or(isNull(providerFeeRulesTable.effectiveTo), gte(providerFeeRulesTable.effectiveTo, today)),
+          )).orderBy(desc(providerFeeRulesTable.createdAt)).limit(1)
+        : [];
+      const configuredFee = configuredFeeRule && labourForFee != null
+        ? calculateRuleFee(labourForFee, Number(configuredFeeRule.percentage))
+        : null;
 
       // ── Step 3: Approve (secondary conditional WHERE guards against races) ─────
       const approveUpdated = await tx.update(directAssignmentsTable)
@@ -1997,19 +2029,29 @@ router.post("/assignments/:id/approve", async (req, res) => {
       // ── Step 6: Fee entry + founding-jobs counter (labour-based only) ──────────
       // Fee is calculated on the labour portion only. Materials-only completions
       // (labourForFee null) produce no fee entry but do produce an eligible-job record above.
-      if (feeBreakdown && finalApprovedAmount && current.assignedProviderId) {
+      if ((configuredFee != null || feeBreakdown) && finalApprovedAmount && current.assignedProviderId) {
         await tx.insert(providerFeeEntriesTable).values({
           id: generateId(),
           providerId: current.assignedProviderId,
           directAssignmentId: assignmentId,
           entryType: "hasi_fee",
-          amountAwg: feeBreakdown.amountDueToHasi,
+          amountAwg: configuredFee ?? feeBreakdown!.amountDueToHasi,
           description: `Hasi Direct fee — ${current.assignmentNumber} (${row.org?.name ?? "direct"}) ${billingPeriod}`,
           isBilled: false,
+          source: "hasi_direct",
+          clientOrgId: current.clientOrgId,
+          categoryId: current.categoryId,
+          propertyName: current.propertyName,
+          jobNumber: current.assignmentNumber,
+          labourAmount: labourForFee,
+          materialsAmount: materialsTotal,
+          feeRate: configuredFeeRule?.percentage ?? null,
+          feeBasis: configuredFeeRule?.feeBasis ?? "labor_only",
+          feeRuleId: configuredFeeRule?.id ?? null,
         });
 
         // Increment founding-jobs counter if a founding discount was applied.
-        if (feeBreakdown.foundingDiscount > 0) {
+        if (!configuredFeeRule && feeBreakdown!.foundingDiscount > 0) {
           await tx.update(providerProfilesTable)
             .set({ foundingJobsUsed: sql`${providerProfilesTable.foundingJobsUsed} + 1` })
             .where(eq(providerProfilesTable.id, current.assignedProviderId));

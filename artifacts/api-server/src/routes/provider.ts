@@ -12,6 +12,7 @@ import { logAudit } from "../lib/audit";
 import { notify, notifyAdmin, notifyCustomersByRequest } from "../lib/notify";
 import { submitToIndexNow, providerProfileUrl } from "../lib/indexnow";
 import { openJobConversation, publishJobEvent } from "../lib/chatService";
+import { ObjectStorageService } from "../lib/objectStorage";
 
 const router = Router();
 
@@ -2005,6 +2006,24 @@ router.get("/statements", async (req, res) => {
   const pid = providerId(req);
   const statements = await db.select().from(monthlyStatementsTable).where(eq(monthlyStatementsTable.providerId, pid)).orderBy(desc(monthlyStatementsTable.createdAt));
   res.json(statements);
+});
+
+router.get("/statements/:id", async (req, res) => {
+  const pid = providerId(req);
+  const [statement] = await db.select().from(monthlyStatementsTable)
+    .where(and(eq(monthlyStatementsTable.id, req.params.id), eq(monthlyStatementsTable.providerId, pid))).limit(1);
+  if (!statement) { res.status(404).json({ error: "Statement not found" }); return; }
+  const items = await db.select().from(statementItemsTable).where(eq(statementItemsTable.statementId, statement.id)).orderBy(statementItemsTable.createdAt);
+  res.json({ statement, items });
+});
+
+router.get("/statements/:id/pdf", async (req, res) => {
+  const pid = providerId(req);
+  const [statement] = await db.select().from(monthlyStatementsTable)
+    .where(and(eq(monthlyStatementsTable.id, req.params.id), eq(monthlyStatementsTable.providerId, pid))).limit(1);
+  if (!statement?.pdfStorageKey && !statement?.pdfUrl) { res.status(404).json({ error: "Statement PDF not available" }); return; }
+  const url = await new ObjectStorageService().getSignedDownloadURL(statement.pdfStorageKey ?? statement.pdfUrl!, 300);
+  res.json({ url });
 });
 
 // ─── Invoice Template ────────────────────────────────────────────────────────

@@ -10,7 +10,8 @@ import {
   DialogDescription,
 } from '@/components/ui/dialog';
 import { useAuth } from '@/contexts/auth-context';
-import { Loader2, Receipt, RefreshCw, CheckCircle, XCircle } from 'lucide-react';
+import { Loader2, Receipt, RefreshCw, CheckCircle, XCircle, Eye, FileDown, Send } from 'lucide-react';
+import { Input } from '@/components/ui/input';
 
 interface Statement {
   id: string;
@@ -24,10 +25,15 @@ interface Statement {
   paidVerifiedBy: string | null;
   notes: string | null;
   createdAt: string;
+  providerName?: string | null;
+  pdfUrl?: string | null;
+  paymentUrl?: string | null;
 }
+interface StatementItem { id: string; jobNumber: string | null; propertyName: string | null; description: string; amountDue: number; source: string; labourAmount: number | null; materialsAmount: number | null; feeRate: number | null; }
 
 const STATUS_STYLES: Record<string, string> = {
   draft:             'bg-gray-100 text-gray-600 border-gray-200',
+  pending_payment:   'bg-blue-50 text-blue-700 border-blue-200',
   issued:            'bg-blue-50 text-blue-700 border-blue-200',
   payment_submitted: 'bg-yellow-50 text-yellow-700 border-yellow-200',
   paid:              'bg-green-50 text-green-700 border-green-200',
@@ -38,6 +44,7 @@ const STATUS_STYLES: Record<string, string> = {
 
 const STATUS_LABELS: Record<string, string> = {
   draft:             'Draft',
+  pending_payment:   'Pending payment',
   issued:            'Issued',
   payment_submitted: 'Payment Submitted',
   paid:              'Paid',
@@ -48,6 +55,8 @@ const STATUS_LABELS: Record<string, string> = {
 
 const FILTER_TABS = [
   { key: '', label: 'All' },
+  { key: 'draft', label: 'Drafts' },
+  { key: 'pending_payment', label: 'Pending payment' },
   { key: 'issued', label: 'Issued' },
   { key: 'payment_submitted', label: 'Payment Submitted' },
   { key: 'paid', label: 'Paid' },
@@ -86,6 +95,11 @@ export default function AdminStatementsPage() {
   const [voidTarget, setVoidTarget] = useState<Statement | null>(null);
   const [voidLoading, setVoidLoading] = useState(false);
   const [voidError, setVoidError] = useState('');
+  const [detail, setDetail] = useState<{ statement: Statement; items: StatementItem[] } | null>(null);
+  const [issueTarget, setIssueTarget] = useState<Statement | null>(null);
+  const [paymentUrl, setPaymentUrl] = useState('');
+  const [issueError, setIssueError] = useState('');
+  const [issueLoading, setIssueLoading] = useState(false);
 
   const fetchStatements = useCallback(async (p = page, f = filter) => {
     setLoading(true);
@@ -121,7 +135,9 @@ export default function AdminStatementsPage() {
     try {
       const res = await fetch('/api/admin/statements/generate', {
         method: 'POST',
-        headers: { Authorization: `Bearer ${token}` },
+        headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+        // No month filter: include released historical fees as settlement backlog.
+        body: JSON.stringify({}),
       });
       if (res.ok) {
         const data = await res.json();
@@ -134,6 +150,33 @@ export default function AdminStatementsPage() {
     } finally {
       setGenerating(false);
     }
+  };
+
+  const openDetail = async (statement: Statement) => {
+    const res = await fetch(`/api/admin/statements/${statement.id}`, { headers: { Authorization: `Bearer ${token}` } });
+    if (res.ok) setDetail(await res.json());
+  };
+  const excludeItem = async (itemId: string) => {
+    if (!detail) return;
+    const res = await fetch(`/api/admin/statements/${detail.statement.id}/items/${itemId}/exclude`, { method: 'POST', headers: { Authorization: `Bearer ${token}` } });
+    if (res.ok) { await openDetail(detail.statement); fetchStatements(); }
+  };
+  const issueStatement = async () => {
+    if (!issueTarget) return;
+    setIssueLoading(true); setIssueError('');
+    const res = await fetch(`/api/admin/statements/${issueTarget.id}/issue`, { method: 'POST', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ paymentUrl }) });
+    if (res.ok) { setIssueTarget(null); setPaymentUrl(''); fetchStatements(); }
+    else { const body = await res.json().catch(() => ({})); setIssueError(body.error ?? 'Could not release statement'); }
+    setIssueLoading(false);
+  };
+  const downloadPdf = async (id: string) => {
+    const res = await fetch(`/api/admin/statements/${id}/pdf`, { headers: { Authorization: `Bearer ${token}` } });
+    if (res.ok) { const { url } = await res.json(); window.open(url, '_blank', 'noopener,noreferrer'); }
+  };
+  const resendPaymentRequest = async (id: string) => {
+    const res = await fetch(`/api/admin/statements/${id}/send-payment-request`, { method: 'POST', headers: { Authorization: `Bearer ${token}` } });
+    if (res.ok) { setGenerateResult({ generated: 0 }); fetchStatements(); }
+    else { const body = await res.json().catch(() => ({})); setGenerateError(body.error ?? 'Could not resend the payment request'); }
   };
 
   const markPaid = async () => {
@@ -267,7 +310,7 @@ export default function AdminStatementsPage() {
                         <code className="text-xs bg-muted px-1.5 py-0.5 rounded">{s.statementNumber}</code>
                       </td>
                       <td className="px-4 py-3 text-muted-foreground font-mono text-xs">
-                        {s.providerId.slice(0, 12)}…
+                        {s.providerName ?? s.providerId.slice(0, 12)}
                       </td>
                       <td className="px-4 py-3 text-muted-foreground text-xs">
                         {s.periodStart} – {s.periodEnd}
@@ -285,7 +328,14 @@ export default function AdminStatementsPage() {
                       </td>
                       <td className="px-4 py-3 text-right">
                         <div className="flex items-center justify-end gap-2">
-                          {(s.status === 'issued' || s.status === 'payment_submitted' || s.status === 'overdue') && (
+                          <Button size="sm" variant="ghost" onClick={() => openDetail(s)} title="Review statement"><Eye className="h-4 w-4" /></Button>
+                          {s.pdfUrl && <Button size="sm" variant="ghost" onClick={() => downloadPdf(s.id)} title="Download PDF"><FileDown className="h-4 w-4" /></Button>}
+                          {s.status === 'draft' && (
+                            <Button size="sm" variant="outline" onClick={() => { setIssueTarget(s); setPaymentUrl(s.paymentUrl ?? ''); setIssueError(''); }} className="gap-1.5 text-blue-700 border-blue-300">
+                              <Send className="h-3.5 w-3.5" /> Request payment
+                            </Button>
+                          )}
+                          {(s.status === 'pending_payment' || s.status === 'issued' || s.status === 'payment_submitted' || s.status === 'overdue') && (
                             <Button
                               size="sm"
                               variant="outline"
@@ -296,7 +346,12 @@ export default function AdminStatementsPage() {
                               Mark Paid
                             </Button>
                           )}
-                          {(s.status === 'draft' || s.status === 'issued') && (
+                          {s.status === 'pending_payment' && (
+                            <Button size="sm" variant="outline" onClick={() => resendPaymentRequest(s.id)} className="gap-1.5">
+                              <Send className="h-3.5 w-3.5" /> Resend
+                            </Button>
+                          )}
+                          {s.status === 'draft' && (
                             <Button
                               size="sm"
                               variant="outline"
@@ -354,6 +409,29 @@ export default function AdminStatementsPage() {
             </>
           )}
         </DialogContent>
+      </Dialog>
+
+      <Dialog open={!!detail} onOpenChange={open => { if (!open) setDetail(null); }}>
+        <DialogContent className="max-w-3xl">
+          {detail && <>
+            <DialogHeader><DialogTitle>{detail.statement.statementNumber} review</DialogTitle><DialogDescription>Fee entries are frozen as a review draft until payment is requested.</DialogDescription></DialogHeader>
+            <div className="max-h-[55vh] overflow-auto divide-y border rounded-md">
+              {detail.items.map(item => <div key={item.id} className="p-3 flex items-start justify-between gap-3 text-sm">
+                <div><p className="font-medium">{item.jobNumber ?? 'Service fee'} {item.propertyName ? `· ${item.propertyName}` : ''}</p><p className="text-muted-foreground">{item.description} · Labour AWG {Number(item.labourAmount ?? 0).toFixed(2)} · Materials AWG {Number(item.materialsAmount ?? 0).toFixed(2)} {item.feeRate != null ? `· ${item.feeRate}% labour fee` : ''}</p></div>
+                <div className="text-right shrink-0"><p className="font-semibold">AWG {Number(item.amountDue).toFixed(2)}</p>{detail.statement.status === 'draft' && <Button variant="ghost" size="sm" onClick={() => excludeItem(item.id)} className="text-destructive">Exclude</Button>}</div>
+              </div>)}
+            </div>
+          </>}
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={!!issueTarget} onOpenChange={open => { if (!open) setIssueTarget(null); }}>
+        <DialogContent className="max-w-sm">{issueTarget && <>
+          <DialogHeader><DialogTitle>Request payment</DialogTitle><DialogDescription>Releasing this statement sends the provider a secure, read-only statement link and marks its fees billed.</DialogDescription></DialogHeader>
+          <Input value={paymentUrl} onChange={e => setPaymentUrl(e.target.value)} placeholder="https://payment-link.example" type="url" />
+          {issueError && <p className="text-sm text-destructive">{issueError}</p>}
+          <div className="flex gap-2"><Button onClick={issueStatement} disabled={issueLoading || !paymentUrl}>{issueLoading && <Loader2 className="h-4 w-4 animate-spin mr-2" />}Send payment request</Button><Button variant="ghost" onClick={() => setIssueTarget(null)}>Cancel</Button></div>
+        </>}</DialogContent>
       </Dialog>
 
       {/* Mark Paid confirm dialog */}

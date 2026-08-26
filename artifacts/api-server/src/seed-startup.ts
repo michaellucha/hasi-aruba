@@ -2,7 +2,7 @@
  * Startup seed — runs on every server boot, idempotent.
  * Only inserts if tables are empty.
  */
-import { db, serviceCategoriesTable, directCategoriesTable, arubaAreasTable, adminAccountsTable, platformSettingsTable, pricingTiersTable, directClientOrganizationsTable, directAssignmentSequenceTable, directAssignmentsTable, directEligibleJobsTable, directInvoiceJobsTable, directInvoicesTable, providerInvoiceTemplatesTable, providerProfilesTable, luchaPropertiesTable, luchaPropertyCredentialsTable, orgAccountsTable } from "@workspace/db";
+import { db, serviceCategoriesTable, directCategoriesTable, arubaAreasTable, adminAccountsTable, platformSettingsTable, pricingTiersTable, directClientOrganizationsTable, directAssignmentSequenceTable, directAssignmentsTable, directEligibleJobsTable, directInvoiceJobsTable, directInvoicesTable, providerInvoiceTemplatesTable, providerProfilesTable, luchaPropertiesTable, luchaPropertyCredentialsTable, orgAccountsTable, providerFeeRulesTable } from "@workspace/db";
 import { eq, and, isNull, inArray, sql, count } from "drizzle-orm";
 import { createHash, randomBytes, randomUUID } from "crypto";
 import { logger } from "./lib/logger";
@@ -392,6 +392,62 @@ async function runSchemaMigrations(): Promise<void> {
 
   // Migration: Hasi Direct — invoice template settings & Hasi fee calculation (Task #107)
   await db.execute(sql`ALTER TABLE provider_fee_entries ADD COLUMN IF NOT EXISTS direct_assignment_id text`);
+  // Migration: shared Provider Fee Settlement system. New columns are additive so
+  // existing Public fee history remains readable and billable.
+  await db.execute(sql`
+    CREATE TABLE IF NOT EXISTS provider_fee_rules (
+      id text PRIMARY KEY,
+      provider_id text NOT NULL REFERENCES provider_profiles(id),
+      client_org_id text REFERENCES direct_client_organizations(id) ON DELETE CASCADE,
+      category_id text REFERENCES service_categories(id) ON DELETE CASCADE,
+      name text NOT NULL,
+      percentage real NOT NULL,
+      fee_basis text NOT NULL DEFAULT 'labor_only',
+      effective_from text,
+      effective_to text,
+      is_active boolean NOT NULL DEFAULT true,
+      created_at timestamptz NOT NULL DEFAULT now(),
+      updated_at timestamptz NOT NULL DEFAULT now()
+    )
+  `);
+  await db.execute(sql`CREATE INDEX IF NOT EXISTS provider_fee_rules_match_idx ON provider_fee_rules(provider_id, client_org_id, category_id, is_active)`);
+  await db.execute(sql`ALTER TABLE provider_fee_entries ADD COLUMN IF NOT EXISTS source text NOT NULL DEFAULT 'hasi_public'`);
+  await db.execute(sql`ALTER TABLE provider_fee_entries ADD COLUMN IF NOT EXISTS client_org_id text`);
+  await db.execute(sql`ALTER TABLE provider_fee_entries ADD COLUMN IF NOT EXISTS category_id text`);
+  await db.execute(sql`ALTER TABLE provider_fee_entries ADD COLUMN IF NOT EXISTS property_name text`);
+  await db.execute(sql`ALTER TABLE provider_fee_entries ADD COLUMN IF NOT EXISTS job_number text`);
+  await db.execute(sql`ALTER TABLE provider_fee_entries ADD COLUMN IF NOT EXISTS labour_amount real`);
+  await db.execute(sql`ALTER TABLE provider_fee_entries ADD COLUMN IF NOT EXISTS materials_amount real`);
+  await db.execute(sql`ALTER TABLE provider_fee_entries ADD COLUMN IF NOT EXISTS fee_rate real`);
+  await db.execute(sql`ALTER TABLE provider_fee_entries ADD COLUMN IF NOT EXISTS fee_basis text`);
+  await db.execute(sql`ALTER TABLE provider_fee_entries ADD COLUMN IF NOT EXISTS fee_rule_id text`);
+  await db.execute(sql`ALTER TABLE monthly_statements ADD COLUMN IF NOT EXISTS pdf_storage_key text`);
+  await db.execute(sql`ALTER TABLE monthly_statements ADD COLUMN IF NOT EXISTS payment_url text`);
+  await db.execute(sql`ALTER TABLE monthly_statements ADD COLUMN IF NOT EXISTS payment_requested_at timestamptz`);
+  await db.execute(sql`ALTER TABLE monthly_statements ADD COLUMN IF NOT EXISTS payment_sent_at timestamptz`);
+  await db.execute(sql`ALTER TABLE monthly_statements ADD COLUMN IF NOT EXISTS payment_reference text`);
+  await db.execute(sql`ALTER TABLE monthly_statements ADD COLUMN IF NOT EXISTS paid_date text`);
+  await db.execute(sql`ALTER TABLE monthly_statements ADD COLUMN IF NOT EXISTS paid_note text`);
+  await db.execute(sql`ALTER TABLE statement_items ADD COLUMN IF NOT EXISTS provider_fee_entry_id text`);
+  await db.execute(sql`ALTER TABLE statement_items ADD COLUMN IF NOT EXISTS direct_assignment_id text`);
+  await db.execute(sql`ALTER TABLE statement_items ADD COLUMN IF NOT EXISTS source text NOT NULL DEFAULT 'hasi_public'`);
+  await db.execute(sql`ALTER TABLE statement_items ADD COLUMN IF NOT EXISTS property_name text`);
+  await db.execute(sql`ALTER TABLE statement_items ADD COLUMN IF NOT EXISTS service_date text`);
+  await db.execute(sql`ALTER TABLE statement_items ADD COLUMN IF NOT EXISTS labour_amount real`);
+  await db.execute(sql`ALTER TABLE statement_items ADD COLUMN IF NOT EXISTS materials_amount real`);
+  await db.execute(sql`ALTER TABLE statement_items ADD COLUMN IF NOT EXISTS fee_rate real`);
+  await db.execute(sql`ALTER TABLE statement_items ADD COLUMN IF NOT EXISTS fee_basis text`);
+  await db.execute(sql`ALTER TABLE statement_items ADD COLUMN IF NOT EXISTS fee_rule_id text`);
+  await db.execute(sql`
+    CREATE TABLE IF NOT EXISTS statement_share_tokens (
+      id text PRIMARY KEY,
+      statement_id text NOT NULL UNIQUE REFERENCES monthly_statements(id) ON DELETE CASCADE,
+      token_hash text NOT NULL UNIQUE,
+      created_at timestamptz NOT NULL DEFAULT now(),
+      revoked_at timestamptz
+    )
+  `);
+  await db.execute(sql`CREATE UNIQUE INDEX IF NOT EXISTS statement_share_tokens_hash_idx ON statement_share_tokens(token_hash)`);
 
   await db.execute(sql`
     CREATE TABLE IF NOT EXISTS provider_invoice_templates (
@@ -1079,6 +1135,30 @@ export async function runSeed(): Promise<void> {
       isActive: true,
     });
     logger.info("Seeded Lucha Aruba client organization");
+  }
+
+  // Do not create a provider account implicitly. When Coolair exists, this
+  // establishes the exact Lucha Plumbing default and its permanent fee basis.
+  const [plumbing] = await db.select({ id: serviceCategoriesTable.id }).from(serviceCategoriesTable)
+    .where(sql`lower(${serviceCategoriesTable.name}) = 'plumbing'`).limit(1);
+  const [coolair] = await db.select({ id: providerProfilesTable.id }).from(providerProfilesTable)
+    .where(sql`lower(${providerProfilesTable.displayName}) = 'coolair solution and cleaning services' OR lower(${providerProfilesTable.companyName}) = 'coolair solution and cleaning services'`).limit(1);
+  if (plumbing && coolair) {
+    const [existingRule] = await db.select({ id: providerFeeRulesTable.id }).from(providerFeeRulesTable)
+      .where(and(eq(providerFeeRulesTable.providerId, coolair.id), eq(providerFeeRulesTable.clientOrgId, "org-lucha-aruba"), eq(providerFeeRulesTable.categoryId, plumbing.id))).limit(1);
+    if (!existingRule) {
+      await db.insert(providerFeeRulesTable).values({
+        id: "rule-lucha-coolair-plumbing",
+        providerId: coolair.id,
+        clientOrgId: "org-lucha-aruba",
+        categoryId: plumbing.id,
+        name: "Lucha Plumbing → Coolair 50% of labour",
+        percentage: 50,
+        feeBasis: "labor_only",
+        isActive: true,
+      });
+      logger.info("Seeded Lucha Plumbing → Coolair settlement rule");
+    }
   }
 
   // Seed: Test org manager account for org-lucha-aruba (development only)
