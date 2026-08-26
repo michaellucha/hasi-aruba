@@ -251,6 +251,45 @@ export function providerSettlementPaidEmail(
 // Chat message fallback email
 // ─────────────────────────────────────────────────────────────────────────────
 
+export interface ChatMessageFallbackDigestItem {
+  jobRef: string;
+  viewUrl: string;
+}
+
+/**
+ * Privacy-safe digest for one or more unread chat conversations.
+ * Every item contains only a job reference and secure destination URL.
+ */
+export function chatMessageFallbackDigestEmail(
+  lang: "en" | "es",
+  items: ChatMessageFallbackDigestItem[],
+): string {
+  const safeItems = items.length > 0 ? items : [{ jobRef: "your job", viewUrl: "#" }];
+  const links = safeItems
+    .map(({ jobRef, viewUrl }) => `
+      <li style="margin:0 0 12px;">
+        <strong>${jobRef}</strong><br>
+        <a href="${viewUrl}">${lang === "es" ? "Ver mensajes" : "View messages"}</a>
+      </li>`)
+    .join("");
+  const en = `
+    <h2>Unread Messages Waiting</h2>
+    <p>You have unread messages in ${safeItems.length === 1 ? "this conversation" : `${safeItems.length} conversations`}:</p>
+    <ul style="padding-left:20px;">${links}</ul>
+    <p>Log in to view and reply.</p>
+    <p style="font-size:12px;color:#999;">You are receiving one reminder for each conversation's current unread period. Opening a conversation clears its reminder.</p>`;
+  const es = `
+    <h2>Mensajes Sin Leer</h2>
+    <p>Tienes mensajes sin leer en ${safeItems.length === 1 ? "esta conversación" : `${safeItems.length} conversaciones`}:</p>
+    <ul style="padding-left:20px;">${links}</ul>
+    <p>Inicia sesión para ver y responder.</p>
+    <p style="font-size:12px;color:#999;">Recibes un recordatorio por cada período actual de mensajes sin leer. Abrir una conversación elimina su recordatorio.</p>`;
+  const title = lang === "es"
+    ? safeItems.length === 1 ? `Nuevo mensaje — ${safeItems[0].jobRef}` : `${safeItems.length} conversaciones con mensajes sin leer`
+    : safeItems.length === 1 ? `New message — ${safeItems[0].jobRef}` : `${safeItems.length} conversations with unread messages`;
+  return buildEmail(lang, title, lang === "es" ? es : en);
+}
+
 /**
  * Privacy-safe fallback email for unread chat messages.
  * Contains only: job reference number, a neutral "you have a message" prompt,
@@ -261,24 +300,7 @@ export function chatMessageFallbackEmail(
   jobRef: string,
   viewUrl: string,
 ): string {
-  const en = `
-    <h2>New Message Waiting — ${jobRef}</h2>
-    <p>You have a new message waiting for job <strong>${jobRef}</strong>.</p>
-    <p>Log in to view and reply:</p>
-    <p><a href="${viewUrl}" class="btn">View Job Messages</a></p>
-    <p style="font-size:12px;color:#999;">You are receiving this because you have unread messages on job ${jobRef}.</p>`;
-  const es = `
-    <h2>Nuevo Mensaje en Espera — ${jobRef}</h2>
-    <p>Tienes un nuevo mensaje esperando para el trabajo <strong>${jobRef}</strong>.</p>
-    <p>Inicia sesión para ver y responder:</p>
-    <p><a href="${viewUrl}" class="btn">Ver Mensajes del Trabajo</a></p>
-    <p style="font-size:12px;color:#999;">Recibes esto porque tienes mensajes sin leer en el trabajo ${jobRef}.</p>`;
-  const content = lang === "es" ? es : en;
-  const subject =
-    lang === "es"
-      ? `Nuevo mensaje — ${jobRef}`
-      : `New message — ${jobRef}`;
-  return buildEmail(lang, subject, content);
+  return chatMessageFallbackDigestEmail(lang, [{ jobRef, viewUrl }]);
 }
 
 export function customerRequestConfirmation(lang: "en" | "es", requestNumber: string, statusUrl: string, whatsapp: string, comparisonUrl?: string): string {

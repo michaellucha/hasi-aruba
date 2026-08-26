@@ -15,8 +15,9 @@
  * prevent double-sends in the rare event two background runs overlap.  An occasional
  * duplicate delivery is far better than a permanently-silenced customer.
  */
+import { createHash } from "node:crypto";
 import {
-  db, jobsTable, customerRequestsTable, providerProfilesTable,
+  db, pool, jobsTable, customerRequestsTable, providerProfilesTable,
   antiBypassResponsesTable, platformSettingsTable, providerResponsesTable,
   jobConversationsTable, providerAccountsTable, adminAccountsTable,
   directAssignmentsTable,
@@ -25,8 +26,9 @@ import { eq, and, isNull, isNotNull, lt, gt, lte, inArray, sql, or } from "drizz
 import { generateId } from "./tokens";
 import {
   sendEmail, completionReminderEmail, antiBypassQuestionEmail, newOptionAvailableEmail,
-  chatMessageFallbackEmail, directAssignmentDueDateReminderEmail,
+  chatMessageFallbackDigestEmail, directAssignmentDueDateReminderEmail,
 } from "./email";
+import type { SendEmailResult } from "./email";
 import { logger } from "./logger";
 import { notify } from "./notify";
 
@@ -570,19 +572,12 @@ export async function expireCompletedConversations(): Promise<void> {
 // ─── Chat message email fallback ──────────────────────────────────────────────
 
 /**
- * Chat fallback email thresholds (all in milliseconds).
- * Configurable via environment variables for easier testing/tuning.
- *
- * Org users (property managers) receive at most one reminder per 24 hours per
- * conversation — they are passive observers who may not visit the portal daily,
- * so the standard 60-minute cooldown would produce dozens of emails per day.
+ * A conversation receives one fallback email per continuous unread episode.
+ * Marking it read clears unread_since; the next unread transition starts a new
+ * episode and can produce one new fallback after the configurable threshold.
  */
 const CHAT_FALLBACK_UNREAD_THRESHOLD_MS =
   parseInt(process.env.CHAT_FALLBACK_UNREAD_THRESHOLD_MINUTES ?? "12", 10) * 60 * 1000;
-const CHAT_FALLBACK_COOLDOWN_MS =
-  parseInt(process.env.CHAT_FALLBACK_COOLDOWN_MINUTES ?? "60", 10) * 60 * 1000;
-const CHAT_FALLBACK_ORG_COOLDOWN_MS =
-  parseInt(process.env.CHAT_FALLBACK_ORG_COOLDOWN_HOURS ?? "24", 10) * 60 * 60 * 1000;
 
 interface FallbackParticipantRow extends Record<string, unknown> {
   participantId: string;
@@ -592,12 +587,172 @@ interface FallbackParticipantRow extends Record<string, unknown> {
   requestId: string | null;
   directAssignmentId: string | null;
   jobType: string;
+  unreadSince: Date;
+}
+
+export interface ResolvedChatFallbackEntry {
+  participantId: string;
+  conversationId: string;
+  unreadSince: Date;
+  recipientEmail: string;
+  lang: "en" | "es";
+  jobRef: string;
+  viewUrl: string;
+}
+
+export interface ChatFallbackDigestGroup {
+  recipientEmail: string;
+  lang: "en" | "es";
+  entries: ResolvedChatFallbackEntry[];
+  items: Array<{ jobRef: string; viewUrl: string }>;
+}
+
+/** Group all eligible conversations into one email per normalized recipient. */
+export function groupChatFallbackEntries(
+  entries: ResolvedChatFallbackEntry[],
+): ChatFallbackDigestGroup[] {
+  const groups = new Map<string, ChatFallbackDigestGroup>();
+  for (const entry of entries) {
+    const key = entry.recipientEmail.trim().toLowerCase();
+    if (!key) continue;
+    let group = groups.get(key);
+    if (!group) {
+      group = {
+        recipientEmail: entry.recipientEmail.trim(),
+        lang: entry.lang,
+        entries: [],
+        items: [],
+      };
+      groups.set(key, group);
+    }
+    group.entries.push(entry);
+    if (!group.items.some((item) => item.viewUrl === entry.viewUrl)) {
+      group.items.push({ jobRef: entry.jobRef, viewUrl: entry.viewUrl });
+    }
+  }
+  return [...groups.values()];
+}
+
+type ChatFallbackSender = (options: {
+  to: string;
+  subject: string;
+  html: string;
+  idempotencyKey: string;
+}) => Promise<SendEmailResult>;
+
+/**
+ * Recheck and deliver one recipient group under recipient + participant locks.
+ * Exported so the scheduler race can be covered with real database connections.
+ */
+export async function deliverChatFallbackGroup(
+  group: ChatFallbackDigestGroup,
+  thresholdAgo: Date,
+  sender: ChatFallbackSender = sendEmail,
+): Promise<"sent" | "skipped" | "failed"> {
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+
+    // Serialize all fallback work for this normalized recipient. The subsequent
+    // row locks also establish a clear order with mark-read updates: whichever
+    // transaction locks the participant first determines whether it is unread.
+    const normalizedRecipient = group.recipientEmail.trim().toLowerCase();
+    await client.query(
+      "SELECT pg_advisory_xact_lock(hashtextextended($1, 0))",
+      [normalizedRecipient],
+    );
+
+    const currentResult = await client.query<{ id: string; unreadSince: Date }>(
+      `SELECT id, unread_since AS "unreadSince"
+       FROM job_conversation_participants
+       WHERE id = ANY($1::text[])
+         AND unread_count > 0
+         AND removed_at IS NULL
+         AND unread_since IS NOT NULL
+         AND unread_since < $2
+         AND (last_fallback_email_at IS NULL OR last_fallback_email_at < unread_since)
+       FOR UPDATE`,
+      [group.entries.map((entry) => entry.participantId), thresholdAgo],
+    );
+    const currentEpisodes = new Map(
+      currentResult.rows.map((row) => [row.id, new Date(row.unreadSince).getTime()]),
+    );
+    const currentEntries = group.entries.filter(
+      (entry) => currentEpisodes.get(entry.participantId) === entry.unreadSince.getTime(),
+    );
+    if (currentEntries.length === 0) {
+      await client.query("COMMIT");
+      return "skipped";
+    }
+
+    const currentGroup = groupChatFallbackEntries(currentEntries)[0];
+    const html = chatMessageFallbackDigestEmail(currentGroup.lang, currentGroup.items);
+    const subject = currentGroup.lang === "es"
+      ? currentGroup.items.length === 1
+        ? `Nuevo mensaje — ${currentGroup.items[0].jobRef}`
+        : `${currentGroup.items.length} conversaciones con mensajes sin leer`
+      : currentGroup.items.length === 1
+        ? `New message — ${currentGroup.items[0].jobRef}`
+        : `${currentGroup.items.length} conversations with unread messages`;
+
+    const episodeSignature = currentGroup.entries
+      .map((entry) => `${entry.participantId}:${entry.unreadSince.toISOString()}`)
+      .sort()
+      .join("|");
+    const digestHash = createHash("sha256")
+      .update(`${normalizedRecipient}|${episodeSignature}`)
+      .digest("hex")
+      .slice(0, 40);
+    const result = await sender({
+      to: currentGroup.recipientEmail,
+      subject,
+      html,
+      idempotencyKey: `chat-fallback-digest:${digestHash}`,
+    });
+    if (result.status === "failed") {
+      logger.error(
+        { participantCount: currentGroup.entries.length, error: result.errorMessage },
+        "Chat fallback digest delivery failed",
+      );
+      await client.query("ROLLBACK");
+      return "failed";
+    }
+
+    await client.query(
+      `UPDATE job_conversation_participants
+       SET last_fallback_email_at = $1
+       WHERE id = ANY($2::text[])
+         AND unread_count > 0
+         AND unread_since IS NOT NULL
+         AND (last_fallback_email_at IS NULL OR last_fallback_email_at < unread_since)`,
+      [new Date(), currentGroup.entries.map((entry) => entry.participantId)],
+    );
+    await client.query("COMMIT");
+    logger.info(
+      {
+        conversationCount: currentGroup.items.length,
+        participantCount: currentGroup.entries.length,
+      },
+      "Chat fallback digest sent",
+    );
+    return "sent";
+  } catch (err) {
+    await client.query("ROLLBACK").catch(() => {});
+    logger.error(
+      { err, participantCount: group.entries.length },
+      "Failed to send chat fallback digest",
+    );
+    return "failed";
+  } finally {
+    client.release();
+  }
 }
 
 /**
  * Every background run: find participants with unread chat messages older than
- * the threshold and send a single privacy-safe fallback email per participant
- * per conversation (rate-limited by the cooldown).
+ * the threshold. Eligible conversations are grouped into one privacy-safe digest
+ * per recipient. Each participant is notified only once per continuous unread
+ * episode, so ignored conversations cannot generate reminders indefinitely.
  *
  * Privacy contract: emails contain only the job reference number and a CTA link.
  * No message body, customer name, address, or contact info is included.
@@ -605,13 +760,10 @@ interface FallbackParticipantRow extends Record<string, unknown> {
 export async function sendChatFallbackEmails(): Promise<void> {
   const publicUrl = await getPublicUrl();
   const thresholdAgo = new Date(Date.now() - CHAT_FALLBACK_UNREAD_THRESHOLD_MS);
-  const cooldownAgo = new Date(Date.now() - CHAT_FALLBACK_COOLDOWN_MS);
-  const orgCooldownAgo = new Date(Date.now() - CHAT_FALLBACK_ORG_COOLDOWN_MS);
 
-  // Find participants with stale unread messages in active conversations
-  // that haven't received a fallback email within their role-specific cooldown window.
-  // Org users use a 24-hour cooldown (vs the standard 60-minute cooldown for
-  // providers/admins) to avoid flooding property managers who visit the portal infrequently.
+  // A prior fallback belongs to the current unread episode when it is newer than
+  // unread_since. A newly unread conversation has a newer unread_since and becomes
+  // eligible again without resetting historical delivery metadata.
   const rows = await db.execute<FallbackParticipantRow>(sql`
     SELECT
       jcp.id AS "participantId",
@@ -620,7 +772,8 @@ export async function sendChatFallbackEmails(): Promise<void> {
       jcp.conversation_id AS "conversationId",
       jc.request_id AS "requestId",
       jc.direct_assignment_id AS "directAssignmentId",
-      jc.job_type AS "jobType"
+      jc.job_type AS "jobType",
+      jcp.unread_since AS "unreadSince"
     FROM job_conversation_participants jcp
     JOIN job_conversations jc ON jc.id = jcp.conversation_id
     WHERE jcp.unread_count > 0
@@ -628,15 +781,10 @@ export async function sendChatFallbackEmails(): Promise<void> {
       AND jcp.removed_at IS NULL
       AND jcp.unread_since IS NOT NULL
       AND jcp.unread_since < ${thresholdAgo}
-      AND (
-        jcp.last_fallback_email_at IS NULL
-        OR jcp.last_fallback_email_at < CASE
-          WHEN jcp.participant_type = 'org_user' THEN CAST(${orgCooldownAgo} AS timestamptz)
-          ELSE CAST(${cooldownAgo} AS timestamptz)
-        END
-      )
+      AND (jcp.last_fallback_email_at IS NULL OR jcp.last_fallback_email_at < jcp.unread_since)
   `);
 
+  const resolvedEntries: ResolvedChatFallbackEntry[] = [];
   for (const row of rows.rows) {
     try {
       // Resolve job reference number
@@ -703,48 +851,29 @@ export async function sendChatFallbackEmails(): Promise<void> {
         `);
         recipientEmail = orgAcctResult.rows[0]?.email ?? null;
         viewUrl = row.directAssignmentId
-          ? `${publicUrl}/org/assignments/${row.directAssignmentId}`
-          : `${publicUrl}/org/assignments`;
+          ? `${publicUrl}/org/requests/${row.directAssignmentId}`
+          : `${publicUrl}/org/requests`;
       } else {
         continue; // Unknown participant type — skip
       }
 
       if (!recipientEmail) continue;
-
-      // Use role-specific cooldown for the concurrent-run guard
-      const effectiveCooldownAgo =
-        row.participantType === "org_user" ? orgCooldownAgo : cooldownAgo;
-
-      // Re-check to avoid a concurrent run sending a duplicate
-      const recheck = await db.execute<{ last_fallback: Date | null }>(sql`
-        SELECT last_fallback_email_at AS last_fallback
-        FROM job_conversation_participants
-        WHERE id = ${row.participantId}
-        LIMIT 1
-      `);
-      const lastFallback = recheck.rows[0]?.last_fallback;
-      if (lastFallback && new Date(lastFallback) > effectiveCooldownAgo) continue;
-
-      const html = chatMessageFallbackEmail(lang, jobRef, viewUrl);
-      const subject =
-        lang === "es"
-          ? `Nuevo mensaje — ${jobRef}`
-          : `New message — ${jobRef}`;
-
-      await sendEmail({ to: recipientEmail, subject, html });
-
-      // Record delivery time AFTER successful send
-      await db.execute(sql`
-        UPDATE job_conversation_participants
-        SET last_fallback_email_at = NOW()
-        WHERE id = ${row.participantId}
-          AND (last_fallback_email_at IS NULL OR last_fallback_email_at < ${effectiveCooldownAgo})
-      `);
-
-      logger.info({ participantId: row.participantId, jobRef }, "Chat fallback email sent");
+      resolvedEntries.push({
+        participantId: row.participantId,
+        conversationId: row.conversationId,
+        unreadSince: new Date(row.unreadSince),
+        recipientEmail,
+        lang,
+        jobRef,
+        viewUrl,
+      });
     } catch (err) {
       logger.error({ err, participantId: row.participantId }, "Failed to send chat fallback email");
     }
+  }
+
+  for (const group of groupChatFallbackEntries(resolvedEntries)) {
+    await deliverChatFallbackGroup(group, thresholdAgo);
   }
 }
 
