@@ -13,7 +13,7 @@ import {
   Loader2, ArrowLeft, Clock, AlertCircle, RefreshCcw,
   MessageSquare, Send, CheckCircle2, MapPin, Calendar,
   User, Phone, FileText, Image as ImageIcon, ExternalLink,
-  Wrench,
+  Wrench, Building2,
   Banknote
 } from 'lucide-react';
 import { format, formatDistanceToNow } from 'date-fns';
@@ -49,6 +49,15 @@ interface OrgAssignment {
   conversationId: string | null;
   categoryId: string | null;
   proofPageUrl: string | null;
+  operations: {
+    status: string;
+    statusLabel: string;
+    occupancy: string;
+    serviceWindow: string | null;
+    isStale: boolean;
+    source: string;
+  } | null;
+  guestInHouseAuthorized: boolean;
 }
 
 /** Shape from serializeMessage — no senderName field */
@@ -101,7 +110,7 @@ const STATUS_TIMELINE = [
 ];
 
 export default function OrgRequestDetailPage() {
-  const { token, logout } = useOrgAuth();
+  const { token, logout, orgRole } = useOrgAuth();
   const params = useParams<{ id: string }>();
   const id = params.id;
 
@@ -111,6 +120,7 @@ export default function OrgRequestDetailPage() {
   const [sending, setSending] = useState(false);
   const [loading, setLoading] = useState(true);
   const [errorType, setErrorType] = useState<'404' | 'network' | null>(null);
+  const [authorizingGuestWork, setAuthorizingGuestWork] = useState(false);
   const msgEndRef = useRef<HTMLDivElement>(null);
   const intervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
@@ -177,6 +187,24 @@ export default function OrgRequestDetailPage() {
       await fetchMessages();
     } finally {
       setSending(false);
+    }
+  };
+
+  const authorizeGuestWork = async () => {
+    if (!assignment) return;
+    setAuthorizingGuestWork(true);
+    try {
+      const response = await fetch(`${API}/api/org/assignments/${assignment.id}/authorize-guest-work`, {
+        method: 'POST',
+        headers: authHeaders,
+      });
+      const body = await response.json().catch(() => ({})) as { error?: string };
+      if (!response.ok) throw new Error(body.error ?? 'Authorization failed');
+      await fetchAssignment();
+    } catch (error) {
+      window.alert(error instanceof Error ? error.message : 'Authorization failed');
+    } finally {
+      setAuthorizingGuestWork(false);
     }
   };
 
@@ -282,6 +310,40 @@ export default function OrgRequestDetailPage() {
             </span>
           </div>
         </div>
+
+        {assignment.operations && assignment.operations.source === 'hostfully' && (
+          <Card className={assignment.operations.occupancy === 'occupied' ? 'border-purple-200 bg-purple-50/60' : 'border-blue-100 bg-blue-50/40'}>
+            <CardContent className="p-4 space-y-3">
+              <div className="flex items-start gap-2">
+                <Building2 className="h-4 w-4 mt-0.5 shrink-0 text-purple-700" />
+                <div>
+                  <p className="text-sm font-semibold">{assignment.operations.statusLabel}</p>
+                  {assignment.operations.serviceWindow && (
+                    <p className="text-xs text-muted-foreground mt-1">{assignment.operations.serviceWindow}</p>
+                  )}
+                  {assignment.operations.isStale && (
+                    <p className="text-xs text-amber-700 mt-1">Using reservation context from the last successful Hostfully sync.</p>
+                  )}
+                </div>
+              </div>
+              {assignment.operations.occupancy === 'occupied' && assignment.status === 'accepted' && orgRole === 'manager' && (
+                assignment.guestInHouseAuthorized ? (
+                  <p className="text-xs font-medium text-emerald-700">Guest-present work is authorized for this assignment.</p>
+                ) : (
+                  <div className="rounded-md border border-purple-200 bg-white p-3 space-y-2">
+                    <p className="text-xs text-purple-900">
+                      A guest is in the property. Confirm that the provider may enter and perform this work before they start.
+                    </p>
+                    <Button size="sm" onClick={() => void authorizeGuestWork()} disabled={authorizingGuestWork}>
+                      {authorizingGuestWork && <Loader2 className="h-3.5 w-3.5 mr-1.5 animate-spin" />}
+                      Authorize guest-present work
+                    </Button>
+                  </div>
+                )
+              )}
+            </CardContent>
+          </Card>
+        )}
 
         {/* Status timeline */}
         {!isCancelled && (

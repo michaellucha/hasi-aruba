@@ -113,6 +113,12 @@ function OrgHomeContent() {
   const { token, logout } = useOrgAuth();
   const [me, setMe] = useState<OrgMe | null>(null);
   const [summary, setSummary] = useState<OrgAssignmentSummary | null>(null);
+  const [propertyOperations, setPropertyOperations] = useState<Array<{
+    id: string;
+    name: string;
+    operations?: { status: string; statusLabel: string; isStale: boolean } | null;
+    urgentMaintenanceCount?: number;
+  }>>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(false);
   const requestIdRef = useRef(0);
@@ -136,9 +142,10 @@ function OrgHomeContent() {
         cache: 'no-store',
         signal: controller.signal,
       };
-      const [meRes, summaryRes] = await Promise.all([
+      const [meRes, summaryRes, propertiesRes] = await Promise.all([
         fetch(`${API}/api/org/me`, requestInit),
         fetch(`${API}/api/org/assignments/summary`, requestInit),
+        fetch(`${API}/api/org/properties`, requestInit),
       ]);
 
       if ([meRes.status, summaryRes.status].some((status) => status === 401 || status === 403)) {
@@ -155,6 +162,10 @@ function OrgHomeContent() {
 
       setMe(meData);
       setSummary(summaryData);
+      if (propertiesRes.ok) {
+        const rawProperties = await propertiesRes.json().catch(() => []);
+        setPropertyOperations(Array.isArray(rawProperties) ? rawProperties : []);
+      }
     } catch (loadError) {
       if (loadError instanceof DOMException && loadError.name === 'AbortError') return;
       if (requestId === requestIdRef.current) setError(true);
@@ -177,6 +188,9 @@ function OrgHomeContent() {
     ? summary.recentlyCompleted
     : [];
   const firstName = me?.name?.split(' ')[0] ?? 'there';
+  const attentionProperties = propertyOperations.filter(property =>
+    ['guest_in_house', 'check_in_today', 'check_out_today', 'turnover_today'].includes(property.operations?.status ?? '')
+    || (property.urgentMaintenanceCount ?? 0) > 0);
 
   return (
     <OrgLayout title="Dashboard" orgName={me?.orgName ?? undefined}>
@@ -223,6 +237,34 @@ function OrgHomeContent() {
                 </Button>
               </Link>
             </div>
+
+            {attentionProperties.length > 0 && (
+              <section>
+                <div className="flex items-center justify-between mb-3">
+                  <h2 className="font-semibold text-base text-foreground">Today at your properties</h2>
+                  <Link href="/org/properties" className="text-xs font-medium text-primary">View all</Link>
+                </div>
+                <div className="space-y-2">
+                  {attentionProperties.slice(0, 4).map(property => (
+                    <Link key={property.id} href="/org/properties">
+                      <Card className="hover:shadow-sm transition-shadow">
+                        <CardContent className="p-3 flex items-center justify-between gap-3">
+                          <div className="min-w-0">
+                            <p className="text-sm font-medium truncate">{property.name}</p>
+                            <p className="text-xs text-muted-foreground">{property.operations?.statusLabel ?? 'Operational status unavailable'}</p>
+                          </div>
+                          {(property.urgentMaintenanceCount ?? 0) > 0 && (
+                            <span className="shrink-0 text-[10px] font-semibold px-2 py-1 rounded-full bg-red-50 text-red-700">
+                              {property.urgentMaintenanceCount} urgent
+                            </span>
+                          )}
+                        </CardContent>
+                      </Card>
+                    </Link>
+                  ))}
+                </div>
+              </section>
+            )}
 
             {/* Summary cards */}
             <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">

@@ -19,3 +19,4 @@
 - [Admin invoice finalization fencing](admin-invoice-finalization-fencing.md) — recover/commit only the persisted attempt that acquired the admin finalization lock
 - [API base health checks](api-base-health-checks.md) — keep the API mount path healthy as well as the explicit health endpoint in multi-artifact deployments
 - [PostgreSQL timestamp CASE typing](postgres-timestamp-case-typing.md) — cast bound dates inside SQL CASE branches or PostgreSQL may infer text and reject timestamp comparisons
+- [Hostfully operational safety](hostfully-operational-safety.md) — sync as one serialized generation; allowlist data and fail closed for stale or uncertain occupancy

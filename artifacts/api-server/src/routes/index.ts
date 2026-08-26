@@ -22,6 +22,8 @@ import adminOrgUsersRouter from "./admin-org-users";
 import orgPortalRouter from "./org-portal";
 import proofRouter from "./proof";
 import statementShareRouter from "./statement-share";
+import adminHostfullyRouter from "./admin-hostfully";
+import hostfullyWebhookRouter from "./hostfully-webhook";
 import { requireAuth } from "../lib/auth";
 
 const router: IRouter = Router();
@@ -47,7 +49,9 @@ router.use("/hasi-assist", hasiAssistRouter);
 router.use("/jobs", chatRouter);
 router.use("/customer", customerRouter);
 router.use("/admin/org/users", adminOrgUsersRouter);
+router.use("/admin/hostfully", adminHostfullyRouter);
 router.use("/org", orgPortalRouter);
+router.use("/hostfully/webhook", hostfullyWebhookRouter);
 // Public video proof page — no auth required
 router.use("/proof", proofRouter);
 router.use("/statements", statementShareRouter);

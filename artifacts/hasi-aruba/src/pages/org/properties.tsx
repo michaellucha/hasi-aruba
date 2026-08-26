@@ -10,7 +10,7 @@ import { OrgLayout } from '@/components/org/org-layout';
 import { useOrgAuth } from '@/contexts/org-auth-context';
 import { Card, CardContent } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
-import { Loader2, Building2, MapPin, ExternalLink, ChevronRight } from 'lucide-react';
+import { Loader2, Building2, MapPin, ExternalLink, ChevronRight, AlertTriangle, RefreshCcw } from 'lucide-react';
 
 const API = import.meta.env.BASE_URL.replace(/\/$/, '');
 
@@ -22,13 +22,37 @@ interface OrgProperty {
   mapLink: string | null;
   accessInstructions: string | null;
   isActive: boolean | null;
+  openMaintenanceCount: number;
+  urgentMaintenanceCount: number;
+  operations: {
+    status: string;
+    statusLabel: string;
+    occupancy: string;
+    serviceWindow: string | null;
+    nextArrivalDate: string | null;
+    nextDepartureDate: string | null;
+    lastUpdatedAt: string | null;
+    isStale: boolean;
+    source: string;
+  } | null;
 }
+
+const STATUS_STYLES: Record<string, string> = {
+  guest_in_house: 'bg-purple-100 text-purple-800 border-purple-200',
+  check_in_today: 'bg-blue-100 text-blue-800 border-blue-200',
+  check_out_today: 'bg-orange-100 text-orange-800 border-orange-200',
+  turnover_today: 'bg-red-100 text-red-800 border-red-200',
+  vacant: 'bg-emerald-100 text-emerald-800 border-emerald-200',
+  blocked: 'bg-gray-100 text-gray-700 border-gray-200',
+  unknown: 'bg-amber-100 text-amber-800 border-amber-200',
+};
 
 export default function OrgPropertiesPage() {
   const { token } = useOrgAuth();
   const [properties, setProperties] = useState<OrgProperty[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [statusFilter, setStatusFilter] = useState('all');
 
   const authHeaders = { Authorization: `Bearer ${token}` };
 
@@ -46,6 +70,10 @@ export default function OrgPropertiesPage() {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [token]);
 
+  const visibleProperties = statusFilter === 'all'
+    ? properties
+    : properties.filter(property => property.operations?.status === statusFilter);
+
   return (
     <OrgLayout title="Properties">
       <div className="container mx-auto px-4 sm:px-6 max-w-3xl py-6">
@@ -54,6 +82,23 @@ export default function OrgPropertiesPage() {
           <p className="text-sm text-muted-foreground mt-0.5">
             Properties linked to your service requests
           </p>
+          {properties.length > 0 && (
+            <select
+              className="mt-3 h-10 w-full sm:w-auto rounded-md border bg-background px-3 text-sm"
+              value={statusFilter}
+              onChange={event => setStatusFilter(event.target.value)}
+              aria-label="Filter properties by operational status"
+            >
+              <option value="all">All operational statuses</option>
+              <option value="guest_in_house">Guest In House</option>
+              <option value="check_in_today">Check-in Today</option>
+              <option value="check_out_today">Check-out Today</option>
+              <option value="turnover_today">Checkout & New Check-in Today</option>
+              <option value="vacant">Vacant</option>
+              <option value="blocked">Blocked</option>
+              <option value="unknown">Not linked</option>
+            </select>
+          )}
         </div>
 
         {loading ? (
@@ -75,9 +120,15 @@ export default function OrgPropertiesPage() {
               </Link>
             </CardContent>
           </Card>
+        ) : visibleProperties.length === 0 ? (
+          <Card className="border-dashed">
+            <CardContent className="py-10 text-center text-sm text-muted-foreground">
+              No properties match this operational status.
+            </CardContent>
+          </Card>
         ) : (
           <div className="space-y-3">
-            {properties.map(p => (
+            {visibleProperties.map(p => (
               <Card key={p.id} className="overflow-hidden">
                 <CardContent className="p-4">
                   <div className="flex items-start justify-between gap-3">
@@ -88,6 +139,11 @@ export default function OrgPropertiesPage() {
                         {p.isActive === false && (
                           <span className="text-[10px] px-1.5 py-0.5 bg-gray-100 text-gray-500 rounded-full font-medium">
                             Inactive
+                          </span>
+                        )}
+                        {p.operations && (
+                          <span className={`text-[10px] px-2 py-0.5 rounded-full border font-semibold ${STATUS_STYLES[p.operations.status] ?? STATUS_STYLES.unknown}`}>
+                            {p.operations.statusLabel}
                           </span>
                         )}
                       </div>
@@ -112,6 +168,20 @@ export default function OrgPropertiesPage() {
                           View on map
                         </a>
                       )}
+
+                      <div className="flex items-center gap-2 mt-3 flex-wrap">
+                        {p.openMaintenanceCount > 0 && (
+                          <span className="text-[11px] rounded-full bg-blue-50 text-blue-700 px-2 py-1 font-medium">
+                            {p.openMaintenanceCount} open maintenance
+                          </span>
+                        )}
+                        {p.urgentMaintenanceCount > 0 && (
+                          <span className="text-[11px] rounded-full bg-red-50 text-red-700 px-2 py-1 font-semibold flex items-center gap-1">
+                            <AlertTriangle className="h-3 w-3" />
+                            {p.urgentMaintenanceCount} urgent
+                          </span>
+                        )}
+                      </div>
                     </div>
 
                     {/* Link to requests filtered by property name */}
@@ -127,6 +197,23 @@ export default function OrgPropertiesPage() {
                     <div className="mt-3 pt-3 border-t">
                       <p className="text-xs font-medium text-muted-foreground mb-1">Access instructions</p>
                       <p className="text-xs text-foreground/80 whitespace-pre-wrap">{p.accessInstructions}</p>
+                    </div>
+                  )}
+                  {p.operations && (
+                    <div className="mt-3 pt-3 border-t space-y-1.5">
+                      {p.operations.serviceWindow && (
+                        <p className="text-xs text-foreground">{p.operations.serviceWindow}</p>
+                      )}
+                      <div className="flex flex-wrap gap-x-4 gap-y-1 text-[11px] text-muted-foreground">
+                        {p.operations.nextArrivalDate && <span>Next arrival: {p.operations.nextArrivalDate}</span>}
+                        {p.operations.nextDepartureDate && <span>Next departure: {p.operations.nextDepartureDate}</span>}
+                      </div>
+                      {p.operations.isStale && (
+                        <p className="text-[11px] text-amber-700 flex items-center gap-1">
+                          <RefreshCcw className="h-3 w-3" />
+                          Reservation context may be out of date. Hasi is using the last successful sync.
+                        </p>
+                      )}
                     </div>
                   )}
                 </CardContent>

@@ -33,6 +33,7 @@ import {
   providerProfilesTable,
   directInvoicesTable,
   directInvoiceJobsTable,
+  directOperationalSnapshotsTable,
 } from "@workspace/db";
 import { ObjectStorageService } from "../lib/objectStorage";
 import {
@@ -255,11 +256,16 @@ router.get("/invoice/:token", async (req, res) => {
       luchaPropertyId: directAssignmentsTable.luchaPropertyId,
       assignmentProofToken: directProofTokensTable.token,
       assignmentProofRevokedAt: directProofTokensTable.revokedAt,
+      operationalStatusLabel: directOperationalSnapshotsTable.statusLabel,
+      operationalOccupancy: directOperationalSnapshotsTable.occupancy,
+      operationalServiceWindow: directOperationalSnapshotsTable.serviceWindow,
+      operationalCapturedAt: directOperationalSnapshotsTable.capturedAt,
     })
     .from(directInvoiceJobsTable)
     .innerJoin(directAssignmentsTable, eq(directInvoiceJobsTable.assignmentId, directAssignmentsTable.id))
     .leftJoin(providerProfilesTable, eq(directAssignmentsTable.assignedProviderId, providerProfilesTable.id))
     .leftJoin(directProofTokensTable, eq(directProofTokensTable.assignmentId, directAssignmentsTable.id))
+    .leftJoin(directOperationalSnapshotsTable, eq(directOperationalSnapshotsTable.assignmentId, directAssignmentsTable.id))
     .where(eq(directInvoiceJobsTable.invoiceId, tokenRow.invoiceId))
     .orderBy(directInvoiceJobsTable.createdAt);
   const activeProviders = jobs.some(job => !!job.luchaPropertyId)
@@ -286,6 +292,12 @@ router.get("/invoice/:token", async (req, res) => {
       serviceDate: job.completionDate ?? null,
       providerName: job.providerName ?? null,
       providerCompanyName: job.providerCompanyName?.trim() || job.providerName || null,
+      operationalSnapshot: job.operationalStatusLabel ? {
+        statusLabel: job.operationalStatusLabel,
+        occupancy: job.operationalOccupancy,
+        serviceWindow: job.operationalServiceWindow,
+        capturedAt: job.operationalCapturedAt,
+      } : null,
       proofUrl: activeToken ? `/proof/${activeToken}` : null,
       beforePhotos: activeToken ? proofMedia(activeToken, "before", before.length) : [],
       afterPhotos: activeToken ? proofMedia(activeToken, "after", after.length) : [],
@@ -388,6 +400,14 @@ router.get("/:token", async (req, res) => {
     .limit(1);
 
   if (!row) { res.status(404).json({ error: "Proof not found" }); return; }
+  const [operationalSnapshot] = await db.select({
+    statusLabel: directOperationalSnapshotsTable.statusLabel,
+    occupancy: directOperationalSnapshotsTable.occupancy,
+    serviceWindow: directOperationalSnapshotsTable.serviceWindow,
+    capturedAt: directOperationalSnapshotsTable.capturedAt,
+  }).from(directOperationalSnapshotsTable)
+    .where(eq(directOperationalSnapshotsTable.assignmentId, assignmentId))
+    .limit(1);
   const activeProviders = accessAssignment.luchaPropertyId
     ? await getActiveLuchaProviders(row.clientOrgId)
     : [];
@@ -447,6 +467,7 @@ router.get("/:token", async (req, res) => {
     providerName: row.providerDisplayName ?? null,
     providerCompanyName: row.providerCompanyName?.trim() || row.providerDisplayName || null,
     activeProviders,
+    operationalSnapshot: operationalSnapshot ?? null,
     pdfProxyUrl: hasPdf ? `/api/proof/${enc(token)}/pdf` : null,
     beforePhotos,
     afterPhotos,

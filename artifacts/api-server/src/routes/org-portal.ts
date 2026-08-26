@@ -58,6 +58,7 @@ import { logAudit } from "../lib/audit";
 import { logger } from "../lib/logger";
 import { ObjectStorageService, ObjectNotFoundError } from "../lib/objectStorage";
 import { notifyAdmin } from "../lib/notify";
+import { getOperationalContexts, guestInHouseAuthorizationAction } from "../lib/hostfully";
 
 const router = Router();
 
@@ -750,6 +751,52 @@ router.post("/assignments", requireOrgAuth(), async (req, res) => {
   res.status(201).json(toOrgSafeAssignment(assignment));
 });
 
+router.post("/assignments/:id/authorize-guest-work", requireOrgAuth("manager"), async (req, res) => {
+  const auth = (req as unknown as AuthenticatedRequest).auth;
+  const [assignment] = await db.select({
+    id: directAssignmentsTable.id,
+    luchaPropertyId: directAssignmentsTable.luchaPropertyId,
+  }).from(directAssignmentsTable)
+    .where(and(
+      eq(directAssignmentsTable.id, String(req.params.id)),
+      eq(directAssignmentsTable.clientOrgId, auth.orgId!),
+    ))
+    .limit(1);
+  if (!assignment) { res.status(404).json({ error: "Assignment not found" }); return; }
+  if (!assignment.luchaPropertyId) {
+    res.status(409).json({ error: "This request is not linked to an operational property" });
+    return;
+  }
+  const context = (await getOperationalContexts([assignment.luchaPropertyId])).get(assignment.luchaPropertyId);
+  if (context?.occupancy !== "occupied") {
+    res.status(409).json({ error: "Guest-in-house authorization is not currently required" });
+    return;
+  }
+  if (!context.contextVersion) {
+    res.status(409).json({ error: "The current guest stay could not be identified" });
+    return;
+  }
+  const authorizationAction = guestInHouseAuthorizationAction(context.contextVersion);
+  const [existing] = await db.select({ id: directAssignmentAuditTable.id })
+    .from(directAssignmentAuditTable)
+    .where(and(
+      eq(directAssignmentAuditTable.assignmentId, assignment.id),
+      eq(directAssignmentAuditTable.action, authorizationAction),
+    ))
+    .limit(1);
+  if (!existing) {
+    await db.insert(directAssignmentAuditTable).values({
+      id: generateId(),
+      assignmentId: assignment.id,
+      actor: auth.email,
+      actorRole: "org_user",
+      action: authorizationAction,
+      description: "Organization user authorized work while a guest is in the property",
+    });
+  }
+  res.json({ ok: true, authorized: true });
+});
+
 // ─── GET /api/org/assignments/:id ─────────────────────────────────────────────
 // Org-scoped detail view. Returns org-safe fields only.
 // Accessing another org's assignment by manipulating :id returns 404.
@@ -820,6 +867,19 @@ router.get("/assignments/:id", requireOrgAuth(), async (req, res) => {
   const proofPageUrl = (proofTokenRow && !proofTokenRow.revokedAt)
     ? `${process.env.PUBLIC_APP_URL ?? "https://hasiaruba.com"}/proof/${proofTokenRow.token}`
     : null;
+  const operations = row.assignment.luchaPropertyId
+    ? (await getOperationalContexts([row.assignment.luchaPropertyId])).get(row.assignment.luchaPropertyId) ?? null
+    : null;
+  const authorizationAction = operations?.contextVersion
+    ? guestInHouseAuthorizationAction(operations.contextVersion)
+    : null;
+  const [guestAuthorization] = await db.select({ id: directAssignmentAuditTable.id })
+    .from(directAssignmentAuditTable)
+    .where(and(
+      eq(directAssignmentAuditTable.assignmentId, row.assignment.id),
+      eq(directAssignmentAuditTable.action, authorizationAction ?? "__no_current_guest_context__"),
+    ))
+    .limit(1);
 
   res.json({
     ...toOrgSafeAssignment(row.assignment, row.directCategoryName ?? row.legacyCategoryName ?? null),
@@ -832,6 +892,8 @@ router.get("/assignments/:id", requireOrgAuth(), async (req, res) => {
         }
       : null,
     proofPageUrl,
+    operations,
+    guestInHouseAuthorized: Boolean(guestAuthorization),
   });
 });
 
@@ -1081,7 +1143,36 @@ router.get("/properties", requireOrgAuth(), async (req, res) => {
     .where(eq(luchaPropertiesTable.isActive, true))
     .orderBy(luchaPropertiesTable.name);
 
-  res.json(properties);
+  const propertyIds = properties.map((property) => property.id);
+  const contexts = await getOperationalContexts(propertyIds);
+  const assignments: Array<{
+    luchaPropertyId: string | null;
+    status: string;
+    priority: string | null;
+  }> = propertyIds.length > 0
+    ? await db.select({
+        luchaPropertyId: directAssignmentsTable.luchaPropertyId,
+        status: directAssignmentsTable.status,
+        priority: directAssignmentsTable.priority,
+      })
+        .from(directAssignmentsTable)
+        .where(and(
+          eq(directAssignmentsTable.clientOrgId, auth.orgId!),
+          inArray(directAssignmentsTable.luchaPropertyId, propertyIds),
+        ))
+    : [];
+  const closedStatuses = new Set(["admin_approved", "ready_for_invoice", "invoiced", "completed", "cancelled"]);
+
+  res.json(properties.map((property) => {
+    const propertyAssignments = assignments.filter((assignment) => assignment.luchaPropertyId === property.id);
+    return {
+      ...property,
+      operations: contexts.get(property.id) ?? null,
+      openMaintenanceCount: propertyAssignments.filter((assignment) => !closedStatuses.has(assignment.status)).length,
+      urgentMaintenanceCount: propertyAssignments.filter((assignment) =>
+        !closedStatuses.has(assignment.status) && assignment.priority === "urgent").length,
+    };
+  }));
 });
 
 // ─── GET /api/org/notifications ───────────────────────────────────────────────

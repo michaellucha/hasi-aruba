@@ -943,6 +943,121 @@ async function runSchemaMigrations(): Promise<void> {
       ADD COLUMN IF NOT EXISTS purpose text
   `);
   logger.info("Schema migration applied: upload token issuer and purpose binding");
+
+  // Migration: Hostfully operational context. Hostfully records are additive
+  // snapshots; no existing Lucha property or assignment is recreated/removed.
+  await db.execute(sql`
+    CREATE TABLE IF NOT EXISTS hostfully_integration (
+      id text PRIMARY KEY DEFAULT 'singleton',
+      agency_uid text,
+      api_base_url text NOT NULL DEFAULT 'https://sandbox-api.hostfully.com',
+      sync_status text NOT NULL DEFAULT 'not_configured',
+      last_sync_started_at timestamptz,
+      last_sync_completed_at timestamptz,
+      last_successful_sync_at timestamptz,
+      last_sync_error text,
+      last_sync_error_code text,
+      last_webhook_at timestamptz,
+      webhook_status text NOT NULL DEFAULT 'not_configured',
+      updated_at timestamptz NOT NULL DEFAULT now()
+    )
+  `);
+  await db.execute(sql`
+    CREATE TABLE IF NOT EXISTS hostfully_properties (
+      id text PRIMARY KEY,
+      property_uid text NOT NULL UNIQUE,
+      name text NOT NULL,
+      address text,
+      city text,
+      country text,
+      timezone text NOT NULL DEFAULT 'America/Aruba',
+      is_active boolean NOT NULL DEFAULT true,
+      raw_json jsonb NOT NULL DEFAULT '{}'::jsonb,
+      first_seen_at timestamptz NOT NULL DEFAULT now(),
+      last_seen_at timestamptz NOT NULL DEFAULT now(),
+      updated_at timestamptz NOT NULL DEFAULT now()
+    )
+  `);
+  await db.execute(sql`
+    CREATE TABLE IF NOT EXISTS hostfully_reservations (
+      id text PRIMARY KEY,
+      reservation_uid text NOT NULL UNIQUE,
+      property_uid text NOT NULL,
+      status text NOT NULL DEFAULT 'unknown',
+      arrival_at timestamptz,
+      departure_at timestamptz,
+      arrival_date text,
+      departure_date text,
+      is_blocked boolean NOT NULL DEFAULT false,
+      guest_count integer,
+      raw_json jsonb NOT NULL DEFAULT '{}'::jsonb,
+      first_seen_at timestamptz NOT NULL DEFAULT now(),
+      last_seen_at timestamptz NOT NULL DEFAULT now(),
+      updated_at timestamptz NOT NULL DEFAULT now()
+    )
+  `);
+  await db.execute(sql`
+    CREATE INDEX IF NOT EXISTS hostfully_reservations_property_uid_idx
+    ON hostfully_reservations(property_uid)
+  `);
+  await db.execute(sql`
+    CREATE TABLE IF NOT EXISTS hostfully_property_links (
+      id text PRIMARY KEY,
+      lucha_property_id text NOT NULL UNIQUE REFERENCES lucha_properties(id) ON DELETE CASCADE,
+      hostfully_property_uid text NOT NULL UNIQUE REFERENCES hostfully_properties(property_uid) ON DELETE CASCADE,
+      match_source text NOT NULL DEFAULT 'manual',
+      confidence real NOT NULL DEFAULT 1,
+      matched_by text,
+      matched_at timestamptz NOT NULL DEFAULT now(),
+      updated_at timestamptz NOT NULL DEFAULT now()
+    )
+  `);
+  await db.execute(sql`
+    CREATE TABLE IF NOT EXISTS hostfully_webhook_events (
+      id text PRIMARY KEY,
+      event_id text NOT NULL UNIQUE,
+      event_type text NOT NULL,
+      property_uid text,
+      reservation_uid text,
+      payload_json jsonb NOT NULL DEFAULT '{}'::jsonb,
+      status text NOT NULL DEFAULT 'received',
+      error text,
+      received_at timestamptz NOT NULL DEFAULT now(),
+      processed_at timestamptz
+    )
+  `);
+  await db.execute(sql`
+    CREATE TABLE IF NOT EXISTS direct_operational_snapshots (
+      id text PRIMARY KEY,
+      assignment_id text NOT NULL UNIQUE REFERENCES direct_assignments(id) ON DELETE CASCADE,
+      provider_id text REFERENCES provider_profiles(id) ON DELETE SET NULL,
+      status text NOT NULL,
+      status_label text NOT NULL,
+      occupancy text NOT NULL,
+      service_window text,
+      source_updated_at timestamptz,
+      context_json jsonb NOT NULL DEFAULT '{}'::jsonb,
+      captured_at timestamptz NOT NULL DEFAULT now()
+    )
+  `);
+  await db.execute(sql`
+    CREATE TABLE IF NOT EXISTS direct_conduct_acknowledgments (
+      id text PRIMARY KEY,
+      assignment_id text NOT NULL REFERENCES direct_assignments(id) ON DELETE CASCADE,
+      provider_id text NOT NULL REFERENCES provider_profiles(id) ON DELETE CASCADE,
+      protocol_version text NOT NULL,
+      context_version text NOT NULL DEFAULT '',
+      acknowledged_at timestamptz NOT NULL DEFAULT now()
+    )
+  `);
+  await db.execute(sql`
+    ALTER TABLE direct_conduct_acknowledgments
+    ADD COLUMN IF NOT EXISTS context_version text NOT NULL DEFAULT ''
+  `);
+  await db.execute(sql`
+    CREATE UNIQUE INDEX IF NOT EXISTS direct_conduct_ack_assignment_provider_idx
+    ON direct_conduct_acknowledgments(assignment_id, provider_id)
+  `);
 }
 
 const SALT = process.env.PASSWORD_SALT ?? "hasi-aruba-salt";

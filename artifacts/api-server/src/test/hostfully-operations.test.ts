@@ -1,0 +1,142 @@
+import { createHmac } from "crypto";
+import { describe, expect, it } from "vitest";
+import {
+  calculateOperationalStatus,
+  isHostfullyPropertyCurrentGeneration,
+  webhookEventId,
+  type HostfullyReservationInput,
+} from "../lib/hostfully";
+import { validHostfullySignature } from "../routes/hostfully-webhook";
+
+const now = new Date("2026-08-26T16:00:00.000Z");
+const lastUpdatedAt = new Date("2026-08-26T15:55:00.000Z");
+
+function reservation(
+  arrivalDate: string,
+  departureDate: string,
+  overrides: Partial<HostfullyReservationInput> = {},
+): HostfullyReservationInput {
+  return {
+    status: "BOOKED",
+    arrivalDate,
+    departureDate,
+    isBlocked: false,
+    ...overrides,
+  };
+}
+
+describe("Hostfully operational status", () => {
+  it("uses the approved Guest In House wording without exposing guest data", () => {
+    const result = calculateOperationalStatus(
+      [reservation("2026-08-24", "2026-08-28")],
+      { now, lastUpdatedAt },
+    );
+    expect(result).toMatchObject({
+      status: "guest_in_house",
+      statusLabel: "Guest In House",
+      occupancy: "occupied",
+      guestInHouse: true,
+      isStale: false,
+    });
+    expect(result.contextVersion).toMatch(/^[a-f0-9]{64}$/);
+    expect(JSON.stringify(result)).not.toMatch(/guestName|email|phone|amount/i);
+  });
+
+  it("gives same-day turnover priority over separate arrival/departure labels", () => {
+    const result = calculateOperationalStatus([
+      reservation("2026-08-22", "2026-08-26"),
+      reservation("2026-08-26", "2026-08-30"),
+    ], { now, lastUpdatedAt });
+    expect(result.status).toBe("turnover_today");
+    expect(result.statusLabel).toBe("Checkout & New Check-in Today");
+    expect(result.sameDayTurnover).toBe(true);
+    expect(result.contextVersion).toMatch(/^[a-f0-9]{64}$/);
+  });
+
+  it.each([
+    [[reservation("2026-08-26", "2026-08-30")], "check_in_today", "Check-in Today"],
+    [[reservation("2026-08-22", "2026-08-26")], "check_out_today", "Check-out Today"],
+    [[], "vacant", "Vacant"],
+    [[reservation("2026-08-24", "2026-08-28", { status: "BLOCKED", isBlocked: true })], "blocked", "Blocked"],
+  ] as const)("calculates %s as %s", (input, status, label) => {
+    const result = calculateOperationalStatus([...input], { now, lastUpdatedAt });
+    expect(result.status).toBe(status);
+    expect(result.statusLabel).toBe(label);
+  });
+
+  it("ignores cancelled stays and marks old cached data stale", () => {
+    const result = calculateOperationalStatus([
+      reservation("2026-08-24", "2026-08-28", { status: "CANCELLED" }),
+    ], {
+      now,
+      lastUpdatedAt: new Date("2026-08-25T00:00:00.000Z"),
+    });
+    expect(result.status).toBe("vacant");
+    expect(result.isStale).toBe(true);
+  });
+
+  it("uses exact check-in and check-out instants for live Aruba occupancy", () => {
+    const beforeCheckIn = calculateOperationalStatus([
+      reservation("2026-08-26", "2026-08-28", {
+        arrivalAt: new Date("2026-08-26T18:00:00.000Z"),
+        departureAt: new Date("2026-08-28T15:00:00.000Z"),
+      }),
+    ], { now, lastUpdatedAt, timezone: "America/Aruba" });
+    expect(beforeCheckIn.status).toBe("check_in_today");
+    expect(beforeCheckIn.occupancy).toBe("vacant");
+
+    const beforeCheckOut = calculateOperationalStatus([
+      reservation("2026-08-24", "2026-08-26", {
+        arrivalAt: new Date("2026-08-24T19:00:00.000Z"),
+        departureAt: new Date("2026-08-26T18:00:00.000Z"),
+      }),
+    ], { now, lastUpdatedAt, timezone: "America/Aruba" });
+    expect(beforeCheckOut.status).toBe("check_out_today");
+    expect(beforeCheckOut.occupancy).toBe("occupied");
+  });
+
+  it("fails closed for date-only arrival and departure boundaries", () => {
+    const checkIn = calculateOperationalStatus(
+      [reservation("2026-08-26", "2026-08-28")],
+      { now, lastUpdatedAt, timezone: "America/Aruba" },
+    );
+    const checkOut = calculateOperationalStatus(
+      [reservation("2026-08-24", "2026-08-26")],
+      { now, lastUpdatedAt, timezone: "America/Aruba" },
+    );
+    expect(checkIn.occupancy).toBe("occupied");
+    expect(checkOut.occupancy).toBe("occupied");
+  });
+});
+
+describe("Hostfully webhook idempotency", () => {
+  it("uses a provider event id when supplied and a deterministic payload hash otherwise", () => {
+    const payload = {
+      event_type: "BOOKING_UPDATED",
+      property_uid: "property-1",
+      lead_uid: "lead-1",
+    };
+    expect(webhookEventId(payload, "event-123")).toBe("event-123");
+    expect(webhookEventId(payload)).toBe(webhookEventId({ ...payload }));
+    expect(webhookEventId(payload)).toMatch(/^[a-f0-9]{64}$/);
+  });
+
+  it("validates the exact raw request bytes rather than reconstructed JSON", () => {
+    const secret = "test-webhook-secret";
+    const raw = Buffer.from('{"event_type":"BOOKING_UPDATED","property_uid":"property-1"}');
+    const signature = createHmac("sha256", secret).update(raw).digest("hex");
+    expect(validHostfullySignature(secret, raw, signature)).toBe(true);
+    expect(validHostfullySignature(secret, Buffer.from('{ "event_type": "BOOKING_UPDATED", "property_uid": "property-1" }'), signature)).toBe(false);
+    expect(validHostfullySignature(secret, raw, "not-a-signature")).toBe(false);
+  });
+});
+
+describe("Hostfully generation freshness", () => {
+  it("marks a linked property omitted from a later successful generation unavailable immediately", () => {
+    const priorPresence = new Date("2026-08-26T15:00:00.000Z");
+    const laterSuccessfulSync = new Date("2026-08-26T16:00:00.000Z");
+    expect(isHostfullyPropertyCurrentGeneration(true, priorPresence, laterSuccessfulSync)).toBe(false);
+    expect(isHostfullyPropertyCurrentGeneration(false, laterSuccessfulSync, laterSuccessfulSync)).toBe(false);
+    expect(isHostfullyPropertyCurrentGeneration(true, laterSuccessfulSync, laterSuccessfulSync)).toBe(true);
+  });
+});

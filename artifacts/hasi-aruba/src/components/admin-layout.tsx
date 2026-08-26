@@ -22,6 +22,7 @@ import {
   Menu,
   Handshake,
   Flag,
+  Cloud,
 } from 'lucide-react';
 import { NotificationBell } from '@/components/notification-bell';
 import { PageHead } from '@/components/PageHead';
@@ -98,6 +99,7 @@ export function AdminLayout({ children }: AdminLayoutProps) {
         { name: t('admin.directOrgs'),      href: '/admin/direct/client-orgs',      icon: Users           },
         { name: t('admin.directInvoices'),  href: '/admin/direct/invoices',         icon: Receipt         },
         { name: 'Lucha Properties',         href: '/admin/properties/lucha',        icon: MapPin          },
+        { name: 'Hostfully',                 href: '/admin/hostfully',                icon: Cloud           },
       ],
     },
     {

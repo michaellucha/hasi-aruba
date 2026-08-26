@@ -4,7 +4,7 @@
  * Additional guard: requires hasDirectApproved = true on the provider profile.
  */
 import { Router } from "express";
-import { db, directAssignmentsTable, directAssignmentInvitesTable, directAssignmentAuditTable, directAssignmentMediaTable, directClientOrganizationsTable, directClientOrgProvidersTable, providerProfilesTable, directEligibleJobsTable, directInvoicesTable, directInvoiceJobsTable, invoiceSequenceTable, directAssignmentSequenceTable, providerInvoiceTemplatesTable, mediaUploadTokensTable, directLabourPriceRequestsTable, serviceCategoriesTable, directCategoriesTable, arubaAreasTable, directJobReceiptsTable, orgAccountsTable, directProofTokensTable, directInvoiceProofTokensTable, luchaPropertiesTable, jobConversationsTable, jobConversationParticipantsTable } from "@workspace/db";
+import { db, directAssignmentsTable, directAssignmentInvitesTable, directAssignmentAuditTable, directAssignmentMediaTable, directClientOrganizationsTable, directClientOrgProvidersTable, providerProfilesTable, directEligibleJobsTable, directInvoicesTable, directInvoiceJobsTable, invoiceSequenceTable, directAssignmentSequenceTable, providerInvoiceTemplatesTable, mediaUploadTokensTable, directLabourPriceRequestsTable, serviceCategoriesTable, directCategoriesTable, arubaAreasTable, directJobReceiptsTable, orgAccountsTable, directProofTokensTable, directInvoiceProofTokensTable, luchaPropertiesTable, jobConversationsTable, jobConversationParticipantsTable, directConductAcknowledgmentsTable, directOperationalSnapshotsTable } from "@workspace/db";
 import { randomBytes } from "crypto";
 import { eq, desc, and, isNull, inArray, sql, or, ne, gte, lt, lte, notInArray, ilike } from "drizzle-orm";
 import { requireAuth, type AuthenticatedRequest } from "../lib/auth";
@@ -37,6 +37,9 @@ import {
   isValidDirectInvoiceDateRange,
   sumDirectInvoiceFinancials,
 } from "../lib/directInvoiceReconciliation";
+import { getOperationalContexts, guestInHouseAuthorizationAction } from "../lib/hostfully";
+
+const GUEST_CONDUCT_PROTOCOL_VERSION = "guest-in-house-v1";
 
 const router = Router();
 
@@ -751,6 +754,32 @@ router.get("/assignments/:id", async (req, res) => {
     }
   }
 
+  const operationalContext = isAssigned && a.luchaPropertyId
+    ? (await getOperationalContexts([a.luchaPropertyId])).get(a.luchaPropertyId) ?? null
+    : null;
+  const authorizationAction = operationalContext?.contextVersion
+    ? guestInHouseAuthorizationAction(operationalContext.contextVersion)
+    : "__no_current_guest_context__";
+  const [[conductAcknowledgment], [guestAuthorization]] = isAssigned
+    ? await Promise.all([
+        db.select({ acknowledgedAt: directConductAcknowledgmentsTable.acknowledgedAt })
+          .from(directConductAcknowledgmentsTable)
+          .where(and(
+            eq(directConductAcknowledgmentsTable.assignmentId, a.id),
+            eq(directConductAcknowledgmentsTable.providerId, pid),
+            eq(directConductAcknowledgmentsTable.contextVersion, operationalContext?.contextVersion ?? ""),
+          ))
+          .limit(1),
+        db.select({ id: directAssignmentAuditTable.id })
+          .from(directAssignmentAuditTable)
+          .where(and(
+            eq(directAssignmentAuditTable.assignmentId, a.id),
+            eq(directAssignmentAuditTable.action, authorizationAction),
+          ))
+          .limit(1),
+      ])
+    : [[], []];
+
   res.json({
     inviteId: row.invite.id,
     inviteStatus: row.invite.status,
@@ -797,9 +826,66 @@ router.get("/assignments/:id", async (req, res) => {
     activePriceChangeRequest: showWorkflowData ? activePriceChangeRequest : null,
     // Proof page — null until invoice is finalized
     proofPageUrl: showWorkflowData ? proofPageUrl : null,
+    operations: showWorkflowData ? operationalContext : null,
+    guestConductProtocolVersion: operationalContext?.occupancy === "occupied"
+      ? GUEST_CONDUCT_PROTOCOL_VERSION
+      : null,
+    guestConductAcknowledgedAt: conductAcknowledgment?.acknowledgedAt ?? null,
+    guestInHouseAuthorized: Boolean(guestAuthorization),
     createdAt: a.createdAt,
     updatedAt: a.updatedAt,
   });
+});
+
+// ─── Guest-in-house professional conduct acknowledgment ──────────────────────
+
+router.post("/assignments/:id/conduct-acknowledgment", async (req, res) => {
+  const pid = providerId(req as unknown as AuthenticatedRequest);
+  const row = await getInviteAndAssignment(req.params.id, pid);
+  if (!row) { res.status(404).json({ error: "Not found" }); return; }
+  if (row.assignment.assignedProviderId !== pid || row.invite.status !== "accepted") {
+    res.status(403).json({ error: "Only the assigned provider may acknowledge these rules" });
+    return;
+  }
+  if (!row.assignment.luchaPropertyId) {
+    res.status(409).json({ error: "This assignment has no linked operational property" });
+    return;
+  }
+  const context = (await getOperationalContexts([row.assignment.luchaPropertyId]))
+    .get(row.assignment.luchaPropertyId);
+  if (!context || context.occupancy !== "occupied") {
+    res.status(409).json({ error: "Guest-in-house conduct acknowledgment is not currently required" });
+    return;
+  }
+  if (!context.contextVersion) {
+    res.status(409).json({ error: "The current guest stay could not be identified" });
+    return;
+  }
+  const now = new Date();
+  await db.insert(directConductAcknowledgmentsTable).values({
+    id: generateId(),
+    assignmentId: row.assignment.id,
+    providerId: pid,
+    protocolVersion: GUEST_CONDUCT_PROTOCOL_VERSION,
+    contextVersion: context.contextVersion,
+    acknowledgedAt: now,
+  }).onConflictDoUpdate({
+    target: [directConductAcknowledgmentsTable.assignmentId, directConductAcknowledgmentsTable.providerId],
+    set: {
+      protocolVersion: GUEST_CONDUCT_PROTOCOL_VERSION,
+      contextVersion: context.contextVersion,
+      acknowledgedAt: now,
+    },
+  });
+  await db.insert(directAssignmentAuditTable).values({
+    id: generateId(),
+    assignmentId: row.assignment.id,
+    actor: pid,
+    actorRole: "provider",
+    action: "guest_conduct_acknowledged",
+    description: `Provider acknowledged ${GUEST_CONDUCT_PROTOCOL_VERSION}`,
+  });
+  res.json({ ok: true, protocolVersion: GUEST_CONDUCT_PROTOCOL_VERSION, acknowledgedAt: now });
 });
 
 // ─── Accept assignment ────────────────────────────────────────────────────────
@@ -1036,6 +1122,49 @@ router.post("/assignments/:id/start", async (req, res) => {
     res.status(403).json({ error: "You are not the assigned provider for this assignment" }); return;
   }
 
+  const operationalContext = row.assignment.luchaPropertyId
+    ? (await getOperationalContexts([row.assignment.luchaPropertyId])).get(row.assignment.luchaPropertyId) ?? null
+    : null;
+  if (operationalContext?.source === "hostfully" && operationalContext.isStale) {
+    res.status(409).json({
+      error: "Current Hostfully occupancy could not be verified. Wait for a successful sync or contact an administrator before starting.",
+    });
+    return;
+  }
+  if (operationalContext?.occupancy === "occupied") {
+    if (!operationalContext.contextVersion) {
+      res.status(409).json({ error: "The current guest stay could not be identified" });
+      return;
+    }
+    const authorizationAction = guestInHouseAuthorizationAction(operationalContext.contextVersion);
+    const [[acknowledgment], [authorization]] = await Promise.all([
+      db.select({ id: directConductAcknowledgmentsTable.id })
+        .from(directConductAcknowledgmentsTable)
+        .where(and(
+          eq(directConductAcknowledgmentsTable.assignmentId, row.assignment.id),
+          eq(directConductAcknowledgmentsTable.providerId, pid),
+          eq(directConductAcknowledgmentsTable.protocolVersion, GUEST_CONDUCT_PROTOCOL_VERSION),
+          eq(directConductAcknowledgmentsTable.contextVersion, operationalContext.contextVersion),
+        ))
+        .limit(1),
+      db.select({ id: directAssignmentAuditTable.id })
+        .from(directAssignmentAuditTable)
+        .where(and(
+          eq(directAssignmentAuditTable.assignmentId, row.assignment.id),
+          eq(directAssignmentAuditTable.action, authorizationAction),
+        ))
+        .limit(1),
+    ]);
+    if (!authorization) {
+      res.status(409).json({ error: "Organizer or admin authorization is required while a guest is in the property" });
+      return;
+    }
+    if (!acknowledgment) {
+      res.status(409).json({ error: "Acknowledge the Guest-In-House Professional Conduct rules before starting" });
+      return;
+    }
+  }
+
   const startUpdated = await db.update(directAssignmentsTable)
     .set({ status: "in_progress" })
     .where(and(
@@ -1053,6 +1182,30 @@ router.post("/assignments/:id/start", async (req, res) => {
     id: generateId(), assignmentId: req.params.id, actor: pid, actorRole: "provider",
     action: "start", description: "Provider started work on the assignment",
   });
+
+  if (operationalContext) {
+    await db.insert(directOperationalSnapshotsTable).values({
+      id: generateId(),
+      assignmentId: row.assignment.id,
+      providerId: pid,
+      status: operationalContext.status,
+      statusLabel: operationalContext.statusLabel,
+      occupancy: operationalContext.occupancy,
+      serviceWindow: operationalContext.serviceWindow,
+      sourceUpdatedAt: operationalContext.lastUpdatedAt ? new Date(operationalContext.lastUpdatedAt) : null,
+      contextJson: {
+        guestInHouse: operationalContext.guestInHouse,
+        checkInToday: operationalContext.checkInToday,
+        checkOutToday: operationalContext.checkOutToday,
+        sameDayTurnover: operationalContext.sameDayTurnover,
+        nextArrivalDate: operationalContext.nextArrivalDate,
+        nextDepartureDate: operationalContext.nextDepartureDate,
+        source: operationalContext.source,
+        isStale: operationalContext.isStale,
+        contextVersion: operationalContext.contextVersion,
+      },
+    }).onConflictDoNothing();
+  }
 
   notifyAdmin({
     eventKey: `direct:${req.params.id}:started`,

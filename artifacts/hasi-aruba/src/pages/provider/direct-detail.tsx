@@ -125,6 +125,17 @@ interface DirectAssignmentDetail {
   activePriceChangeRequest: PriceChangeRequest | null;
   // Proof page (available once invoice is finalized)
   proofPageUrl: string | null;
+  operations: {
+    status: string;
+    statusLabel: string;
+    occupancy: string;
+    serviceWindow: string | null;
+    isStale: boolean;
+    source: string;
+  } | null;
+  guestConductProtocolVersion: string | null;
+  guestConductAcknowledgedAt: string | null;
+  guestInHouseAuthorized: boolean;
 }
 
 function statusBadge(status: string) {
@@ -610,6 +621,7 @@ export default function ProviderDirectDetailPage() {
     });
   };
   const handleStart = () => doAction('start');
+  const handleConductAcknowledgment = () => doAction('conduct-acknowledgment');
 
   const handleProgressSubmit = async () => {
     if (!progressText.trim()) return;
@@ -991,14 +1003,59 @@ export default function ProviderDirectDetailPage() {
               </Card>
             )}
 
+            {data.operations && data.operations.source === 'hostfully' && (
+              <Card className={data.operations.occupancy === 'occupied' ? 'border-purple-200 bg-purple-50/60' : 'border-blue-100 bg-blue-50/40'}>
+                <CardContent className="pt-5 space-y-2">
+                  <div className="flex items-start gap-2">
+                    <Building2 className="h-4 w-4 mt-0.5 shrink-0 text-purple-700" />
+                    <div>
+                      <p className="text-sm font-semibold">{data.operations.statusLabel}</p>
+                      {data.operations.serviceWindow && (
+                        <p className="text-xs text-muted-foreground mt-1">{data.operations.serviceWindow}</p>
+                      )}
+                      {data.operations.isStale && (
+                        <p className="text-xs text-amber-700 mt-1">Reservation context is from the last successful sync.</p>
+                      )}
+                    </div>
+                  </div>
+                </CardContent>
+              </Card>
+            )}
+
             {/* ── ACTION: Accepted → Start Work ── */}
             {data.inviteStatus === 'accepted' && data.status === 'accepted' && (
               <Card className="border-green-200 bg-green-50/50">
-                <CardContent className="pt-5 space-y-2">
+                <CardContent className="pt-5 space-y-3">
                   <p className="text-sm font-medium text-green-800">
                     Assignment accepted. Ready to start work?
                   </p>
-                  <Button onClick={handleStart} disabled={actionBusy} className="bg-green-700 hover:bg-green-800 text-white">
+                  {data.operations?.occupancy === 'occupied' && (
+                    <div className="rounded-lg border border-purple-200 bg-white p-3 space-y-2 text-xs">
+                      <p className="font-semibold text-purple-900">Guest-In-House Professional Conduct</p>
+                      <ul className="list-disc pl-4 space-y-1 text-purple-900/80">
+                        <li>Confirm access timing before entering and protect guest privacy.</li>
+                        <li>Keep noise, tools, and work areas controlled.</li>
+                        <li>Do not photograph guests or personal belongings.</li>
+                        <li>Report access or safety concerns in Hasi before continuing.</li>
+                      </ul>
+                      {!data.guestInHouseAuthorized ? (
+                        <p className="font-medium text-amber-700">
+                          Waiting for organizer or admin authorization to work while the guest is present.
+                        </p>
+                      ) : !data.guestConductAcknowledgedAt ? (
+                        <Button size="sm" variant="outline" onClick={handleConductAcknowledgment} disabled={actionBusy}>
+                          I understand and will follow these rules
+                        </Button>
+                      ) : (
+                        <p className="font-medium text-emerald-700">Rules acknowledged.</p>
+                      )}
+                    </div>
+                  )}
+                  <Button
+                    onClick={handleStart}
+                    disabled={actionBusy || (data.operations?.occupancy === 'occupied' && (!data.guestInHouseAuthorized || !data.guestConductAcknowledgedAt))}
+                    className="bg-green-700 hover:bg-green-800 text-white"
+                  >
                     <Clock className="h-4 w-4 mr-1.5" />
                     {t('direct.startWork')}
                   </Button>

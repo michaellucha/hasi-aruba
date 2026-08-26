@@ -84,6 +84,7 @@ import AdminLuchaPropertiesPage from '@/pages/admin/lucha-properties';
 import AdminReportedMessagesPage from '@/pages/admin/reported-messages';
 import AdminJobChatPage from '@/pages/admin/job-chat';
 import AdminMessagesPage from '@/pages/admin/messages';
+import AdminHostfullyPage from '@/pages/admin/hostfully';
 
 // Org portal
 import OrgLoginPage from '@/pages/org/login';
@@ -418,6 +419,11 @@ function Router() {
       <Route path="/admin/property-ops/orgs/:orgId">
         <ProtectedRoute requiredRole="admin" redirectTo="/admin/login">
           <AdminPropertyOpsOrgDetailPage />
+        </ProtectedRoute>
+      </Route>
+      <Route path="/admin/hostfully">
+        <ProtectedRoute requiredRole="admin" redirectTo="/admin/login">
+          <AdminHostfullyPage />
         </ProtectedRoute>
       </Route>
       <Route path="/admin/direct/invoices/:id">

@@ -40,6 +40,14 @@ interface ProofData {
   beforePhotos: ProofMedia[];
   afterPhotos: ProofMedia[];
   videos: ProofMedia[];
+  operationalSnapshot: OperationalSnapshot | null;
+}
+
+interface OperationalSnapshot {
+  statusLabel: string;
+  occupancy: string;
+  serviceWindow: string | null;
+  capturedAt: string;
 }
 
 interface InvoiceProofJob {
@@ -54,6 +62,7 @@ interface InvoiceProofJob {
   beforePhotos: ProofMedia[];
   afterPhotos: ProofMedia[];
   videos: ProofMedia[];
+  operationalSnapshot: OperationalSnapshot | null;
 }
 
 interface InvoiceProofData {
@@ -541,6 +550,18 @@ export default function ProofPage() {
                 <span className="text-gray-700"><span className="font-medium">Completed:</span> {data.serviceDate}</span>
               </div>
             )}
+            {data.operationalSnapshot && (
+              <div className="flex items-start gap-2 text-sm">
+                <Home className="h-4 w-4 text-gray-400 shrink-0 mt-0.5" />
+                <span className="text-gray-700">
+                  <span className="font-medium">Operational context at service:</span>{' '}
+                  {data.operationalSnapshot.statusLabel}
+                  {data.operationalSnapshot.serviceWindow && (
+                    <span className="block text-xs text-gray-500 mt-0.5">{data.operationalSnapshot.serviceWindow}</span>
+                  )}
+                </span>
+              </div>
+            )}
           </div>
 
           {/* Job description */}
@@ -828,6 +849,11 @@ export function InvoiceProofPage() {
                   <h2 className="font-semibold text-gray-900">{job.title ?? 'Job completion record'}</h2>
                   <p className="mt-1 text-sm text-gray-600">{job.assignmentNumber} · {job.propertyName}</p>
                   {job.serviceDate && <p className="mt-0.5 text-xs text-gray-500">Completed {job.serviceDate}</p>}
+                  {job.operationalSnapshot && (
+                    <p className="mt-0.5 text-xs text-purple-700">
+                      Service-time context: {job.operationalSnapshot.statusLabel}
+                    </p>
+                  )}
                    {job.providerCompanyName && <p className="mt-1.5 text-xs font-medium text-slate-700">Service provider: {job.providerCompanyName}</p>}
                    {job.providerName && <p className="mt-0.5 text-xs text-slate-500">Completed by: {job.providerName}</p>}
                 </div>
