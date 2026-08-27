@@ -5,6 +5,7 @@ import {
   hostfullyPropertiesTable,
   hostfullyPropertyLinksTable,
   hostfullyReservationsTable,
+  hostfullyReviewsTable,
   luchaPropertiesTable,
 } from "@workspace/db";
 import { and, eq, inArray, notInArray, sql } from "drizzle-orm";
@@ -390,7 +391,7 @@ function extractItems(payload: unknown): JsonRecord[] {
   if (Array.isArray(payload)) return payload.filter((item): item is JsonRecord => Boolean(item && typeof item === "object"));
   if (!payload || typeof payload !== "object") return [];
   const record = payload as JsonRecord;
-  for (const key of ["data", "items", "results", "content", "properties", "leads", "reservations"]) {
+  for (const key of ["data", "items", "results", "content", "properties", "leads", "reservations", "reviews"]) {
     const value = record[key];
     if (Array.isArray(value)) return value.filter((item): item is JsonRecord => Boolean(item && typeof item === "object"));
   }
@@ -405,9 +406,11 @@ function extractItems(payload: unknown): JsonRecord[] {
 function extractNextCursor(payload: unknown): string | null {
   if (!payload || typeof payload !== "object") return null;
   const record = payload as JsonRecord;
-  const pagination = nestedRecord(record, "pagination") ?? nestedRecord(record, "page");
+  const pagination = nestedRecord(record, "_paging")
+    ?? nestedRecord(record, "pagination")
+    ?? nestedRecord(record, "page");
   return stringAt(record, "nextCursor", "_cursor", "cursorNext")
-    ?? (pagination ? stringAt(pagination, "nextCursor", "cursorNext") : null);
+    ?? (pagination ? stringAt(pagination, "_nextCursor", "nextCursor", "cursorNext") : null);
 }
 
 async function fetchAll(path: string, query: Record<string, string | undefined>): Promise<JsonRecord[]> {
@@ -485,6 +488,56 @@ export function normalizeReservation(
   };
 }
 
+const MAINTENANCE_CATEGORY_RULES: Array<{ categoryId: string; terms: RegExp }> = [
+  { categoryId: "cat-003", terms: /\b(?:air\s*condition(?:ing)?|a\/?c|ac unit|refrigerat(?:or|ion)|not cool(?:ing)?)\b/i },
+  { categoryId: "cat-001", terms: /\b(?:plumb(?:ing|er)|leak(?:ing)?|faucet|tap|toilet|drain|shower|water pressure|pipe)\b/i },
+  { categoryId: "cat-002", terms: /\b(?:electric(?:al|ian)?|power|outlet|socket|light(?:ing)?|breaker|fuse|wiring)\b/i },
+  { categoryId: "cat-012", terms: /\b(?:appliance|washer|dryer|dishwasher|oven|stove|microwave|fridge)\b/i },
+];
+const GENERAL_MAINTENANCE_TERMS = /\b(?:broken|repair|maintenance|damaged|not working|doesn'?t work|fix|mold|mould|door|window|lock|paint|ceiling|wall)\b/i;
+
+export function detectReviewMaintenance(text: string | null): {
+  maintenanceMentioned: boolean;
+  suggestedCategoryId: string | null;
+} {
+  if (!text?.trim()) return { maintenanceMentioned: false, suggestedCategoryId: null };
+  const matched = MAINTENANCE_CATEGORY_RULES.find((rule) => rule.terms.test(text));
+  return {
+    maintenanceMentioned: Boolean(matched || GENERAL_MAINTENANCE_TERMS.test(text)),
+    suggestedCategoryId: matched?.categoryId ?? (GENERAL_MAINTENANCE_TERMS.test(text) ? "cat-000" : null),
+  };
+}
+
+export function normalizeHostfullyReview(raw: JsonRecord) {
+  const property = nestedRecord(raw, "property");
+  const lead = nestedRecord(raw, "lead");
+  const uid = stringAt(raw, "uid", "reviewUid", "review_uid", "id");
+  const propertyUid = stringAt(raw, "propertyUid", "property_uid")
+    ?? (property ? stringAt(property, "uid", "propertyUid", "id") : null)
+    ?? (lead ? stringAt(lead, "propertyUid", "property_uid") : null);
+  const rating = numberAt(raw, "rating", "overallRating", "overall_rating", "score");
+  const dateValue = stringAt(raw, "reviewDate", "review_date", "date", "submittedAt", "createdAt", "updatedAt");
+  const reviewDate = parseDate(dateValue);
+  if (!uid || !propertyUid || rating === null || rating < 0 || rating > 5 || !reviewDate) return null;
+  const reviewText = stringAt(raw, "reviewText", "review_text", "content", "text", "comment", "comments", "publicReview");
+  const response = nestedRecord(raw, "reviewResponse")
+    ?? nestedRecord(raw, "response")
+    ?? nestedRecord(raw, "reply");
+  const responseText = stringAt(raw, "responseText", "response_text", "managerResponse", "replyText")
+    ?? (response ? stringAt(response, "content", "text", "comment", "response") : null);
+  const maintenance = detectReviewMaintenance(reviewText);
+  return {
+    reviewUid: uid,
+    propertyUid,
+    rating,
+    reviewDate,
+    reviewText,
+    source: stringAt(raw, "source", "channel", "platform"),
+    responseText,
+    ...maintenance,
+  };
+}
+
 async function ensureIntegrationRow(): Promise<void> {
   const config = getHostfullyRuntimeConfig();
   await db.insert(hostfullyIntegrationTable).values({
@@ -504,7 +557,7 @@ async function ensureIntegrationRow(): Promise<void> {
   });
 }
 
-export async function syncHostfully(): Promise<{ properties: number; reservations: number; autoLinked: number }> {
+export async function syncHostfully(): Promise<{ properties: number; reservations: number; reviews: number; autoLinked: number }> {
   await ensureIntegrationRow();
   const config = getHostfullyRuntimeConfig();
   if (!config.configured) {
@@ -545,6 +598,7 @@ export async function syncHostfully(): Promise<{ properties: number; reservation
     await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext('hasi-hostfully-sync'))`);
     const propertiesPath = process.env.HOSTFULLY_PROPERTIES_PATH ?? "/api/v3.3/properties";
     const leadsPath = process.env.HOSTFULLY_LEADS_PATH ?? "/api/v3.3/leads";
+    const reviewsPath = process.env.HOSTFULLY_REVIEWS_PATH ?? "/api/v3.3/reviews";
     const rawProperties = await fetchAll(propertiesPath, { agencyUid: config.agencyUid ?? undefined });
     const properties = rawProperties.map(normalizeProperty).filter((value): value is NonNullable<typeof value> => Boolean(value));
     if (rawProperties.length > 0 && properties.length === 0) {
@@ -589,6 +643,37 @@ export async function syncHostfully(): Promise<{ properties: number; reservation
         propertyUid: property.propertyUid,
         reservations,
       });
+    }
+    let reviews: Array<NonNullable<ReturnType<typeof normalizeHostfullyReview>>> = [];
+    let reviewSyncError: string | null = null;
+    try {
+      const [reviewState] = await tx.select({
+        lastReviewSyncAt: hostfullyIntegrationTable.lastReviewSyncAt,
+      }).from(hostfullyIntegrationTable)
+        .where(eq(hostfullyIntegrationTable.id, "singleton"))
+        .limit(1);
+      const updatedSince = reviewState?.lastReviewSyncAt
+        ? new Date(reviewState.lastReviewSyncAt.getTime() - 24 * 60 * 60 * 1000).toISOString()
+        : undefined;
+      const reviewPages: JsonRecord[][] = [];
+      for (let index = 0; index < properties.length; index += 4) {
+        const propertyBatch = properties.slice(index, index + 4);
+        reviewPages.push(...await Promise.all(propertyBatch.map((property) =>
+          fetchAll(reviewsPath, {
+            propertyUid: property.propertyUid,
+            updatedSince,
+          }))));
+      }
+      const rawReviews = reviewPages.flat();
+      reviews = rawReviews
+        .map(normalizeHostfullyReview)
+        .filter((value): value is NonNullable<typeof value> => Boolean(value));
+      if (rawReviews.length > 0 && reviews.length === 0) {
+        throw new HostfullyApiError("Hostfully returned reviews in an unsupported format", "INVALID_REVIEW_RESPONSE");
+      }
+    } catch (error) {
+      reviewSyncError = error instanceof Error ? error.message.slice(0, 500) : "Hostfully review sync failed";
+      logger.warn("Hostfully review sync failed; preserving last-known-good reviews");
     }
     const now = new Date();
     const reservationCount = reservationSets.reduce((total, set) => total + set.reservations.length, 0);
@@ -696,6 +781,36 @@ export async function syncHostfully(): Promise<{ properties: number; reservation
             : eq(hostfullyReservationsTable.propertyUid, set.propertyUid),
         );
       }
+      for (const review of reviews) {
+        await tx.insert(hostfullyReviewsTable).values({
+          id: randomUUID(),
+          reviewUid: review.reviewUid,
+          propertyUid: review.propertyUid,
+          rating: review.rating,
+          reviewDate: review.reviewDate,
+          reviewText: review.reviewText,
+          source: review.source,
+          responseText: review.responseText,
+          maintenanceMentioned: review.maintenanceMentioned,
+          suggestedCategoryId: review.suggestedCategoryId,
+          firstSeenAt: now,
+          lastSeenAt: now,
+        }).onConflictDoUpdate({
+          target: hostfullyReviewsTable.reviewUid,
+          set: {
+            propertyUid: review.propertyUid,
+            rating: review.rating,
+            reviewDate: review.reviewDate,
+            reviewText: review.reviewText,
+            source: review.source,
+            responseText: review.responseText,
+            maintenanceMentioned: review.maintenanceMentioned,
+            suggestedCategoryId: review.suggestedCategoryId,
+            lastSeenAt: now,
+            updatedAt: now,
+          },
+        });
+      }
     let autoLinked = 0;
     try {
       const [localProperties, links] = await Promise.all([
@@ -736,9 +851,12 @@ export async function syncHostfully(): Promise<{ properties: number; reservation
       lastSuccessfulSyncAt: now,
       lastSyncError: null,
       lastSyncErrorCode: null,
+      reviewSyncStatus: reviewSyncError ? "error" : "healthy",
+      lastReviewSyncAt: reviewSyncError ? undefined : now,
+      lastReviewSyncError: reviewSyncError,
     }).where(eq(hostfullyIntegrationTable.id, "singleton"));
-    logger.info({ propertyCount: properties.length, reservationCount, autoLinked }, "Hostfully sync completed");
-    return { properties: properties.length, reservations: reservationCount, autoLinked };
+    logger.info({ propertyCount: properties.length, reservationCount, reviewCount: reviews.length, autoLinked }, "Hostfully sync completed");
+    return { properties: properties.length, reservations: reservationCount, reviews: reviews.length, autoLinked };
     });
   } catch (error) {
     const code = error instanceof HostfullyApiError ? error.code : "UNKNOWN";
@@ -756,10 +874,11 @@ export async function syncHostfully(): Promise<{ properties: number; reservation
 
 export async function getHostfullyHealth() {
   await ensureIntegrationRow();
-  const [[integration], properties, links] = await Promise.all([
+  const [[integration], properties, links, reviewCountRows] = await Promise.all([
     db.select().from(hostfullyIntegrationTable).where(eq(hostfullyIntegrationTable.id, "singleton")).limit(1),
     db.select({ propertyUid: hostfullyPropertiesTable.propertyUid }).from(hostfullyPropertiesTable),
     db.select({ propertyUid: hostfullyPropertyLinksTable.hostfullyPropertyUid }).from(hostfullyPropertyLinksTable),
+    db.select({ count: sql<number>`count(*)::int` }).from(hostfullyReviewsTable),
   ]);
   const linked = new Set(links.map((item) => item.propertyUid));
   const config = getHostfullyRuntimeConfig();
@@ -783,6 +902,10 @@ export async function getHostfullyHealth() {
     propertyCount: properties.length,
     linkedPropertyCount: properties.filter((item) => linked.has(item.propertyUid)).length,
     unmatchedPropertyCount: properties.filter((item) => !linked.has(item.propertyUid)).length,
+    reviewCount: Number(reviewCountRows[0]?.count ?? 0),
+    reviewSyncStatus: integration?.reviewSyncStatus ?? "not_synced",
+    lastReviewSyncAt: integration?.lastReviewSyncAt ?? null,
+    lastReviewSyncError: integration?.lastReviewSyncError ?? null,
   };
 }
 

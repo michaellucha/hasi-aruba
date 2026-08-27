@@ -35,6 +35,7 @@ import { sendEmail, directAssignmentInviteEmail, directChangesRequestedEmail, di
 import type { Request } from "express";
 import { randomBytes } from "crypto";
 import { revokeLuchaProofSessions } from "../lib/lucha-proof-access";
+import { listSafeHostfullyReviews } from "../lib/hostfully-reviews";
 import {
   DIRECT_INVOICE_OPEN_STATUSES,
   DIRECT_INVOICE_TERMINAL_STATUSES,
@@ -365,6 +366,7 @@ router.post("/assignments", async (req, res) => {
     numAcUnits,  // AC-specific: number of units
     acDetails,   // AC-specific: brand/model info
     luchaPropertyId, // optional FK to lucha_properties
+    hostfullyReviewId, // optional safe source link from Hostfully Reviews
     uploadTokenIds,  // optional: pre-uploaded media token IDs
   } = req.body as Record<string, any>;
 
@@ -407,6 +409,22 @@ router.post("/assignments", async (req, res) => {
     if (!prop) { res.status(400).json({ error: "luchaPropertyId does not reference a known property" }); return; }
     if (!prop.isActive) { res.status(400).json({ error: "luchaPropertyId references an inactive property" }); return; }
     resolvedLuchaPropertyId = prop.id;
+  }
+  let resolvedHostfullyReviewId: string | null = null;
+  if (hostfullyReviewId && typeof hostfullyReviewId === "string") {
+    if (!resolvedLuchaPropertyId) {
+      res.status(400).json({ error: "A review-based assignment must use its linked property" });
+      return;
+    }
+    const matchingReview = (await listSafeHostfullyReviews({
+      propertyId: resolvedLuchaPropertyId,
+      limit: 5000,
+    })).find((review) => review.id === hostfullyReviewId);
+    if (!matchingReview) {
+      res.status(400).json({ error: "Hostfully review does not match the selected property" });
+      return;
+    }
+    resolvedHostfullyReviewId = matchingReview.id;
   }
 
   // AC-specific validation: numAcUnits is required and must be a positive integer
@@ -474,6 +492,7 @@ router.post("/assignments", async (req, res) => {
     mapLink: (mapLink && typeof mapLink === "string" && mapLink.trim()) ? mapLink.trim() : null,
     locationNote: (locationNote && typeof locationNote === "string" && locationNote.trim()) ? locationNote.trim() : null,
     luchaPropertyId: resolvedLuchaPropertyId,
+    hostfullyReviewId: resolvedHostfullyReviewId,
     adminNotes: adminNotes ?? null,
     mediaJson: typeof mediaJson === "string" ? mediaJson : (Array.isArray(mediaJson) ? JSON.stringify(mediaJson) : "[]"),
     assignedProviderId,

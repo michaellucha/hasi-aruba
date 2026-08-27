@@ -957,10 +957,19 @@ async function runSchemaMigrations(): Promise<void> {
       last_successful_sync_at timestamptz,
       last_sync_error text,
       last_sync_error_code text,
+      review_sync_status text NOT NULL DEFAULT 'not_synced',
+      last_review_sync_at timestamptz,
+      last_review_sync_error text,
       last_webhook_at timestamptz,
       webhook_status text NOT NULL DEFAULT 'not_configured',
       updated_at timestamptz NOT NULL DEFAULT now()
     )
+  `);
+  await db.execute(sql`
+    ALTER TABLE hostfully_integration
+      ADD COLUMN IF NOT EXISTS review_sync_status text NOT NULL DEFAULT 'not_synced',
+      ADD COLUMN IF NOT EXISTS last_review_sync_at timestamptz,
+      ADD COLUMN IF NOT EXISTS last_review_sync_error text
   `);
   await db.execute(sql`
     CREATE TABLE IF NOT EXISTS hostfully_properties (
@@ -995,6 +1004,34 @@ async function runSchemaMigrations(): Promise<void> {
       last_seen_at timestamptz NOT NULL DEFAULT now(),
       updated_at timestamptz NOT NULL DEFAULT now()
     )
+  `);
+  await db.execute(sql`
+    CREATE TABLE IF NOT EXISTS hostfully_reviews (
+      id text PRIMARY KEY,
+      review_uid text NOT NULL UNIQUE,
+      property_uid text NOT NULL,
+      rating real NOT NULL,
+      review_date timestamptz NOT NULL,
+      review_text text,
+      source text,
+      response_text text,
+      maintenance_mentioned boolean NOT NULL DEFAULT false,
+      suggested_category_id text,
+      handled_at timestamptz,
+      handled_by text,
+      handled_by_role text,
+      first_seen_at timestamptz NOT NULL DEFAULT now(),
+      last_seen_at timestamptz NOT NULL DEFAULT now(),
+      updated_at timestamptz NOT NULL DEFAULT now()
+    )
+  `);
+  await db.execute(sql`
+    CREATE INDEX IF NOT EXISTS hostfully_reviews_property_uid_idx
+    ON hostfully_reviews(property_uid)
+  `);
+  await db.execute(sql`
+    ALTER TABLE direct_assignments
+    ADD COLUMN IF NOT EXISTS hostfully_review_id text
   `);
   await db.execute(sql`
     CREATE INDEX IF NOT EXISTS hostfully_reservations_property_uid_idx

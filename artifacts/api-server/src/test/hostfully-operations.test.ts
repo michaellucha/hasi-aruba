@@ -2,7 +2,9 @@ import { createHmac } from "crypto";
 import { describe, expect, it } from "vitest";
 import {
   calculateOperationalStatus,
+  detectReviewMaintenance,
   isHostfullyPropertyCurrentGeneration,
+  normalizeHostfullyReview,
   normalizeReservation,
   webhookEventId,
   type HostfullyReservationInput,
@@ -11,6 +13,53 @@ import { validHostfullySignature } from "../routes/hostfully-webhook";
 
 const now = new Date("2026-08-26T16:00:00.000Z");
 const lastUpdatedAt = new Date("2026-08-26T15:55:00.000Z");
+
+describe("Hostfully review normalization", () => {
+  it("keeps only operational review fields and detects a clear maintenance category", () => {
+    const review = normalizeHostfullyReview({
+      uid: "review-1",
+      propertyUid: "property-1",
+      rating: 2,
+      reviewDate: "2026-08-25T14:00:00.000Z",
+      reviewText: "The air conditioning was not cooling.",
+      source: "airbnb",
+      response: { text: "Thank you, our maintenance team is checking it." },
+      guestName: "Must not persist",
+      guestEmail: "private@example.com",
+      bookingAmount: 999,
+    });
+    expect(review).toMatchObject({
+      reviewUid: "review-1",
+      propertyUid: "property-1",
+      rating: 2,
+      maintenanceMentioned: true,
+      suggestedCategoryId: "cat-003",
+    });
+    expect(Object.keys(review ?? {})).not.toContain("guestName");
+    expect(JSON.stringify(review)).not.toContain("private@example.com");
+    expect(JSON.stringify(review)).not.toContain("999");
+  });
+
+  it("rejects malformed reviews and does not flag ordinary praise", () => {
+    expect(normalizeHostfullyReview({ uid: "missing-fields" })).toBeNull();
+    expect(detectReviewMaintenance("Wonderful location and friendly team.")).toEqual({
+      maintenanceMentioned: false,
+      suggestedCategoryId: null,
+    });
+  });
+
+  it.each([
+    ["The shower is leaking", "cat-001"],
+    ["The wall outlet has no power", "cat-002"],
+    ["The dishwasher was broken", "cat-012"],
+    ["The bedroom door needs repair", "cat-000"],
+  ])("maps %s transparently to %s", (text, categoryId) => {
+    expect(detectReviewMaintenance(text)).toEqual({
+      maintenanceMentioned: true,
+      suggestedCategoryId: categoryId,
+    });
+  });
+});
 
 function reservation(
   arrivalDate: string | null,

@@ -94,6 +94,8 @@ export default function OrgNewRequestPage() {
 
   const photoInputRef = useRef<HTMLInputElement>(null);
   const videoInputRef = useRef<HTMLInputElement>(null);
+  const prefillAppliedRef = useRef(false);
+  const [reviewId, setReviewId] = useState<string | null>(null);
 
   const authHeaders = { Authorization: `Bearer ${token}` };
 
@@ -101,6 +103,37 @@ export default function OrgNewRequestPage() {
     resolver: zodResolver(schema),
     defaultValues: { priority: 'normal' },
   });
+
+  useEffect(() => {
+    if (prefillAppliedRef.current) return;
+    const rawDraft = sessionStorage.getItem('hasi:review-request-draft');
+    if (!rawDraft) return;
+    sessionStorage.removeItem('hasi:review-request-draft');
+    let draft: {
+      reviewId?: string;
+      propertyId?: string;
+      propertyName?: string;
+      suggestedCategoryId?: string | null;
+    };
+    try {
+      draft = JSON.parse(rawDraft) as typeof draft;
+    } catch {
+      return;
+    }
+    if (!draft.reviewId || !draft.propertyId) return;
+    const propertyIdParam = draft.propertyId;
+    const propertyName = draft.propertyName ?? 'Property';
+    const suggestedCategoryId = draft.suggestedCategoryId;
+    setReviewId(draft.reviewId);
+    if (propertyIdParam) form.setValue('propertyId', propertyIdParam);
+    if (suggestedCategoryId) form.setValue('categoryId', suggestedCategoryId);
+    form.setValue('title', `Guest review maintenance — ${propertyName}`);
+    form.setValue(
+      'description',
+      'Maintenance issue identified from an authorized guest review. Please inspect the property and document the issue.',
+    );
+    prefillAppliedRef.current = true;
+  }, [form]);
 
   const categoryId = useWatch({ control: form.control, name: 'categoryId' });
   const propertyId = useWatch({ control: form.control, name: 'propertyId' });
@@ -262,6 +295,7 @@ export default function OrgNewRequestPage() {
       const payload: Record<string, unknown> = {
         propertyName,
         luchaPropertyId,
+        hostfullyReviewId: reviewId || undefined,
         title: data.title,
         description: data.description,
         categoryId: data.categoryId || undefined,

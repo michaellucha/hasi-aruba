@@ -125,6 +125,7 @@ export default function AdminDirectPage() {
     numAcUnits: '',
     acDetails: '',
     luchaPropertyId: '',
+    hostfullyReviewId: '',
   });
   const [luchaProperties, setLuchaProperties] = useState<{ id: string; name: string; address: string; mapLink: string | null; accessInstructions: string | null }[]>([]);
   const [saving, setSaving] = useState(false);
@@ -227,6 +228,37 @@ export default function AdminDirectPage() {
 
   useEffect(() => { if (token) loadData(); }, [token]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  useEffect(() => {
+    const rawDraft = sessionStorage.getItem('hasi:review-request-draft');
+    if (!rawDraft) return;
+    sessionStorage.removeItem('hasi:review-request-draft');
+    let draft: {
+      reviewId?: string;
+      propertyId?: string;
+      propertyName?: string;
+      suggestedCategoryId?: string | null;
+    };
+    try {
+      draft = JSON.parse(rawDraft) as typeof draft;
+    } catch {
+      return;
+    }
+    if (!draft.reviewId || !draft.propertyId) return;
+    const reviewId = draft.reviewId;
+    const propertyId = draft.propertyId;
+    const propertyName = draft.propertyName ?? 'Property';
+    setForm(current => ({
+      ...current,
+      propertyName,
+      title: `Guest review maintenance — ${propertyName}`,
+      description: 'Maintenance issue identified from an authorized guest review. Please inspect the property and document the issue.',
+      categoryId: draft.suggestedCategoryId ?? '',
+      luchaPropertyId: propertyId,
+      hostfullyReviewId: reviewId,
+    }));
+    setShowCreateDialog(true);
+  }, []);
+
   // ── Filtered assignment list ───────────────────────────────────────────────
   const filtered = assignments.filter(a => {
     const matchSearch = !search || a.title.toLowerCase().includes(search.toLowerCase()) ||
@@ -245,6 +277,7 @@ export default function AdminDirectPage() {
       requestedCompletionDate: '', appointmentDatetime: '',
       mapLink: '', locationNote: '', adminNotes: '', providerIds: [], sendToAll: false,
       categoryId: '', numAcUnits: '', acDetails: '', luchaPropertyId: '',
+      hostfullyReviewId: '',
     });
     uploadedFiles.forEach(f => { if (f.previewUrl) URL.revokeObjectURL(f.previewUrl); });
     setUploadedFiles([]);

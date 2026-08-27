@@ -85,6 +85,7 @@ import AdminReportedMessagesPage from '@/pages/admin/reported-messages';
 import AdminJobChatPage from '@/pages/admin/job-chat';
 import AdminMessagesPage from '@/pages/admin/messages';
 import AdminHostfullyPage from '@/pages/admin/hostfully';
+import AdminHostfullyReviewsPage from '@/pages/admin/hostfully-reviews';
 
 // Org portal
 import OrgLoginPage from '@/pages/org/login';
@@ -100,6 +101,7 @@ import OrgNotificationsPage from '@/pages/org/notifications';
 import OrgAccountPage from '@/pages/org/account';
 import OrgInvoicesPage from '@/pages/org/invoices';
 import OrgInvoiceDetailPage from '@/pages/org/invoice-detail';
+import OrgReviewsPage from '@/pages/org/reviews';
 
 import MyRequestsPage from '@/pages/my-requests';
 import FindRequestPage from '@/pages/find-request';
@@ -421,6 +423,11 @@ function Router() {
           <AdminPropertyOpsOrgDetailPage />
         </ProtectedRoute>
       </Route>
+      <Route path="/admin/hostfully/reviews">
+        <ProtectedRoute requiredRole="admin" redirectTo="/admin/login">
+          <AdminHostfullyReviewsPage />
+        </ProtectedRoute>
+      </Route>
       <Route path="/admin/hostfully">
         <ProtectedRoute requiredRole="admin" redirectTo="/admin/login">
           <AdminHostfullyPage />
@@ -505,6 +512,11 @@ function Router() {
       <Route path="/org/properties">
         <RequireOrgAuth>
           <OrgPropertiesPage />
+        </RequireOrgAuth>
+      </Route>
+      <Route path="/org/reviews">
+        <RequireOrgAuth>
+          <OrgReviewsPage />
         </RequireOrgAuth>
       </Route>
       <Route path="/org/notifications">

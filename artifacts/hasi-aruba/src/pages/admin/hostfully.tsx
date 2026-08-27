@@ -28,6 +28,10 @@ interface HostfullyHealth {
   propertyCount: number;
   linkedPropertyCount: number;
   unmatchedPropertyCount: number;
+  reviewCount: number;
+  reviewSyncStatus: string;
+  lastReviewSyncAt: string | null;
+  lastReviewSyncError: string | null;
 }
 
 interface LocalProperty {
@@ -105,11 +109,11 @@ export default function AdminHostfullyPage() {
     setSyncing(true);
     try {
       const response = await fetch('/api/admin/hostfully/sync', { method: 'POST', headers });
-      const body = await response.json().catch(() => ({})) as { error?: string; properties?: number; reservations?: number };
+      const body = await response.json().catch(() => ({})) as { error?: string; properties?: number; reservations?: number; reviews?: number };
       if (!response.ok) throw new Error(body.error ?? 'Sync failed');
       toast({
         title: 'Hostfully sync complete',
-        description: `${body.properties ?? 0} properties and ${body.reservations ?? 0} reservations refreshed.`,
+        description: `${body.properties ?? 0} properties, ${body.reservations ?? 0} reservations, and ${body.reviews ?? 0} updated reviews refreshed.`,
       });
       await load();
     } catch (error) {
@@ -238,6 +242,12 @@ export default function AdminHostfullyPage() {
               <CardContent className="grid sm:grid-cols-2 gap-3 text-sm">
                 <div><span className="text-muted-foreground">Environment:</span> <span className="capitalize">{health?.environment ?? 'Unknown'}</span></div>
                 <div><span className="text-muted-foreground">Last successful sync:</span> {formatDate(health?.lastSuccessfulSyncAt ?? null)}</div>
+                <div><span className="text-muted-foreground">Review snapshots:</span> {health?.reviewCount ?? 0}</div>
+                <div><span className="text-muted-foreground">Review sync:</span> <span className="capitalize">{health?.reviewSyncStatus?.replace(/_/g, ' ') ?? 'Not synced'}</span></div>
+                <div><span className="text-muted-foreground">Last review sync:</span> {formatDate(health?.lastReviewSyncAt ?? null)}</div>
+                {health?.lastReviewSyncError && (
+                  <div className="sm:col-span-2 text-amber-700">Review sync warning: {health.lastReviewSyncError}</div>
+                )}
                 <div><span className="text-muted-foreground">Webhook:</span> {health?.webhookConfigured ? 'Configured' : 'Not configured'}</div>
                 <div><span className="text-muted-foreground">Last webhook:</span> {formatDate(health?.lastWebhookAt ?? null)}</div>
                 {health?.lastSyncError && (

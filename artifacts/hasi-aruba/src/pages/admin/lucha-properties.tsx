@@ -21,7 +21,7 @@ import {
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog';
 import {
-  Home, Plus, Search, Pencil, Trash2, Lock, Eye, EyeOff,
+  Home, Plus, Search, Pencil, Trash2, Lock, Eye, EyeOff, Star,
   ChevronRight, AlertCircle, MapPin, Shield, ArrowLeft, ExternalLink,
 } from 'lucide-react';
 import { useToast } from '@/hooks/use-toast';
@@ -334,6 +334,14 @@ export default function AdminLuchaPropertiesPage() {
                     )}
                   </div>
                   <div className="flex items-center gap-2 shrink-0">
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      title={`View reviews for ${p.name}`}
+                      onClick={() => navigate(`/admin/hostfully/reviews?propertyId=${encodeURIComponent(p.id)}`)}
+                    >
+                      <Star className="h-4 w-4" />
+                    </Button>
                     <Button variant="ghost" size="sm" onClick={() => openDetail(p)}>
                       <Eye className="h-4 w-4" />
                     </Button>

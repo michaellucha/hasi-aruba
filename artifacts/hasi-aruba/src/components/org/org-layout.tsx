@@ -14,6 +14,7 @@ import {
   Plus,
   Settings,
   Bell,
+  Star,
 } from 'lucide-react';
 
 interface OrgLayoutProps {
@@ -34,7 +35,7 @@ const NAV_ITEMS: NavItem[] = [
   { label: 'Dashboard', icon: Home, href: '/org' },
   { label: 'Requests', icon: ClipboardList, href: '/org/requests' },
   { label: 'Create', icon: Plus, href: '/org/requests/new', accent: true },
-  { label: 'Notifications', icon: Bell, href: '/org/notifications' },
+  { label: 'Reviews', icon: Star, href: '/org/reviews' },
   { label: 'Settings', icon: Settings, href: '/org/account' },
 ];
 

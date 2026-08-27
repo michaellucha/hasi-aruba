@@ -59,6 +59,13 @@ import { logger } from "../lib/logger";
 import { ObjectStorageService, ObjectNotFoundError } from "../lib/objectStorage";
 import { notifyAdmin } from "../lib/notify";
 import { getOperationalContexts, guestInHouseAuthorizationAction } from "../lib/hostfully";
+import {
+  listSafeHostfullyReviews,
+  markHostfullyReviewHandled,
+  organizationPropertyIds,
+  summarizeSafeHostfullyReviews,
+  type HostfullyReviewFilter,
+} from "../lib/hostfully-reviews";
 
 const router = Router();
 
@@ -527,6 +534,7 @@ router.post("/assignments", requireOrgAuth(), async (req, res) => {
     numAcUnits,
     acDetails,
     luchaPropertyId,
+    hostfullyReviewId,
     uploadTokenIds, // array of server-issued upload token IDs for media files
   } = req.body as Record<string, any>;
 
@@ -588,6 +596,25 @@ router.post("/assignments", requireOrgAuth(), async (req, res) => {
     }
   }
 
+  let resolvedHostfullyReviewId: string | null = null;
+  if (hostfullyReviewId && typeof hostfullyReviewId === "string") {
+    if (!resolvedLuchaPropertyId) {
+      res.status(400).json({ error: "A review-based request must use its linked property" });
+      return;
+    }
+    const allowedPropertyIds = await organizationPropertyIds(auth.orgId!);
+    const matchingReview = (await listSafeHostfullyReviews({
+      allowedPropertyIds,
+      propertyId: resolvedLuchaPropertyId,
+      limit: 5000,
+    })).find((item) => item.id === hostfullyReviewId);
+    if (!matchingReview) {
+      res.status(400).json({ error: "Review is not available for this property" });
+      return;
+    }
+    resolvedHostfullyReviewId = matchingReview.id;
+  }
+
   // Resolve submitting org user's name for the created_by field
   const [account] = await db
     .select({ name: orgAccountsTable.name, email: orgAccountsTable.email })
@@ -635,6 +662,7 @@ router.post("/assignments", requireOrgAuth(), async (req, res) => {
       mapLink: (mapLink && typeof mapLink === "string" && mapLink.trim()) ? mapLink.trim() : null,
       locationNote: (locationNote && typeof locationNote === "string" && locationNote.trim()) ? locationNote.trim() : null,
       luchaPropertyId: resolvedLuchaPropertyId,
+      hostfullyReviewId: resolvedHostfullyReviewId,
       adminNotes: null,
       mediaJson: "[]",
       assignedProviderId: routingRule?.providerId ?? null,
@@ -749,6 +777,38 @@ router.post("/assignments", requireOrgAuth(), async (req, res) => {
   }).catch(() => {});
 
   res.status(201).json(toOrgSafeAssignment(assignment));
+});
+
+router.get("/reviews", requireOrgAuth(), async (req, res) => {
+  const auth = (req as unknown as AuthenticatedRequest).auth;
+  const allowedPropertyIds = await organizationPropertyIds(auth.orgId!);
+  const propertyId = typeof req.query.propertyId === "string" ? req.query.propertyId : undefined;
+  if (propertyId && !allowedPropertyIds.includes(propertyId)) {
+    res.status(404).json({ error: "Property not found" });
+    return;
+  }
+  const filter = String(req.query.filter ?? "all") as HostfullyReviewFilter;
+  const allReviews = await listSafeHostfullyReviews({ allowedPropertyIds, propertyId, limit: 5000 });
+  const reviews = filter === "all"
+    ? allReviews
+    : await listSafeHostfullyReviews({ allowedPropertyIds, propertyId, filter, limit: 5000 });
+  res.json({ reviews, summary: summarizeSafeHostfullyReviews(allReviews) });
+});
+
+router.patch("/reviews/:id/handled", requireOrgAuth(), async (req, res) => {
+  const auth = (req as unknown as AuthenticatedRequest).auth;
+  const allowedPropertyIds = await organizationPropertyIds(auth.orgId!);
+  const updated = await markHostfullyReviewHandled({
+    reviewId: String(req.params.id),
+    allowedPropertyIds,
+    handledBy: auth.email,
+    handledByRole: "org_user",
+  });
+  if (!updated) {
+    res.status(404).json({ error: "Review not found" });
+    return;
+  }
+  res.json(updated);
 });
 
 router.post("/assignments/:id/authorize-guest-work", requireOrgAuth("manager"), async (req, res) => {

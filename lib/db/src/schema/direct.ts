@@ -128,6 +128,9 @@ export const directAssignmentsTable = pgTable("direct_assignments", {
   // Optional link to a Lucha property record (admin-managed directory)
   // When set, mapLink/locationNote are pre-populated from the property but can be overridden.
   luchaPropertyId: text("lucha_property_id").references(() => luchaPropertiesTable.id),
+  // Safe source reference when an org/admin deliberately creates maintenance
+  // work from a Hostfully review. The review snapshot remains read-only.
+  hostfullyReviewId: text("hostfully_review_id"),
 
   // Internal — NEVER exposed to providers or clients
   adminNotes: text("admin_notes"),

@@ -460,12 +460,21 @@ export default function AdminPropertyOpsOrgDetailPage() {
                       <p className="text-sm font-medium">{p.name}</p>
                       <p className="text-xs text-muted-foreground">{p.address}</p>
                     </div>
-                    {p.mapLink && (
-                      <a href={p.mapLink} target="_blank" rel="noopener noreferrer"
-                        className="shrink-0 text-xs text-secondary flex items-center gap-1 hover:underline">
-                        Map <ExternalLink className="h-3 w-3" />
-                      </a>
-                    )}
+                    <div className="shrink-0 flex items-center gap-3">
+                      <button
+                        type="button"
+                        onClick={() => navigate(`/admin/hostfully/reviews?propertyId=${encodeURIComponent(p.id)}`)}
+                        className="text-xs text-secondary hover:underline"
+                      >
+                        Reviews
+                      </button>
+                      {p.mapLink && (
+                        <a href={p.mapLink} target="_blank" rel="noopener noreferrer"
+                          className="text-xs text-secondary flex items-center gap-1 hover:underline">
+                          Map <ExternalLink className="h-3 w-3" />
+                        </a>
+                      )}
+                    </div>
                   </div>
                 ))}
               </div>

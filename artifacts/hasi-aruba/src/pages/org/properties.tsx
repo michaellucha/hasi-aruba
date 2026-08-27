@@ -184,13 +184,21 @@ export default function OrgPropertiesPage() {
                       </div>
                     </div>
 
-                    {/* Link to requests filtered by property name */}
-                    <Link
-                      href={`/org/requests?propertyName=${encodeURIComponent(p.name)}`}
-                      className="flex items-center gap-1 shrink-0 text-xs text-muted-foreground hover:text-foreground transition-colors"
-                    >
-                      Requests <ChevronRight className="h-3.5 w-3.5" />
-                    </Link>
+                    {/* Link to requests and reviews filtered by property name/id */}
+                    <div className="flex flex-col items-end gap-2 shrink-0">
+                      <Link
+                        href={`/org/requests?propertyName=${encodeURIComponent(p.name)}`}
+                        className="flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground transition-colors"
+                      >
+                        Requests <ChevronRight className="h-3.5 w-3.5" />
+                      </Link>
+                      <Link
+                        href={`/org/reviews?propertyId=${p.id}`}
+                        className="flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground transition-colors"
+                      >
+                        Reviews <ChevronRight className="h-3.5 w-3.5" />
+                      </Link>
+                    </div>
                   </div>
 
                   {p.accessInstructions && (

@@ -16,6 +16,12 @@ import {
   guestInHouseAuthorizationAction,
   syncHostfully,
 } from "../lib/hostfully";
+import {
+  listSafeHostfullyReviews,
+  markHostfullyReviewHandled,
+  summarizeSafeHostfullyReviews,
+  type HostfullyReviewFilter,
+} from "../lib/hostfully-reviews";
 import { logAudit } from "../lib/audit";
 
 const router = Router();
@@ -44,6 +50,30 @@ router.post("/sync", async (req, res) => {
     const status = /not configured/i.test(message) ? 409 : 502;
     res.status(status).json({ error: message, health: await getHostfullyHealth() });
   }
+});
+
+router.get("/reviews", async (req, res) => {
+  const filter = String(req.query.filter ?? "all") as HostfullyReviewFilter;
+  const propertyId = typeof req.query.propertyId === "string" ? req.query.propertyId : undefined;
+  const allReviews = await listSafeHostfullyReviews({ propertyId, limit: 5000 });
+  const reviews = filter === "all"
+    ? allReviews
+    : await listSafeHostfullyReviews({ propertyId, filter, limit: 5000 });
+  res.json({ reviews, summary: summarizeSafeHostfullyReviews(allReviews) });
+});
+
+router.patch("/reviews/:id/handled", async (req, res) => {
+  const auth = (req as unknown as AuthenticatedRequest).auth;
+  const updated = await markHostfullyReviewHandled({
+    reviewId: String(req.params.id),
+    handledBy: auth.email,
+    handledByRole: "admin",
+  });
+  if (!updated) {
+    res.status(404).json({ error: "Review not found" });
+    return;
+  }
+  res.json(updated);
 });
 
 router.get("/properties", async (_req, res) => {

@@ -99,7 +99,8 @@ export function AdminLayout({ children }: AdminLayoutProps) {
         { name: t('admin.directOrgs'),      href: '/admin/direct/client-orgs',      icon: Users           },
         { name: t('admin.directInvoices'),  href: '/admin/direct/invoices',         icon: Receipt         },
         { name: 'Lucha Properties',         href: '/admin/properties/lucha',        icon: MapPin          },
-        { name: 'Hostfully',                 href: '/admin/hostfully',                icon: Cloud           },
+        { name: 'Hostfully',                href: '/admin/hostfully',               icon: Cloud           },
+        { name: 'Hostfully Reviews',        href: '/admin/hostfully/reviews',       icon: Star            },
       ],
     },
     {

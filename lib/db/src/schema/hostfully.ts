@@ -27,6 +27,9 @@ export const hostfullyIntegrationTable = pgTable("hostfully_integration", {
   lastSuccessfulSyncAt: timestamp("last_successful_sync_at", { withTimezone: true }),
   lastSyncError: text("last_sync_error"),
   lastSyncErrorCode: text("last_sync_error_code"),
+  reviewSyncStatus: text("review_sync_status").notNull().default("not_synced"),
+  lastReviewSyncAt: timestamp("last_review_sync_at", { withTimezone: true }),
+  lastReviewSyncError: text("last_review_sync_error"),
   lastWebhookAt: timestamp("last_webhook_at", { withTimezone: true }),
   webhookStatus: text("webhook_status").notNull().default("not_configured"),
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow().$onUpdate(() => new Date()),
@@ -64,6 +67,27 @@ export const hostfullyReservationsTable = pgTable("hostfully_reservations", {
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow().$onUpdate(() => new Date()),
 }, (table) => ({
   propertyIdx: uniqueIndex("hostfully_reservations_property_uid_idx").on(table.propertyUid, table.reservationUid),
+}));
+
+export const hostfullyReviewsTable = pgTable("hostfully_reviews", {
+  id: text("id").primaryKey(),
+  reviewUid: text("review_uid").notNull().unique(),
+  propertyUid: text("property_uid").notNull(),
+  rating: real("rating").notNull(),
+  reviewDate: timestamp("review_date", { withTimezone: true }).notNull(),
+  reviewText: text("review_text"),
+  source: text("source"),
+  responseText: text("response_text"),
+  maintenanceMentioned: boolean("maintenance_mentioned").notNull().default(false),
+  suggestedCategoryId: text("suggested_category_id"),
+  handledAt: timestamp("handled_at", { withTimezone: true }),
+  handledBy: text("handled_by"),
+  handledByRole: text("handled_by_role"),
+  firstSeenAt: timestamp("first_seen_at", { withTimezone: true }).notNull().defaultNow(),
+  lastSeenAt: timestamp("last_seen_at", { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow().$onUpdate(() => new Date()),
+}, (table) => ({
+  propertyReviewIdx: uniqueIndex("hostfully_reviews_property_review_idx").on(table.propertyUid, table.reviewUid),
 }));
 
 export const hostfullyPropertyLinksTable = pgTable("hostfully_property_links", {

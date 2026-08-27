@@ -32,3 +32,15 @@ Guest-present authorization and provider conduct acknowledgment must be bound to
 **Why:** Reusing approval from an earlier stay or trusting stale vacancy can let work start around a different guest without current authorization.
 
 **How to apply:** Version approvals from stable reservation identity/timing, use exact check-in/out instants when available, conservatively treat date-only boundaries as occupied, and block Start Work when linked context is stale.
+
+Hostfully's reviews endpoint must be paged per property; an Agency UID query can be rejected even though the same credentials work for properties and leads.
+
+**Why:** The live v3.3 API returned HTTP 400 for an agency-wide reviews request, while documented `propertyUid` requests returned the complete review set.
+
+**How to apply:** Fetch `/api/v3.3/reviews` for each normalized property with `_paging._nextCursor`, retain the incremental overlap, and fail the review generation as a whole if any property page fails.
+
+Guest review content and internal review identifiers stay inside authorized review surfaces; they must not be copied into provider-visible work descriptions or navigation URLs.
+
+**Why:** A maintenance handoff can otherwise disclose guest-authored content to providers and leak review data through browser history, logs, or referrers.
+
+**How to apply:** Pass only a short-lived internal source link to the admin/org form, consume it immediately, and prefill a generic editable operational description while persisting the validated source reference separately.

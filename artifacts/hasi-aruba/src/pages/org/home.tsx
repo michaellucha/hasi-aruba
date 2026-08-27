@@ -26,7 +26,7 @@ import {
 import { Card, CardContent } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import {
-  Loader2, ClipboardList, Plus,
+  Loader2, ClipboardList, Plus, Star,
   Clock, Zap, AlertCircle, Building2, UserCircle, RefreshCcw
 } from 'lucide-react';
 import { format } from 'date-fns';
@@ -119,6 +119,11 @@ function OrgHomeContent() {
     operations?: { status: string; statusLabel: string; isStale: boolean } | null;
     urgentMaintenanceCount?: number;
   }>>([]);
+  const [reviewSummary, setReviewSummary] = useState<{
+    averageRating: number | null;
+    total: number;
+    needsAttention: number;
+  } | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(false);
   const requestIdRef = useRef(0);
@@ -142,10 +147,11 @@ function OrgHomeContent() {
         cache: 'no-store',
         signal: controller.signal,
       };
-      const [meRes, summaryRes, propertiesRes] = await Promise.all([
+      const [meRes, summaryRes, propertiesRes, reviewsRes] = await Promise.all([
         fetch(`${API}/api/org/me`, requestInit),
         fetch(`${API}/api/org/assignments/summary`, requestInit),
         fetch(`${API}/api/org/properties`, requestInit),
+        fetch(`${API}/api/org/reviews?filter=all`, requestInit),
       ]);
 
       if ([meRes.status, summaryRes.status].some((status) => status === 401 || status === 403)) {
@@ -165,6 +171,12 @@ function OrgHomeContent() {
       if (propertiesRes.ok) {
         const rawProperties = await propertiesRes.json().catch(() => []);
         setPropertyOperations(Array.isArray(rawProperties) ? rawProperties : []);
+      }
+      if (reviewsRes.ok) {
+        const rawReviews = await reviewsRes.json().catch(() => null) as {
+          summary?: { averageRating: number | null; total: number; needsAttention: number };
+        } | null;
+        setReviewSummary(rawReviews?.summary ?? null);
       }
     } catch (loadError) {
       if (loadError instanceof DOMException && loadError.name === 'AbortError') return;
@@ -237,6 +249,26 @@ function OrgHomeContent() {
                 </Button>
               </Link>
             </div>
+
+            {reviewSummary && reviewSummary.total > 0 && (
+              <Link href="/org/reviews">
+                <Card className="hover:shadow-sm transition-shadow">
+                  <CardContent className="p-3 flex items-center justify-between gap-3">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <Star className="h-4 w-4 text-amber-500 fill-amber-500 shrink-0" />
+                      <p className="text-sm font-medium">
+                        {reviewSummary.averageRating?.toFixed(1) ?? '—'} average from {reviewSummary.total} guest reviews
+                      </p>
+                    </div>
+                    {reviewSummary.needsAttention > 0 && (
+                      <span className="shrink-0 text-[10px] font-semibold px-2 py-1 rounded-full bg-amber-50 text-amber-700">
+                        {reviewSummary.needsAttention} need attention
+                      </span>
+                    )}
+                  </CardContent>
+                </Card>
+              </Link>
+            )}
 
             {attentionProperties.length > 0 && (
               <section>
