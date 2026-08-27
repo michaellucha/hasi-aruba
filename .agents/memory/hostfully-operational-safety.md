@@ -15,6 +15,12 @@ Freshness is per linked property, not only per integration. A property omitted f
 
 **How to apply:** Track whether each property was present in the promoted generation and fail closed for linked properties that were not.
 
+Hostfully Premium Customer keys copied from Agency Settings use the live API with the account's Agency UID. Use `https://api.hostfully.com` with current `/api/v3.3/properties` and `/api/v3.3/leads` paths unless Hostfully issues sandbox-specific credentials.
+
+**Why:** Sending a live key to the sandbox host can return an empty HTTP 200 response, while older Hostfully help examples show obsolete `/v3/...` production paths that return 404.
+
+**How to apply:** Require the Agency UID before enabling sync, distinguish empty/invalid responses from network failures, and verify current paths against Hostfully's v3.3 reference.
+
 Persist and return only allowlisted operational fields. Never retain full Hostfully lead/property/webhook payloads because they may contain guest identity, contact, payment, or booking-financial data.
 
 **Why:** Hostfully is a source of operational timing, not a guest CRM or financial system inside Hasi.
