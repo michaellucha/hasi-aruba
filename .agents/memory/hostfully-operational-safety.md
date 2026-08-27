@@ -44,3 +44,9 @@ Guest review content and internal review identifiers stay inside authorized revi
 **Why:** A maintenance handoff can otherwise disclose guest-authored content to providers and leak review data through browser history, logs, or referrers.
 
 **How to apply:** Pass only a short-lived internal source link to the admin/org form, consume it immediately, and prefill a generic editable operational description while persisting the validated source reference separately.
+
+Hostfully review dashboards need a quiet freshness path after their first load; an empty response can be valid briefly while the serialized reconciliation is still running.
+
+**Why:** An organization opened its review page seconds before the first successful review sync and the zero state remained on screen after the sync completed.
+
+**How to apply:** Refresh review data in the background on a short interval and when the page regains focus, without replacing populated content with a loading screen.

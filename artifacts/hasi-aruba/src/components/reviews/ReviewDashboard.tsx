@@ -63,10 +63,12 @@ export function ReviewDashboard({ apiBaseUrl, token, onCreateRequest, propertyId
   const [error, setError] = useState<string | null>(null);
   const { toast } = useToast();
 
-  const fetchReviews = useCallback(async () => {
+  const fetchReviews = useCallback(async (background = false) => {
     if (!token) return;
-    setLoading(true);
-    setError(null);
+    if (!background) {
+      setLoading(true);
+      setError(null);
+    }
     try {
       const url = new URL(`${API}${apiBaseUrl}`, window.location.origin);
       url.searchParams.set('filter', filter);
@@ -82,14 +84,34 @@ export function ReviewDashboard({ apiBaseUrl, token, onCreateRequest, propertyId
       setReviews(data.reviews || []);
       setSummary(data.summary || null);
     } catch (err: any) {
-      setError(err.message || 'An error occurred');
+      if (!background) {
+        setError(err.message || 'An error occurred');
+      }
     } finally {
-      setLoading(false);
+      if (!background) {
+        setLoading(false);
+      }
     }
   }, [apiBaseUrl, token, filter, propertyId]);
 
   useEffect(() => {
-    fetchReviews();
+    void fetchReviews();
+  }, [fetchReviews]);
+
+  useEffect(() => {
+    const refreshInBackground = () => {
+      if (document.visibilityState === 'visible') {
+        void fetchReviews(true);
+      }
+    };
+    const intervalId = window.setInterval(refreshInBackground, 30_000);
+    window.addEventListener('focus', refreshInBackground);
+    document.addEventListener('visibilitychange', refreshInBackground);
+    return () => {
+      window.clearInterval(intervalId);
+      window.removeEventListener('focus', refreshInBackground);
+      document.removeEventListener('visibilitychange', refreshInBackground);
+    };
   }, [fetchReviews]);
 
   const markHandled = async (id: string) => {
@@ -214,7 +236,9 @@ export function ReviewDashboard({ apiBaseUrl, token, onCreateRequest, propertyId
               <MessageSquare className="h-10 w-10 text-muted-foreground mb-4 opacity-50" />
               <p className="font-medium text-foreground">No reviews found</p>
               <p className="text-sm text-muted-foreground mt-1">
-                Try selecting a different filter.
+                {summary?.total === 0
+                  ? 'Reviews will appear automatically after the next Hostfully sync.'
+                  : 'Try selecting a different filter.'}
               </p>
             </CardContent>
           </Card>
