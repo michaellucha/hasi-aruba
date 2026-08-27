@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   calculateOperationalStatus,
   isHostfullyPropertyCurrentGeneration,
+  normalizeReservation,
   webhookEventId,
   type HostfullyReservationInput,
 } from "../lib/hostfully";
@@ -12,8 +13,8 @@ const now = new Date("2026-08-26T16:00:00.000Z");
 const lastUpdatedAt = new Date("2026-08-26T15:55:00.000Z");
 
 function reservation(
-  arrivalDate: string,
-  departureDate: string,
+  arrivalDate: string | null,
+  departureDate: string | null,
   overrides: Partial<HostfullyReservationInput> = {},
 ): HostfullyReservationInput {
   return {
@@ -106,6 +107,55 @@ describe("Hostfully operational status", () => {
     );
     expect(checkIn.occupancy).toBe("occupied");
     expect(checkOut.occupancy).toBe("occupied");
+  });
+
+  it("fails closed instead of reporting vacancy when active stay timing is missing", () => {
+    const result = calculateOperationalStatus(
+      [reservation(null, null)],
+      { now, lastUpdatedAt, timezone: "America/Aruba" },
+    );
+    expect(result).toMatchObject({
+      status: "unknown",
+      statusLabel: "Hostfully status unavailable",
+      occupancy: "unknown",
+      isStale: true,
+    });
+  });
+});
+
+describe("Hostfully v3.3 reservation normalization", () => {
+  it("prefers zoned check-in and check-out fields", () => {
+    const normalized = normalizeReservation({
+      uid: "lead-1",
+      propertyUid: "property-1",
+      status: "BOOKED",
+      checkInZonedDateTime: "2026-08-26T15:00:00-04:00",
+      checkOutZonedDateTime: "2026-08-28T11:00:00-04:00",
+      checkInLocalDateTime: "2026-08-27T15:00:00",
+      checkOutLocalDateTime: "2026-08-29T11:00:00",
+    });
+    expect(normalized).toMatchObject({
+      arrivalDate: "2026-08-26",
+      departureDate: "2026-08-28",
+    });
+    expect(normalized?.arrivalAt?.toISOString()).toBe("2026-08-26T19:00:00.000Z");
+    expect(normalized?.departureAt?.toISOString()).toBe("2026-08-28T15:00:00.000Z");
+  });
+
+  it("interprets documented local datetime fallbacks in the property timezone", () => {
+    const normalized = normalizeReservation({
+      uid: "lead-2",
+      propertyUid: "property-1",
+      status: "BOOKED",
+      checkInLocalDateTime: "2026-08-26T15:00:00",
+      checkOutLocalDateTime: "2026-08-28T11:00:00",
+    }, undefined, "America/Aruba");
+    expect(normalized).toMatchObject({
+      arrivalDate: "2026-08-26",
+      departureDate: "2026-08-28",
+    });
+    expect(normalized?.arrivalAt?.toISOString()).toBe("2026-08-26T19:00:00.000Z");
+    expect(normalized?.departureAt?.toISOString()).toBe("2026-08-28T15:00:00.000Z");
   });
 });
 

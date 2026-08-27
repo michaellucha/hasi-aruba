@@ -102,6 +102,64 @@ function parseInstant(value: string | null): Date | null {
   return parseDate(value);
 }
 
+function parseLocalDateTimeInTimezone(value: string | null, timezone: string): Date | null {
+  if (!value) return null;
+  const match = value.match(
+    /^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})(?::(\d{2})(?:\.(\d{1,3}))?)?$/,
+  );
+  if (!match) return null;
+  const desiredParts = {
+    year: Number(match[1]),
+    month: Number(match[2]),
+    day: Number(match[3]),
+    hour: Number(match[4]),
+    minute: Number(match[5]),
+    second: Number(match[6] ?? "0"),
+    millisecond: Number((match[7] ?? "0").padEnd(3, "0")),
+  };
+  const desiredAsUtc = Date.UTC(
+    desiredParts.year,
+    desiredParts.month - 1,
+    desiredParts.day,
+    desiredParts.hour,
+    desiredParts.minute,
+    desiredParts.second,
+    desiredParts.millisecond,
+  );
+  let candidate = desiredAsUtc;
+  const formatter = new Intl.DateTimeFormat("en-CA", {
+    timeZone: timezone,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+    hourCycle: "h23",
+  });
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    const parts = Object.fromEntries(
+      formatter.formatToParts(new Date(candidate))
+        .filter((part) => part.type !== "literal")
+        .map((part) => [part.type, Number(part.value)]),
+    );
+    const renderedAsUtc = Date.UTC(
+      parts.year,
+      parts.month - 1,
+      parts.day,
+      parts.hour,
+      parts.minute,
+      parts.second,
+      desiredParts.millisecond,
+    );
+    const correction = desiredAsUtc - renderedAsUtc;
+    candidate += correction;
+    if (correction === 0) break;
+  }
+  const parsed = new Date(candidate);
+  return Number.isNaN(parsed.getTime()) ? null : parsed;
+}
+
 function asDateOnly(value: string | null, timezone: string): string | null {
   if (!value) return null;
   const direct = value.match(/^(\d{4}-\d{2}-\d{2})/);
@@ -142,6 +200,28 @@ export function calculateOperationalStatus(
   const active = reservations.filter((reservation) => !isCancelled(reservation.status));
   const normal = active.filter((reservation) => !reservation.isBlocked);
   const blocks = active.filter((reservation) => reservation.isBlocked);
+  const hasIncompleteTiming = active.some((reservation) =>
+    !(reservation.arrivalDate || reservation.arrivalAt)
+    || !(reservation.departureDate || reservation.departureAt));
+  const lastUpdated = options.lastUpdatedAt ?? null;
+  if (hasIncompleteTiming) {
+    return {
+      status: "unknown",
+      statusLabel: "Hostfully status unavailable",
+      occupancy: "unknown",
+      guestInHouse: false,
+      checkInToday: false,
+      checkOutToday: false,
+      sameDayTurnover: false,
+      serviceWindow: null,
+      nextArrivalDate: null,
+      nextDepartureDate: null,
+      lastUpdatedAt: lastUpdated?.toISOString() ?? null,
+      isStale: true,
+      source: "hostfully",
+      contextVersion: null,
+    };
+  }
 
   const isInDateRange = (reservation: HostfullyReservationInput) => {
     const arrival = reservation.arrivalDate ?? (reservation.arrivalAt ? dateKey(reservation.arrivalAt, timezone) : null);
@@ -209,7 +289,6 @@ export function calculateOperationalStatus(
     .map((reservation) => reservation.departureDate)
     .filter((value): value is string => Boolean(value && value >= today))
     .sort();
-  const lastUpdated = options.lastUpdatedAt ?? null;
   const contextReservations = occupancy === "occupied"
     ? normal.filter((reservation) =>
         isInDateRange(reservation)
@@ -362,7 +441,11 @@ function normalizeProperty(raw: JsonRecord) {
   };
 }
 
-function normalizeReservation(raw: JsonRecord, fallbackPropertyUid?: string) {
+export function normalizeReservation(
+  raw: JsonRecord,
+  fallbackPropertyUid?: string,
+  timezone = "America/Aruba",
+) {
   const property = nestedRecord(raw, "property");
   const uid = stringAt(raw, "uid", "leadUid", "reservationUid", "bookingUid", "id");
   const propertyUid = stringAt(raw, "propertyUid", "property_uid")
@@ -371,17 +454,31 @@ function normalizeReservation(raw: JsonRecord, fallbackPropertyUid?: string) {
     ?? null;
   if (!uid || !propertyUid) return null;
   const status = stringAt(raw, "status", "bookingStatus", "leadStatus", "type") ?? "unknown";
-  const arrivalRaw = stringAt(raw, "arrivalDate", "checkInDate", "checkIn", "arrival", "startDate");
-  const departureRaw = stringAt(raw, "departureDate", "checkOutDate", "checkOut", "departure", "endDate");
+  const arrivalZoned = stringAt(raw, "checkInZonedDateTime");
+  const departureZoned = stringAt(raw, "checkOutZonedDateTime");
+  const arrivalLocal = stringAt(raw, "checkInLocalDateTime");
+  const departureLocal = stringAt(raw, "checkOutLocalDateTime");
+  const arrivalLegacy = stringAt(raw, "arrivalDate", "checkInDate", "checkIn", "arrival", "startDate");
+  const departureLegacy = stringAt(raw, "departureDate", "checkOutDate", "checkOut", "departure", "endDate");
+  const arrivalRaw = arrivalZoned ?? arrivalLocal ?? arrivalLegacy;
+  const departureRaw = departureZoned ?? departureLocal ?? departureLegacy;
   const leadType = stringAt(raw, "type", "leadType", "bookingType") ?? "";
   return {
     reservationUid: uid,
     propertyUid,
     status,
-    arrivalAt: parseInstant(arrivalRaw),
-    departureAt: parseInstant(departureRaw),
-    arrivalDate: asDateOnly(arrivalRaw, "America/Aruba"),
-    departureDate: asDateOnly(departureRaw, "America/Aruba"),
+    arrivalAt: arrivalZoned
+      ? parseInstant(arrivalZoned)
+      : arrivalLocal
+        ? parseLocalDateTimeInTimezone(arrivalLocal, timezone)
+        : parseInstant(arrivalLegacy),
+    departureAt: departureZoned
+      ? parseInstant(departureZoned)
+      : departureLocal
+        ? parseLocalDateTimeInTimezone(departureLocal, timezone)
+        : parseInstant(departureLegacy),
+    arrivalDate: asDateOnly(arrivalRaw, timezone),
+    departureDate: asDateOnly(departureRaw, timezone),
     isBlocked: /block|hold|owner/i.test(`${status} ${leadType}`),
     guestCount: numberAt(raw, "guestCount", "numberOfGuests", "guests"),
     raw,
@@ -468,7 +565,7 @@ export async function syncHostfully(): Promise<{ properties: number; reservation
     for (const property of properties) {
       const rawReservations = await fetchAll(leadsPath, { propertyUid: property.propertyUid });
       const reservations = rawReservations
-        .map((raw) => normalizeReservation(raw, property.propertyUid))
+        .map((raw) => normalizeReservation(raw, property.propertyUid, property.timezone))
         .filter((value): value is NonNullable<typeof value> => Boolean(value));
       if (rawReservations.length > 0 && reservations.length === 0) {
         throw new HostfullyApiError(
