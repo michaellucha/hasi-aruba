@@ -511,6 +511,9 @@ export function detectReviewMaintenance(text: string | null): {
 export function normalizeHostfullyReview(raw: JsonRecord) {
   const property = nestedRecord(raw, "property");
   const lead = nestedRecord(raw, "lead");
+  const channel = nestedRecord(raw, "channel")
+    ?? nestedRecord(raw, "platform")
+    ?? nestedRecord(raw, "source");
   const uid = stringAt(raw, "uid", "reviewUid", "review_uid", "id");
   const propertyUid = stringAt(raw, "propertyUid", "property_uid")
     ?? (property ? stringAt(property, "uid", "propertyUid", "id") : null)
@@ -526,13 +529,15 @@ export function normalizeHostfullyReview(raw: JsonRecord) {
   const responseText = stringAt(raw, "responseText", "response_text", "managerResponse", "replyText")
     ?? (response ? stringAt(response, "content", "text", "comment", "response") : null);
   const maintenance = detectReviewMaintenance(reviewText);
+  const source = stringAt(raw, "source", "channel", "platform")
+    ?? (channel ? stringAt(channel, "name", "type", "channel", "platform") : null);
   return {
     reviewUid: uid,
     propertyUid,
     rating,
     reviewDate,
     reviewText,
-    source: stringAt(raw, "source", "channel", "platform"),
+    source: source?.slice(0, 80) ?? null,
     responseText,
     ...maintenance,
   };

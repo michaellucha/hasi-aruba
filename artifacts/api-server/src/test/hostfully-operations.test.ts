@@ -9,6 +9,7 @@ import {
   webhookEventId,
   type HostfullyReservationInput,
 } from "../lib/hostfully";
+import { parseReviewDateBoundary } from "../lib/hostfully-reviews";
 import { validHostfullySignature } from "../routes/hostfully-webhook";
 
 const now = new Date("2026-08-26T16:00:00.000Z");
@@ -32,6 +33,7 @@ describe("Hostfully review normalization", () => {
       reviewUid: "review-1",
       propertyUid: "property-1",
       rating: 2,
+      source: "airbnb",
       maintenanceMentioned: true,
       suggestedCategoryId: "cat-003",
     });
@@ -48,6 +50,18 @@ describe("Hostfully review normalization", () => {
     });
   });
 
+  it("preserves an explicitly reported nested booking channel without keeping the raw payload", () => {
+    const review = normalizeHostfullyReview({
+      uid: "review-airbnb",
+      propertyUid: "property-1",
+      rating: 5,
+      reviewDate: "2026-08-25T14:00:00.000Z",
+      channel: { name: "Airbnb", accountId: "private-channel-account" },
+    });
+    expect(review?.source).toBe("Airbnb");
+    expect(JSON.stringify(review)).not.toContain("private-channel-account");
+  });
+
   it.each([
     ["The shower is leaking", "cat-001"],
     ["The wall outlet has no power", "cat-002"],
@@ -58,6 +72,15 @@ describe("Hostfully review normalization", () => {
       maintenanceMentioned: true,
       suggestedCategoryId: categoryId,
     });
+  });
+});
+
+describe("Hostfully review date filters", () => {
+  it("builds inclusive calendar-day boundaries and rejects impossible dates", () => {
+    expect(parseReviewDateBoundary("2026-08-25")?.toISOString()).toBe("2026-08-25T00:00:00.000Z");
+    expect(parseReviewDateBoundary("2026-08-25", true)?.toISOString()).toBe("2026-08-26T00:00:00.000Z");
+    expect(parseReviewDateBoundary("2026-02-30")).toBeUndefined();
+    expect(parseReviewDateBoundary("not-a-date")).toBeUndefined();
   });
 });
 

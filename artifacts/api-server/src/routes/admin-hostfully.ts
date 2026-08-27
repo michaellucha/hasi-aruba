@@ -3,11 +3,12 @@ import {
   db,
   hostfullyPropertiesTable,
   hostfullyPropertyLinksTable,
+  hostfullyReviewsTable,
   luchaPropertiesTable,
   directAssignmentsTable,
   directAssignmentAuditTable,
 } from "@workspace/db";
-import { and, eq } from "drizzle-orm";
+import { and, count, eq } from "drizzle-orm";
 import { randomUUID } from "crypto";
 import { requireAuth, type AuthenticatedRequest } from "../lib/auth";
 import {
@@ -20,7 +21,9 @@ import {
   listSafeHostfullyReviews,
   markHostfullyReviewHandled,
   summarizeSafeHostfullyReviews,
+  parseReviewDateBoundary,
   type HostfullyReviewFilter,
+  type HostfullyReviewHandledFilter,
 } from "../lib/hostfully-reviews";
 import { logAudit } from "../lib/audit";
 
@@ -55,11 +58,29 @@ router.post("/sync", async (req, res) => {
 router.get("/reviews", async (req, res) => {
   const filter = String(req.query.filter ?? "all") as HostfullyReviewFilter;
   const propertyId = typeof req.query.propertyId === "string" ? req.query.propertyId : undefined;
-  const allReviews = await listSafeHostfullyReviews({ propertyId, limit: 5000 });
+  const source = typeof req.query.source === "string" ? req.query.source : undefined;
+  const handled = String(req.query.handled ?? "all") as HostfullyReviewHandledFilter;
+  const dateFrom = parseReviewDateBoundary(req.query.dateFrom);
+  const dateTo = parseReviewDateBoundary(req.query.dateTo, true);
+  const baseOptions = { propertyId, source, handled, dateFrom, dateToExclusive: dateTo, limit: 5000 };
+  const allReviews = await listSafeHostfullyReviews(baseOptions);
   const reviews = filter === "all"
     ? allReviews
-    : await listSafeHostfullyReviews({ propertyId, filter, limit: 5000 });
-  res.json({ reviews, summary: summarizeSafeHostfullyReviews(allReviews) });
+    : await listSafeHostfullyReviews({ ...baseOptions, filter });
+  const optionReviews = await listSafeHostfullyReviews({
+    limit: 5000,
+  });
+  res.json({
+    reviews,
+    summary: summarizeSafeHostfullyReviews(allReviews),
+    filters: {
+      properties: Array.from(new Map(optionReviews.map((review) => [review.propertyId, review.propertyName])).entries())
+        .map(([id, name]) => ({ id, name }))
+        .sort((a, b) => a.name.localeCompare(b.name)),
+      sources: Array.from(new Set(optionReviews.map((review) => review.source ?? "__missing__")))
+        .sort((a, b) => a.localeCompare(b)),
+    },
+  });
 });
 
 router.patch("/reviews/:id/handled", async (req, res) => {
@@ -77,7 +98,7 @@ router.patch("/reviews/:id/handled", async (req, res) => {
 });
 
 router.get("/properties", async (_req, res) => {
-  const [properties, links, localProperties] = await Promise.all([
+  const [properties, links, localProperties, reviewCounts] = await Promise.all([
     db.select().from(hostfullyPropertiesTable).orderBy(hostfullyPropertiesTable.name),
     db.select().from(hostfullyPropertyLinksTable),
     db.select({
@@ -86,10 +107,15 @@ router.get("/properties", async (_req, res) => {
       address: luchaPropertiesTable.address,
       isActive: luchaPropertiesTable.isActive,
     }).from(luchaPropertiesTable).orderBy(luchaPropertiesTable.name),
+    db.select({
+      propertyUid: hostfullyReviewsTable.propertyUid,
+      reviewCount: count(),
+    }).from(hostfullyReviewsTable).groupBy(hostfullyReviewsTable.propertyUid),
   ]);
   const contexts = await getOperationalContexts(links.map((link) => link.luchaPropertyId));
   const linkByHostfully = new Map(links.map((link) => [link.hostfullyPropertyUid, link]));
   const localById = new Map(localProperties.map((property) => [property.id, property]));
+  const reviewCountByProperty = new Map(reviewCounts.map((row) => [row.propertyUid, Number(row.reviewCount)]));
 
   res.json({
     properties: properties.map((property) => {
@@ -102,6 +128,7 @@ router.get("/properties", async (_req, res) => {
         country: property.country,
         timezone: property.timezone,
         isActive: property.isActive,
+        reviewCount: reviewCountByProperty.get(property.propertyUid) ?? 0,
         lastSeenAt: property.lastSeenAt,
         link: link ? {
           luchaPropertyId: link.luchaPropertyId,

@@ -5,7 +5,7 @@ import {
   hostfullyReviewsTable,
   luchaPropertiesTable,
 } from "@workspace/db";
-import { and, desc, eq, inArray, isNull, lte, or, sql } from "drizzle-orm";
+import { and, desc, eq, gte, inArray, isNull, isNotNull, lt, lte, or, sql } from "drizzle-orm";
 
 export type HostfullyReviewFilter =
   | "all"
@@ -14,6 +14,28 @@ export type HostfullyReviewFilter =
   | "3_or_lower"
   | "needs_attention"
   | "maintenance";
+
+export type HostfullyReviewHandledFilter = "all" | "handled" | "unhandled";
+
+export interface HostfullyReviewQueryOptions {
+  allowedPropertyIds?: string[];
+  propertyId?: string;
+  filter?: HostfullyReviewFilter;
+  source?: string;
+  handled?: HostfullyReviewHandledFilter;
+  dateFrom?: Date;
+  dateToExclusive?: Date;
+  limit?: number;
+}
+
+export function parseReviewDateBoundary(value: unknown, endOfDay = false): Date | undefined {
+  if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return undefined;
+  const parsed = new Date(`${value}T00:00:00.000Z`);
+  if (Number.isNaN(parsed.getTime())) return undefined;
+  if (parsed.toISOString().slice(0, 10) !== value) return undefined;
+  if (endOfDay) parsed.setUTCDate(parsed.getUTCDate() + 1);
+  return parsed;
+}
 
 export async function organizationPropertyIds(orgId: string): Promise<string[]> {
   const rows = await db.selectDistinct({ id: directAssignmentsTable.luchaPropertyId })
@@ -43,18 +65,25 @@ function filterCondition(filter: HostfullyReviewFilter) {
   return undefined;
 }
 
-export async function listSafeHostfullyReviews(options: {
-  allowedPropertyIds?: string[];
-  propertyId?: string;
-  filter?: HostfullyReviewFilter;
-  limit?: number;
-}) {
+export async function listSafeHostfullyReviews(options: HostfullyReviewQueryOptions) {
   const conditions = [];
   if (options.allowedPropertyIds) {
     if (options.allowedPropertyIds.length === 0) return [];
     conditions.push(inArray(hostfullyPropertyLinksTable.luchaPropertyId, options.allowedPropertyIds));
   }
   if (options.propertyId) conditions.push(eq(hostfullyPropertyLinksTable.luchaPropertyId, options.propertyId));
+  if (options.source === "__missing__") {
+    conditions.push(isNull(hostfullyReviewsTable.source));
+  } else if (options.source) {
+    conditions.push(eq(hostfullyReviewsTable.source, options.source));
+  }
+  if (options.handled === "handled") {
+    conditions.push(isNotNull(hostfullyReviewsTable.handledAt));
+  } else if (options.handled === "unhandled") {
+    conditions.push(isNull(hostfullyReviewsTable.handledAt));
+  }
+  if (options.dateFrom) conditions.push(gte(hostfullyReviewsTable.reviewDate, options.dateFrom));
+  if (options.dateToExclusive) conditions.push(lt(hostfullyReviewsTable.reviewDate, options.dateToExclusive));
   const selectedFilter = filterCondition(options.filter ?? "all");
   if (selectedFilter) conditions.push(selectedFilter);
 

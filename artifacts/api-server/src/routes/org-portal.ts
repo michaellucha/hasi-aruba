@@ -63,8 +63,10 @@ import {
   listSafeHostfullyReviews,
   markHostfullyReviewHandled,
   organizationPropertyIds,
+  parseReviewDateBoundary,
   summarizeSafeHostfullyReviews,
   type HostfullyReviewFilter,
+  type HostfullyReviewHandledFilter,
 } from "../lib/hostfully-reviews";
 
 const router = Router();
@@ -788,11 +790,38 @@ router.get("/reviews", requireOrgAuth(), async (req, res) => {
     return;
   }
   const filter = String(req.query.filter ?? "all") as HostfullyReviewFilter;
-  const allReviews = await listSafeHostfullyReviews({ allowedPropertyIds, propertyId, limit: 5000 });
+  const source = typeof req.query.source === "string" ? req.query.source : undefined;
+  const handled = String(req.query.handled ?? "all") as HostfullyReviewHandledFilter;
+  const dateFrom = parseReviewDateBoundary(req.query.dateFrom);
+  const dateTo = parseReviewDateBoundary(req.query.dateTo, true);
+  const baseOptions = {
+    allowedPropertyIds,
+    propertyId,
+    source,
+    handled,
+    dateFrom,
+    dateToExclusive: dateTo,
+    limit: 5000,
+  };
+  const allReviews = await listSafeHostfullyReviews(baseOptions);
   const reviews = filter === "all"
     ? allReviews
-    : await listSafeHostfullyReviews({ allowedPropertyIds, propertyId, filter, limit: 5000 });
-  res.json({ reviews, summary: summarizeSafeHostfullyReviews(allReviews) });
+    : await listSafeHostfullyReviews({ ...baseOptions, filter });
+  const optionReviews = await listSafeHostfullyReviews({
+    allowedPropertyIds,
+    limit: 5000,
+  });
+  res.json({
+    reviews,
+    summary: summarizeSafeHostfullyReviews(allReviews),
+    filters: {
+      properties: Array.from(new Map(optionReviews.map((review) => [review.propertyId, review.propertyName])).entries())
+        .map(([id, name]) => ({ id, name }))
+        .sort((a, b) => a.name.localeCompare(b.name)),
+      sources: Array.from(new Set(optionReviews.map((review) => review.source ?? "__missing__")))
+        .sort((a, b) => a.localeCompare(b)),
+    },
+  });
 });
 
 router.patch("/reviews/:id/handled", requireOrgAuth(), async (req, res) => {

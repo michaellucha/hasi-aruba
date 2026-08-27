@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import { Card, CardContent } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { useToast } from '@/hooks/use-toast';
@@ -39,6 +39,11 @@ export interface ReviewSummary {
   latestAt: string | null;
 }
 
+interface ReviewFilterOptions {
+  properties: Array<{ id: string; name: string }>;
+  sources: string[];
+}
+
 interface ReviewDashboardProps {
   apiBaseUrl: string;
   token: string | null;
@@ -55,16 +60,43 @@ const FILTERS = [
   { value: 'all', label: 'All Reviews' },
 ];
 
+const HANDLED_FILTERS = [
+  { value: 'all', label: 'All handling states' },
+  { value: 'unhandled', label: 'Unresolved only' },
+  { value: 'handled', label: 'Handled only' },
+];
+
+function sourceLabel(source: string) {
+  return source === '__missing__'
+    ? 'Source not provided'
+    : source.charAt(0).toUpperCase() + source.slice(1);
+}
+
 export function ReviewDashboard({ apiBaseUrl, token, onCreateRequest, propertyId }: ReviewDashboardProps) {
   const [filter, setFilter] = useState<string>('all');
+  const [selectedPropertyId, setSelectedPropertyId] = useState(propertyId ?? '');
+  const [source, setSource] = useState('');
+  const [handled, setHandled] = useState('all');
+  const [dateFrom, setDateFrom] = useState('');
+  const [dateTo, setDateTo] = useState('');
   const [reviews, setReviews] = useState<Review[]>([]);
   const [summary, setSummary] = useState<ReviewSummary | null>(null);
+  const [filterOptions, setFilterOptions] = useState<ReviewFilterOptions>({ properties: [], sources: [] });
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const latestRequestId = useRef(0);
   const { toast } = useToast();
 
+  useEffect(() => {
+    setSelectedPropertyId(propertyId ?? '');
+  }, [propertyId]);
+
   const fetchReviews = useCallback(async (background = false) => {
-    if (!token) return;
+    const requestId = ++latestRequestId.current;
+    if (!token) {
+      if (!background) setLoading(false);
+      return;
+    }
     if (!background) {
       setLoading(true);
       setError(null);
@@ -72,27 +104,42 @@ export function ReviewDashboard({ apiBaseUrl, token, onCreateRequest, propertyId
     try {
       const url = new URL(`${API}${apiBaseUrl}`, window.location.origin);
       url.searchParams.set('filter', filter);
-      if (propertyId) {
-        url.searchParams.set('propertyId', propertyId);
+      if (selectedPropertyId) {
+        url.searchParams.set('propertyId', selectedPropertyId);
       }
+      if (source) url.searchParams.set('source', source);
+      if (handled !== 'all') url.searchParams.set('handled', handled);
+      if (dateFrom) url.searchParams.set('dateFrom', dateFrom);
+      if (dateTo) url.searchParams.set('dateTo', dateTo);
       const res = await fetch(url.toString(), {
         headers: { Authorization: `Bearer ${token}` },
         cache: 'no-store',
       });
       if (!res.ok) throw new Error('Failed to load reviews');
-      const data = await res.json() as { reviews: Review[], summary: ReviewSummary };
+      const data = await res.json() as {
+        reviews: Review[];
+        summary: ReviewSummary;
+        filters?: ReviewFilterOptions;
+      };
+      if (requestId !== latestRequestId.current) return;
       setReviews(data.reviews || []);
       setSummary(data.summary || null);
+      if (data.filters) {
+        setFilterOptions({
+          properties: Array.isArray(data.filters.properties) ? data.filters.properties : [],
+          sources: Array.isArray(data.filters.sources) ? data.filters.sources : [],
+        });
+      }
     } catch (err: any) {
-      if (!background) {
+      if (!background && requestId === latestRequestId.current) {
         setError(err.message || 'An error occurred');
       }
     } finally {
-      if (!background) {
+      if (!background && requestId === latestRequestId.current) {
         setLoading(false);
       }
     }
-  }, [apiBaseUrl, token, filter, propertyId]);
+  }, [apiBaseUrl, token, filter, selectedPropertyId, source, handled, dateFrom, dateTo]);
 
   useEffect(() => {
     void fetchReviews();
@@ -149,6 +196,24 @@ export function ReviewDashboard({ apiBaseUrl, token, onCreateRequest, propertyId
       />
     ));
   };
+
+  const resetFilters = () => {
+    setFilter('all');
+    setSelectedPropertyId(propertyId ?? '');
+    setSource('');
+    setHandled('all');
+    setDateFrom('');
+    setDateTo('');
+  };
+
+  const hasFilters = Boolean(
+    filter !== 'all'
+    || selectedPropertyId
+    || source
+    || handled !== 'all'
+    || dateFrom
+    || dateTo,
+  );
 
   return (
     <div className="space-y-6">
@@ -207,19 +272,101 @@ export function ReviewDashboard({ apiBaseUrl, token, onCreateRequest, propertyId
       )}
 
       {/* Filters */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <h2 className="text-lg font-display font-semibold" style={{ color: '#062B4F' }}>
-          Guest Reviews
-        </h2>
-        <select
-          className="h-9 w-full sm:w-auto rounded-md border border-input bg-background px-3 py-1 text-sm shadow-sm transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
-          value={filter}
-          onChange={e => setFilter(e.target.value)}
-        >
-          {FILTERS.map(f => (
-            <option key={f.value} value={f.value}>{f.label}</option>
-          ))}
-        </select>
+      <div className="space-y-3">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div>
+            <h2 className="text-lg font-display font-semibold" style={{ color: '#062B4F' }}>
+              Guest Reviews
+            </h2>
+            <p className="text-xs text-muted-foreground mt-1">
+              Showing {reviews.length} review{reviews.length === 1 ? '' : 's'}
+              {summary && summary.total !== reviews.length && ` of ${summary.total} matching review${summary.total === 1 ? '' : 's'}`}
+            </p>
+          </div>
+          {hasFilters && (
+            <Button type="button" variant="ghost" size="sm" className="self-start sm:self-auto" onClick={resetFilters}>
+              Clear filters
+            </Button>
+          )}
+        </div>
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 rounded-lg border bg-muted/20 p-3">
+          <label className="text-xs font-medium text-muted-foreground">
+            Property
+            <select
+              aria-label="Filter reviews by property"
+              className="mt-1 h-9 w-full rounded-md border border-input bg-background px-3 py-1 text-sm font-normal text-foreground shadow-sm focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+              value={selectedPropertyId}
+              onChange={e => setSelectedPropertyId(e.target.value)}
+            >
+              <option value="">All properties</option>
+              {filterOptions.properties.map(property => (
+                <option key={property.id} value={property.id}>{property.name}</option>
+              ))}
+            </select>
+          </label>
+          <label className="text-xs font-medium text-muted-foreground">
+            Review source
+            <select
+              aria-label="Filter reviews by source"
+              className="mt-1 h-9 w-full rounded-md border border-input bg-background px-3 py-1 text-sm font-normal text-foreground shadow-sm focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+              value={source}
+              onChange={e => setSource(e.target.value)}
+            >
+              <option value="">All sources</option>
+              {filterOptions.sources.map(item => (
+                <option key={item} value={item}>{sourceLabel(item)}</option>
+              ))}
+            </select>
+          </label>
+          <label className="text-xs font-medium text-muted-foreground">
+            Review category
+            <select
+              aria-label="Filter reviews by category"
+              className="mt-1 h-9 w-full rounded-md border border-input bg-background px-3 py-1 text-sm font-normal text-foreground shadow-sm focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+              value={filter}
+              onChange={e => setFilter(e.target.value)}
+            >
+              {FILTERS.map(f => (
+                <option key={f.value} value={f.value}>{f.label}</option>
+              ))}
+            </select>
+          </label>
+          <label className="text-xs font-medium text-muted-foreground">
+            Handling state
+            <select
+              aria-label="Filter reviews by handling state"
+              className="mt-1 h-9 w-full rounded-md border border-input bg-background px-3 py-1 text-sm font-normal text-foreground shadow-sm focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+              value={handled}
+              onChange={e => setHandled(e.target.value)}
+            >
+              {HANDLED_FILTERS.map(item => (
+                <option key={item.value} value={item.value}>{item.label}</option>
+              ))}
+            </select>
+          </label>
+          <label className="text-xs font-medium text-muted-foreground">
+            From date
+            <input
+              aria-label="Filter reviews from date"
+              type="date"
+              className="mt-1 h-9 w-full rounded-md border border-input bg-background px-3 py-1 text-sm font-normal text-foreground shadow-sm focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+              value={dateFrom}
+              max={dateTo || undefined}
+              onChange={e => setDateFrom(e.target.value)}
+            />
+          </label>
+          <label className="text-xs font-medium text-muted-foreground">
+            To date
+            <input
+              aria-label="Filter reviews to date"
+              type="date"
+              className="mt-1 h-9 w-full rounded-md border border-input bg-background px-3 py-1 text-sm font-normal text-foreground shadow-sm focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+              value={dateTo}
+              min={dateFrom || undefined}
+              onChange={e => setDateTo(e.target.value)}
+            />
+          </label>
+        </div>
       </div>
 
       {/* Review List */}

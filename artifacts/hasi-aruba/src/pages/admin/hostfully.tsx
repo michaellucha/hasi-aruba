@@ -47,6 +47,7 @@ interface HostfullyProperty {
   address: string | null;
   isActive: boolean;
   lastSeenAt: string;
+  reviewCount: number;
   link: {
     luchaPropertyId: string;
     luchaPropertyName: string | null;
@@ -279,9 +280,19 @@ export default function AdminHostfullyPage() {
                             <p className="font-medium text-sm truncate">{property.name}</p>
                             {property.operations && <Badge variant="outline">{property.operations.statusLabel}</Badge>}
                             {!property.link && <Badge className="bg-amber-100 text-amber-800 hover:bg-amber-100">Unmatched</Badge>}
+                            {property.reviewCount > 0 && (
+                              <Badge variant="secondary">
+                                {property.reviewCount} review{property.reviewCount === 1 ? '' : 's'}
+                              </Badge>
+                            )}
                           </div>
                           <p className="text-xs text-muted-foreground mt-1">{property.address || 'No address from Hostfully'}</p>
                           <p className="text-[10px] font-mono text-muted-foreground mt-1 break-all">UID {property.propertyUid}</p>
+                          {!property.link && property.reviewCount > 0 && (
+                            <p className="text-xs text-amber-700 mt-2">
+                              Match this property to make its reviews available in the review dashboard.
+                            </p>
+                          )}
                         </div>
                         <div className="flex items-center gap-2">
                           <select

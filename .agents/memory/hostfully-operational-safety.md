@@ -50,3 +50,9 @@ Hostfully review dashboards need a quiet freshness path after their first load; 
 **Why:** An organization opened its review page seconds before the first successful review sync and the zero state remained on screen after the sync completed.
 
 **How to apply:** Refresh review data in the background on a short interval and when the page regains focus, without replacing populated content with a loading screen.
+
+Hostfully review dashboards must only commit the newest property/filter request, including when a background refresh overlaps a user action.
+
+**Why:** A slower response for an earlier property or filter can otherwise replace the current authorized view with stale results.
+
+**How to apply:** Give every foreground and background request a monotonic version and ignore response, error, and loading updates from obsolete versions.
