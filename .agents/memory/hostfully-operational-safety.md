@@ -56,3 +56,9 @@ Hostfully review dashboards must only commit the newest property/filter request,
 **Why:** A slower response for an earlier property or filter can otherwise replace the current authorized view with stale results.
 
 **How to apply:** Give every foreground and background request a monotonic version and ignore response, error, and loading updates from obsolete versions.
+
+Do not request Hostfully reviews with `source=AIRBNB` through the current v3.3 API.
+
+**Why:** Hostfully's older v3.0 schema listed Airbnb, but the latest schema omits it and the live API rejects both uppercase and lowercase Airbnb values with HTTP 400. Hostfully documents Airbnb review text as internal-only and not republishable.
+
+**How to apply:** Keep accepting explicit Airbnb metadata if Hostfully returns it in an otherwise authorized response, but do not force the source filter or infer Airbnb. Use an approved account export or newly granted partner API access for any dedicated Airbnb import.
