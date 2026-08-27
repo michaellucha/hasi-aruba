@@ -17,6 +17,11 @@ import {
   Banknote
 } from 'lucide-react';
 import { format, formatDistanceToNow } from 'date-fns';
+import {
+  normalizeOrgMedia,
+  orgMediaProxyPath,
+  type OrgMediaAttachment,
+} from '@/lib/org-media';
 
 const API = import.meta.env.BASE_URL.replace(/\/$/, '');
 
@@ -38,8 +43,8 @@ interface OrgAssignment {
   categoryName?: string;
   agreedAmount?: number;
   assignedProvider?: { name: string; phone?: string; } | null;
-  /** Flat JSON string from DB, parsed below */
-  mediaJson: string | { key: string; name: string }[] | null;
+  /** Flat JSON string from DB, normalized below */
+  mediaJson: unknown;
   progressNotesJson: string | { text: string; createdAt: string }[] | null;
   /** Completion fields returned by toOrgSafeAssignment */
   completionDescription: string | null;
@@ -108,6 +113,76 @@ const STATUS_TIMELINE = [
   { key: 'in_progress', label: 'In progress', statuses: ['in_progress', 'provider_marked_complete', 'changes_requested', 'admin_approved', 'ready_for_invoice', 'invoiced', 'completed'] },
   { key: 'completed', label: 'Completed', statuses: ['admin_approved', 'ready_for_invoice', 'invoiced', 'completed'] },
 ];
+
+function OrgAttachmentLink({
+  attachment,
+  token,
+}: {
+  attachment: OrgMediaAttachment;
+  token: string | null;
+}) {
+  const proxyPath = orgMediaProxyPath(attachment.url);
+  const [blobUrl, setBlobUrl] = useState<string | null>(
+    proxyPath === null ? attachment.url : null,
+  );
+  const [failed, setFailed] = useState(false);
+
+  useEffect(() => {
+    if (proxyPath === null || !token) return;
+    let cancelled = false;
+    let createdUrl: string | null = null;
+    setFailed(false);
+    fetch(`${API}/api/storage/objects/${proxyPath}`, {
+      headers: { Authorization: `Bearer ${token}` },
+    })
+      .then((response) => {
+        if (!response.ok) throw new Error('Attachment unavailable');
+        return response.blob();
+      })
+      .then((blob) => {
+        if (cancelled) return;
+        createdUrl = URL.createObjectURL(blob);
+        setBlobUrl(createdUrl);
+      })
+      .catch(() => {
+        if (!cancelled) setFailed(true);
+      });
+    return () => {
+      cancelled = true;
+      if (createdUrl) URL.revokeObjectURL(createdUrl);
+    };
+  }, [proxyPath, token]);
+
+  if (failed) {
+    return (
+      <span className="flex items-center gap-2 text-xs bg-muted rounded-lg px-3 py-2 border text-muted-foreground">
+        <FileText className="h-3.5 w-3.5" />
+        Attachment unavailable
+      </span>
+    );
+  }
+
+  return (
+    <a
+      href={blobUrl ?? undefined}
+      target="_blank"
+      rel="noreferrer"
+      aria-disabled={!blobUrl}
+      className={`flex items-center gap-2 text-xs bg-muted rounded-lg px-3 py-2 border shadow-sm ${
+        blobUrl ? 'hover:bg-muted/80 transition-colors' : 'pointer-events-none text-muted-foreground'
+      }`}
+    >
+      {blobUrl ? (
+        attachment.mediaType === 'photo'
+          ? <ImageIcon className="h-3.5 w-3.5 text-muted-foreground" />
+          : <FileText className="h-3.5 w-3.5 text-muted-foreground" />
+      ) : (
+        <Loader2 className="h-3.5 w-3.5 animate-spin text-muted-foreground" />
+      )}
+      <span className="truncate max-w-[160px] font-medium">{attachment.name}</span>
+    </a>
+  );
+}
 
 export default function OrgRequestDetailPage() {
   const { token, logout, orgRole } = useOrgAuth();
@@ -265,13 +340,7 @@ export default function OrgRequestDetailPage() {
   const isCancelled = assignment.status === 'cancelled';
   const isCompleted = ['admin_approved', 'ready_for_invoice', 'invoiced', 'completed'].includes(assignment.status);
 
-  const mediaFiles: { key: string; name: string }[] = (() => {
-    try {
-      if (!assignment.mediaJson) return [];
-      if (Array.isArray(assignment.mediaJson)) return assignment.mediaJson as { key: string; name: string }[];
-      return JSON.parse(assignment.mediaJson as string) as { key: string; name: string }[];
-    } catch { return []; }
-  })();
+  const mediaFiles = normalizeOrgMedia(assignment.mediaJson);
 
   const progressNotes: { text: string; createdAt: string }[] = (() => {
     try {
@@ -559,21 +628,12 @@ export default function OrgRequestDetailPage() {
               <CardTitle className="text-sm">Attachments</CardTitle>
             </CardHeader>
             <CardContent className="pt-4 flex flex-wrap gap-2">
-              {mediaFiles.map(f => (
-                <a
-                  key={f.key}
-                  href={`${API}/api/storage/objects/${f.key}`}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="flex items-center gap-2 text-xs bg-muted hover:bg-muted/80 rounded-lg px-3 py-2 transition-colors border shadow-sm"
-                >
-                  {f.name.match(/\.(jpg|jpeg|png|webp|gif)$/i) ? (
-                    <ImageIcon className="h-3.5 w-3.5 text-muted-foreground" />
-                  ) : (
-                    <FileText className="h-3.5 w-3.5 text-muted-foreground" />
-                  )}
-                  <span className="truncate max-w-[160px] font-medium">{f.name}</span>
-                </a>
+              {mediaFiles.map((attachment, index) => (
+                <OrgAttachmentLink
+                  key={`${attachment.url}:${index}`}
+                  attachment={attachment}
+                  token={token}
+                />
               ))}
             </CardContent>
           </Card>

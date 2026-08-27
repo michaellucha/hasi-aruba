@@ -7,7 +7,7 @@ import {
   ObjectStorageService,
 } from '../lib/objectStorage';
 import { requireAuth, verifyToken, type AuthenticatedRequest } from '../lib/auth';
-import { db, requestMediaTable, requestProviderInvitesTable, providerResponsesTable, mediaUploadTokensTable, directAssignmentMediaTable, directAssignmentsTable, providerWorkPhotosTable, providerInvoiceTemplatesTable, jobMessageAttachmentsTable, jobMessagesTable, jobConversationParticipantsTable, jobConversationsTable, customerRequestsTable } from '@workspace/db';
+import { db, requestMediaTable, requestProviderInvitesTable, providerResponsesTable, mediaUploadTokensTable, directAssignmentMediaTable, directAssignmentsTable, providerWorkPhotosTable, providerInvoiceTemplatesTable, jobMessageAttachmentsTable, jobMessagesTable, jobConversationParticipantsTable, jobConversationsTable, customerRequestsTable, orgAccountsTable } from '@workspace/db';
 import { generateId } from '../lib/tokens';
 
 const router: IRouter = Router();
@@ -234,7 +234,7 @@ router.get('/storage/objects/*path', requireAuth(), async (req: Request, res: Re
       .limit(1);
 
     const authReq = req as AuthenticatedRequest;
-    const { role, providerId } = authReq.auth;
+    const { role, providerId, orgId, sub } = authReq.auth;
 
     if (!mediaRow) {
       // Not a customer-request photo — check direct assignment media.
@@ -253,7 +253,7 @@ router.get('/storage/objects/*path', requireAuth(), async (req: Request, res: Re
       }
 
       // Authorize: admins/staff pass unconditionally; providers must be the
-      // assigned provider for that assignment.
+      // assigned provider; org users must be active and belong to the owning org.
       if (role === 'admin' || role === 'staff') {
         // allowed
       } else if (role === 'provider' && providerId) {
@@ -263,6 +263,25 @@ router.get('/storage/objects/*path', requireAuth(), async (req: Request, res: Re
           .where(eq(directAssignmentsTable.id, directMediaRow.assignmentId))
           .limit(1);
         if (!assignment || assignment.assignedProviderId !== providerId) {
+          res.status(403).json({ error: 'Forbidden' });
+          return;
+        }
+      } else if (role === 'org_user' && orgId) {
+        const [orgAccount] = await db
+          .select({ id: orgAccountsTable.id })
+          .from(orgAccountsTable)
+          .where(and(
+            eq(orgAccountsTable.id, sub),
+            eq(orgAccountsTable.orgId, orgId),
+            eq(orgAccountsTable.isActive, true),
+          ))
+          .limit(1);
+        const [assignment] = await db
+          .select({ clientOrgId: directAssignmentsTable.clientOrgId })
+          .from(directAssignmentsTable)
+          .where(eq(directAssignmentsTable.id, directMediaRow.assignmentId))
+          .limit(1);
+        if (!orgAccount || !assignment || assignment.clientOrgId !== orgId) {
           res.status(403).json({ error: 'Forbidden' });
           return;
         }
