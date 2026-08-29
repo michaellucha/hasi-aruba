@@ -346,30 +346,34 @@ export default function OrgPropertiesPage() {
                       </div>
 
                       {/* Action Bar on Card */}
-                      <div className="pt-2 border-t border-slate-100 flex items-center justify-between gap-2">
-                        <Link href={`/org/properties/${p.id}`}>
+                      <div className="pt-2.5 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2">
+                        <Link href={`/org/properties/${p.id}`} className="shrink-0">
                           <Button
                             variant="outline"
                             size="sm"
-                            className="h-8 text-xs font-bold text-[#062B4F] gap-1 hover:border-primary hover:text-primary"
+                            className="h-8 text-xs font-bold text-[#062B4F] gap-1 hover:border-primary hover:text-primary whitespace-nowrap"
                           >
                             <FileText className="h-3.5 w-3.5" /> Passport & History
                           </Button>
                         </Link>
 
-                        <div className="flex items-center gap-1">
+                        <div className="flex items-center gap-1.5 shrink-0 ml-auto">
                           <Link href={`/org/requests?propertyName=${encodeURIComponent(p.name)}`}>
-                            <Button variant="ghost" size="sm" className="h-8 text-xs text-slate-600 font-semibold px-2">
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              className="h-8 text-xs text-slate-600 font-semibold px-2 hover:text-slate-900 whitespace-nowrap"
+                            >
                               Requests ({p.openMaintenanceCount})
                             </Button>
                           </Link>
                           <Link href={`/org/requests/new?propertyName=${encodeURIComponent(p.name)}`}>
                             <Button
                               size="sm"
-                              className="h-8 text-xs font-bold text-white shadow-2xs"
+                              className="h-8 text-xs font-bold text-white shadow-2xs whitespace-nowrap shrink-0"
                               style={{ background: '#10A6A6' }}
                             >
-                              <Plus className="h-3.5 w-3.5 mr-0.5" /> Request
+                              <Plus className="h-3.5 w-3.5 mr-0.5 stroke-[2.5]" /> Request
                             </Button>
                           </Link>
                         </div>
