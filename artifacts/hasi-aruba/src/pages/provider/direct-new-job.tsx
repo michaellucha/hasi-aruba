@@ -257,7 +257,7 @@ export default function ProviderDirectNewJobPage() {
 
   const sendToAssist = async () => {
     const providerMessage = aiInput.trim();
-    if (!providerMessage || !organizationId || !propertyName.trim() || !token) return;
+    if (!providerMessage || !organizationId || !selectedProperty || !token) return;
     setError(null);
     setAiLoading(true);
     const transcript = [...messages, { role: 'provider' as const, text: providerMessage }]
@@ -293,7 +293,7 @@ export default function ProviderDirectNewJobPage() {
   };
 
   const approveAssistPreview = async () => {
-    if (!pendingPreview || !organizationId || !propertyName.trim() || !token) return;
+    if (!pendingPreview || !organizationId || !selectedProperty || !token) return;
     setError(null);
     setAiLoading(true);
     try {
@@ -348,8 +348,8 @@ export default function ProviderDirectNewJobPage() {
 
   const openReview = () => {
     setError(null);
-    if (!organizationId || !propertyName.trim()) {
-      setError('Select an organization and enter the property name first.');
+    if (!organizationId || !selectedProperty) {
+      setError('Select an authorized saved property first.');
       return;
     }
     if (draft.title.trim().length < 3 || draft.description.trim().length < 10) {
@@ -368,7 +368,7 @@ export default function ProviderDirectNewJobPage() {
   };
 
   const createJob = async () => {
-    if (!token || !propertyName.trim()) return;
+    if (!token || !selectedProperty) return;
     setCreating(true);
     setError(null);
     try {
@@ -453,7 +453,7 @@ export default function ProviderDirectNewJobPage() {
                     onChange={(event) => changePropertyName(event.target.value)}
                     placeholder={organizationId ? 'Start typing a property name' : 'Choose organization first'}
                   />
-                  <p className="text-xs text-muted-foreground">We only suggest possible matches—your full property list is never shown.</p>
+                  <p className="text-xs text-muted-foreground">Search and select a property authorized for this organization. The full property list is never shown.</p>
                 </div>
                 {organizationId && propertyName.trim().length >= 2 && !selectedProperty && (
                   <div className="sm:col-span-2 rounded-lg border bg-background divide-y">
@@ -467,14 +467,14 @@ export default function ProviderDirectNewJobPage() {
                         </button>
                       ))
                     ) : (
-                      <div className="px-3 py-2.5 text-sm text-muted-foreground">No saved match found. You can continue with this property name and an administrator can link the correct record later.</div>
+                      <div className="px-3 py-2.5 text-sm text-muted-foreground">No authorized saved property found. Ask an administrator to assign it to this organization.</div>
                     )}
                   </div>
                 )}
                 {selectedProperty ? (
                   <div className="sm:col-span-2 rounded-lg bg-secondary/10 px-3 py-2 text-sm flex gap-2"><MapPin className="h-4 w-4 mt-0.5 text-secondary shrink-0" /><span><strong>Saved property confirmed: {selectedProperty.name}</strong><br /><span className="text-muted-foreground">{selectedProperty.address}</span></span></div>
                 ) : propertyName.trim().length >= 2 ? (
-                  <div className="sm:col-span-2 rounded-lg bg-muted/60 px-3 py-2 text-sm text-muted-foreground">Property will be recorded as <strong className="text-foreground">{propertyName.trim()}</strong> and marked for administrator verification.</div>
+                  <div className="sm:col-span-2 rounded-lg bg-muted/60 px-3 py-2 text-sm text-muted-foreground">Select an authorized saved-property match before continuing.</div>
                 ) : null}
               </CardContent>
             </Card>
@@ -485,14 +485,14 @@ export default function ProviderDirectNewJobPage() {
                   <CardContent className="p-5 space-y-3">
                     <div className="h-10 w-10 rounded-xl bg-secondary/10 text-secondary flex items-center justify-center"><Sparkles className="h-5 w-5" /></div>
                     <div><h2 className="font-semibold">Create with Hasi AI Assist</h2><p className="text-sm text-muted-foreground mt-1">Describe the issue naturally. Hasi Assist organizes the job and asks only for missing details.</p></div>
-                    <Button className="w-full" disabled={!organizationId || !propertyName.trim()} onClick={() => setMode('ai')}><Bot className="h-4 w-4 mr-2" />Start Hasi AI Assist</Button>
+                    <Button className="w-full" disabled={!organizationId || !selectedProperty} onClick={() => setMode('ai')}><Bot className="h-4 w-4 mr-2" />Start Hasi AI Assist</Button>
                   </CardContent>
                 </Card>
                 <Card>
                   <CardContent className="p-5 space-y-3">
                     <div className="h-10 w-10 rounded-xl bg-muted text-muted-foreground flex items-center justify-center"><Pencil className="h-5 w-5" /></div>
                     <div><h2 className="font-semibold">Create manually</h2><p className="text-sm text-muted-foreground mt-1">Enter the Direct job details yourself and review them before creating the job.</p></div>
-                    <Button variant="outline" className="w-full" disabled={!organizationId || !propertyName.trim()} onClick={() => setMode('manual')}><Plus className="h-4 w-4 mr-2" />Create manually</Button>
+                    <Button variant="outline" className="w-full" disabled={!organizationId || !selectedProperty} onClick={() => setMode('manual')}><Plus className="h-4 w-4 mr-2" />Create manually</Button>
                   </CardContent>
                 </Card>
               </div>

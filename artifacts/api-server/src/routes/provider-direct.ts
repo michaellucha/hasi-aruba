@@ -4,7 +4,7 @@
  * Additional guard: requires hasDirectApproved = true on the provider profile.
  */
 import { Router } from "express";
-import { db, directAssignmentsTable, directAssignmentInvitesTable, directAssignmentAuditTable, directAssignmentMediaTable, directClientOrganizationsTable, directClientOrgProvidersTable, providerProfilesTable, directEligibleJobsTable, directInvoicesTable, directInvoiceJobsTable, invoiceSequenceTable, directAssignmentSequenceTable, providerInvoiceTemplatesTable, mediaUploadTokensTable, directLabourPriceRequestsTable, serviceCategoriesTable, directCategoriesTable, arubaAreasTable, directJobReceiptsTable, orgAccountsTable, directProofTokensTable, directInvoiceProofTokensTable, luchaPropertiesTable, jobConversationsTable, jobConversationParticipantsTable, directConductAcknowledgmentsTable, directOperationalSnapshotsTable } from "@workspace/db";
+import { db, directAssignmentsTable, directAssignmentInvitesTable, directAssignmentAuditTable, directAssignmentMediaTable, directClientOrganizationsTable, directClientOrgProvidersTable, directClientOrgPropertiesTable, providerProfilesTable, directEligibleJobsTable, directInvoicesTable, directInvoiceJobsTable, invoiceSequenceTable, directAssignmentSequenceTable, providerInvoiceTemplatesTable, mediaUploadTokensTable, directLabourPriceRequestsTable, serviceCategoriesTable, directCategoriesTable, arubaAreasTable, directJobReceiptsTable, orgAccountsTable, directProofTokensTable, directInvoiceProofTokensTable, luchaPropertiesTable, jobConversationsTable, jobConversationParticipantsTable, directConductAcknowledgmentsTable, directOperationalSnapshotsTable } from "@workspace/db";
 import { randomBytes } from "crypto";
 import { eq, desc, and, isNull, inArray, sql, or, ne, gte, lt, lte, notInArray, ilike } from "drizzle-orm";
 import { requireAuth, type AuthenticatedRequest } from "../lib/auth";
@@ -38,6 +38,7 @@ import {
   sumDirectInvoiceFinancials,
 } from "../lib/directInvoiceReconciliation";
 import { getOperationalContexts, guestInHouseAuthorizationAction } from "../lib/hostfully";
+import { organizationHasPropertyAccess } from "../lib/direct-property-access";
 
 const GUEST_CONDUCT_PROTOCOL_VERSION = "guest-in-house-v1";
 
@@ -174,7 +175,10 @@ router.get("/properties/search", async (req, res) => {
     address: luchaPropertiesTable.address,
   })
     .from(luchaPropertiesTable)
+    .innerJoin(directClientOrgPropertiesTable, eq(directClientOrgPropertiesTable.luchaPropertyId, luchaPropertiesTable.id))
     .where(and(
+      eq(directClientOrgPropertiesTable.clientOrgId, organizationId),
+      eq(directClientOrgPropertiesTable.enabled, true),
       eq(luchaPropertiesTable.isActive, true),
       or(
         ilike(luchaPropertiesTable.name, pattern),
@@ -244,8 +248,8 @@ router.post("/assignments/create", async (req, res) => {
     uploadTokenIds,
   } = req.body as Record<string, unknown>;
 
-  if (!organizationId || typeof organizationId !== "string" || !propertyName || typeof propertyName !== "string" || propertyName.trim().length < 2 || propertyName.trim().length > 160) {
-    res.status(400).json({ error: "organizationId and a property name between 2 and 160 characters are required" });
+  if (!organizationId || typeof organizationId !== "string" || !propertyId || typeof propertyId !== "string" || !propertyName || typeof propertyName !== "string" || propertyName.trim().length < 2 || propertyName.trim().length > 160) {
+    res.status(400).json({ error: "An organization and an authorized saved property are required" });
     return;
   }
   if (typeof title !== "string" || title.trim().length < 3 || title.trim().length > 160) {
@@ -299,6 +303,10 @@ router.post("/assignments/create", async (req, res) => {
     accessInstructions: string | null;
   } | undefined;
   if (propertyId && typeof propertyId === "string") {
+    if (!await organizationHasPropertyAccess(organizationId, propertyId)) {
+      res.status(403).json({ error: "The selected property is not authorized for this organization" });
+      return;
+    }
     [property] = await db.select({
     id: luchaPropertiesTable.id,
     name: luchaPropertiesTable.name,

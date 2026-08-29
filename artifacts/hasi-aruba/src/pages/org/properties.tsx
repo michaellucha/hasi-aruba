@@ -80,7 +80,7 @@ export default function OrgPropertiesPage() {
         <div className="mb-5">
           <h1 className="font-display text-xl font-bold" style={{ color: '#062B4F' }}>Properties</h1>
           <p className="text-sm text-muted-foreground mt-0.5">
-            Properties linked to your service requests
+            Properties assigned to your organization
           </p>
           {properties.length > 0 && (
             <select
@@ -113,7 +113,7 @@ export default function OrgPropertiesPage() {
               <Building2 className="h-8 w-8 mx-auto text-muted-foreground mb-3" />
               <p className="font-medium mb-1">No properties yet</p>
               <p className="text-sm text-muted-foreground mb-4">
-                Properties appear here once a service request is linked to one.
+                An administrator can assign properties to your organization.
               </p>
               <Link href="/org/requests/new">
                 <Button style={{ background: '#10A6A6' }}>Submit a request</Button>
@@ -135,7 +135,7 @@ export default function OrgPropertiesPage() {
                     <div className="flex-1 min-w-0">
                       <div className="flex items-center gap-2 mb-1 flex-wrap">
                         <Building2 className="h-4 w-4 shrink-0" style={{ color: '#10A6A6' }} />
-                        <span className="font-semibold text-sm truncate">{p.name}</span>
+                        <Link href={`/org/properties/${p.id}`} className="font-semibold text-sm truncate hover:text-secondary hover:underline">{p.name}</Link>
                         {p.isActive === false && (
                           <span className="text-[10px] px-1.5 py-0.5 bg-gray-100 text-gray-500 rounded-full font-medium">
                             Inactive
@@ -184,8 +184,13 @@ export default function OrgPropertiesPage() {
                       </div>
                     </div>
 
-                    {/* Link to requests and reviews filtered by property name/id */}
                     <div className="flex flex-col items-end gap-2 shrink-0">
+                      <Link
+                        href={`/org/properties/${p.id}`}
+                        className="flex items-center gap-1 text-xs font-semibold text-secondary hover:underline"
+                      >
+                        Service history <ChevronRight className="h-3.5 w-3.5" />
+                      </Link>
                       <Link
                         href={`/org/requests?propertyName=${encodeURIComponent(p.name)}`}
                         className="flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground transition-colors"

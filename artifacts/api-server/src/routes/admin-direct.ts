@@ -3,7 +3,7 @@
  * Mounted at /api/admin/direct (inside the admin router which already guards admin/staff)
  */
 import { Router } from "express";
-import { db, directClientOrganizationsTable, directClientOrgProvidersTable, directAssignmentsTable, directAssignmentInvitesTable, directAssignmentAuditTable, directAssignmentSequenceTable, directAssignmentMediaTable, providerProfilesTable, providerAccountsTable, providerFeeEntriesTable, providerFeeRulesTable, pricingTiersTable, platformSettingsTable, directEligibleJobsTable, directInvoicesTable, directInvoiceJobsTable, providerInvoiceTemplatesTable, reviewsTable, directLabourPriceRequestsTable, directJobReceiptsTable, mediaUploadTokensTable, serviceCategoriesTable, directCategoriesTable, luchaPropertiesTable, jobPropertyAccessGrantsTable, directProofTokensTable, directInvoiceProofTokensTable } from "@workspace/db";
+import { db, directClientOrganizationsTable, directClientOrgProvidersTable, directClientOrgPropertiesTable, directAssignmentsTable, directAssignmentInvitesTable, directAssignmentAuditTable, directAssignmentSequenceTable, directAssignmentMediaTable, providerProfilesTable, providerAccountsTable, providerFeeEntriesTable, providerFeeRulesTable, pricingTiersTable, platformSettingsTable, directEligibleJobsTable, directInvoicesTable, directInvoiceJobsTable, providerInvoiceTemplatesTable, reviewsTable, directLabourPriceRequestsTable, directJobReceiptsTable, mediaUploadTokensTable, serviceCategoriesTable, directCategoriesTable, luchaPropertiesTable, jobPropertyAccessGrantsTable, directProofTokensTable, directInvoiceProofTokensTable } from "@workspace/db";
 import { eq, desc, and, or, inArray, not, sql, isNull, count, avg, sum, ne, gte, lt, lte, notInArray } from "drizzle-orm";
 import { ObjectStorageService, ObjectNotFoundError } from "../lib/objectStorage";
 import { generateProofOfWorkPdf, generateInvoicePdf, generateWorkReportPdf } from "../lib/directInvoicePdf";
@@ -36,6 +36,7 @@ import type { Request } from "express";
 import { randomBytes } from "crypto";
 import { revokeLuchaProofSessions } from "../lib/lucha-proof-access";
 import { listSafeHostfullyReviews } from "../lib/hostfully-reviews";
+import { organizationHasPropertyAccess } from "../lib/direct-property-access";
 import {
   DIRECT_INVOICE_OPEN_STATUSES,
   DIRECT_INVOICE_TERMINAL_STATUSES,
@@ -165,45 +166,35 @@ router.get("/client-orgs/:id", async (req, res) => {
 });
 
 // GET /api/admin/direct/client-orgs/:id/properties
-// Returns the distinct Lucha properties referenced by this org's direct assignments.
 router.get("/client-orgs/:id/properties", async (req, res) => {
   const orgId = req.params.id;
-
-  // Verify org exists
-  const [org] = await db
-    .select({ id: directClientOrganizationsTable.id })
-    .from(directClientOrganizationsTable)
-    .where(eq(directClientOrganizationsTable.id, orgId))
-    .limit(1);
+  const [org] = await db.select({ id: directClientOrganizationsTable.id }).from(directClientOrganizationsTable).where(eq(directClientOrganizationsTable.id, orgId)).limit(1);
   if (!org) { res.status(404).json({ error: "Not found" }); return; }
+  const properties = await db.select({
+    id: luchaPropertiesTable.id, name: luchaPropertiesTable.name, address: luchaPropertiesTable.address,
+    mapLink: luchaPropertiesTable.mapLink, isActive: luchaPropertiesTable.isActive,
+    relationshipId: directClientOrgPropertiesTable.id, enabled: directClientOrgPropertiesTable.enabled,
+  }).from(luchaPropertiesTable).leftJoin(directClientOrgPropertiesTable, and(
+    eq(directClientOrgPropertiesTable.luchaPropertyId, luchaPropertiesTable.id),
+    eq(directClientOrgPropertiesTable.clientOrgId, orgId),
+  )).orderBy(luchaPropertiesTable.name);
+  res.json(properties.map((property) => ({ ...property, enabled: property.enabled ?? false })));
+});
 
-  // Find all assignments for this org that have a linked luchaPropertyId
-  const rows = await db
-    .select({
-      id: luchaPropertiesTable.id,
-      name: luchaPropertiesTable.name,
-      address: luchaPropertiesTable.address,
-      mapLink: luchaPropertiesTable.mapLink,
-      isActive: luchaPropertiesTable.isActive,
-    })
-    .from(directAssignmentsTable)
-    .innerJoin(luchaPropertiesTable, eq(directAssignmentsTable.luchaPropertyId, luchaPropertiesTable.id))
-    .where(
-      and(
-        eq(directAssignmentsTable.clientOrgId, orgId),
-        not(isNull(directAssignmentsTable.luchaPropertyId)),
-      )
-    );
-
-  // Deduplicate by property id (multiple assignments may reference the same property)
-  const seen = new Set<string>();
-  const properties = rows.filter(p => {
-    if (seen.has(p.id)) return false;
-    seen.add(p.id);
-    return true;
-  });
-
-  res.json(properties);
+router.patch("/client-orgs/:orgId/properties/:propertyId", async (req, res) => {
+  const { orgId, propertyId } = req.params;
+  const enabled = req.body?.enabled;
+  if (typeof enabled !== "boolean") { res.status(400).json({ error: "enabled must be a boolean" }); return; }
+  const [[org], [property]] = await Promise.all([
+    db.select({ id: directClientOrganizationsTable.id }).from(directClientOrganizationsTable).where(eq(directClientOrganizationsTable.id, orgId)).limit(1),
+    db.select({ id: luchaPropertiesTable.id, isActive: luchaPropertiesTable.isActive }).from(luchaPropertiesTable).where(eq(luchaPropertiesTable.id, propertyId)).limit(1),
+  ]);
+  if (!org || !property) { res.status(404).json({ error: "Organization or property not found" }); return; }
+  if (enabled && !property.isActive) { res.status(400).json({ error: "Inactive properties cannot be assigned" }); return; }
+  await db.insert(directClientOrgPropertiesTable).values({ id: generateId(), clientOrgId: orgId, luchaPropertyId: propertyId, enabled })
+    .onConflictDoUpdate({ target: [directClientOrgPropertiesTable.clientOrgId, directClientOrgPropertiesTable.luchaPropertyId], set: { enabled, updatedAt: new Date() } });
+  await logAudit({ actor: actorEmail(req), actorRole: "admin", action: enabled ? "assign_org_property" : "remove_org_property", entityType: "direct_client_org_property", entityId: `${orgId}:${propertyId}`, description: `${enabled ? "Assigned" : "Removed"} property ${propertyId} ${enabled ? "to" : "from"} organization ${orgId}` });
+  res.json({ ok: true, enabled });
 });
 
 // GET /api/admin/direct/client-orgs/:id/providers
@@ -408,6 +399,7 @@ router.post("/assignments", async (req, res) => {
       .limit(1);
     if (!prop) { res.status(400).json({ error: "luchaPropertyId does not reference a known property" }); return; }
     if (!prop.isActive) { res.status(400).json({ error: "luchaPropertyId references an inactive property" }); return; }
+    if (!await organizationHasPropertyAccess(String(clientOrgId), prop.id)) { res.status(400).json({ error: "Property is not assigned to this organization" }); return; }
     resolvedLuchaPropertyId = prop.id;
   }
   let resolvedHostfullyReviewId: string | null = null;
@@ -1054,6 +1046,8 @@ router.patch("/assignments/:id", async (req, res) => {
         .limit(1);
       if (!lp) { res.status(400).json({ error: "luchaPropertyId does not reference a known property" }); return; }
       if (!lp.isActive) { res.status(400).json({ error: "luchaPropertyId references an inactive property" }); return; }
+      const targetOrgId = String(req.body.clientOrgId ?? current.clientOrgId);
+      if (!await organizationHasPropertyAccess(targetOrgId, lp.id)) { res.status(400).json({ error: "Property is not assigned to this organization" }); return; }
     }
   }
 

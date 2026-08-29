@@ -18,6 +18,7 @@ import {
   aiAssistEventsTable,
   directAssignmentsTable,
   directAssignmentInvitesTable,
+  directClientOrgProvidersTable,
   jobsTable,
   directClientOrganizationsTable,
   luchaPropertiesTable,
@@ -33,6 +34,7 @@ import { sanitizeText } from "../lib/sanitize";
 import { validateAssistOutput, validatePlainText } from "../lib/assist-output-validator";
 import { getAssistSettings, atomicReserveSlot, type AssistSettings } from "../lib/assist-limits";
 import { logger } from "../lib/logger";
+import { organizationHasPropertyAccess } from "../lib/direct-property-access";
 
 // ─── Preview token (structured HMAC, bound to user/feature/record/expiry) ────
 //
@@ -652,18 +654,17 @@ router.post("/provider-job-draft", requireAuth("provider"), async (req, res) => 
     propertyName?: string;
   };
 
-  if (!providerId || !organizationId || !propertyName || propertyName.trim().length < 2 || propertyName.trim().length > 160) {
-    res.status(400).json({ error: "organizationId and a property name are required" });
+  if (!providerId || !organizationId || !propertyId || !propertyName || propertyName.trim().length < 2 || propertyName.trim().length > 160) {
+    res.status(400).json({ error: "An organization and an authorized saved property are required" });
     return;
   }
 
-  const [acceptedAccess] = await db.select({ id: directAssignmentInvitesTable.id })
-    .from(directAssignmentInvitesTable)
-    .innerJoin(directAssignmentsTable, eq(directAssignmentInvitesTable.assignmentId, directAssignmentsTable.id))
+  const [acceptedAccess] = await db.select({ id: directClientOrgProvidersTable.id })
+    .from(directClientOrgProvidersTable)
     .where(and(
-      eq(directAssignmentsTable.clientOrgId, organizationId),
-      eq(directAssignmentInvitesTable.providerId, providerId),
-      eq(directAssignmentInvitesTable.status, "accepted"),
+      eq(directClientOrgProvidersTable.clientOrgId, organizationId),
+      eq(directClientOrgProvidersTable.providerId, providerId),
+      eq(directClientOrgProvidersTable.enabled, true),
     ))
     .limit(1);
   if (!acceptedAccess) {
@@ -672,6 +673,10 @@ router.post("/provider-job-draft", requireAuth("provider"), async (req, res) => 
   }
 
   if (propertyId) {
+    if (!await organizationHasPropertyAccess(organizationId, propertyId)) {
+      res.status(403).json({ error: "The selected property is not authorized for this organization" });
+      return;
+    }
     const [property] = await db.select({ id: luchaPropertiesTable.id })
       .from(luchaPropertiesTable)
       .where(and(

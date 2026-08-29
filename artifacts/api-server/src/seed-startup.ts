@@ -39,6 +39,26 @@ async function runSchemaMigrations(): Promise<void> {
   `);
 
   await db.execute(sql`
+    CREATE TABLE IF NOT EXISTS direct_client_org_properties (
+      id text PRIMARY KEY,
+      client_org_id text NOT NULL REFERENCES direct_client_organizations(id) ON DELETE CASCADE,
+      lucha_property_id text NOT NULL REFERENCES lucha_properties(id) ON DELETE CASCADE,
+      enabled boolean NOT NULL DEFAULT true,
+      created_at timestamptz NOT NULL DEFAULT now(),
+      updated_at timestamptz NOT NULL DEFAULT now()
+    )
+  `);
+  await db.execute(sql`CREATE UNIQUE INDEX IF NOT EXISTS direct_client_org_properties_unique ON direct_client_org_properties(client_org_id, lucha_property_id)`);
+  await db.execute(sql`
+    INSERT INTO direct_client_org_properties (id, client_org_id, lucha_property_id)
+    SELECT md5(a.client_org_id || ':' || a.lucha_property_id), a.client_org_id, a.lucha_property_id
+    FROM direct_assignments a
+    WHERE a.lucha_property_id IS NOT NULL
+    GROUP BY a.client_org_id, a.lucha_property_id
+    ON CONFLICT (client_org_id, lucha_property_id) DO NOTHING
+  `);
+
+  await db.execute(sql`
     CREATE TABLE IF NOT EXISTS direct_categories (
       id text PRIMARY KEY,
       name text NOT NULL,

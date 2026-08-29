@@ -37,16 +37,6 @@ export function parseReviewDateBoundary(value: unknown, endOfDay = false): Date 
   return parsed;
 }
 
-export async function organizationPropertyIds(orgId: string): Promise<string[]> {
-  const rows = await db.selectDistinct({ id: directAssignmentsTable.luchaPropertyId })
-    .from(directAssignmentsTable)
-    .where(and(
-      eq(directAssignmentsTable.clientOrgId, orgId),
-      sql`${directAssignmentsTable.luchaPropertyId} IS NOT NULL`,
-    ));
-  return rows.map((row) => row.id).filter((id): id is string => Boolean(id));
-}
-
 function filterCondition(filter: HostfullyReviewFilter) {
   if (filter === "5") return sql`${hostfullyReviewsTable.rating} >= 4.5`;
   if (filter === "4") return and(

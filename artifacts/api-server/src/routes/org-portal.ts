@@ -49,6 +49,7 @@ import {
   directProofTokensTable,
   providerFeeRulesTable,
   providerProfilesTable,
+  directClientOrgPropertiesTable,
 } from "@workspace/db";
 import { eq, desc, and, sql, ilike, or, inArray, sum, count, isNotNull, isNull, lte, gte } from "drizzle-orm";
 import { requireOrgAuth, type AuthenticatedRequest } from "../lib/auth";
@@ -62,12 +63,12 @@ import { getOperationalContexts, guestInHouseAuthorizationAction } from "../lib/
 import {
   listSafeHostfullyReviews,
   markHostfullyReviewHandled,
-  organizationPropertyIds,
   parseReviewDateBoundary,
   summarizeSafeHostfullyReviews,
   type HostfullyReviewFilter,
   type HostfullyReviewHandledFilter,
 } from "../lib/hostfully-reviews";
+import { organizationHasPropertyAccess, organizationPropertyIds } from "../lib/direct-property-access";
 
 const router = Router();
 
@@ -572,30 +573,15 @@ router.post("/assignments", requireOrgAuth(), async (req, res) => {
     }
   }
 
-  // Validate luchaPropertyId if provided — must belong to this org's known properties
+  // Validate luchaPropertyId against the explicit organization allowlist.
   let resolvedLuchaPropertyId: string | null = null;
   if (luchaPropertyId && typeof luchaPropertyId === "string" && luchaPropertyId.trim()) {
-    const [prop] = await db
-      .select({ id: luchaPropertiesTable.id })
-      .from(luchaPropertiesTable)
-      .innerJoin(
-        directAssignmentsTable,
-        and(
-          eq(directAssignmentsTable.luchaPropertyId, luchaPropertiesTable.id),
-          eq(directAssignmentsTable.clientOrgId, auth.orgId!),
-        ),
-      )
-      .where(and(
-        eq(luchaPropertiesTable.id, luchaPropertyId.trim()),
-        eq(luchaPropertiesTable.isActive, true),
-      ))
-      .limit(1);
-    if (prop) {
-      resolvedLuchaPropertyId = prop.id;
-    } else {
+    const propertyId = luchaPropertyId.trim();
+    if (!await organizationHasPropertyAccess(auth.orgId!, propertyId)) {
       res.status(400).json({ error: "Property is not available to this organization" });
       return;
     }
+    resolvedLuchaPropertyId = propertyId;
   }
 
   let resolvedHostfullyReviewId: string | null = null;
@@ -1213,7 +1199,7 @@ router.post("/conversations/:conversationId/messages", requireOrgAuth(), async (
 router.get("/properties", requireOrgAuth(), async (req, res) => {
   const auth = (req as unknown as AuthenticatedRequest).auth;
   const properties = await db
-    .selectDistinct({
+    .select({
       id: luchaPropertiesTable.id,
       name: luchaPropertiesTable.name,
       address: luchaPropertiesTable.address,
@@ -1222,14 +1208,12 @@ router.get("/properties", requireOrgAuth(), async (req, res) => {
       isActive: luchaPropertiesTable.isActive,
     })
     .from(luchaPropertiesTable)
-    .innerJoin(
-      directAssignmentsTable,
-      and(
-        eq(directAssignmentsTable.luchaPropertyId, luchaPropertiesTable.id),
-        eq(directAssignmentsTable.clientOrgId, auth.orgId!),
-      ),
-    )
-    .where(eq(luchaPropertiesTable.isActive, true))
+    .innerJoin(directClientOrgPropertiesTable, eq(directClientOrgPropertiesTable.luchaPropertyId, luchaPropertiesTable.id))
+    .where(and(
+      eq(directClientOrgPropertiesTable.clientOrgId, auth.orgId!),
+      eq(directClientOrgPropertiesTable.enabled, true),
+      eq(luchaPropertiesTable.isActive, true),
+    ))
     .orderBy(luchaPropertiesTable.name);
 
   const propertyIds = properties.map((property) => property.id);
@@ -1262,6 +1246,105 @@ router.get("/properties", requireOrgAuth(), async (req, res) => {
         !closedStatuses.has(assignment.status) && assignment.priority === "urgent").length,
     };
   }));
+});
+
+// ─── GET /api/org/properties/:id ──────────────────────────────────────────────
+// Property Passport Phase 1. History is scoped only by the explicit property ID.
+router.get("/properties/:id", requireOrgAuth(), async (req, res) => {
+  const auth = (req as unknown as AuthenticatedRequest).auth;
+  const propertyId = String(req.params.id);
+
+  const [property] = await db.select({
+    id: luchaPropertiesTable.id,
+    name: luchaPropertiesTable.name,
+    address: luchaPropertiesTable.address,
+    mapLink: luchaPropertiesTable.mapLink,
+    accessInstructions: luchaPropertiesTable.accessInstructions,
+    isActive: luchaPropertiesTable.isActive,
+  })
+    .from(directClientOrgPropertiesTable)
+    .innerJoin(luchaPropertiesTable, eq(directClientOrgPropertiesTable.luchaPropertyId, luchaPropertiesTable.id))
+    .where(and(
+      eq(directClientOrgPropertiesTable.clientOrgId, auth.orgId!),
+      eq(directClientOrgPropertiesTable.luchaPropertyId, propertyId),
+      eq(directClientOrgPropertiesTable.enabled, true),
+    ))
+    .limit(1);
+
+  if (!property) {
+    res.status(404).json({ error: "Property not found" });
+    return;
+  }
+
+  const rows = await db.select({
+    assignment: directAssignmentsTable,
+    directCategoryName: directCategoriesTable.name,
+    legacyCategoryName: serviceCategoriesTable.name,
+    providerDisplayName: providerProfilesTable.displayName,
+    providerCompanyName: providerProfilesTable.companyName,
+  })
+    .from(directAssignmentsTable)
+    .leftJoin(directCategoriesTable, eq(directAssignmentsTable.directCategoryId, directCategoriesTable.id))
+    .leftJoin(serviceCategoriesTable, eq(directAssignmentsTable.categoryId, serviceCategoriesTable.id))
+    .leftJoin(providerProfilesTable, eq(directAssignmentsTable.assignedProviderId, providerProfilesTable.id))
+    .where(and(
+      eq(directAssignmentsTable.clientOrgId, auth.orgId!),
+      eq(directAssignmentsTable.luchaPropertyId, propertyId),
+    ))
+    .orderBy(desc(directAssignmentsTable.createdAt));
+
+  const assignmentIds = rows.map((row) => row.assignment.id);
+  const invoiceRows = assignmentIds.length > 0
+    ? await db.select({
+        assignmentId: directInvoiceJobsTable.assignmentId,
+        amount: directInvoiceJobsTable.approvedAmount,
+        invoiceId: directInvoicesTable.id,
+        invoiceNumber: directInvoicesTable.invoiceNumber,
+        invoiceDate: directInvoicesTable.invoiceDate,
+        invoiceStatus: directInvoicesTable.status,
+        currency: directInvoicesTable.currency,
+        totalAmount: directInvoicesTable.totalAmount,
+        paidAt: directInvoicesTable.paidAt,
+      })
+        .from(directInvoiceJobsTable)
+        .innerJoin(directInvoicesTable, eq(directInvoiceJobsTable.invoiceId, directInvoicesTable.id))
+        .where(and(
+          inArray(directInvoiceJobsTable.assignmentId, assignmentIds),
+          eq(directInvoicesTable.clientOrgId, auth.orgId!),
+          inArray(directInvoicesTable.status, ORG_VISIBLE_INVOICE_STATUSES),
+        ))
+    : [];
+
+  const invoicesByAssignment = new Map<string, typeof invoiceRows>();
+  for (const invoice of invoiceRows) {
+    const existing = invoicesByAssignment.get(invoice.assignmentId) ?? [];
+    existing.push(invoice);
+    invoicesByAssignment.set(invoice.assignmentId, existing);
+  }
+
+  const completedStatuses = new Set(["admin_approved", "ready_for_invoice", "invoiced", "completed"]);
+  const closedStatuses = new Set([...completedStatuses, "cancelled"]);
+  const serializeHistory = (row: typeof rows[number]) => ({
+    ...toOrgSafeAssignment(row.assignment, row.directCategoryName ?? row.legacyCategoryName ?? null),
+    assignedProvider: row.assignment.assignedProviderId
+      ? { name: row.providerCompanyName || row.providerDisplayName || "Assigned provider" }
+      : null,
+    invoices: (invoicesByAssignment.get(row.assignment.id) ?? []).map((invoice) => ({
+      id: invoice.invoiceId,
+      invoiceNumber: invoice.invoiceNumber,
+      invoiceDate: invoice.invoiceDate,
+      status: invoice.paidAt ? "paid" : "unpaid",
+      currency: invoice.currency,
+      jobAmount: invoice.amount,
+      totalAmount: invoice.totalAmount,
+    })),
+  });
+
+  res.json({
+    property,
+    openRequests: rows.filter((row) => !closedStatuses.has(row.assignment.status)).map(serializeHistory),
+    completedJobs: rows.filter((row) => completedStatuses.has(row.assignment.status)).map(serializeHistory),
+  });
 });
 
 // ─── GET /api/org/notifications ───────────────────────────────────────────────

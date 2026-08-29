@@ -278,7 +278,7 @@ function OrgHomeContent() {
                 </div>
                 <div className="space-y-2">
                   {attentionProperties.slice(0, 4).map(property => (
-                    <Link key={property.id} href="/org/properties">
+                    <Link key={property.id} href={`/org/properties/${property.id}`}>
                       <Card className="hover:shadow-sm transition-shadow">
                         <CardContent className="p-3 flex items-center justify-between gap-3">
                           <div className="min-w-0">

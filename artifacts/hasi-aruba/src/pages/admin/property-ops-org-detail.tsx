@@ -41,7 +41,7 @@ interface AssignmentSummary {
 
 interface OrgProperty {
   id: string; name: string; address: string;
-  mapLink: string | null; isActive: boolean;
+  mapLink: string | null; isActive: boolean; relationshipId: string | null; enabled: boolean;
 }
 
 interface OrgProvider {
@@ -79,6 +79,7 @@ export default function AdminPropertyOpsOrgDetailPage() {
   const [properties, setProperties] = useState<OrgProperty[]>([]);
   const [providers, setProviders] = useState<OrgProvider[]>([]);
   const [providerSavingId, setProviderSavingId] = useState<string | null>(null);
+  const [propertySavingId, setPropertySavingId] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
 
   // Invite user dialog
@@ -136,6 +137,27 @@ export default function AdminPropertyOpsOrgDetailPage() {
       toast({ title: 'Could not update provider access', description: error instanceof Error ? error.message : undefined, variant: 'destructive' });
     } finally {
       setProviderSavingId(null);
+    }
+  };
+
+  const handleToggleProperty = async (property: OrgProperty) => {
+    if (!params.orgId) return;
+    setPropertySavingId(property.id);
+    try {
+      const res = await fetch(`/api/admin/direct/client-orgs/${params.orgId}/properties/${property.id}`, {
+        method: 'PATCH', headers: { 'Content-Type': 'application/json', ...ah() },
+        body: JSON.stringify({ enabled: !property.enabled }),
+      });
+      if (!res.ok) {
+        const body = await res.json().catch(() => ({})) as { error?: string };
+        throw new Error(body.error ?? 'Failed to update property access');
+      }
+      setProperties(items => items.map(item => item.id === property.id ? { ...item, enabled: !property.enabled } : item));
+      toast({ title: property.enabled ? 'Property removed' : 'Property assigned', description: property.name });
+    } catch (error) {
+      toast({ title: 'Could not update property access', description: error instanceof Error ? error.message : undefined, variant: 'destructive' });
+    } finally {
+      setPropertySavingId(null);
     }
   };
 
@@ -443,14 +465,14 @@ export default function AdminPropertyOpsOrgDetailPage() {
               <MapPin className="h-4 w-4 text-muted-foreground" />
               Properties
               <span className="text-xs font-normal text-muted-foreground ml-1">
-                ({properties.length > 0 ? properties.length : 'from assignments'})
+                ({properties.filter(property => property.enabled).length} assigned)
               </span>
             </CardTitle>
           </CardHeader>
           <CardContent>
             {properties.length === 0 ? (
               <p className="text-sm text-muted-foreground py-2">
-                No Lucha properties linked to this org's assignments yet.
+                No properties are available in the property directory.
               </p>
             ) : (
               <div className="divide-y">
@@ -461,6 +483,10 @@ export default function AdminPropertyOpsOrgDetailPage() {
                       <p className="text-xs text-muted-foreground">{p.address}</p>
                     </div>
                     <div className="shrink-0 flex items-center gap-3">
+                      <Button size="sm" variant={p.enabled ? 'default' : 'outline'}
+                        disabled={propertySavingId === p.id || (!p.isActive && !p.enabled)} onClick={() => handleToggleProperty(p)}>
+                        {propertySavingId === p.id ? <Loader2 className="h-4 w-4 animate-spin" /> : p.enabled ? 'Assigned' : 'Assign'}
+                      </Button>
                       <button
                         type="button"
                         onClick={() => navigate(`/admin/hostfully/reviews?propertyId=${encodeURIComponent(p.id)}`)}

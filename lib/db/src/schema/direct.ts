@@ -67,6 +67,17 @@ export const directClientOrgProvidersTable = pgTable("direct_client_org_provider
   clientOrgProviderUnique: uniqueIndex("direct_client_org_providers_unique").on(table.clientOrgId, table.providerId),
 }));
 
+export const directClientOrgPropertiesTable = pgTable("direct_client_org_properties", {
+  id: text("id").primaryKey(),
+  clientOrgId: text("client_org_id").notNull().references(() => directClientOrganizationsTable.id, { onDelete: "cascade" }),
+  luchaPropertyId: text("lucha_property_id").notNull().references(() => luchaPropertiesTable.id, { onDelete: "cascade" }),
+  enabled: boolean("enabled").notNull().default(true),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow().$onUpdate(() => new Date()),
+}, (table) => ({
+  clientOrgPropertyUnique: uniqueIndex("direct_client_org_properties_unique").on(table.clientOrgId, table.luchaPropertyId),
+}));
+
 // ─── Assignment Sequence ─────────────────────────────────────────────────────
 
 export const directAssignmentSequenceTable = pgTable("direct_assignment_sequence", {

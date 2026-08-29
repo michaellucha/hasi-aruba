@@ -425,7 +425,7 @@ router.get("/conversations/:conversationId", async (req, res) => {
 // POST /api/customer/requests/claim — link a token-based request to this account
 router.post("/requests/claim", async (req, res) => {
   const id = cid(req);
-  const { statusToken } = req.body as { statusToken?: string };
+  const { statusToken, propertyId: rawPropertyId } = req.body as { statusToken?: string; propertyId?: string };
   if (!statusToken?.trim()) { res.status(400).json({ error: "statusToken is required" }); return; }
   const [request] = await db
     .select({ id: customerRequestsTable.id, customerId: customerRequestsTable.customerId })
@@ -436,17 +436,21 @@ router.post("/requests/claim", async (req, res) => {
   if (request.customerId && request.customerId !== id) {
     res.status(409).json({ error: "This request is already linked to a different account" }); return;
   }
-  const { propertyId } = req.body as { statusToken?: string; propertyId?: string };
-  if (!request.customerId) {
-    await db.update(customerRequestsTable)
-      .set({ customerId: id, ...(propertyId ? { propertyId } : {}) })
-      .where(eq(customerRequestsTable.id, request.id));
-  } else if (propertyId && !req.body.propertyId) {
-    // already claimed; just update property if provided
-    await db.update(customerRequestsTable)
-      .set({ propertyId })
-      .where(and(eq(customerRequestsTable.id, request.id), eq(customerRequestsTable.customerId, id)));
+  const propertyId = typeof rawPropertyId === "string" && rawPropertyId.trim() ? rawPropertyId.trim() : undefined;
+  if (propertyId) {
+    const [ownedProperty] = await db
+      .select({ id: customerPropertiesTable.id })
+      .from(customerPropertiesTable)
+      .where(and(eq(customerPropertiesTable.id, propertyId), eq(customerPropertiesTable.customerId, id)))
+      .limit(1);
+    if (!ownedProperty) {
+      res.status(403).json({ error: "Selected property does not belong to this customer" });
+      return;
+    }
   }
+  await db.update(customerRequestsTable)
+    .set({ customerId: id, ...(propertyId ? { propertyId } : {}) })
+    .where(eq(customerRequestsTable.id, request.id));
   res.json({ ok: true, requestId: request.id });
 });
 
