@@ -15,6 +15,12 @@ export interface OrgAssignment {
   priority: string | null;
   createdAt: string;
   requestedCompletionDate: string | null;
+  appointmentDatetime?: string | null;
+  categoryName?: string | null;
+  completionDate?: string | null;
+  completionDescription?: string | null;
+  agreedAmount?: number | null;
+  description?: string | null;
 }
 
 export interface OrgAssignmentSummary {
@@ -60,6 +66,12 @@ function normalizeAssignment(value: unknown): OrgAssignment | null {
     priority: stringOrNull(value.priority),
     createdAt,
     requestedCompletionDate: stringOrNull(value.requestedCompletionDate),
+    appointmentDatetime: stringOrNull(value.appointmentDatetime),
+    categoryName: stringOrNull(value.categoryName),
+    completionDate: stringOrNull(value.completionDate),
+    completionDescription: stringOrNull(value.completionDescription),
+    agreedAmount: typeof value.agreedAmount === 'number' ? value.agreedAmount : null,
+    description: stringOrNull(value.description),
   };
 }
 

@@ -99,11 +99,11 @@ export default function OrgInvoiceDetailPage() {
   }, [token, params.id]);
 
   return (
-    <OrgLayout title="Invoice Detail">
-      <div className="container mx-auto px-4 sm:px-6 max-w-2xl py-6">
+    <OrgLayout title="Invoice Detail" maxWidth="max-w-3xl">
+      <div className="space-y-6">
         {/* Back nav */}
         <Link href="/org/invoices">
-          <Button variant="ghost" size="sm" className="mb-4 -ml-2 gap-1 text-muted-foreground hover:text-foreground">
+          <Button variant="ghost" size="sm" className="mb-2 -ml-2 gap-1 text-slate-600 hover:text-slate-900 font-semibold text-xs">
             <ArrowLeft className="h-4 w-4" />
             Back to invoices
           </Button>

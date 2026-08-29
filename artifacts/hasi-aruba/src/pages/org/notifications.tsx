@@ -79,18 +79,20 @@ export default function OrgNotificationsPage() {
   const unreadCount = notifications.filter(n => !n.isRead).length;
 
   return (
-    <OrgLayout title="Notifications">
-      <div className="container mx-auto px-4 sm:px-6 max-w-2xl py-6">
-        <div className="flex items-center justify-between mb-5">
+    <OrgLayout title="Notifications" maxWidth="max-w-3xl">
+      <div className="space-y-6">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-2 border-b border-slate-200/80">
           <div>
-            <h1 className="font-display text-xl font-bold text-foreground">Notifications</h1>
-            {unreadCount > 0 && (
-              <p className="text-xs font-medium text-muted-foreground mt-0.5">{unreadCount} unread</p>
+            <h1 className="font-display text-2xl sm:text-3xl font-extrabold text-[#062B4F]">Notifications</h1>
+            {unreadCount > 0 ? (
+              <p className="text-xs font-semibold text-amber-700 mt-0.5">{unreadCount} unread update{unreadCount !== 1 ? 's' : ''}</p>
+            ) : (
+              <p className="text-xs sm:text-sm text-slate-600 mt-0.5">Real-time alerts and operational status changes.</p>
             )}
           </div>
           {unreadCount > 0 && (
-            <Button variant="outline" size="sm" className="gap-2" onClick={markAllRead}>
-              <CheckCheck className="h-4 w-4" /> <span className="hidden sm:inline">Mark all read</span>
+            <Button variant="outline" size="sm" className="gap-2 font-semibold text-xs bg-white" onClick={markAllRead}>
+              <CheckCheck className="h-4 w-4 text-emerald-600" /> <span>Mark all as read</span>
             </Button>
           )}
         </div>

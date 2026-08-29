@@ -125,34 +125,39 @@ export default function OrgInvoicesPage() {
 
   return (
     <OrgLayout title="Invoices">
-      <div className="container mx-auto px-4 sm:px-6 max-w-3xl py-6">
+      <div className="space-y-6">
         {/* Header */}
-        <div className="flex items-center justify-between mb-5">
-          <h1 className="font-display text-xl font-bold" style={{ color: '#062B4F' }}>Invoices</h1>
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-2 border-b border-slate-200/80">
+          <div>
+            <h1 className="font-display text-2xl sm:text-3xl font-extrabold text-[#062B4F]">Invoices & Billing</h1>
+            <p className="text-xs sm:text-sm text-slate-600 mt-0.5">
+              Monthly consolidated statements and itemized job charges.
+            </p>
+          </div>
         </div>
 
         {/* Month/year selector */}
-        <div className="flex items-center justify-between mb-4">
+        <div className="flex items-center justify-between bg-white p-3 rounded-xl border border-slate-200 shadow-2xs">
           <Button
-            variant="ghost"
+            variant="outline"
             size="sm"
-            className="h-8 w-8 p-0"
+            className="h-8.5 px-2.5 text-xs font-semibold gap-1"
             onClick={() => setCurrentDate(d => subMonths(d, 1))}
             aria-label="Previous month"
           >
-            <ChevronLeft className="h-4 w-4" />
+            <ChevronLeft className="h-4 w-4" /> Previous Month
           </Button>
-          <span className="font-semibold text-sm" style={{ color: '#062B4F' }}>
+          <span className="font-display font-bold text-sm sm:text-base text-[#062B4F]">
             {format(currentDate, 'MMMM yyyy')}
           </span>
           <Button
-            variant="ghost"
+            variant="outline"
             size="sm"
-            className="h-8 w-8 p-0"
+            className="h-8.5 px-2.5 text-xs font-semibold gap-1"
             onClick={() => setCurrentDate(d => addMonths(d, 1))}
             aria-label="Next month"
           >
-            <ChevronRight className="h-4 w-4" />
+            Next Month <ChevronRight className="h-4 w-4" />
           </Button>
         </div>
 

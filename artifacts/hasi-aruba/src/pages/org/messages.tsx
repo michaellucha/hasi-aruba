@@ -414,8 +414,8 @@ export default function OrgMessagesPage() {
   const inboxHeight = 'calc(100dvh - 56px - 64px)';
 
   return (
-    <OrgLayout title="Messages">
-      <div className="flex w-full" style={{ height: inboxHeight }}>
+    <OrgLayout title="Messages" maxWidth="max-w-6xl">
+      <div className="flex w-full bg-white rounded-xl border border-slate-200 overflow-hidden shadow-xs" style={{ height: inboxHeight }}>
         {/* List panel */}
         <div className={`
           ${selectedId ? 'hidden md:flex' : 'flex'}

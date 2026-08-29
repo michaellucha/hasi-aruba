@@ -21,15 +21,13 @@ export default function OrgReviewsPage() {
   };
 
   return (
-    <OrgLayout title="Reviews">
-      <div className="container mx-auto px-4 sm:px-6 max-w-4xl py-6 sm:py-8">
-        <ReviewDashboard 
-          apiBaseUrl="/api/org/reviews"
-          token={token}
-          onCreateRequest={createRequest}
-          propertyId={propertyId}
-        />
-      </div>
+    <OrgLayout title="Reviews" maxWidth="max-w-5xl">
+      <ReviewDashboard 
+        apiBaseUrl="/api/org/reviews"
+        token={token}
+        onCreateRequest={createRequest}
+        propertyId={propertyId}
+      />
     </OrgLayout>
   );
 }

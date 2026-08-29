@@ -159,9 +159,12 @@ export default function OrgAccountPage() {
   }
 
   return (
-    <OrgLayout title="Organization Settings" orgName={me?.orgName ?? undefined}>
-      <div className="container mx-auto px-4 sm:px-6 max-w-lg py-6 space-y-6">
-        <h1 className="font-display text-xl sm:text-2xl font-bold text-foreground">Organization Settings</h1>
+    <OrgLayout title="Organization Settings" orgName={me?.orgName ?? undefined} maxWidth="max-w-2xl">
+      <div className="space-y-6">
+        <div className="pb-2 border-b border-slate-200/80">
+          <h1 className="font-display text-2xl sm:text-3xl font-extrabold text-[#062B4F]">Organization Settings</h1>
+          <p className="text-xs sm:text-sm text-slate-600 mt-0.5">Manage your user profile, security credentials, and organization members.</p>
+        </div>
 
         {/* Org info */}
         {me?.orgName && (

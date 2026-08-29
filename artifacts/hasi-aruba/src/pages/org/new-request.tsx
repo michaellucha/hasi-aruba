@@ -362,49 +362,45 @@ export default function OrgNewRequestPage() {
   // ── Confirmation screen ─────────────────────────────────────────────────────
   if (confirmation) {
     return (
-      <OrgLayout title="Request Submitted">
-        <div className="container mx-auto px-4 max-w-md py-12">
-          <Card>
+      <OrgLayout title="Request Submitted" maxWidth="max-w-xl">
+        <div className="py-8">
+          <Card className="border border-slate-200 bg-white shadow-xs">
             <CardContent className="py-10 text-center">
               <CheckCircle2 className="h-12 w-12 mx-auto mb-4" style={{ color: '#10A6A6' }} />
-              <h2 className="font-display text-xl font-bold mb-1" style={{ color: '#062B4F' }}>
+              <h2 className="font-display text-2xl font-extrabold mb-1 text-[#062B4F]">
                 Request Submitted ✓
               </h2>
-              <p className="text-xs font-mono text-muted-foreground mb-4">
+              <p className="text-xs font-mono font-bold text-slate-500 mb-4">
                 {confirmation.assignmentNumber}
               </p>
 
-              <div className="text-sm text-left bg-muted/40 rounded-lg px-4 py-3 mb-6 space-y-1.5">
+              <div className="text-sm text-left bg-slate-50 border border-slate-200 rounded-lg px-4 py-3 mb-6 space-y-1.5">
                 <div className="flex justify-between gap-2">
-                  <span className="text-muted-foreground">Property</span>
-                  <span className="font-medium text-right">{confirmation.propertyName}</span>
+                  <span className="text-slate-500">Property</span>
+                  <span className="font-semibold text-right text-slate-900">{confirmation.propertyName}</span>
                 </div>
-                {confirmation.categoryId && getCategoryName(confirmation.categoryId) && (
-                  <div className="flex justify-between gap-2">
-                    <span className="text-muted-foreground">Service</span>
-                    <span className="font-medium text-right">{getCategoryName(confirmation.categoryId)}</span>
-                  </div>
-                )}
                 <div className="flex justify-between gap-2">
-                  <span className="text-muted-foreground">Status</span>
-                  <span className="font-medium text-right capitalize">Submitted</span>
+                  <span className="text-slate-500">Status</span>
+                  <span className="font-semibold text-right capitalize text-slate-900">{confirmation.status}</span>
                 </div>
               </div>
 
-              <div className="flex flex-col gap-2">
-                <Button
-                  className="w-full"
-                  style={{ background: '#10A6A6' }}
-                  onClick={() => setLocation(`/org/requests/${confirmation.id}`)}
-                >
-                  View Request
-                </Button>
+              <div className="flex flex-col sm:flex-row gap-3 justify-center">
+                <Link href={`/org/requests/${confirmation.id}`}>
+                  <Button className="w-full sm:w-auto font-bold text-white shadow-xs" style={{ background: '#10A6A6' }}>
+                    View Request Details
+                  </Button>
+                </Link>
                 <Button
                   variant="outline"
-                  className="w-full"
-                  onClick={resetForm}
+                  className="w-full sm:w-auto font-semibold"
+                  onClick={() => {
+                    setConfirmation(null);
+                    setUploadedFiles([]);
+                    form.reset();
+                  }}
                 >
-                  Submit Another Job
+                  Submit Another Request
                 </Button>
               </div>
             </CardContent>
@@ -416,15 +412,18 @@ export default function OrgNewRequestPage() {
 
   // ── Form ────────────────────────────────────────────────────────────────────
   return (
-    <OrgLayout title="New Request">
-      <div className="container mx-auto px-4 sm:px-6 max-w-xl py-6">
-        <div className="mb-5">
-          <Link href="/org/requests" className="inline-flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground">
+    <OrgLayout title="New Request" maxWidth="max-w-2xl">
+      <div className="space-y-6">
+        <div className="pb-2 border-b border-slate-200/80">
+          <Link href="/org/requests" className="inline-flex items-center gap-1 text-xs font-semibold text-slate-600 hover:text-slate-900 mb-2">
             <ArrowLeft className="h-3.5 w-3.5" /> Back to requests
           </Link>
-          <h1 className="font-display text-xl font-bold mt-2" style={{ color: '#062B4F' }}>
-            New service request
+          <h1 className="font-display text-2xl sm:text-3xl font-extrabold text-[#062B4F]">
+            New Service Request
           </h1>
+          <p className="text-xs sm:text-sm text-slate-600 mt-0.5">
+            Submit a maintenance or repair brief for verified provider dispatch.
+          </p>
         </div>
 
         <Form {...form}>

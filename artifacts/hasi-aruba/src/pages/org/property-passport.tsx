@@ -140,16 +140,96 @@ export default function OrgPropertyPassportPage() {
   }, [token, params.id]);
 
   return (
-    <OrgLayout title="Property History">
-      <div className="container mx-auto max-w-3xl px-4 py-6 sm:px-6">
-        <Link href="/org/properties"><Button variant="ghost" size="sm" className="-ml-2 mb-4 gap-1 text-muted-foreground"><ArrowLeft className="h-4 w-4" />Back to properties</Button></Link>
-        {loading ? <div className="flex justify-center py-20"><Loader2 className="h-7 w-7 animate-spin text-secondary" /></div>
-        : notFound || !data ? <Card className="border-dashed"><CardContent className="py-14 text-center"><Building2 className="mx-auto mb-3 h-8 w-8 text-muted-foreground" /><p className="font-medium">Property not found</p></CardContent></Card>
-        : <div className="space-y-6">
-          <Card><CardContent className="p-5"><div className="flex items-start gap-3"><Building2 className="mt-1 h-5 w-5 text-secondary" /><div><h1 className="font-display text-2xl font-bold text-[#062B4F]">{data.property.name}</h1><p className="mt-1 flex items-start gap-1 text-sm text-muted-foreground"><MapPin className="mt-0.5 h-4 w-4" />{data.property.address}</p>{data.property.accessInstructions && <p className="mt-3 text-sm">{data.property.accessInstructions}</p>}{data.property.mapLink && <a href={data.property.mapLink} target="_blank" rel="noreferrer" className="mt-2 inline-flex items-center gap-1 text-xs text-secondary hover:underline">View map <ExternalLink className="h-3 w-3" /></a>}</div></div></CardContent></Card>
-          <section><h2 className="mb-3 text-lg font-semibold text-[#062B4F]">Open requests ({data.openRequests.length})</h2>{data.openRequests.length ? <div className="space-y-3">{data.openRequests.map(job => <HistoryCard key={job.id} job={job} token={token} />)}</div> : <Card className="border-dashed"><CardContent className="py-8 text-center text-sm text-muted-foreground">No open maintenance requests.</CardContent></Card>}</section>
-          <section><h2 className="mb-3 text-lg font-semibold text-[#062B4F]">Completed jobs ({data.completedJobs.length})</h2>{data.completedJobs.length ? <div className="space-y-3">{data.completedJobs.map(job => <HistoryCard key={job.id} job={job} token={token} />)}</div> : <Card className="border-dashed"><CardContent className="py-8 text-center text-sm text-muted-foreground"><FileText className="mx-auto mb-2 h-5 w-5" />No completed jobs yet.</CardContent></Card>}</section>
-        </div>}
+    <OrgLayout title="Property Passport" maxWidth="max-w-5xl">
+      <div className="space-y-6">
+        <Link href="/org/properties">
+          <Button variant="ghost" size="sm" className="-ml-2 mb-2 gap-1 text-slate-600 hover:text-slate-900 font-semibold text-xs">
+            <ArrowLeft className="h-4 w-4" /> Back to properties
+          </Button>
+        </Link>
+        {loading ? (
+          <div className="flex flex-col items-center justify-center py-20">
+            <Loader2 className="h-7 w-7 animate-spin" style={{ color: '#10A6A6' }} />
+            <p className="text-xs text-muted-foreground mt-2">Loading property passport…</p>
+          </div>
+        ) : notFound || !data ? (
+          <Card className="border-dashed bg-white">
+            <CardContent className="py-14 text-center">
+              <Building2 className="mx-auto mb-3 h-8 w-8 text-muted-foreground" />
+              <p className="font-bold text-base text-slate-800">Property not found</p>
+              <p className="text-xs text-muted-foreground mt-1">This property is not assigned to your organization.</p>
+            </CardContent>
+          </Card>
+        ) : (
+          <div className="space-y-6">
+            <Card className="border border-slate-200 bg-white shadow-2xs">
+              <CardContent className="p-5">
+                <div className="flex items-start gap-3">
+                  <div className="h-10 w-10 rounded-lg bg-primary/10 text-primary flex items-center justify-center shrink-0 mt-0.5">
+                    <Building2 className="h-5 w-5" />
+                  </div>
+                  <div>
+                    <h1 className="font-display text-2xl sm:text-3xl font-extrabold text-[#062B4F]">{data.property.name}</h1>
+                    <p className="mt-1 flex items-start gap-1 text-sm text-slate-600">
+                      <MapPin className="mt-0.5 h-4 w-4 shrink-0 text-slate-400" />
+                      {data.property.address}
+                    </p>
+                    {data.property.accessInstructions && (
+                      <p className="mt-3 text-xs bg-slate-50 p-2.5 rounded-md border border-slate-200/70 text-slate-700 font-mono">
+                        Access: {data.property.accessInstructions}
+                      </p>
+                    )}
+                    {data.property.mapLink && (
+                      <a
+                        href={data.property.mapLink}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="mt-2 inline-flex items-center gap-1 text-xs font-bold text-primary hover:underline"
+                      >
+                        View map <ExternalLink className="h-3 w-3" />
+                      </a>
+                    )}
+                  </div>
+                </div>
+              </CardContent>
+            </Card>
+
+            <section>
+              <h2 className="mb-3 text-lg font-bold text-[#062B4F]">Open Service Requests ({data.openRequests.length})</h2>
+              {data.openRequests.length ? (
+                <div className="space-y-3">
+                  {data.openRequests.map((job) => (
+                    <HistoryCard key={job.id} job={job} token={token} />
+                  ))}
+                </div>
+              ) : (
+                <Card className="border-dashed bg-white">
+                  <CardContent className="py-8 text-center text-xs text-muted-foreground">
+                    No active maintenance requests for this property.
+                  </CardContent>
+                </Card>
+              )}
+            </section>
+
+            <section>
+              <h2 className="mb-3 text-lg font-bold text-[#062B4F]">Verified Completion History ({data.completedJobs.length})</h2>
+              {data.completedJobs.length ? (
+                <div className="space-y-3">
+                  {data.completedJobs.map((job) => (
+                    <HistoryCard key={job.id} job={job} token={token} />
+                  ))}
+                </div>
+              ) : (
+                <Card className="border-dashed bg-white">
+                  <CardContent className="py-8 text-center text-xs text-muted-foreground">
+                    <FileText className="mx-auto mb-2 h-5 w-5 text-slate-400" />
+                    No completed jobs recorded yet.
+                  </CardContent>
+                </Card>
+              )}
+            </section>
+          </div>
+        )}
       </div>
     </OrgLayout>
   );

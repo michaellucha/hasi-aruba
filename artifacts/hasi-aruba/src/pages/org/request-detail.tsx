@@ -351,12 +351,12 @@ export default function OrgRequestDetailPage() {
   })();
 
   return (
-    <OrgLayout title={`Request ${assignment.assignmentNumber ?? ''}`}>
-      <div className="container mx-auto px-4 sm:px-6 max-w-2xl py-6 space-y-6">
+    <OrgLayout title={`Request ${assignment.assignmentNumber ?? ''}`} maxWidth="max-w-4xl">
+      <div className="space-y-6">
         {/* Back + header */}
         <div>
-          <Link href="/org/requests" className="inline-flex items-center gap-1.5 text-sm text-muted-foreground hover:text-foreground mb-4">
-            <ArrowLeft className="h-3.5 w-3.5" /> All Requests
+          <Link href="/org/requests" className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-600 hover:text-slate-900 mb-3">
+            <ArrowLeft className="h-3.5 w-3.5" /> Back to all requests
           </Link>
           <div className="flex items-start justify-between gap-3">
             <div>
