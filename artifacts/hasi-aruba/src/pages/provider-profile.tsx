@@ -74,7 +74,9 @@ export default function ProviderProfilePage() {
 
             <div className="flex flex-col sm:flex-row gap-6 sm:gap-8 items-start sm:items-center">
               <Avatar className="h-24 w-24 sm:h-28 sm:w-28 flex-shrink-0 ring-4 ring-white/20">
-                {provider.logoUrl && <AvatarImage src={provider.logoUrl} />}
+                {(provider.invoiceLogoUrl ?? provider.logoUrl) && (
+                  <AvatarImage src={provider.invoiceLogoUrl ?? provider.logoUrl ?? undefined} />
+                )}
                 <AvatarFallback
                   className="text-2xl font-bold text-white"
                   style={{ background: '#10A6A6' }}

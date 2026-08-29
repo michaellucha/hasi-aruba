@@ -96,6 +96,8 @@ export interface ProviderProfile {
   /** @nullable */
   logoUrl?: string | null;
   /** @nullable */
+  invoiceLogoUrl?: string | null;
+  /** @nullable */
   whatsapp?: string | null;
   /** @nullable */
   email?: string | null;

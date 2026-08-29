@@ -1972,6 +1972,8 @@ components:
           type: ["string", "null"]
         logoUrl:
           type: ["string", "null"]
+        invoiceLogoUrl:
+          type: ["string", "null"]
         whatsapp:
           type: ["string", "null"]
         email:
@@ -3092,7 +3094,7 @@ components:
     # ─── ADMIN ────────────────────────────────────────────────────
     AdminOverview:
       type: object
-      required: [newRequests, requestsAwaitingReview, providerResponses, optionsAwaitingClient, activeJobs, confirmationsPending, disputes, whatsappPending, pendingProviderBalanceAwg, overdueStatements, completedJobs, verifiedReviews]
+      required: [newRequests, requestsAwaitingReview, providerResponses, optionsAwaitingClient, activeJobs, confirmationsPending, disputes, whatsappPending, pendingProviderBalanceAwg, overdueStatements, completedJobs, verifiedReviews, directUnpaidInvoiceCount]
       properties:
         newRequests:
           type: number
@@ -3121,6 +3123,8 @@ components:
         completedJobs:
           type: number
         verifiedReviews:
+          type: number
+        directUnpaidInvoiceCount:
           type: number
 
     AdminRequestDetail:

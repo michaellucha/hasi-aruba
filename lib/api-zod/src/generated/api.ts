@@ -218,6 +218,7 @@ export const ListProvidersResponse = zod.object({
   "displayName": zod.string(),
   "bio": zod.string().nullish(),
   "logoUrl": zod.string().nullish(),
+  "invoiceLogoUrl": zod.string().nullish(),
   "whatsapp": zod.string().nullish(),
   "email": zod.string().nullish(),
   "areasServed": zod.array(zod.object({
@@ -289,6 +290,7 @@ export const GetProviderResponse = zod.object({
   "displayName": zod.string(),
   "bio": zod.string().nullish(),
   "logoUrl": zod.string().nullish(),
+  "invoiceLogoUrl": zod.string().nullish(),
   "whatsapp": zod.string().nullish(),
   "email": zod.string().nullish(),
   "areasServed": zod.array(zod.object({
@@ -369,6 +371,7 @@ export const ApplyAsProviderResponse = zod.object({
   "displayName": zod.string(),
   "bio": zod.string().nullish(),
   "logoUrl": zod.string().nullish(),
+  "invoiceLogoUrl": zod.string().nullish(),
   "whatsapp": zod.string().nullish(),
   "email": zod.string().nullish(),
   "areasServed": zod.array(zod.object({
@@ -432,6 +435,7 @@ export const GetMyProviderProfileResponse = zod.object({
   "displayName": zod.string(),
   "bio": zod.string().nullish(),
   "logoUrl": zod.string().nullish(),
+  "invoiceLogoUrl": zod.string().nullish(),
   "whatsapp": zod.string().nullish(),
   "email": zod.string().nullish(),
   "areasServed": zod.array(zod.object({
@@ -508,6 +512,7 @@ export const UpdateMyProviderProfileResponse = zod.object({
   "displayName": zod.string(),
   "bio": zod.string().nullish(),
   "logoUrl": zod.string().nullish(),
+  "invoiceLogoUrl": zod.string().nullish(),
   "whatsapp": zod.string().nullish(),
   "email": zod.string().nullish(),
   "areasServed": zod.array(zod.object({
@@ -1988,7 +1993,8 @@ export const GetAdminOverviewResponse = zod.object({
   "pendingProviderBalanceAwg": zod.number(),
   "overdueStatements": zod.number(),
   "completedJobs": zod.number(),
-  "verifiedReviews": zod.number()
+  "verifiedReviews": zod.number(),
+  "directUnpaidInvoiceCount": zod.number()
 })
 
 
@@ -2237,6 +2243,7 @@ export const GetMatchingSuggestionsResponseItem = zod.object({
   "displayName": zod.string(),
   "bio": zod.string().nullish(),
   "logoUrl": zod.string().nullish(),
+  "invoiceLogoUrl": zod.string().nullish(),
   "whatsapp": zod.string().nullish(),
   "email": zod.string().nullish(),
   "areasServed": zod.array(zod.object({
