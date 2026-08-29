@@ -60,17 +60,50 @@ const STEPS = [
   },
 ];
 
+function buildStructuredData(
+  schema: object,
+  canonical: string,
+  h1: string,
+  faqs: Array<{ q: string; a: string }>,
+) {
+  const { '@context': _context, ...entity } = schema as Record<string, unknown>;
+  return {
+    '@context': 'https://schema.org',
+    '@graph': [
+      entity,
+      {
+        '@type': 'BreadcrumbList',
+        itemListElement: [
+          { '@type': 'ListItem', position: 1, name: 'Home', item: 'https://hasiaruba.com/' },
+          { '@type': 'ListItem', position: 2, name: 'Services', item: 'https://hasiaruba.com/services' },
+          { '@type': 'ListItem', position: 3, name: h1, item: canonical },
+        ],
+      },
+      {
+        '@type': 'FAQPage',
+        mainEntity: faqs.map((faq) => ({
+          '@type': 'Question',
+          name: faq.q,
+          acceptedAnswer: { '@type': 'Answer', text: faq.a },
+        })),
+      },
+    ],
+  };
+}
+
 export function SeoPageLayout({
   title, description, canonical, schema,
   h1, intro, commonTitle, commonItems, extra, faqs, relatedLinks,
 }: SeoPageProps) {
+  const structuredData = buildStructuredData(schema, canonical, h1, faqs);
+
   return (
     <div className="min-h-screen flex flex-col" style={{ background: '#FCFBF8' }}>
       <PageHead title={title} description={description} canonical={canonical} />
       {/* JSON-LD structured data */}
       <script
         type="application/ld+json"
-        dangerouslySetInnerHTML={{ __html: JSON.stringify(schema) }}
+        dangerouslySetInnerHTML={{ __html: JSON.stringify(structuredData) }}
       />
       <Header />
       <main className="flex-1">

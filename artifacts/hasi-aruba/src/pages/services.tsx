@@ -22,7 +22,7 @@ export default function ServicesPage() {
   return (
     <div className="min-h-screen flex flex-col" style={{ background: '#FCFBF8' }}>
       <PageHead
-        title="Maintenance Services in Aruba | Hasi Aruba"
+        title="Browse Maintenance Services in Aruba | Hasi Aruba"
         description="Browse maintenance service categories available in Aruba. Submit a request and connect with local professionals."
         canonical="https://hasiaruba.com/services"
       />

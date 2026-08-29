@@ -100,7 +100,7 @@ export default function PropertyMaintenanceArubaPage() {
         { href: '/vacation-rental-maintenance-aruba', label: 'Vacation Rental Maintenance' },
         { href: '/hasi-direct', label: 'Hasi Direct' },
         { href: '/ac-repair-aruba', label: 'AC Repair' },
-        { href: '/plumbing-aruba', label: 'Plumbing Services' },
+        { href: '/services/plumbing', label: 'Plumbing Services' },
       ]}
     />
   );

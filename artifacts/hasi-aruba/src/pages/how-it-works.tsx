@@ -37,7 +37,7 @@ const SERVICE_LINKS = [
   { href: '/maintenance-aruba', label: 'Maintenance Services in Aruba' },
   { href: '/handyman-aruba', label: 'Handyman in Aruba' },
   { href: '/ac-repair-aruba', label: 'AC Repair' },
-  { href: '/plumbing-aruba', label: 'Plumbing' },
+  { href: '/services/plumbing', label: 'Plumbing' },
   { href: '/electrical-services-aruba', label: 'Electrical Services' },
   { href: '/property-maintenance-aruba', label: 'Property Maintenance' },
 ];

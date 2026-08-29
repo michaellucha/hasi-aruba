@@ -1,6 +1,6 @@
 # Hasi Aruba — robots.txt
 # Canonical domain: https://hasiaruba.com
-# Last updated: 2026-08-03
+# Last updated: 2026-08-29
 #
 # Per robots protocol, a named bot group overrides the wildcard group for that bot,
 # so each named group must repeat every Disallow rule.
@@ -34,6 +34,9 @@ Allow: /
 Disallow: /admin
 Disallow: /api
 Disallow: /request
+Disallow: /account
+Disallow: /org
+Disallow: /provider/
 Disallow: /provider/dashboard
 Disallow: /provider/invites
 Disallow: /provider/responses
@@ -53,6 +56,8 @@ Disallow: /status
 Disallow: /comparison
 Disallow: /confirm
 Disallow: /anti-bypass
+Disallow: /review
+Disallow: /proof
 Disallow: /design-system
 
 User-agent: Bingbot
@@ -60,6 +65,9 @@ Allow: /
 Disallow: /admin
 Disallow: /api
 Disallow: /request
+Disallow: /account
+Disallow: /org
+Disallow: /provider/
 Disallow: /provider/dashboard
 Disallow: /provider/invites
 Disallow: /provider/responses
@@ -79,6 +87,8 @@ Disallow: /status
 Disallow: /comparison
 Disallow: /confirm
 Disallow: /anti-bypass
+Disallow: /review
+Disallow: /proof
 Disallow: /design-system
 
 # OAI-SearchBot is used for ChatGPT Search discovery
@@ -87,6 +97,9 @@ Allow: /
 Disallow: /admin
 Disallow: /api
 Disallow: /request
+Disallow: /account
+Disallow: /org
+Disallow: /provider/
 Disallow: /provider/dashboard
 Disallow: /provider/invites
 Disallow: /provider/responses
@@ -106,6 +119,8 @@ Disallow: /status
 Disallow: /comparison
 Disallow: /confirm
 Disallow: /anti-bypass
+Disallow: /review
+Disallow: /proof
 Disallow: /design-system
 
 # All other crawlers
@@ -114,6 +129,9 @@ Allow: /
 Disallow: /admin
 Disallow: /api
 Disallow: /request
+Disallow: /account
+Disallow: /org
+Disallow: /provider/
 Disallow: /provider/dashboard
 Disallow: /provider/invites
 Disallow: /provider/responses
@@ -133,6 +151,8 @@ Disallow: /status
 Disallow: /comparison
 Disallow: /confirm
 Disallow: /anti-bypass
+Disallow: /review
+Disallow: /proof
 Disallow: /design-system
 
 Sitemap: https://hasiaruba.com/sitemap.xml

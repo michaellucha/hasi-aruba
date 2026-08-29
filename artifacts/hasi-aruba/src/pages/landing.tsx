@@ -25,16 +25,29 @@ import {
 
 const ORG_SCHEMA = {
   '@context': 'https://schema.org',
-  '@type': 'Organization',
-  name: 'Hasi Aruba',
-  url: 'https://hasiaruba.com',
-  description: 'Hasi Aruba helps customers and property companies connect with local maintenance professionals in Aruba.',
-  areaServed: { '@type': 'Place', name: 'Aruba' },
-  contactPoint: {
-    '@type': 'ContactPoint',
-    contactType: 'customer support',
-    url: 'https://hasiaruba.com/contact',
-  },
+  '@graph': [
+    {
+      '@type': 'Organization',
+      '@id': 'https://hasiaruba.com/#organization',
+      name: 'Hasi Aruba',
+      url: 'https://hasiaruba.com/',
+      description: 'Hasi Aruba helps customers and property companies connect with local maintenance professionals in Aruba.',
+      areaServed: { '@type': 'Place', name: 'Aruba' },
+      contactPoint: {
+        '@type': 'ContactPoint',
+        contactType: 'customer support',
+        url: 'https://hasiaruba.com/contact',
+      },
+    },
+    {
+      '@type': 'WebSite',
+      '@id': 'https://hasiaruba.com/#website',
+      name: 'Hasi Aruba',
+      url: 'https://hasiaruba.com/',
+      inLanguage: ['en-AW', 'es-AW'],
+      publisher: { '@id': 'https://hasiaruba.com/#organization' },
+    },
+  ],
 };
 
 const SEO_SERVICE_LINKS = [

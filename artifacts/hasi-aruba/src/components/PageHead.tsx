@@ -3,8 +3,6 @@
 // automatically moved to <document.head> by React 19 and deduplicated by attribute
 // (name, property, rel) — no library required, no duplicate tags.
 
-// TODO: Confirm canonical domain (hasiaruba.com vs www.hasiaruba.com) and update SITE_ORIGIN.
-const SITE_ORIGIN = 'https://hasiaruba.com';
 const SITE_NAME = 'Hasi Aruba';
 
 interface PageHeadProps {
@@ -58,6 +56,8 @@ export function PageHead({
       <meta property="og:site_name" content={SITE_NAME} />
       <meta property="og:title" content={fullTitle} />
       <meta property="og:type" content={ogType} />
+      <meta property="og:locale" content="en_AW" />
+      <meta property="og:locale:alternate" content="es_AW" />
       {description && <meta property="og:description" content={description} />}
       {canonical && <meta property="og:url" content={canonical} />}
       {ogImage && <meta property="og:image" content={ogImage} />}
@@ -65,6 +65,7 @@ export function PageHead({
       {/* Twitter / X */}
       <meta name="twitter:card" content="summary_large_image" />
       <meta name="twitter:title" content={fullTitle} />
+      {canonical && <meta name="twitter:url" content={canonical} />}
       {description && <meta name="twitter:description" content={description} />}
       {ogImage && <meta name="twitter:image" content={ogImage} />}
     </>

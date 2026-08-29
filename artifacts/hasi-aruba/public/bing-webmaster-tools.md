@@ -65,7 +65,7 @@ The sitemap currently contains **18 URLs**:
 - https://hasiaruba.com/maintenance-aruba
 - https://hasiaruba.com/handyman-aruba
 - https://hasiaruba.com/ac-repair-aruba
-- https://hasiaruba.com/plumbing-aruba
+- https://hasiaruba.com/services/plumbing
 - https://hasiaruba.com/electrical-services-aruba
 - https://hasiaruba.com/property-maintenance-aruba
 - https://hasiaruba.com/vacation-rental-maintenance-aruba
@@ -111,7 +111,8 @@ The following route prefixes are protected and will never appear in the sitemap 
 |--------|--------|
 | `/admin/*` | Admin dashboard |
 | `/provider/*` | Provider portal |
-| `/customer/*` | Customer authenticated routes |
+| `/account/*` | Customer authenticated routes |
+| `/org/*` | Property company portal |
 | `/api/*` | API endpoints |
 | `/request` | Transactional request form |
 | `/job/*` | Job detail pages |
@@ -125,5 +126,7 @@ The following route prefixes are protected and will never appear in the sitemap 
 | `/my-requests` | Authenticated customer requests |
 | `/anti-bypass` | Internal |
 | `/comparison/*` | Comparison pages |
+| `/review/*` | Tokenized review pages |
+| `/proof/*` | Tokenized work proof pages |
 
 These are excluded both from `sitemap.xml` and from the IndexNow URL allowlist checked in `src/lib/indexnow.ts`.

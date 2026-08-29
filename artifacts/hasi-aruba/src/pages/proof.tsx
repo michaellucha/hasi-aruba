@@ -12,6 +12,7 @@ import {
   Wrench, HardHat, Home, ArrowRight, Users,
 } from 'lucide-react';
 import { useAuth } from '@/contexts/auth-context';
+import { PageHead } from '@/components/PageHead';
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -394,7 +395,7 @@ function LuchaAccessGate({ onVerified }: { onVerified: () => void }) {
 
 // ─── Main component ───────────────────────────────────────────────────────────
 
-export default function ProofPage() {
+function ProofPageContent() {
   const params = useParams<{ token: string }>();
   const { token: authToken, role } = useAuth();
   const [data, setData] = useState<ProofData | null>(null);
@@ -730,7 +731,7 @@ export default function ProofPage() {
 
 // ─── Combined invoice proof page ───────────────────────────────────────────────
 
-export function InvoiceProofPage() {
+function InvoiceProofPageContent() {
   const params = useParams<{ token: string }>();
   const { token: authToken, role } = useAuth();
   const [data, setData] = useState<InvoiceProofData | null>(null);
@@ -878,5 +879,33 @@ export function InvoiceProofPage() {
         <ActiveLuchaProviders providers={data.activeProviders} />
       </div>
     </div>
+  );
+}
+
+function ProofNoIndexHead({ invoice = false }: { invoice?: boolean }) {
+  return (
+    <PageHead
+      title={invoice ? 'Private Invoice Work Proof | Hasi Aruba' : 'Private Work Proof | Hasi Aruba'}
+      description="Private work completion information available only through its secure Hasi Aruba proof link."
+      noIndex
+    />
+  );
+}
+
+export default function ProofPage() {
+  return (
+    <>
+      <ProofNoIndexHead />
+      <ProofPageContent />
+    </>
+  );
+}
+
+export function InvoiceProofPage() {
+  return (
+    <>
+      <ProofNoIndexHead invoice />
+      <InvoiceProofPageContent />
+    </>
   );
 }

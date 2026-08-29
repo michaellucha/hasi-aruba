@@ -63,7 +63,7 @@ export default function ElectricalServicesArubaPage() {
       relatedLinks={[
         { href: '/maintenance-aruba', label: 'All Maintenance Services' },
         { href: '/handyman-aruba', label: 'Handyman in Aruba' },
-        { href: '/plumbing-aruba', label: 'Plumbing in Aruba' },
+        { href: '/services/plumbing', label: 'Plumbing in Aruba' },
         { href: '/property-maintenance-aruba', label: 'Property Maintenance' },
       ]}
     />

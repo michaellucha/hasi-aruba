@@ -15,18 +15,14 @@
  *     (title, description, canonical, robots, og:*, twitter:*).
  *  3. Write the modified HTML to dist/public/<route>/index.html.
  *
- * This is correct and sufficient for Phase 1A: all page-specific head tags are
- * static strings defined in PageHead calls inside each component.  Body content
- * is the same SPA shell (shows loading state until JS hydrates), which is fine —
- * Googlebot reads the server-sent HEAD on the first request and re-visits with
- * JavaScript to index body content.
- *
- * Phase 1B (static SEO landing pages) can use a full render server (vite-plugin-ssr
- * or a custom express+renderToString setup) for body content too.
+ * The initial root also receives a small semantic summary from
+ * crawler-content.mjs. The React app uses createRoot and replaces this summary
+ * during startup, while crawlers can understand the page without JavaScript.
  */
 
 import path    from 'path';
 import fs      from 'fs/promises';
+import { CRAWLER_CONTENT, CRAWLER_DISCOVERY_LINKS } from './crawler-content.mjs';
 
 const ARTIFACT_DIR = path.resolve(import.meta.dirname, '..');
 const OUT_DIR      = path.resolve(ARTIFACT_DIR, 'dist', 'public');
@@ -34,7 +30,7 @@ const SITE         = 'https://hasiaruba.com';
 const SITE_NAME    = 'Hasi Aruba';
 
 /** Static per-route head metadata — must mirror the values passed to <PageHead> in each page. */
-const ROUTES = [
+export const ROUTES = [
   {
     path: '/',
     title: `${SITE_NAME} | Maintenance Professionals in Aruba`,
@@ -44,12 +40,25 @@ const ROUTES = [
     robots: 'index, follow',
     schema: {
       '@context': 'https://schema.org',
-      '@type': 'Organization',
-      name: 'Hasi Aruba',
-      url: SITE,
-      description: 'Hasi Aruba helps customers and property companies connect with local maintenance professionals in Aruba.',
-      areaServed: { '@type': 'Place', name: 'Aruba' },
-      contactPoint: { '@type': 'ContactPoint', contactType: 'customer support', url: `${SITE}/contact` },
+      '@graph': [
+        {
+          '@type': 'Organization',
+          '@id': `${SITE}/#organization`,
+          name: SITE_NAME,
+          url: `${SITE}/`,
+          description: 'Hasi Aruba helps customers and property companies connect with local maintenance professionals in Aruba.',
+          areaServed: { '@type': 'Place', name: 'Aruba' },
+          contactPoint: { '@type': 'ContactPoint', contactType: 'customer support', url: `${SITE}/contact` },
+        },
+        {
+          '@type': 'WebSite',
+          '@id': `${SITE}/#website`,
+          name: SITE_NAME,
+          url: `${SITE}/`,
+          inLanguage: ['en-AW', 'es-AW'],
+          publisher: { '@id': `${SITE}/#organization` },
+        },
+      ],
     },
   },
   {
@@ -73,7 +82,7 @@ const ROUTES = [
   },
   {
     path: '/services',
-    title: `Maintenance Services in Aruba | ${SITE_NAME}`,
+    title: `Browse Maintenance Services in Aruba | ${SITE_NAME}`,
     description:
       'Browse maintenance service categories available in Aruba. Submit a request and connect with local professionals.',
     canonical: `${SITE}/services`,
@@ -182,14 +191,14 @@ const ROUTES = [
     description:
       'Request plumbing help in Aruba for drains, leaks, toilets, fixtures, water heaters, and more. Hasi connects you with available local professionals.',
     canonical: `${SITE}/services/plumbing`,
-    robots: 'noindex, follow',
+    robots: 'noindex, nofollow',
     ogImageKey: 'plumbing-hero',
   },
   {
     path: '/electrical-services-aruba',
     title: `Electrical Services in Aruba | ${SITE_NAME}`,
     description:
-      'Need an electrician in Aruba? Submit a request and receive responses from local electrical professionals for wiring, outlets, breaker issues, and more.',
+      'Need an electrician in Aruba? Submit a request and receive responses from local electrical professionals for wiring, outlets, breaker issues, lighting, and more.',
     canonical: `${SITE}/electrical-services-aruba`,
     robots: 'index, follow',
     schema: { '@context': 'https://schema.org', '@type': 'Service', name: 'Electrical Services in Aruba', description: 'Hasi Aruba connects customers with local electricians in Aruba for wiring, outlets, breaker issues, lighting, and safety checks.', provider: { '@type': 'Organization', name: SITE_NAME, url: SITE }, areaServed: { '@type': 'Place', name: 'Aruba' }, serviceType: 'Electrical Services' },
@@ -238,6 +247,45 @@ function escapeHtml(str) {
   return str.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 }
 
+function renderCrawlerBody(route) {
+  const content = CRAWLER_CONTENT[route.path];
+  if (!content) {
+    throw new Error(`Missing crawler content for prerender route: ${route.path}`);
+  }
+
+  const renderLink = ({ href, label }) =>
+    `<a href="${escapeHtml(href)}">${escapeHtml(label)}</a>`;
+  const renderSection = (section) => {
+    const paragraphs = (section.paragraphs ?? [])
+      .map((paragraph) => `<p>${escapeHtml(paragraph)}</p>`)
+      .join('');
+    const list = section.list?.length
+      ? `<ul>${section.list.map((item) => `<li>${escapeHtml(item)}</li>`).join('')}</ul>`
+      : '';
+    const links = section.links?.length
+      ? `<nav aria-label="${escapeHtml(section.heading)}"><ul>${section.links
+          .map((link) => `<li>${renderLink(link)}</li>`)
+          .join('')}</ul></nav>`
+      : '';
+    return `<section><h2>${escapeHtml(section.heading)}</h2>${paragraphs}${list}${links}</section>`;
+  };
+  const discoveryLinks = CRAWLER_DISCOVERY_LINKS
+    .map((link) => `<li>${renderLink(link)}</li>`)
+    .join('');
+
+  return `<header><nav aria-label="Primary navigation"><ul>
+    <li>${renderLink({ href: '/', label: 'Hasi Aruba' })}</li>
+    <li>${renderLink({ href: '/services', label: 'Maintenance services' })}</li>
+    <li>${renderLink({ href: '/providers', label: 'Maintenance providers' })}</li>
+    <li>${renderLink({ href: '/how-it-works', label: 'How it works' })}</li>
+    <li>${renderLink({ href: '/contact', label: 'Contact Hasi Aruba' })}</li>
+  </ul></nav></header>
+  <main><h1>${escapeHtml(content.h1)}</h1><p>${escapeHtml(content.intro)}</p>
+    ${content.sections.map(renderSection).join('')}
+    <section><h2>Explore Hasi Aruba</h2><nav aria-label="Hasi Aruba public pages"><ul>${discoveryLinks}</ul></nav></section>
+  </main>`;
+}
+
 /**
  * Build the per-route <head> tag block and insert it before </head>.
  * The index.html shell intentionally omits these tags so React 19's native
@@ -256,7 +304,11 @@ function injectHead(shell, { title, description, canonical, robots, schema, ogIm
       ? `    <link rel="canonical" href="${escapeHtml(canonical)}" />`
       : '',
     // Open Graph
+    `    <meta property="og:site_name" content="${SITE_NAME}" />`,
     `    <meta property="og:title" content="${escapeHtml(title)}" />`,
+    `    <meta property="og:type" content="website" />`,
+    `    <meta property="og:locale" content="en_AW" />`,
+    `    <meta property="og:locale:alternate" content="es_AW" />`,
     description
       ? `    <meta property="og:description" content="${escapeHtml(description)}" />`
       : '',
@@ -269,6 +321,9 @@ function injectHead(shell, { title, description, canonical, robots, schema, ogIm
     // Twitter / X
     `    <meta name="twitter:card" content="summary_large_image" />`,
     `    <meta name="twitter:title" content="${escapeHtml(title)}" />`,
+    canonical
+      ? `    <meta name="twitter:url" content="${escapeHtml(canonical)}" />`
+      : '',
     description
       ? `    <meta name="twitter:description" content="${escapeHtml(description)}" />`
       : '',
@@ -285,6 +340,18 @@ function injectHead(shell, { title, description, canonical, robots, schema, ogIm
 
   // Insert before </head>
   return shell.replace('</head>', `${tags}\n  </head>`);
+}
+
+function injectBody(shell, route) {
+  const crawlerBody = renderCrawlerBody(route);
+  const root = '<div id="root"></div>';
+  if (!shell.includes(root)) {
+    throw new Error('Built HTML shell is missing the empty #root element.');
+  }
+  return shell.replace(
+    root,
+    `<div id="root" data-prerendered-content="true">${crawlerBody}</div>`,
+  );
 }
 
 async function resolveOgImage(key) {
@@ -320,7 +387,7 @@ async function main() {
   for (const route of ROUTES) {
     const ogImage = await resolveOgImage(route.ogImageKey);
     const routeWithAssets = { ...route, ogImage };
-    const html = injectHead(shell, routeWithAssets);
+    const html = injectBody(injectHead(shell, routeWithAssets), routeWithAssets);
 
     // Write path:
     //   '/'       → dist/public/index.html  (replaces the original shell for the root)
@@ -338,13 +405,15 @@ async function main() {
     const hasDescription = html.includes(escapeHtml(route.description));
     const hasCanonical   = html.includes(escapeHtml(route.canonical));
     const hasRobots      = html.includes(`content="${route.robots}"`);
+    const hasBody         = html.includes(`data-prerendered-content="true"`) &&
+      html.includes(`<h1>${escapeHtml(CRAWLER_CONTENT[route.path].h1)}</h1>`);
 
-    const ok = hasTitle && hasDescription && hasCanonical;
-    results.push({ route: route.path, ok, hasTitle, hasDescription, hasCanonical, hasRobots });
+    const ok = hasTitle && hasDescription && hasCanonical && hasRobots && hasBody;
+    results.push({ route: route.path, ok, hasTitle, hasDescription, hasCanonical, hasRobots, hasBody });
 
     const status = ok ? '✅' : '❌';
     console.log(
-      `${status}  ${route.path.padEnd(25)} title=${hasTitle} desc=${hasDescription} canonical=${hasCanonical} robots=${hasRobots}`,
+      `${status}  ${route.path.padEnd(25)} title=${hasTitle} desc=${hasDescription} canonical=${hasCanonical} robots=${hasRobots} body=${hasBody}`,
     );
   }
 
@@ -357,7 +426,9 @@ async function main() {
   }
 }
 
-main().catch((err) => {
-  console.error('Fatal:', err);
-  process.exit(1);
-});
+if (process.argv[1] && path.resolve(process.argv[1]) === path.join(ARTIFACT_DIR, 'scripts', 'prerender.mjs')) {
+  main().catch((err) => {
+    console.error('Fatal:', err);
+    process.exit(1);
+  });
+}

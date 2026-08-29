@@ -1,6 +1,6 @@
 # Prerendering Strategy
 
-## Current approach: pure-Node.js HTML injection (Phase 1A)
+## Current approach: pure-Node.js metadata and semantic body injection
 
 `scripts/prerender.mjs` implements prerendering without a browser or runtime dependencies.
 
@@ -14,12 +14,12 @@
    - `<link rel="canonical">`
    - Open Graph (`og:title`, `og:description`, `og:url`)
    - Twitter (`twitter:title`, `twitter:description`)
-3. Writes the modified HTML to `dist/public/<route>/index.html`.
+3. Injects a concise semantic body with a page heading, visible summary, descriptive internal links, and relevant next steps.
+4. Writes the modified HTML to `dist/public/<route>/index.html`.
 
-The page body is the SPA shell (shows loading state until JavaScript hydrates). This is
-correct for Phase 1A: Googlebot reads the server-sent HEAD on the first request and
-re-visits with JavaScript to index body content. The HEAD tags are the primary SEO
-deliverable of Phase 1A.
+The interactive React application still uses `createRoot` and replaces the semantic
+summary when JavaScript starts. Crawlers that do not execute JavaScript can read the
+initial body instead of receiving an empty root element.
 
 ### Usage
 
@@ -35,18 +35,11 @@ Or use the combined script (builds + prerenders):
 pnpm build:prerender
 ```
 
-### Verified output (9 routes, all ✅)
+### Verified output
 
 ```
-✅  /                         title=true desc=true canonical=true robots=true
-✅  /how-it-works             title=true desc=true canonical=true robots=true
-✅  /services                 title=true desc=true canonical=true robots=true
-✅  /providers                title=true desc=true canonical=true robots=true
-✅  /about                    title=true desc=true canonical=true robots=true
-✅  /contact                  title=true desc=true canonical=true robots=true
-✅  /apply                    title=true desc=true canonical=true robots=true
-✅  /terms                    title=true desc=true canonical=true robots=true
-✅  /privacy                  title=true desc=true canonical=true robots=true
+Prerender complete: 19/19 routes OK, 0 failed
+SEO validation passed for 19 prerendered routes.
 ```
 
 ---
@@ -73,25 +66,18 @@ does not work on NixOS.
 
 ---
 
-## Phase 1B upgrade path
+## Updating public routes
 
-When the static SEO landing pages exist (`/maintenance-aruba`, `/handyman-aruba`, etc.),
-the HTML injection approach still works perfectly — the body content for those pages should
-be pure static HTML without API calls, so the prerendered body will also be fully indexed.
+When adding or changing an indexable route:
 
-To add those routes, update the `ROUTES` array in `scripts/prerender.mjs` with each new
-page's title, description, canonical URL, and robots directive.
-
-If body content indexing becomes critical (e.g. pages with real text that must be indexed
-for search snippets), consider adding a minimal Express SSR server with
-`ReactDOMServer.renderToString()` as a separate build stage.
+1. Update the `ROUTES` array in `scripts/prerender.mjs`.
+2. Add or update its body summary in `scripts/crawler-content.mjs`.
+3. Keep the React page's `PageHead`, `public/sitemap.xml`, and router path aligned.
+4. Run `pnpm run test:seo`; the validator checks these surfaces and the emitted HTML.
 
 ---
 
-## TODO
+## Optional future upgrade
 
-- Confirm canonical domain: `hasiaruba.com` vs `www.hasiaruba.com`.
-  Update `SITE` in `scripts/prerender.mjs`, `SITE_ORIGIN` in `src/components/PageHead.tsx`,
-  and the canonical/OG URLs in `index.html`.
-- Add an OG image (`public/icons/og-image.png`) and un-comment the `DEFAULT_OG_IMAGE`
-  constant in `src/components/PageHead.tsx`.
+If the public application eventually needs exact React-rendered markup in the first
+response rather than concise semantic summaries, consider a dedicated SSR build.

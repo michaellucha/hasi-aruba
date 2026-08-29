@@ -40,6 +40,21 @@ export function Footer() {
                 </Link>
               </li>
               <li>
+                <Link href="/maintenance-aruba" className="text-sm transition-colors hover:text-white" style={{ color: 'rgba(255,255,255,0.65)' }}>
+                  Maintenance services in Aruba
+                </Link>
+              </li>
+              <li>
+                <Link href="/services/plumbing" className="text-sm transition-colors hover:text-white" style={{ color: 'rgba(255,255,255,0.65)' }}>
+                  Plumbing services in Aruba
+                </Link>
+              </li>
+              <li>
+                <Link href="/hasi-direct" className="text-sm transition-colors hover:text-white" style={{ color: 'rgba(255,255,255,0.65)' }}>
+                  Hasi Direct for property companies
+                </Link>
+              </li>
+              <li>
                 <Link href="/request" className="text-sm transition-colors hover:text-white" style={{ color: 'rgba(255,255,255,0.65)' }}>
                   {t('cta.requestService')}
                 </Link>
@@ -61,6 +76,16 @@ export function Footer() {
               <li>
                 <Link href="/apply" className="text-sm transition-colors hover:text-white" style={{ color: 'rgba(255,255,255,0.65)' }}>
                   {t('nav.apply')}
+                </Link>
+              </li>
+              <li>
+                <Link href="/for-providers" className="text-sm transition-colors hover:text-white" style={{ color: 'rgba(255,255,255,0.65)' }}>
+                  Information for providers
+                </Link>
+              </li>
+              <li>
+                <Link href="/contact" className="text-sm transition-colors hover:text-white" style={{ color: 'rgba(255,255,255,0.65)' }}>
+                  Contact Hasi Aruba
                 </Link>
               </li>
               <li>
