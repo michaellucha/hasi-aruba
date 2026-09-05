@@ -179,7 +179,10 @@ export default function AdminDirectPage() {
         throw new Error(err.error ?? 'Failed to get upload URL');
       }
       const { uploadURL, objectPath, uploadTokenId } = await tokenRes.json() as { uploadURL: string; objectPath: string; uploadTokenId: string };
-      await fetch(uploadURL, { method: 'PUT', headers: { 'Content-Type': mimeBase }, body: file });
+      const uploadRes = await fetch(uploadURL, { method: 'PUT', headers: { 'Content-Type': mimeBase }, body: file });
+      if (!uploadRes.ok) {
+        throw new Error(`Upload failed (${uploadRes.status}). Please remove the file and try again.`);
+      }
       setUploadedFiles(prev => prev.map(f => f.uploadTokenId === localId ? { ...f, objectPath, uploadTokenId, uploading: false } : f));
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Upload failed';
@@ -483,13 +486,20 @@ export default function AdminDirectPage() {
           uploadTokenIds: uploadTokenIds.length > 0 ? uploadTokenIds : undefined,
         }),
       });
-      if (!res.ok) throw new Error(await res.text());
+      if (!res.ok) {
+        const payload = await res.json().catch(() => null) as { error?: string } | null;
+        throw new Error(payload?.error ?? `Failed to create assignment (${res.status})`);
+      }
       const created = await res.json();
       toast({ title: 'Assignment created', description: `${created.assignmentNumber} — ${created.title}` });
       resetCreateDialog();
       loadData();
-    } catch {
-      toast({ title: 'Error', description: 'Failed to create assignment.', variant: 'destructive' });
+    } catch (error) {
+      toast({
+        title: 'Could not create assignment',
+        description: error instanceof Error ? error.message : 'Failed to create assignment.',
+        variant: 'destructive',
+      });
     } finally {
       setSaving(false);
     }
