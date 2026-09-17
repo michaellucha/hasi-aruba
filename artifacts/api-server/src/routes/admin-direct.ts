@@ -3,7 +3,7 @@
  * Mounted at /api/admin/direct (inside the admin router which already guards admin/staff)
  */
 import { Router } from "express";
-import { db, directClientOrganizationsTable, directClientOrgProvidersTable, directClientOrgPropertiesTable, directAssignmentsTable, directAssignmentInvitesTable, directAssignmentAuditTable, directAssignmentSequenceTable, directAssignmentMediaTable, providerProfilesTable, providerAccountsTable, providerFeeEntriesTable, providerFeeRulesTable, pricingTiersTable, platformSettingsTable, directEligibleJobsTable, directInvoicesTable, directInvoiceJobsTable, providerInvoiceTemplatesTable, reviewsTable, directLabourPriceRequestsTable, directJobReceiptsTable, mediaUploadTokensTable, serviceCategoriesTable, directCategoriesTable, luchaPropertiesTable, jobPropertyAccessGrantsTable, directProofTokensTable, directInvoiceProofTokensTable } from "@workspace/db";
+import { db, directClientOrganizationsTable, directClientOrgProvidersTable, directClientOrgPropertiesTable, directAssignmentsTable, directAssignmentInvitesTable, directAssignmentAuditTable, directAssignmentSequenceTable, directAssignmentMediaTable, providerProfilesTable, providerAccountsTable, providerFeeEntriesTable, providerFeeRulesTable, pricingTiersTable, platformSettingsTable, directEligibleJobsTable, directInvoicesTable, directInvoiceJobsTable, providerInvoiceTemplatesTable, reviewsTable, directLabourPriceRequestsTable, directJobReceiptsTable, mediaUploadTokensTable, serviceCategoriesTable, directCategoriesTable, luchaPropertiesTable, jobPropertyAccessGrantsTable, directProofTokensTable, directInvoiceProofTokensTable , hostfullyPropertyLinksTable } from "@workspace/db";
 import { eq, desc, and, or, inArray, not, sql, isNull, count, avg, sum, ne, gte, lt, lte, notInArray } from "drizzle-orm";
 import { ObjectStorageService, ObjectNotFoundError } from "../lib/objectStorage";
 import { generateProofOfWorkPdf, generateInvoicePdf, generateWorkReportPdf } from "../lib/directInvoicePdf";
@@ -37,6 +37,7 @@ import { randomBytes } from "crypto";
 import { revokeLuchaProofSessions } from "../lib/lucha-proof-access";
 import { listSafeHostfullyReviews } from "../lib/hostfully-reviews";
 import { organizationHasPropertyAccess } from "../lib/direct-property-access";
+import { autoAssignHostfullyProperties } from "../lib/hostfully";
 import {
   DIRECT_INVOICE_OPEN_STATUSES,
   DIRECT_INVOICE_TERMINAL_STATUSES,
@@ -138,7 +139,7 @@ router.get("/client-orgs", async (_req, res) => {
 
 // POST /api/admin/direct/client-orgs
 router.post("/client-orgs", async (req, res) => {
-  const { name, financeEmail, generalContactEmail, contactPhone, billingAddress, defaultCurrency, preferredInvoiceLanguage, invoiceCutoffDay, invoiceSchedule, paymentProcessingNotes, invoiceRequirements, adminNotes } = req.body as Record<string, any>;
+  const { name, financeEmail, generalContactEmail, contactPhone, billingAddress, defaultCurrency, preferredInvoiceLanguage, invoiceCutoffDay, invoiceSchedule, paymentProcessingNotes, invoiceRequirements, adminNotes, autoEnableHostfullyProperties } = req.body as Record<string, any>;
   if (!name || !financeEmail) { res.status(400).json({ error: "name and financeEmail are required" }); return; }
   const id = generateId();
   const [org] = await db.insert(directClientOrganizationsTable).values({
@@ -153,7 +154,9 @@ router.post("/client-orgs", async (req, res) => {
     paymentProcessingNotes: paymentProcessingNotes ?? null,
     invoiceRequirements: invoiceRequirements ?? null,
     adminNotes: adminNotes ?? null,
+    autoEnableHostfullyProperties: autoEnableHostfullyProperties === true,
   }).returning();
+  if (org.autoEnableHostfullyProperties) await autoAssignHostfullyProperties(db, [id]);
   await logAudit({ actor: actorEmail(req), actorRole: "admin", action: "create_direct_client_org", entityType: "direct_client_org", entityId: id, description: `Created client org: ${name}` });
   res.status(201).json(org);
 });
@@ -174,11 +177,17 @@ router.get("/client-orgs/:id/properties", async (req, res) => {
     id: luchaPropertiesTable.id, name: luchaPropertiesTable.name, address: luchaPropertiesTable.address,
     mapLink: luchaPropertiesTable.mapLink, isActive: luchaPropertiesTable.isActive,
     relationshipId: directClientOrgPropertiesTable.id, enabled: directClientOrgPropertiesTable.enabled,
+    hostfullyPropertyUid: hostfullyPropertyLinksTable.hostfullyPropertyUid,
   }).from(luchaPropertiesTable).leftJoin(directClientOrgPropertiesTable, and(
     eq(directClientOrgPropertiesTable.luchaPropertyId, luchaPropertiesTable.id),
     eq(directClientOrgPropertiesTable.clientOrgId, orgId),
-  )).orderBy(luchaPropertiesTable.name);
-  res.json(properties.map((property) => ({ ...property, enabled: property.enabled ?? false })));
+  )).leftJoin(hostfullyPropertyLinksTable, eq(hostfullyPropertyLinksTable.luchaPropertyId, luchaPropertiesTable.id))
+    .orderBy(luchaPropertiesTable.name);
+  res.json(properties.map(({ hostfullyPropertyUid, ...property }) => ({
+    ...property,
+    enabled: property.enabled ?? false,
+    isHostfully: hostfullyPropertyUid !== null,
+  })));
 });
 
 router.patch("/client-orgs/:orgId/properties/:propertyId", async (req, res) => {
@@ -284,14 +293,20 @@ router.patch("/client-orgs/:id/providers/:providerId", async (req, res) => {
 
 // PATCH /api/admin/direct/client-orgs/:id
 router.patch("/client-orgs/:id", async (req, res) => {
-  const allowed = ["name","financeEmail","generalContactEmail","contactPhone","billingAddress","defaultCurrency","preferredInvoiceLanguage","invoiceCutoffDay","invoiceSchedule","paymentProcessingNotes","invoiceRequirements","adminNotes","isActive"];
+  const allowed = ["name","financeEmail","generalContactEmail","contactPhone","billingAddress","defaultCurrency","preferredInvoiceLanguage","invoiceCutoffDay","invoiceSchedule","paymentProcessingNotes","invoiceRequirements","adminNotes","isActive","autoEnableHostfullyProperties"];
   const updates: Record<string, unknown> = {};
   for (const k of allowed) { if (req.body[k] !== undefined) updates[k] = req.body[k]; }
   if (Object.keys(updates).length === 0) { res.status(400).json({ error: "No fields to update" }); return; }
+  if (updates.autoEnableHostfullyProperties !== undefined && typeof updates.autoEnableHostfullyProperties !== "boolean") {
+    res.status(400).json({ error: "autoEnableHostfullyProperties must be a boolean" }); return;
+  }
   const [org] = await db.update(directClientOrganizationsTable).set(updates).where(eq(directClientOrganizationsTable.id, req.params.id)).returning();
   if (!org) { res.status(404).json({ error: "Not found" }); return; }
-  await logAudit({ actor: actorEmail(req), actorRole: "admin", action: "update_direct_client_org", entityType: "direct_client_org", entityId: req.params.id, description: `Updated client org: ${org.name}` });
-  res.json(org);
+  // Switching auto-enable on takes effect immediately instead of waiting for the next Hostfully sync.
+  let autoAssigned = 0;
+  if (updates.autoEnableHostfullyProperties === true) autoAssigned = await autoAssignHostfullyProperties(db, [org.id]);
+  await logAudit({ actor: actorEmail(req), actorRole: "admin", action: "update_direct_client_org", entityType: "direct_client_org", entityId: req.params.id, description: `Updated client org: ${org.name}${updates.autoEnableHostfullyProperties !== undefined ? ` (auto-enable Hostfully properties: ${updates.autoEnableHostfullyProperties ? "on" : "off"}, ${autoAssigned} assigned)` : ""}` });
+  res.json({ ...org, autoAssigned });
 });
 
 // ─── Provider Direct Approval ─────────────────────────────────────────────────

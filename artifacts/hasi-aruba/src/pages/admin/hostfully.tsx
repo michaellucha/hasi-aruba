@@ -280,6 +280,7 @@ export default function AdminHostfullyPage() {
                             <p className="font-medium text-sm truncate">{property.name}</p>
                             {property.operations && <Badge variant="outline">{property.operations.statusLabel}</Badge>}
                             {!property.link && <Badge className="bg-amber-100 text-amber-800 hover:bg-amber-100">Unmatched</Badge>}
+                            {property.link?.matchSource === 'auto_import' && <Badge variant="outline">Imported from Hostfully</Badge>}
                             {property.reviewCount > 0 && (
                               <Badge variant="secondary">
                                 {property.reviewCount} review{property.reviewCount === 1 ? '' : 's'}

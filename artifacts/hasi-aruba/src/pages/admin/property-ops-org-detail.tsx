@@ -8,6 +8,7 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '@/components/ui/dialog';
+import { Switch } from '@/components/ui/switch';
 import {
   ArrowLeft, Building2, Users, Briefcase, MapPin,
   Plus, UserPlus, Mail, Phone, AlertCircle, Loader2,
@@ -24,6 +25,7 @@ interface ClientOrg {
   preferredInvoiceLanguage: string; invoiceCutoffDay: number; invoiceSchedule: string;
   paymentProcessingNotes: string | null; invoiceRequirements: string | null;
   adminNotes: string | null; isActive: boolean; createdAt: string;
+  autoEnableHostfullyProperties: boolean;
 }
 
 interface OrgUser {
@@ -42,6 +44,7 @@ interface AssignmentSummary {
 interface OrgProperty {
   id: string; name: string; address: string;
   mapLink: string | null; isActive: boolean; relationshipId: string | null; enabled: boolean;
+  isHostfully: boolean;
 }
 
 interface OrgProvider {
@@ -137,6 +140,35 @@ export default function AdminPropertyOpsOrgDetailPage() {
       toast({ title: 'Could not update provider access', description: error instanceof Error ? error.message : undefined, variant: 'destructive' });
     } finally {
       setProviderSavingId(null);
+    }
+  };
+
+  const [autoEnableSaving, setAutoEnableSaving] = useState(false);
+  const handleToggleAutoEnableHostfully = async (enabled: boolean) => {
+    if (!org) return;
+    setAutoEnableSaving(true);
+    try {
+      const res = await fetch(`/api/admin/direct/client-orgs/${org.id}`, {
+        method: 'PATCH', headers: { ...ah(), 'Content-Type': 'application/json' },
+        body: JSON.stringify({ autoEnableHostfullyProperties: enabled }),
+      });
+      const data = await res.json().catch(() => ({})) as { error?: string; autoAssigned?: number };
+      if (!res.ok) throw new Error(data.error ?? 'Failed to update organization');
+      setOrg(current => current ? { ...current, autoEnableHostfullyProperties: enabled } : current);
+      toast({
+        title: enabled ? 'Hostfully properties auto-enabled' : 'Hostfully auto-enable turned off',
+        description: enabled
+          ? `${data.autoAssigned ?? 0} propert${data.autoAssigned === 1 ? 'y' : 'ies'} assigned now; new Hostfully properties are added after each sync.`
+          : 'Existing assignments are kept. New Hostfully properties must be assigned manually.',
+      });
+      if (enabled) {
+        const propertiesRes = await fetch(`/api/admin/direct/client-orgs/${org.id}/properties`, { headers: ah() });
+        if (propertiesRes.ok) setProperties(await propertiesRes.json());
+      }
+    } catch (err) {
+      toast({ title: 'Error', description: err instanceof Error ? err.message : 'Failed to update organization', variant: 'destructive' });
+    } finally {
+      setAutoEnableSaving(false);
     }
   };
 
@@ -470,6 +502,24 @@ export default function AdminPropertyOpsOrgDetailPage() {
             </CardTitle>
           </CardHeader>
           <CardContent>
+            <div className="mb-4 flex items-start justify-between gap-4 rounded-lg border bg-muted/30 px-3 py-3">
+              <div className="min-w-0">
+                <Label htmlFor="auto-enable-hostfully" className="text-sm font-medium">Automatically enable all Hostfully properties</Label>
+                <p className="text-xs text-muted-foreground mt-1">
+                  Every active property synced from Hostfully is assigned to this organization so providers can select it.
+                  Un-assign any property below to hide it from providers; that choice is kept on future syncs.
+                </p>
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                {autoEnableSaving && <Loader2 className="h-4 w-4 animate-spin text-muted-foreground" />}
+                <Switch
+                  id="auto-enable-hostfully"
+                  checked={org?.autoEnableHostfullyProperties ?? false}
+                  disabled={autoEnableSaving || !org}
+                  onCheckedChange={(checked) => void handleToggleAutoEnableHostfully(checked)}
+                />
+              </div>
+            </div>
             {properties.length === 0 ? (
               <p className="text-sm text-muted-foreground py-2">
                 No properties are available in the property directory.
@@ -479,7 +529,11 @@ export default function AdminPropertyOpsOrgDetailPage() {
                 {properties.map(p => (
                   <div key={p.id} className="py-3 flex items-center justify-between gap-3">
                     <div className="min-w-0">
-                      <p className="text-sm font-medium">{p.name}</p>
+                      <p className="text-sm font-medium flex items-center gap-2">
+                        <span className="truncate">{p.name}</span>
+                        {p.isHostfully && <Badge variant="outline" className="text-[10px] font-normal shrink-0">Hostfully</Badge>}
+                        {!p.isActive && <Badge variant="outline" className="text-[10px] font-normal shrink-0 text-muted-foreground">Inactive</Badge>}
+                      </p>
                       <p className="text-xs text-muted-foreground">{p.address}</p>
                     </div>
                     <div className="shrink-0 flex items-center gap-3">

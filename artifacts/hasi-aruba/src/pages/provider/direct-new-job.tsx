@@ -7,8 +7,11 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
+import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
+import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from '@/components/ui/command';
+import { cn } from '@/lib/utils';
 import {
-  ArrowLeft, Bot, Building2, CheckCircle2, FileImage, Loader2,
+  ArrowLeft, Bot, Building2, Check, CheckCircle2, ChevronsUpDown, FileImage, Loader2,
   MapPin, Paperclip, Pencil, Plus, Send, Sparkles, Upload, X,
 } from 'lucide-react';
 
@@ -90,9 +93,11 @@ export default function ProviderDirectNewJobPage() {
   const [areas, setAreas] = useState<ServiceArea[]>([]);
   const [organizationId, setOrganizationId] = useState('');
   const [propertyName, setPropertyName] = useState('');
-  const [propertyMatches, setPropertyMatches] = useState<SavedProperty[]>([]);
+  const [properties, setProperties] = useState<SavedProperty[]>([]);
   const [selectedProperty, setSelectedProperty] = useState<SavedProperty | null>(null);
-  const [searchingProperties, setSearchingProperties] = useState(false);
+  const [loadingProperties, setLoadingProperties] = useState(false);
+  const [propertyPickerOpen, setPropertyPickerOpen] = useState(false);
+  const [propertyFilter, setPropertyFilter] = useState('');
   const [mode, setMode] = useState<'choose' | 'manual' | 'ai'>('choose');
   const [reviewing, setReviewing] = useState(false);
   const [draft, setDraft] = useState<JobDraft>(blankDraft);
@@ -146,53 +151,52 @@ export default function ProviderDirectNewJobPage() {
     setOrganizationId(nextOrganizationId);
     setPropertyName('');
     setSelectedProperty(null);
-    setPropertyMatches([]);
+    setProperties([]);
+    setPropertyFilter('');
     setReviewing(false);
   };
 
   useEffect(() => {
-    const query = propertyName.trim();
-    if (!token || !organizationId || query.length < 2 || selectedProperty?.name === query) {
-      setPropertyMatches([]);
-      setSearchingProperties(false);
+    if (!token || !organizationId) {
+      setProperties([]);
+      setLoadingProperties(false);
       return;
     }
-
     const controller = new AbortController();
-    const timer = window.setTimeout(async () => {
-      setSearchingProperties(true);
-      try {
-        const search = new URLSearchParams({ organizationId, q: query });
-        const response = await fetch(`/api/provider/direct/properties/search?${search.toString()}`, {
-          headers: { Authorization: `Bearer ${token}` },
-          signal: controller.signal,
-        });
-        const result = await response.json().catch(() => ({})) as { matches?: SavedProperty[] };
-        if (!response.ok) throw new Error('Could not search saved properties.');
-        setPropertyMatches(Array.isArray(result.matches) ? result.matches : []);
-      } catch (searchError) {
-        if ((searchError as Error).name !== 'AbortError') setPropertyMatches([]);
-      } finally {
-        if (!controller.signal.aborted) setSearchingProperties(false);
-      }
-    }, 250);
+    setLoadingProperties(true);
+    fetch(`/api/provider/direct/properties?${new URLSearchParams({ organizationId }).toString()}`, {
+      headers: { Authorization: `Bearer ${token}` },
+      signal: controller.signal,
+    })
+      .then(async (response) => {
+        const result = await response.json().catch(() => ({})) as { properties?: SavedProperty[] };
+        if (!response.ok) throw new Error('Could not load the property list.');
+        setProperties(Array.isArray(result.properties) ? result.properties : []);
+      })
+      .catch((loadError: unknown) => {
+        if ((loadError as Error).name !== 'AbortError') setProperties([]);
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setLoadingProperties(false);
+      });
+    return () => controller.abort();
+  }, [token, organizationId]);
 
-    return () => {
-      controller.abort();
-      window.clearTimeout(timer);
-    };
-  }, [token, organizationId, propertyName, selectedProperty?.name]);
-
-  const choosePropertyMatch = (property: SavedProperty) => {
+  const chooseProperty = (property: SavedProperty) => {
     setSelectedProperty(property);
     setPropertyName(property.name);
-    setPropertyMatches([]);
+    setPropertyPickerOpen(false);
+    setPropertyFilter('');
     setReviewing(false);
   };
 
-  const changePropertyName = (value: string) => {
-    setPropertyName(value);
-    if (selectedProperty?.name !== value) setSelectedProperty(null);
+  // A location that is not in the list can still be reported; the job is then
+  // flagged for administrator verification (existing behaviour).
+  const useUnlistedProperty = (name: string) => {
+    setSelectedProperty(null);
+    setPropertyName(name.trim());
+    setPropertyPickerOpen(false);
+    setPropertyFilter('');
     setReviewing(false);
   };
 
@@ -348,8 +352,8 @@ export default function ProviderDirectNewJobPage() {
 
   const openReview = () => {
     setError(null);
-    if (!organizationId || !selectedProperty) {
-      setError('Select an authorized saved property first.');
+    if (!organizationId || (!selectedProperty && propertyName.trim().length < 2)) {
+      setError('Select the property first.');
       return;
     }
     if (draft.title.trim().length < 3 || draft.description.trim().length < 10) {
@@ -445,36 +449,59 @@ export default function ProviderDirectNewJobPage() {
                   </select>
                 </div>
                 <div className="space-y-2">
-                  <Label htmlFor="direct-property">Property name</Label>
-                  <Input
-                    id="direct-property"
-                    value={propertyName}
-                    disabled={!organizationId}
-                    onChange={(event) => changePropertyName(event.target.value)}
-                    placeholder={organizationId ? 'Start typing a property name' : 'Choose organization first'}
-                  />
-                  <p className="text-xs text-muted-foreground">Search and select a property authorized for this organization. The full property list is never shown.</p>
+                  <Label htmlFor="direct-property">Property</Label>
+                  <Popover open={propertyPickerOpen} onOpenChange={setPropertyPickerOpen}>
+                    <PopoverTrigger asChild>
+                      <Button
+                        id="direct-property"
+                        type="button"
+                        variant="outline"
+                        role="combobox"
+                        aria-expanded={propertyPickerOpen}
+                        disabled={!organizationId || loadingProperties}
+                        className={cn('h-10 w-full justify-between font-normal', !propertyName && 'text-muted-foreground')}
+                      >
+                        <span className="truncate">
+                          {loadingProperties ? 'Loading properties…' : propertyName || (organizationId ? 'Select a property' : 'Choose organization first')}
+                        </span>
+                        {loadingProperties ? <Loader2 className="ml-2 h-4 w-4 shrink-0 animate-spin" /> : <ChevronsUpDown className="ml-2 h-4 w-4 shrink-0 opacity-50" />}
+                      </Button>
+                    </PopoverTrigger>
+                    <PopoverContent className="w-[var(--radix-popover-trigger-width)] p-0" align="start">
+                      <Command>
+                        <CommandInput placeholder="Search properties…" value={propertyFilter} onValueChange={setPropertyFilter} />
+                        <CommandList>
+                          <CommandEmpty>
+                            {propertyFilter.trim().length >= 2 ? (
+                              <button type="button" onClick={() => useUnlistedProperty(propertyFilter)} className="w-full px-2 py-1.5 text-left text-sm hover:bg-muted/60 rounded-sm">
+                                <span className="font-medium">Use “{propertyFilter.trim()}”</span>
+                                <span className="block text-xs text-muted-foreground mt-0.5">Not in the list — an administrator will verify it.</span>
+                              </button>
+                            ) : (
+                              <span className="text-muted-foreground">No properties available for this organization.</span>
+                            )}
+                          </CommandEmpty>
+                          <CommandGroup>
+                            {properties.map((property) => (
+                              <CommandItem key={property.id} value={`${property.name} ${property.address}`} onSelect={() => chooseProperty(property)}>
+                                <Check className={cn('mr-2 h-4 w-4 shrink-0', selectedProperty?.id === property.id ? 'opacity-100' : 'opacity-0')} />
+                                <span className="min-w-0">
+                                  <span className="block truncate font-medium">{property.name}</span>
+                                  <span className="block truncate text-xs text-muted-foreground">{property.address}</span>
+                                </span>
+                              </CommandItem>
+                            ))}
+                          </CommandGroup>
+                        </CommandList>
+                      </Command>
+                    </PopoverContent>
+                  </Popover>
+                  <p className="text-xs text-muted-foreground">Choose from the properties enabled for this organization.</p>
                 </div>
-                {organizationId && propertyName.trim().length >= 2 && !selectedProperty && (
-                  <div className="sm:col-span-2 rounded-lg border bg-background divide-y">
-                    {searchingProperties ? (
-                      <div className="flex items-center gap-2 px-3 py-2 text-sm text-muted-foreground"><Loader2 className="h-4 w-4 animate-spin" /> Looking for possible saved-property matches…</div>
-                    ) : propertyMatches.length > 0 ? (
-                      propertyMatches.map((property) => (
-                        <button key={property.id} type="button" onClick={() => choosePropertyMatch(property)} className="w-full px-3 py-2.5 text-left text-sm hover:bg-muted/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
-                          <span className="font-medium">Is this {property.name}?</span>
-                          <span className="block text-xs text-muted-foreground mt-0.5">{property.address}</span>
-                        </button>
-                      ))
-                    ) : (
-                      <div className="px-3 py-2.5 text-sm text-muted-foreground">No authorized saved property found. Ask an administrator to assign it to this organization.</div>
-                    )}
-                  </div>
-                )}
                 {selectedProperty ? (
                   <div className="sm:col-span-2 rounded-lg bg-secondary/10 px-3 py-2 text-sm flex gap-2"><MapPin className="h-4 w-4 mt-0.5 text-secondary shrink-0" /><span><strong>Saved property confirmed: {selectedProperty.name}</strong><br /><span className="text-muted-foreground">{selectedProperty.address}</span></span></div>
                 ) : propertyName.trim().length >= 2 ? (
-                  <div className="sm:col-span-2 rounded-lg bg-muted/60 px-3 py-2 text-sm text-muted-foreground">Select an authorized saved-property match before continuing.</div>
+                  <div className="sm:col-span-2 rounded-lg bg-muted/60 px-3 py-2 text-sm text-muted-foreground"><strong>{propertyName.trim()}</strong> is not a listed property. The job will be flagged for administrator verification.</div>
                 ) : null}
               </CardContent>
             </Card>

@@ -48,6 +48,10 @@ export const directClientOrganizationsTable = pgTable("direct_client_organizatio
   paymentProcessingNotes: text("payment_processing_notes"),
   invoiceRequirements: text("invoice_requirements"),
   adminNotes: text("admin_notes"),
+  // When enabled, every active Hostfully property is automatically added to this
+  // organization's assignable property list after each sync. Admins can still
+  // un-assign individual properties; that choice is preserved across syncs.
+  autoEnableHostfullyProperties: boolean("auto_enable_hostfully_properties").notNull().default(false),
   isActive: boolean("is_active").notNull().default(true),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow().$onUpdate(() => new Date()),

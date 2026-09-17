@@ -38,7 +38,7 @@ import {
   sumDirectInvoiceFinancials,
 } from "../lib/directInvoiceReconciliation";
 import { getOperationalContexts, guestInHouseAuthorizationAction } from "../lib/hostfully";
-import { organizationHasPropertyAccess } from "../lib/direct-property-access";
+import { organizationHasPropertyAccess, organizationSelectableProperties } from "../lib/direct-property-access";
 
 const GUEST_CONDUCT_PROTOCOL_VERSION = "guest-in-house-v1";
 
@@ -141,10 +141,27 @@ router.get("/creation-context", async (req, res) => {
   res.json({ organizations });
 });
 
-// ─── Private property matching for provider job creation ─────────────────────
-// Searches server-side over the saved property directory but only returns a
-// handful of matches for text the provider supplied. This deliberately avoids
-// sending the complete directory to the browser.
+// ─── Property list for provider job creation ──────────────────────────────────
+// Returns every property the organization has enabled for provider selection.
+// Admins control the list per organization (assign / un-assign), and Hostfully
+// listings are added automatically for organizations with auto-enable switched on.
+router.get("/properties", async (req, res) => {
+  const pid = providerId(req as unknown as AuthenticatedRequest);
+  const organizationId = typeof req.query.organizationId === "string" ? req.query.organizationId : "";
+  if (!organizationId) {
+    res.status(400).json({ error: "organizationId is required" });
+    return;
+  }
+  if (!await providerHasOrganizationAccess(pid, organizationId)) {
+    res.status(403).json({ error: "You do not have access to this organization" });
+    return;
+  }
+  res.json({ properties: await organizationSelectableProperties(organizationId) });
+});
+
+// ─── Property matching for provider job creation ──────────────────────────────
+// Server-side text search over the same selectable list; kept for clients that
+// still use the type-ahead flow.
 router.get("/properties/search", async (req, res) => {
   const pid = providerId(req as unknown as AuthenticatedRequest);
   const organizationId = typeof req.query.organizationId === "string" ? req.query.organizationId : "";

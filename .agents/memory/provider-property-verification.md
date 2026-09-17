@@ -1,12 +1,14 @@
 ---
 name: Provider property verification
-description: Privacy and correction rules for provider-created Hasi Direct jobs with saved or unresolved properties.
+description: How providers pick properties for provider-created Hasi Direct jobs, how Hostfully properties reach that list, and how admins control it.
 ---
 
-Providers must never receive a browsable property directory. Match saved properties server-side from provider-entered text and return only a short, relevant set of suggestions.
+Providers choose the property for a provider-created Hasi Direct job from a searchable dropdown of every property the organization has enabled (`GET /api/provider/direct/properties?organizationId=`). The list is the organization's assigned Lucha directory entries (`direct_client_org_properties.enabled = true`, `lucha_properties.is_active = true`) minus any whose linked Hostfully listing is inactive. The older `/properties/search` type-ahead endpoint is kept for compatibility but the provider UI no longer uses it.
 
-An unmatched provider-entered property name is still valid for a Hasi Direct job. Store it as the assignment's displayed property name without a saved-property link, then clearly mark it for administrator verification. When an administrator selects the correct saved property, update both the link and displayed property name while retaining the original entry in the assignment audit history.
+Hostfully sync imports every active Hostfully property into the Lucha directory: a directory entry with the same normalized name (active or not) is linked (`auto_name`), otherwise a new entry is created and linked (`auto_import`, `created_by = hostfully-sync`). Organizations with `auto_enable_hostfully_properties = true` (switch on the admin org page) then get every Hostfully-linked property assigned automatically — inserts only, `ON CONFLICT DO NOTHING`, so a property an admin un-assigned stays hidden across syncs. Switching the flag on assigns immediately via `autoAssignHostfullyProperties()` in `lib/hostfully.ts`.
 
-**Why:** Providers need to report work at newly named or outside-reported locations without exposing an organization's complete property directory or forcing them to wait for a setup step.
+An unlisted provider-entered property name is still valid: the job is stored with the typed name and no saved-property link, and flagged for administrator verification. When an administrator selects the correct saved property, update both the link and displayed property name while retaining the original entry in the assignment audit history.
 
-**How to apply:** Use this rule for provider Direct creation and Hasi Assist drafts. Keep organization authorization checks server-side, never turn these jobs into public marketplace work, and leave full property browsing available only to authorized administrators.
+**Why:** Lucha providers report work at any of the organization's Hostfully-managed properties and must be able to pick them without an admin pre-assigning each one; the admin keeps a per-property off switch. Unlisted locations still need to be reportable without waiting for setup.
+
+**How to apply:** Keep organization authorization checks server-side (`providerHasOrganizationAccess`, `organizationHasPropertyAccess`). Extend `organizationSelectableProperties()` in `lib/direct-property-access.ts` rather than building new property queries, and never turn these jobs into public marketplace work.

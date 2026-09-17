@@ -7,6 +7,8 @@ import {
   hostfullyReservationsTable,
   hostfullyReviewsTable,
   luchaPropertiesTable,
+  directClientOrganizationsTable,
+  directClientOrgPropertiesTable,
 } from "@workspace/db";
 import { and, eq, inArray, notInArray, sql } from "drizzle-orm";
 import { logger } from "./logger";
@@ -562,7 +564,126 @@ async function ensureIntegrationRow(): Promise<void> {
   });
 }
 
-export async function syncHostfully(): Promise<{ properties: number; reservations: number; reviews: number; autoLinked: number }> {
+// ─── Property directory import ────────────────────────────────────────────────
+// Every active Hostfully property must end up as a Lucha directory entry so it
+// can be assigned to organizations and selected by providers. Matching by name
+// reuses an existing directory entry (active or not — an admin-deactivated entry
+// stays hidden rather than being duplicated); anything else is imported.
+
+export interface HostfullyImportCandidate {
+  propertyUid: string;
+  name: string;
+  address: string | null;
+  city: string | null;
+  country: string | null;
+  isActive: boolean;
+}
+
+export interface LocalPropertySummary {
+  id: string;
+  name: string;
+}
+
+export interface PropertyLinkSummary {
+  luchaPropertyId: string;
+  hostfullyPropertyUid: string;
+}
+
+export interface HostfullyImportPlan {
+  link: Array<{ luchaPropertyId: string; hostfullyPropertyUid: string }>;
+  create: Array<{ hostfullyPropertyUid: string; name: string; address: string }>;
+}
+
+export function hostfullyPropertyAddress(property: Pick<HostfullyImportCandidate, "name" | "address" | "city" | "country">): string {
+  const parts = [property.address, property.city, property.country]
+    .map((part) => part?.trim() ?? "")
+    .filter((part) => part.length > 0);
+  return parts.length > 0 ? parts.join(", ") : property.name.trim();
+}
+
+export function planHostfullyPropertyImports(
+  hostfullyProperties: HostfullyImportCandidate[],
+  localProperties: LocalPropertySummary[],
+  links: PropertyLinkSummary[],
+): HostfullyImportPlan {
+  const plan: HostfullyImportPlan = { link: [], create: [] };
+  const linkedLucha = new Set(links.map((link) => link.luchaPropertyId));
+  const linkedHostfully = new Set(links.map((link) => link.hostfullyPropertyUid));
+  for (const hostfullyProperty of hostfullyProperties) {
+    if (linkedHostfully.has(hostfullyProperty.propertyUid)) continue;
+    const candidates = localProperties.filter((local) =>
+      !linkedLucha.has(local.id) && normalizeName(local.name) === normalizeName(hostfullyProperty.name));
+    if (candidates.length === 1) {
+      plan.link.push({ luchaPropertyId: candidates[0].id, hostfullyPropertyUid: hostfullyProperty.propertyUid });
+      linkedLucha.add(candidates[0].id);
+      linkedHostfully.add(hostfullyProperty.propertyUid);
+      continue;
+    }
+    // Ambiguous names are left for manual matching; inactive listings are never
+    // imported so deleted Hostfully properties do not appear in the directory.
+    if (candidates.length > 1 || !hostfullyProperty.isActive) continue;
+    plan.create.push({
+      hostfullyPropertyUid: hostfullyProperty.propertyUid,
+      name: hostfullyProperty.name.trim(),
+      address: hostfullyPropertyAddress(hostfullyProperty),
+    });
+    linkedHostfully.add(hostfullyProperty.propertyUid);
+  }
+  return plan;
+}
+
+type DbExecutor = Pick<typeof db, "select" | "insert">;
+
+/**
+ * Assigns every active, Hostfully-linked Lucha property to the given organizations
+ * (or to every organization with auto-enable switched on). Existing relationship
+ * rows are never modified, so a property an admin un-assigned stays un-assigned.
+ */
+export async function autoAssignHostfullyProperties(
+  executor: DbExecutor = db,
+  orgIds?: string[],
+): Promise<number> {
+  const orgRows = orgIds
+    ? await executor.select({ id: directClientOrganizationsTable.id })
+      .from(directClientOrganizationsTable)
+      .where(and(
+        inArray(directClientOrganizationsTable.id, orgIds),
+        eq(directClientOrganizationsTable.autoEnableHostfullyProperties, true),
+      ))
+    : await executor.select({ id: directClientOrganizationsTable.id })
+      .from(directClientOrganizationsTable)
+      .where(and(
+        eq(directClientOrganizationsTable.autoEnableHostfullyProperties, true),
+        eq(directClientOrganizationsTable.isActive, true),
+      ));
+  if (orgRows.length === 0) return 0;
+
+  const linkedProperties = await executor.select({ id: luchaPropertiesTable.id })
+    .from(luchaPropertiesTable)
+    .innerJoin(hostfullyPropertyLinksTable, eq(hostfullyPropertyLinksTable.luchaPropertyId, luchaPropertiesTable.id))
+    .innerJoin(hostfullyPropertiesTable, eq(hostfullyPropertiesTable.propertyUid, hostfullyPropertyLinksTable.hostfullyPropertyUid))
+    .where(and(
+      eq(luchaPropertiesTable.isActive, true),
+      eq(hostfullyPropertiesTable.isActive, true),
+    ));
+  if (linkedProperties.length === 0) return 0;
+
+  let assigned = 0;
+  for (const org of orgRows) {
+    const inserted = await executor.insert(directClientOrgPropertiesTable).values(
+      linkedProperties.map((property) => ({
+        id: randomUUID(),
+        clientOrgId: org.id,
+        luchaPropertyId: property.id,
+        enabled: true,
+      })),
+    ).onConflictDoNothing().returning({ id: directClientOrgPropertiesTable.id });
+    assigned += inserted.length;
+  }
+  return assigned;
+}
+
+export async function syncHostfully(): Promise<{ properties: number; reservations: number; reviews: number; autoLinked: number; autoImported: number; autoAssigned: number }> {
   await ensureIntegrationRow();
   const config = getHostfullyRuntimeConfig();
   if (!config.configured) {
@@ -817,37 +938,50 @@ export async function syncHostfully(): Promise<{ properties: number; reservation
         });
       }
     let autoLinked = 0;
+    let autoImported = 0;
+    let autoAssigned = 0;
     try {
       const [localProperties, links] = await Promise.all([
         tx.select({ id: luchaPropertiesTable.id, name: luchaPropertiesTable.name })
-          .from(luchaPropertiesTable)
-          .where(eq(luchaPropertiesTable.isActive, true)),
+          .from(luchaPropertiesTable),
         tx.select().from(hostfullyPropertyLinksTable),
       ]);
-      const linkedLucha = new Set(links.map((link) => link.luchaPropertyId));
-      const linkedHostfully = new Set(links.map((link) => link.hostfullyPropertyUid));
-      for (const hostfullyProperty of properties) {
-        if (linkedHostfully.has(hostfullyProperty.propertyUid)) continue;
-        const candidates = localProperties.filter((local) =>
-          !linkedLucha.has(local.id) && normalizeName(local.name) === normalizeName(hostfullyProperty.name));
-        if (candidates.length !== 1) continue;
+      const plan = planHostfullyPropertyImports(properties, localProperties, links);
+      for (const link of plan.link) {
         const inserted = await tx.insert(hostfullyPropertyLinksTable).values({
           id: randomUUID(),
-          luchaPropertyId: candidates[0].id,
-          hostfullyPropertyUid: hostfullyProperty.propertyUid,
+          luchaPropertyId: link.luchaPropertyId,
+          hostfullyPropertyUid: link.hostfullyPropertyUid,
           matchSource: "auto_name",
           confidence: 1,
           matchedBy: "system",
         }).onConflictDoNothing().returning({ id: hostfullyPropertyLinksTable.id });
-        if (inserted.length === 0) continue;
-        linkedLucha.add(candidates[0].id);
-        linkedHostfully.add(hostfullyProperty.propertyUid);
-        autoLinked += 1;
+        if (inserted.length > 0) autoLinked += 1;
       }
-    } catch {
+      for (const created of plan.create) {
+        const luchaPropertyId = randomUUID();
+        await tx.insert(luchaPropertiesTable).values({
+          id: luchaPropertyId,
+          name: created.name,
+          address: created.address,
+          isActive: true,
+          createdBy: "hostfully-sync",
+        });
+        const inserted = await tx.insert(hostfullyPropertyLinksTable).values({
+          id: randomUUID(),
+          luchaPropertyId,
+          hostfullyPropertyUid: created.hostfullyPropertyUid,
+          matchSource: "auto_import",
+          confidence: 1,
+          matchedBy: "system",
+        }).onConflictDoNothing().returning({ id: hostfullyPropertyLinksTable.id });
+        if (inserted.length > 0) autoImported += 1;
+      }
+      autoAssigned = await autoAssignHostfullyProperties(tx);
+    } catch (matchError) {
       // Matching is advisory. A temporary matching failure must not turn a
       // complete operational snapshot into a failed/partial synchronization.
-      logger.warn("Hostfully sync completed but automatic property matching was deferred");
+      logger.warn({ err: matchError }, "Hostfully sync completed but automatic property matching was deferred");
     }
 
     await tx.update(hostfullyIntegrationTable).set({
@@ -860,8 +994,8 @@ export async function syncHostfully(): Promise<{ properties: number; reservation
       lastReviewSyncAt: reviewSyncError ? undefined : now,
       lastReviewSyncError: reviewSyncError,
     }).where(eq(hostfullyIntegrationTable.id, "singleton"));
-    logger.info({ propertyCount: properties.length, reservationCount, reviewCount: reviews.length, autoLinked }, "Hostfully sync completed");
-    return { properties: properties.length, reservations: reservationCount, reviews: reviews.length, autoLinked };
+    logger.info({ propertyCount: properties.length, reservationCount, reviewCount: reviews.length, autoLinked, autoImported, autoAssigned }, "Hostfully sync completed");
+    return { properties: properties.length, reservations: reservationCount, reviews: reviews.length, autoLinked, autoImported, autoAssigned };
     });
   } catch (error) {
     const code = error instanceof HostfullyApiError ? error.code : "UNKNOWN";

@@ -49,6 +49,8 @@ async function runSchemaMigrations(): Promise<void> {
     )
   `);
   await db.execute(sql`CREATE UNIQUE INDEX IF NOT EXISTS direct_client_org_properties_unique ON direct_client_org_properties(client_org_id, lucha_property_id)`);
+  // Organization-level switch that auto-assigns every synced Hostfully property.
+  await db.execute(sql`ALTER TABLE direct_client_organizations ADD COLUMN IF NOT EXISTS auto_enable_hostfully_properties boolean NOT NULL DEFAULT false`);
   await db.execute(sql`
     INSERT INTO direct_client_org_properties (id, client_org_id, lucha_property_id)
     SELECT md5(a.client_org_id || ':' || a.lucha_property_id), a.client_org_id, a.lucha_property_id
