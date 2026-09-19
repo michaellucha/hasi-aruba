@@ -111,6 +111,7 @@ import AntiBypassPage from '@/pages/anti-bypass';
 import GoogleCallbackPage from '@/pages/provider/google-callback';
 import DesignSystemPage from '@/pages/design-system';
 import ProofPage, { InvoiceProofPage } from '@/pages/proof';
+import QuickLogPage from '@/pages/quick-log';
 import NotFound from '@/pages/not-found';
 
 // Customer portal
@@ -236,6 +237,8 @@ function Router() {
       {/* Video proof page — public, no login required */}
       <Route path="/proof/invoice/:token" component={InvoiceProofPage} />
       <Route path="/proof/:token" component={ProofPage} />
+      {/* Hasi Direct quick-log link — public, session comes from the link token */}
+      <Route path="/quick/:token" component={QuickLogPage} />
       <Route path="/provider/google-callback" component={GoogleCallbackPage} />
       {/* Private design-system preview — not linked in any nav */}
       <Route path="/design-system" component={DesignSystemPage} />

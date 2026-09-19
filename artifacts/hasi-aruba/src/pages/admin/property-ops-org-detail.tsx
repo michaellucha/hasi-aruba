@@ -12,7 +12,7 @@ import { Switch } from '@/components/ui/switch';
 import {
   ArrowLeft, Building2, Users, Briefcase, MapPin,
   Plus, UserPlus, Mail, Phone, AlertCircle, Loader2,
-  ChevronRight, ExternalLink,
+  ChevronRight, ExternalLink, Link2, Copy,
 } from 'lucide-react';
 import { useToast } from '@/hooks/use-toast';
 import { useAuth } from '@/contexts/auth-context';
@@ -118,6 +118,62 @@ export default function AdminPropertyOpsOrgDetailPage() {
       toast({ title: 'Failed to load org details', variant: 'destructive' });
     } finally {
       setLoading(false);
+    }
+  };
+
+  // ── Quick-log links: one per provider + org, opens /quick/<token> without login ──
+  const [quickLinkProvider, setQuickLinkProvider] = useState<OrgProvider | null>(null);
+  const [quickLink, setQuickLink] = useState<{ url: string | null; expiresAt: string | null } | null>(null);
+  const [quickLinkBusy, setQuickLinkBusy] = useState(false);
+
+  const quickLinkPath = (providerId: string) => `/api/admin/direct/client-orgs/${params.orgId}/providers/${providerId}/quick-link`;
+
+  const openQuickLink = async (provider: OrgProvider) => {
+    setQuickLinkProvider(provider);
+    setQuickLink(null);
+    setQuickLinkBusy(true);
+    try {
+      const res = await fetch(quickLinkPath(provider.id), { headers: ah() });
+      if (!res.ok) throw new Error('Failed to load quick link');
+      setQuickLink(await res.json() as { url: string | null; expiresAt: string | null });
+    } catch (error) {
+      toast({ title: 'Could not load quick link', description: error instanceof Error ? error.message : undefined, variant: 'destructive' });
+      setQuickLinkProvider(null);
+    } finally {
+      setQuickLinkBusy(false);
+    }
+  };
+
+  const issueQuickLink = async () => {
+    if (!quickLinkProvider) return;
+    setQuickLinkBusy(true);
+    try {
+      const res = await fetch(quickLinkPath(quickLinkProvider.id), { method: 'POST', headers: ah() });
+      if (!res.ok) {
+        const body = await res.json().catch(() => ({})) as { error?: string };
+        throw new Error(body.error ?? 'Failed to issue quick link');
+      }
+      setQuickLink(await res.json() as { url: string | null; expiresAt: string | null });
+      toast({ title: quickLink?.url ? 'Quick link replaced — the old one no longer works' : 'Quick link created' });
+    } catch (error) {
+      toast({ title: 'Could not issue quick link', description: error instanceof Error ? error.message : undefined, variant: 'destructive' });
+    } finally {
+      setQuickLinkBusy(false);
+    }
+  };
+
+  const revokeQuickLink = async () => {
+    if (!quickLinkProvider) return;
+    setQuickLinkBusy(true);
+    try {
+      const res = await fetch(quickLinkPath(quickLinkProvider.id), { method: 'DELETE', headers: ah() });
+      if (!res.ok) throw new Error('Failed to revoke quick link');
+      setQuickLink({ url: null, expiresAt: null });
+      toast({ title: 'Quick link revoked' });
+    } catch (error) {
+      toast({ title: 'Could not revoke quick link', description: error instanceof Error ? error.message : undefined, variant: 'destructive' });
+    } finally {
+      setQuickLinkBusy(false);
     }
   };
 
@@ -474,14 +530,21 @@ export default function AdminPropertyOpsOrgDetailPage() {
                           <p className="mt-1 text-xs text-amber-700">Approve Hasi Direct access and unpause this provider before enabling them here.</p>
                         )}
                       </div>
-                      <Button
-                        size="sm"
-                        variant={provider.enabled ? 'default' : 'outline'}
-                        disabled={providerSavingId === provider.id || (!canEnable && !provider.enabled)}
-                        onClick={() => handleToggleProvider(provider)}
-                      >
-                        {providerSavingId === provider.id ? <Loader2 className="h-4 w-4 animate-spin" /> : provider.enabled ? 'Enabled' : 'Enable'}
-                      </Button>
+                      <div className="shrink-0 flex items-center gap-2">
+                        {provider.enabled && (
+                          <Button size="sm" variant="ghost" onClick={() => void openQuickLink(provider)}>
+                            <Link2 className="h-4 w-4 mr-1" /> Quick link
+                          </Button>
+                        )}
+                        <Button
+                          size="sm"
+                          variant={provider.enabled ? 'default' : 'outline'}
+                          disabled={providerSavingId === provider.id || (!canEnable && !provider.enabled)}
+                          onClick={() => handleToggleProvider(provider)}
+                        >
+                          {providerSavingId === provider.id ? <Loader2 className="h-4 w-4 animate-spin" /> : provider.enabled ? 'Enabled' : 'Enable'}
+                        </Button>
+                      </div>
                     </div>
                   );
                 })}
@@ -680,6 +743,51 @@ export default function AdminPropertyOpsOrgDetailPage() {
             <Button variant="outline" onClick={() => setInviteOpen(false)}>Cancel</Button>
             <Button onClick={handleInviteUser} disabled={inviteSaving}>
               {inviteSaving ? 'Sending…' : 'Send Invite'}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* ── Quick-log link dialog ── */}
+      <Dialog open={!!quickLinkProvider} onOpenChange={open => { if (!open) setQuickLinkProvider(null); }}>
+        <DialogContent className="max-w-md">
+          <DialogHeader>
+            <DialogTitle>Quick-log link · {quickLinkProvider?.companyName || quickLinkProvider?.displayName}</DialogTitle>
+          </DialogHeader>
+          <div className="space-y-3">
+            <p className="text-sm text-muted-foreground">
+              A personal link for this provider to log a finished {org?.name} job from their phone in one screen — no login.
+              It creates, starts and submits the job for review in one go. Anyone with the link can log jobs as this provider, so share it privately and revoke it if it leaks.
+            </p>
+            {quickLinkBusy && !quickLink ? (
+              <div className="flex items-center gap-2 text-sm text-muted-foreground"><Loader2 className="h-4 w-4 animate-spin" /> Loading…</div>
+            ) : quickLink?.url ? (
+              <div className="space-y-2">
+                <div className="flex items-center gap-2">
+                  <Input readOnly value={quickLink.url} className="font-mono text-xs" onFocus={e => e.currentTarget.select()} />
+                  <Button
+                    size="icon"
+                    variant="outline"
+                    onClick={() => { void navigator.clipboard.writeText(quickLink.url!); toast({ title: 'Copied to clipboard' }); }}
+                    aria-label="Copy link"
+                  >
+                    <Copy className="h-4 w-4" />
+                  </Button>
+                </div>
+                {quickLink.expiresAt && (
+                  <p className="text-xs text-muted-foreground">Valid until {new Date(quickLink.expiresAt).toLocaleDateString()}. Disabling the provider for this organization also disables the link.</p>
+                )}
+              </div>
+            ) : (
+              <p className="text-sm text-muted-foreground rounded-md bg-muted px-3 py-2">No quick link has been issued yet.</p>
+            )}
+          </div>
+          <DialogFooter className="gap-2">
+            {quickLink?.url && (
+              <Button variant="outline" onClick={() => void revokeQuickLink()} disabled={quickLinkBusy}>Revoke</Button>
+            )}
+            <Button onClick={() => void issueQuickLink()} disabled={quickLinkBusy}>
+              {quickLinkBusy ? <Loader2 className="h-4 w-4 animate-spin" /> : quickLink?.url ? 'Replace link' : 'Create link'}
             </Button>
           </DialogFooter>
         </DialogContent>

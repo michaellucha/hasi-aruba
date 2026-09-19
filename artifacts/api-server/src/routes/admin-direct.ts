@@ -27,6 +27,7 @@ import { calculateDirectBreakdown } from "../lib/pricing";
 import { calculateRuleFee } from "../lib/providerFeeSettlement";
 import { generateId } from "../lib/tokens";
 import { logAudit } from "../lib/audit";
+import { findQuickLink, issueQuickLink, revokeQuickLink } from "../lib/direct-quick-link";
 import { requireAuth, type AuthenticatedRequest } from "../lib/auth";
 import { notify, notifyOrgAssignmentParticipants } from "../lib/notify";
 import { logger } from "../lib/logger";
@@ -289,6 +290,61 @@ router.patch("/client-orgs/:id/providers/:providerId", async (req, res) => {
     description: `${enabled ? "Enabled" : "Disabled"} ${provider.displayName} for ${org.name}`,
   });
   res.json({ enabled });
+});
+
+// ─── Quick-log links (provider + org) ─────────────────────────────────────────
+// A quick link opens a one-screen "log a finished job" page for one provider and
+// one organization, without a portal login. See lib/direct-quick-link.ts.
+
+async function loadQuickLinkParties(orgId: string, providerId: string) {
+  const [[org], [provider], [access]] = await Promise.all([
+    db.select({ id: directClientOrganizationsTable.id, name: directClientOrganizationsTable.name })
+      .from(directClientOrganizationsTable).where(eq(directClientOrganizationsTable.id, orgId)).limit(1),
+    db.select({ id: providerProfilesTable.id, displayName: providerProfilesTable.displayName })
+      .from(providerProfilesTable).where(eq(providerProfilesTable.id, providerId)).limit(1),
+    db.select({ enabled: directClientOrgProvidersTable.enabled })
+      .from(directClientOrgProvidersTable)
+      .where(and(eq(directClientOrgProvidersTable.clientOrgId, orgId), eq(directClientOrgProvidersTable.providerId, providerId)))
+      .limit(1),
+  ]);
+  return { org, provider, enabled: access?.enabled === true };
+}
+
+// GET /api/admin/direct/client-orgs/:id/providers/:providerId/quick-link
+router.get("/client-orgs/:id/providers/:providerId/quick-link", async (req, res) => {
+  const { org, provider } = await loadQuickLinkParties(req.params.id, req.params.providerId);
+  if (!org || !provider) { res.status(404).json({ error: "Not found" }); return; }
+  const link = await findQuickLink(provider.id, org.id);
+  res.json(link ? { url: link.url, createdAt: link.createdAt, expiresAt: link.expiresAt } : { url: null });
+});
+
+// POST — issue (or replace) the link
+router.post("/client-orgs/:id/providers/:providerId/quick-link", async (req, res) => {
+  const { org, provider, enabled } = await loadQuickLinkParties(req.params.id, req.params.providerId);
+  if (!org || !provider) { res.status(404).json({ error: "Not found" }); return; }
+  if (!enabled) { res.status(400).json({ error: "Enable this provider for the organization before issuing a quick link" }); return; }
+  const link = await issueQuickLink(provider.id, org.id);
+  await logAudit({
+    actor: actorEmail(req), actorRole: "admin", action: "issue_direct_quick_link",
+    entityType: "direct_client_org", entityId: org.id,
+    description: `Issued a Hasi Direct quick-log link for ${provider.displayName} at ${org.name}`,
+  });
+  res.status(201).json({ url: link.url, createdAt: link.createdAt, expiresAt: link.expiresAt });
+});
+
+// DELETE — revoke the link
+router.delete("/client-orgs/:id/providers/:providerId/quick-link", async (req, res) => {
+  const { org, provider } = await loadQuickLinkParties(req.params.id, req.params.providerId);
+  if (!org || !provider) { res.status(404).json({ error: "Not found" }); return; }
+  const revoked = await revokeQuickLink(provider.id, org.id);
+  if (revoked) {
+    await logAudit({
+      actor: actorEmail(req), actorRole: "admin", action: "revoke_direct_quick_link",
+      entityType: "direct_client_org", entityId: org.id,
+      description: `Revoked the Hasi Direct quick-log link for ${provider.displayName} at ${org.name}`,
+    });
+  }
+  res.json({ revoked });
 });
 
 // PATCH /api/admin/direct/client-orgs/:id

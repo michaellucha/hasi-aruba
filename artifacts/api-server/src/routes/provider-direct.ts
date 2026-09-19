@@ -4,10 +4,11 @@
  * Additional guard: requires hasDirectApproved = true on the provider profile.
  */
 import { Router } from "express";
-import { db, directAssignmentsTable, directAssignmentInvitesTable, directAssignmentAuditTable, directAssignmentMediaTable, directClientOrganizationsTable, directClientOrgProvidersTable, directClientOrgPropertiesTable, providerProfilesTable, directEligibleJobsTable, directInvoicesTable, directInvoiceJobsTable, invoiceSequenceTable, directAssignmentSequenceTable, providerInvoiceTemplatesTable, mediaUploadTokensTable, directLabourPriceRequestsTable, serviceCategoriesTable, directCategoriesTable, arubaAreasTable, directJobReceiptsTable, orgAccountsTable, directProofTokensTable, directInvoiceProofTokensTable, luchaPropertiesTable, jobConversationsTable, jobConversationParticipantsTable, directConductAcknowledgmentsTable, directOperationalSnapshotsTable } from "@workspace/db";
+import { db, providerAccountsTable, directAssignmentsTable, directAssignmentInvitesTable, directAssignmentAuditTable, directAssignmentMediaTable, directClientOrganizationsTable, directClientOrgProvidersTable, directClientOrgPropertiesTable, providerProfilesTable, directEligibleJobsTable, directInvoicesTable, directInvoiceJobsTable, invoiceSequenceTable, directAssignmentSequenceTable, providerInvoiceTemplatesTable, mediaUploadTokensTable, directLabourPriceRequestsTable, serviceCategoriesTable, directCategoriesTable, arubaAreasTable, directJobReceiptsTable, orgAccountsTable, directProofTokensTable, directInvoiceProofTokensTable, luchaPropertiesTable, jobConversationsTable, jobConversationParticipantsTable, directConductAcknowledgmentsTable, directOperationalSnapshotsTable } from "@workspace/db";
 import { randomBytes } from "crypto";
 import { eq, desc, and, isNull, inArray, sql, or, ne, gte, lt, lte, notInArray, ilike } from "drizzle-orm";
-import { requireAuth, type AuthenticatedRequest } from "../lib/auth";
+import { requireAuth, signToken, type AuthenticatedRequest } from "../lib/auth";
+import { resolveQuickLinkToken, QUICK_SESSION_TTL_SECONDS } from "../lib/direct-quick-link";
 import { generateId } from "../lib/tokens";
 import { notify, notifyAdmin, notifyOrgAssignmentParticipants } from "../lib/notify";
 import { openJobConversation, postSystemMessage, publishJobEvent } from "../lib/chatService";
@@ -44,6 +45,63 @@ const GUEST_CONDUCT_PROTOCOL_VERSION = "guest-in-house-v1";
 
 const router = Router();
 
+// ─── Quick-log link → scoped session (public; runs BEFORE provider auth) ──────
+// Exchanges a long-lived quick link (issued by an admin, see lib/direct-quick-link.ts)
+// for a short-lived provider JWT restricted to scope "direct_quick". The scope
+// allow-list in lib/auth.ts limits it to logging a finished job for one organization.
+router.post("/quick/session", async (req, res) => {
+  const token = typeof req.body?.token === "string" ? req.body.token.trim() : "";
+  const link = token ? await resolveQuickLinkToken(token) : null;
+  if (!link) { res.status(404).json({ error: "This quick link is invalid or has expired. Ask Hasi for a new one." }); return; }
+
+  const [[profile], [org], [access]] = await Promise.all([
+    db.select({
+      id: providerProfilesTable.id,
+      displayName: providerProfilesTable.displayName,
+      status: providerProfilesTable.status,
+      isPaused: providerProfilesTable.isPaused,
+      hasDirectApproved: providerProfilesTable.hasDirectApproved,
+      accountId: providerAccountsTable.id,
+      email: providerAccountsTable.email,
+    })
+      .from(providerProfilesTable)
+      .innerJoin(providerAccountsTable, eq(providerAccountsTable.id, providerProfilesTable.accountId))
+      .where(eq(providerProfilesTable.id, link.providerId))
+      .limit(1),
+    db.select({ id: directClientOrganizationsTable.id, name: directClientOrganizationsTable.name, isActive: directClientOrganizationsTable.isActive })
+      .from(directClientOrganizationsTable)
+      .where(eq(directClientOrganizationsTable.id, link.organizationId))
+      .limit(1),
+    db.select({ enabled: directClientOrgProvidersTable.enabled })
+      .from(directClientOrgProvidersTable)
+      .where(and(
+        eq(directClientOrgProvidersTable.providerId, link.providerId),
+        eq(directClientOrgProvidersTable.clientOrgId, link.organizationId),
+      ))
+      .limit(1),
+  ]);
+  if (!profile || profile.status !== "active" || profile.isPaused || !profile.hasDirectApproved
+    || !org || !org.isActive || !access?.enabled) {
+    res.status(403).json({ error: "This quick link is no longer active. Ask Hasi for a new one." }); return;
+  }
+
+  const session = signToken({
+    sub: profile.accountId,
+    role: "provider",
+    email: profile.email,
+    providerId: profile.id,
+    orgId: org.id,
+    scope: "direct_quick",
+  }, QUICK_SESSION_TTL_SECONDS);
+
+  res.json({
+    token: session,
+    expiresInSeconds: QUICK_SESSION_TTL_SECONDS,
+    provider: { id: profile.id, displayName: profile.displayName },
+    organization: { id: org.id, name: org.name },
+  });
+});
+
 // All routes require provider session auth, then additionally Hasi Direct approval
 router.use(requireAuth("provider"));
 
@@ -59,6 +117,43 @@ router.use(async (req, res, next) => {
     res.status(403).json({ error: "Hasi Direct access not granted" }); return;
   }
   next();
+});
+
+// ─── Quick-log scope: pin every call to the link's organization ──────────────
+router.use((req, res, next) => {
+  const auth = (req as unknown as AuthenticatedRequest).auth;
+  if (auth?.scope !== "direct_quick") { next(); return; }
+  const requested = (req.query?.organizationId ?? (req.body as Record<string, unknown> | undefined)?.organizationId) as unknown;
+  if (typeof requested === "string" && requested && requested !== auth.orgId) {
+    res.status(403).json({ error: "This quick link only works for its own organization" }); return;
+  }
+  next();
+});
+
+// GET /api/provider/direct/quick/context — what the quick-log page needs to render
+router.get("/quick/context", async (req, res) => {
+  const auth = (req as unknown as AuthenticatedRequest).auth;
+  if (auth.scope !== "direct_quick" || !auth.orgId) { res.status(403).json({ error: "Quick-log session required" }); return; }
+  const [[profile], [org]] = await Promise.all([
+    db.select({ displayName: providerProfilesTable.displayName })
+      .from(providerProfilesTable).where(eq(providerProfilesTable.id, auth.providerId ?? "")).limit(1),
+    db.select({ id: directClientOrganizationsTable.id, name: directClientOrganizationsTable.name })
+      .from(directClientOrganizationsTable).where(eq(directClientOrganizationsTable.id, auth.orgId)).limit(1),
+  ]);
+  if (!org) { res.status(404).json({ error: "Organization not found" }); return; }
+  const [properties, categories] = await Promise.all([
+    organizationSelectableProperties(org.id),
+    db.select({ id: directCategoriesTable.id, name: directCategoriesTable.name })
+      .from(directCategoriesTable)
+      .where(eq(directCategoriesTable.isActive, true))
+      .orderBy(directCategoriesTable.name),
+  ]);
+  res.json({
+    provider: { displayName: profile?.displayName ?? "" },
+    organization: org,
+    properties,
+    categories,
+  });
 });
 
 function providerId(req: AuthenticatedRequest): string {
@@ -1150,44 +1245,34 @@ router.post("/assignments/:id/start", async (req, res) => {
   const operationalContext = row.assignment.luchaPropertyId
     ? (await getOperationalContexts([row.assignment.luchaPropertyId])).get(row.assignment.luchaPropertyId) ?? null
     : null;
-  if (operationalContext?.source === "hostfully" && operationalContext.isStale) {
-    res.status(409).json({
-      error: "Current Hostfully occupancy could not be verified. Wait for a successful sync or contact an administrator before starting.",
-    });
-    return;
-  }
+
+  // Guest-in-house is informational only: the provider is told a guest is present (and shown the
+  // conduct rules) but is not blocked from starting. We still record whether the organizer/admin
+  // authorized guest-present work and whether the provider acknowledged the rules, for the audit trail.
+  let guestInHouseNote = "";
   if (operationalContext?.occupancy === "occupied") {
-    if (!operationalContext.contextVersion) {
-      res.status(409).json({ error: "The current guest stay could not be identified" });
-      return;
-    }
-    const authorizationAction = guestInHouseAuthorizationAction(operationalContext.contextVersion);
-    const [[acknowledgment], [authorization]] = await Promise.all([
-      db.select({ id: directConductAcknowledgmentsTable.id })
-        .from(directConductAcknowledgmentsTable)
-        .where(and(
-          eq(directConductAcknowledgmentsTable.assignmentId, row.assignment.id),
-          eq(directConductAcknowledgmentsTable.providerId, pid),
-          eq(directConductAcknowledgmentsTable.protocolVersion, GUEST_CONDUCT_PROTOCOL_VERSION),
-          eq(directConductAcknowledgmentsTable.contextVersion, operationalContext.contextVersion),
-        ))
-        .limit(1),
-      db.select({ id: directAssignmentAuditTable.id })
-        .from(directAssignmentAuditTable)
-        .where(and(
-          eq(directAssignmentAuditTable.assignmentId, row.assignment.id),
-          eq(directAssignmentAuditTable.action, authorizationAction),
-        ))
-        .limit(1),
-    ]);
-    if (!authorization) {
-      res.status(409).json({ error: "Organizer or admin authorization is required while a guest is in the property" });
-      return;
-    }
-    if (!acknowledgment) {
-      res.status(409).json({ error: "Acknowledge the Guest-In-House Professional Conduct rules before starting" });
-      return;
-    }
+    const contextVersion = operationalContext.contextVersion;
+    const [[acknowledgment], [authorization]] = contextVersion
+      ? await Promise.all([
+          db.select({ id: directConductAcknowledgmentsTable.id })
+            .from(directConductAcknowledgmentsTable)
+            .where(and(
+              eq(directConductAcknowledgmentsTable.assignmentId, row.assignment.id),
+              eq(directConductAcknowledgmentsTable.providerId, pid),
+              eq(directConductAcknowledgmentsTable.protocolVersion, GUEST_CONDUCT_PROTOCOL_VERSION),
+              eq(directConductAcknowledgmentsTable.contextVersion, contextVersion),
+            ))
+            .limit(1),
+          db.select({ id: directAssignmentAuditTable.id })
+            .from(directAssignmentAuditTable)
+            .where(and(
+              eq(directAssignmentAuditTable.assignmentId, row.assignment.id),
+              eq(directAssignmentAuditTable.action, guestInHouseAuthorizationAction(contextVersion)),
+            ))
+            .limit(1),
+        ])
+      : [[], []];
+    guestInHouseNote = ` (guest in house — organizer/admin authorization: ${authorization ? "yes" : "no"}, conduct rules acknowledged: ${acknowledgment ? "yes" : "no"}${operationalContext.isStale ? ", occupancy from last successful sync" : ""})`;
   }
 
   const startUpdated = await db.update(directAssignmentsTable)
@@ -1205,7 +1290,7 @@ router.post("/assignments/:id/start", async (req, res) => {
 
   await db.insert(directAssignmentAuditTable).values({
     id: generateId(), assignmentId: req.params.id, actor: pid, actorRole: "provider",
-    action: "start", description: "Provider started work on the assignment",
+    action: "start", description: `Provider started work on the assignment${guestInHouseNote}`,
   });
 
   if (operationalContext) {

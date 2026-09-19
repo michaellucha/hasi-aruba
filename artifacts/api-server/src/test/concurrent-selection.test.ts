@@ -20,6 +20,7 @@ import {
   providerResponsesTable,
   providerProfilesTable,
   jobsTable,
+  jobOriginRecordsTable,
   requestStatusHistoryTable,
   serviceCategoriesTable,
   arubaAreasTable,
@@ -156,6 +157,7 @@ beforeAll(async () => {
 afterAll(async () => {
   for (const rid of [reqAId, reqBId]) {
     await db.delete(requestStatusHistoryTable).where(eq(requestStatusHistoryTable.requestId, rid));
+    await db.delete(jobOriginRecordsTable).where(eq(jobOriginRecordsTable.requestId, rid));
     await db.delete(jobsTable).where(eq(jobsTable.requestId, rid));
     await db.delete(providerResponsesTable).where(eq(providerResponsesTable.requestId, rid));
     await db.delete(customerRequestsTable).where(eq(customerRequestsTable.id, rid));
@@ -228,11 +230,11 @@ describe("POST /api/requests/comparison/:token/select — concurrent selection",
     expect(Number(selCount)).toBe(1);
   });
 
-  it("subsequent selection attempt returns 400 (status no longer options_available)", async () => {
+  it("subsequent selection attempt returns 409 (a provider is already selected)", async () => {
     const res = await request(app)
       .post(`/api/requests/comparison/${cmpAToken}/select`)
       .send({ responseId: respAId });
-    expect(res.status).toBe(400);
+    expect(res.status).toBe(409);
   });
 });
 
