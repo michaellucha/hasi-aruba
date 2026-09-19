@@ -1038,11 +1038,15 @@ export default function ProviderDirectDetailPage() {
                         <li>Do not photograph guests or personal belongings.</li>
                         <li>Report access or safety concerns in Hasi before continuing.</li>
                       </ul>
-                      {!data.guestInHouseAuthorized ? (
-                        <p className="font-medium text-amber-700">
-                          Waiting for organizer or admin authorization to work while the guest is present.
-                        </p>
-                      ) : !data.guestConductAcknowledgedAt ? (
+                      <p className="font-medium text-amber-700">
+                        A guest is currently staying at this property. You can still start and complete the work — please coordinate access with the organizer and follow the rules above.
+                      </p>
+                      {data.guestInHouseAuthorized ? (
+                        <p className="text-purple-900/80">The organizer has authorized work while the guest is present.</p>
+                      ) : (
+                        <p className="text-purple-900/80">The organizer has not yet confirmed guest-present entry — check with them before entering.</p>
+                      )}
+                      {!data.guestConductAcknowledgedAt ? (
                         <Button size="sm" variant="outline" onClick={handleConductAcknowledgment} disabled={actionBusy}>
                           I understand and will follow these rules
                         </Button>
@@ -1053,7 +1057,7 @@ export default function ProviderDirectDetailPage() {
                   )}
                   <Button
                     onClick={handleStart}
-                    disabled={actionBusy || (data.operations?.occupancy === 'occupied' && (!data.guestInHouseAuthorized || !data.guestConductAcknowledgedAt))}
+                    disabled={actionBusy}
                     className="bg-green-700 hover:bg-green-800 text-white"
                   >
                     <Clock className="h-4 w-4 mr-1.5" />
