@@ -708,7 +708,7 @@ function InvoiceTypeCard({
                 <p className="text-xs text-muted-foreground">{t('direct.invoice.dateRangeHint')}</p>
                 {periodBoundary?.lastInvoice?.periodEndDate && (
                   <p className="text-xs text-muted-foreground">
-                    {periodBoundary.lastInvoice.invoiceNumber ?? 'The previous invoice'} covers up to{' '}
+                    {periodBoundary.lastInvoice.invoiceNumber ?? 'The previous invoice'} was generated for the period up to{' '}
                     {periodBoundary.lastInvoice.periodEndDate}
                     {periodBoundary.suggestedFromDate && <> — this one starts {periodBoundary.suggestedFromDate}.</>}
                   </p>

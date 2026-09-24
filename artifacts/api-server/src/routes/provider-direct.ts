@@ -4,7 +4,7 @@
  * Additional guard: requires hasDirectApproved = true on the provider profile.
  */
 import { Router } from "express";
-import { db, directAssignmentsTable, directAssignmentInvitesTable, directAssignmentAuditTable, directAssignmentMediaTable, directClientOrganizationsTable, directClientOrgProvidersTable, directClientOrgPropertiesTable, providerProfilesTable, directEligibleJobsTable, directInvoicesTable, directInvoiceJobsTable, invoiceSequenceTable, directAssignmentSequenceTable, providerInvoiceTemplatesTable, mediaUploadTokensTable, directLabourPriceRequestsTable, serviceCategoriesTable, directCategoriesTable, arubaAreasTable, directJobReceiptsTable, orgAccountsTable, directProofTokensTable, directInvoiceProofTokensTable, luchaPropertiesTable, jobConversationsTable, jobConversationParticipantsTable, directConductAcknowledgmentsTable, directOperationalSnapshotsTable } from "@workspace/db";
+import { db, directAssignmentsTable, directAssignmentInvitesTable, directAssignmentAuditTable, directAssignmentMediaTable, directClientOrganizationsTable, directClientOrgProvidersTable, directClientOrgPropertiesTable, providerProfilesTable, directEligibleJobsTable, directInvoicesTable, directInvoiceJobsTable, invoiceSequenceTable, directAssignmentSequenceTable, providerInvoiceTemplatesTable, mediaUploadTokensTable, directLabourPriceRequestsTable, serviceCategoriesTable, directCategoriesTable, arubaAreasTable, directJobReceiptsTable, orgAccountsTable, directProofTokensTable, directInvoiceProofTokensTable, luchaPropertiesTable, jobConversationsTable, jobConversationParticipantsTable, directConductAcknowledgmentsTable, directOperationalSnapshotsTable, providerFeeEntriesTable } from "@workspace/db";
 import { randomBytes } from "crypto";
 import { eq, desc, and, isNull, inArray, sql, or, ne, gte, lt, lte, notInArray, ilike } from "drizzle-orm";
 import { requireAuth, type AuthenticatedRequest } from "../lib/auth";
@@ -111,12 +111,54 @@ router.get("/quick/context", async (req, res) => {
       .orderBy(desc(directAssignmentsTable.createdAt))
       .limit(20),
   ]);
+  // Approved work that is waiting to be invoiced, with the Hasi fee actually
+  // recorded for each job at approval — never recalculated here, so the provider
+  // sees the same figures the monthly fee statement will use.
+  const approvedRows = await db
+    .select({
+      approvedAmount: directEligibleJobsTable.approvedAmount,
+      billingPeriod: directEligibleJobsTable.billingPeriod,
+      feeAmount: providerFeeEntriesTable.amountAwg,
+    })
+    .from(directEligibleJobsTable)
+    .leftJoin(providerFeeEntriesTable, and(
+      eq(providerFeeEntriesTable.directAssignmentId, directEligibleJobsTable.assignmentId),
+      eq(providerFeeEntriesTable.entryType, "hasi_fee"),
+    ))
+    .where(and(
+      eq(directEligibleJobsTable.providerId, auth.providerId ?? ""),
+      eq(directEligibleJobsTable.clientOrgId, org.id),
+      isNull(directEligibleJobsTable.invoicedAt),
+    ));
+
+  const currentPeriod = new Date().toISOString().slice(0, 7);
+  const round2 = (n: number) => Math.round(n * 100) / 100;
+  const emptyTotals = () => ({ jobCount: 0, approvedTotal: 0, hasiFee: 0, netTotal: 0 });
+  const thisMonth = emptyTotals();
+  const earlier = emptyTotals();
+  for (const row of approvedRows) {
+    const bucket = row.billingPeriod === currentPeriod ? thisMonth : earlier;
+    bucket.jobCount += 1;
+    bucket.approvedTotal += row.approvedAmount ?? 0;
+    bucket.hasiFee += row.feeAmount ?? 0;
+  }
+  for (const bucket of [thisMonth, earlier]) {
+    bucket.approvedTotal = round2(bucket.approvedTotal);
+    bucket.hasiFee = round2(bucket.hasiFee);
+    bucket.netTotal = round2(bucket.approvedTotal - bucket.hasiFee);
+  }
+
   res.json({
     provider: { displayName: profile?.displayName ?? "" },
     organization: org,
     properties,
     categories,
     openJobs,
+    approved: {
+      billingPeriod: currentPeriod,
+      thisMonth,
+      earlier: earlier.jobCount > 0 ? earlier : null,
+    },
   });
 });
 
@@ -1999,12 +2041,13 @@ function invoicePeriodEnd(invoice: { periodEndDate: string | null; billingPeriod
 async function getInvoicePeriodBoundary(providerId: string, clientOrgId: string): Promise<{
   hardMinFromDate: string | null;
   suggestedFromDate: string | null;
-  lastInvoice: { invoiceNumber: string | null; status: string; periodEndDate: string | null } | null;
+  lastInvoice: { invoiceNumber: string | null; status: string; periodStartDate: string | null; periodEndDate: string | null } | null;
 }> {
   const invoices = await db
     .select({
       invoiceNumber: directInvoicesTable.invoiceNumber,
       status: directInvoicesTable.status,
+      periodStartDate: directInvoicesTable.periodStartDate,
       periodEndDate: directInvoicesTable.periodEndDate,
       billingPeriod: directInvoicesTable.billingPeriod,
       invoiceDate: directInvoicesTable.invoiceDate,
@@ -2018,21 +2061,39 @@ async function getInvoicePeriodBoundary(providerId: string, clientOrgId: string)
 
   let hardEnd: string | null = null;
   let issuedEnd: string | null = null;
-  let lastInvoice: { invoiceNumber: string | null; status: string; periodEndDate: string | null } | null = null;
+  let lastInvoice: { invoiceNumber: string | null; status: string; periodStartDate: string | null; periodEndDate: string | null } | null = null;
 
   for (const invoice of invoices) {
     const end = invoicePeriodEnd(invoice);
     if (!end) continue;
     if (!issuedEnd || end > issuedEnd) {
       issuedEnd = end;
-      lastInvoice = { invoiceNumber: invoice.invoiceNumber, status: invoice.status, periodEndDate: end };
+      lastInvoice = {
+        invoiceNumber: invoice.invoiceNumber,
+        status: invoice.status,
+        periodStartDate: invoice.periodStartDate,
+        periodEndDate: end,
+      };
     }
     const isTerminal = (DIRECT_INVOICE_TERMINAL_STATUSES as readonly string[]).includes(invoice.status);
     if (isTerminal && (!hardEnd || end > hardEnd)) hardEnd = end;
   }
 
+  // Once an invoice document exists, its period is closed: the next invoice starts
+  // the day after it. The one exception is the most recent invoice while it is still
+  // unpaid — it may be regenerated over its own period, so the floor is that
+  // invoice's own start, never anything earlier.
+  let hardMin: string | null = hardEnd ? addOneDay(hardEnd) : null;
+  if (issuedEnd && lastInvoice) {
+    const lastIsTerminal = (DIRECT_INVOICE_TERMINAL_STATUSES as readonly string[]).includes(lastInvoice.status);
+    const floor = lastIsTerminal
+      ? addOneDay(issuedEnd)
+      : lastInvoice.periodStartDate ?? addOneDay(issuedEnd);
+    if (!hardMin || floor > hardMin) hardMin = floor;
+  }
+
   return {
-    hardMinFromDate: hardEnd ? addOneDay(hardEnd) : null,
+    hardMinFromDate: hardMin,
     suggestedFromDate: issuedEnd ? addOneDay(issuedEnd) : null,
     lastInvoice,
   };
@@ -2233,7 +2294,7 @@ router.post("/invoices", async (req, res) => {
     const boundary = await getInvoicePeriodBoundary(pid, String(clientOrgId));
     if (boundary.hardMinFromDate && String(fromDate) < boundary.hardMinFromDate) {
       res.status(400).json({
-        error: `${boundary.lastInvoice?.invoiceNumber ?? "A previous invoice"} already covers up to ${boundary.lastInvoice?.periodEndDate}. This invoice must start on ${boundary.hardMinFromDate} or later.`,
+        error: `${boundary.lastInvoice?.invoiceNumber ?? "A previous invoice"} was already generated for the period up to ${boundary.lastInvoice?.periodEndDate}. This invoice must start on ${boundary.hardMinFromDate} or later.`,
         minFromDate: boundary.hardMinFromDate,
       });
       return;
@@ -2278,17 +2339,34 @@ router.post("/invoices", async (req, res) => {
     // Auto-select all eligible uninvoiced jobs in the given date range that are not
     // already claimed by an active (non-cancelled) invoice.
 
-    // Consolidate: cancel all open invoices for this provider+org so their jobs
-    // become available for inclusion in the new draft — mirrors the admin behaviour.
+    // Consolidate: cancel the open invoices this new one actually replaces, so their
+    // jobs become available for inclusion in the new draft — mirrors the admin
+    // behaviour. Only invoices whose period overlaps the requested range are taken:
+    // an invoice already generated for an earlier period keeps standing instead of
+    // being cancelled and re-billed. An invoice with no recorded period (older rows)
+    // is still consolidated, as it was before.
     const OPEN_STATUSES = [...DIRECT_INVOICE_OPEN_STATUSES];
-    const openInvoices = await db
-      .select({ id: directInvoicesTable.id, status: directInvoicesTable.status })
+    const openInvoiceRows = await db
+      .select({
+        id: directInvoicesTable.id,
+        status: directInvoicesTable.status,
+        periodStartDate: directInvoicesTable.periodStartDate,
+        periodEndDate: directInvoicesTable.periodEndDate,
+        billingPeriod: directInvoicesTable.billingPeriod,
+        invoiceDate: directInvoicesTable.invoiceDate,
+      })
       .from(directInvoicesTable)
       .where(and(
         eq(directInvoicesTable.providerId, pid),
         eq(directInvoicesTable.clientOrgId, clientOrgId),
         inArray(directInvoicesTable.status, OPEN_STATUSES),
       ));
+    const openInvoices = openInvoiceRows.filter(invoice => {
+      const start = invoice.periodStartDate;
+      const end = invoicePeriodEnd(invoice);
+      if (!start || !end) return true; // no recorded period — behave as before
+      return start <= String(toDate) && end >= String(fromDate);
+    });
 
     if (openInvoices.length > 0) {
       const draftIds = openInvoices.filter(i => i.status === "draft").map(i => i.id);

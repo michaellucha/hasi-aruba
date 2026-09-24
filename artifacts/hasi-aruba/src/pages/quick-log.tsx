@@ -34,12 +34,24 @@ interface OpenJob {
   changesRequestedNotes: string | null;
 }
 
+interface ApprovedTotals {
+  jobCount: number;
+  approvedTotal: number;
+  hasiFee: number;
+  netTotal: number;
+}
+
 interface QuickContext {
   provider: { displayName: string };
   organization: { id: string; name: string };
   properties: Array<{ id: string; name: string; address: string }>;
   categories: Array<{ id: string; name: string }>;
   openJobs: OpenJob[];
+  approved: {
+    billingPeriod: string;
+    thisMonth: ApprovedTotals;
+    earlier: ApprovedTotals | null;
+  };
 }
 
 interface UploadedPhoto {
@@ -67,6 +79,15 @@ function todayIso(): string {
   const m = String(d.getMonth() + 1).padStart(2, '0');
   const day = String(d.getDate()).padStart(2, '0');
   return `${d.getFullYear()}-${m}-${day}`;
+}
+
+function awg(amount: number): string {
+  return `AWG ${amount.toFixed(2)}`;
+}
+
+function monthLabel(period: string): string {
+  const [y, m] = period.split('-').map(Number);
+  return new Date(y, m - 1, 1).toLocaleDateString(undefined, { month: 'long' });
 }
 
 function wordCount(text: string): number {
@@ -416,6 +437,27 @@ export default function QuickLogPage() {
           <h1 className="text-xl font-bold">Log a finished job</h1>
           <p className="text-sm text-muted-foreground">Hi {context.provider.displayName}. Fill this in after the work is done.</p>
         </div>
+
+        {/* ── Approved and waiting to be invoiced ── */}
+        {context.approved.thisMonth.jobCount > 0 && (
+          <div className="rounded-lg border bg-card px-3 py-2.5">
+            <div className="flex items-baseline justify-between gap-2">
+              <p className="text-xs font-medium text-muted-foreground">
+                Approved in {monthLabel(context.approved.billingPeriod)} · {context.approved.thisMonth.jobCount} job{context.approved.thisMonth.jobCount > 1 ? 's' : ''}
+              </p>
+              <p className="text-xs text-muted-foreground">not invoiced yet</p>
+            </div>
+            <p className="text-2xl font-semibold tracking-tight mt-1">{awg(context.approved.thisMonth.netTotal)}</p>
+            <p className="text-xs text-muted-foreground">
+              {awg(context.approved.thisMonth.approvedTotal)} approved − {awg(context.approved.thisMonth.hasiFee)} Hasi fee
+            </p>
+            {context.approved.earlier && (
+              <p className="text-xs text-muted-foreground mt-1.5 pt-1.5 border-t">
+                Earlier months: {awg(context.approved.earlier.netTotal)} from {context.approved.earlier.jobCount} job{context.approved.earlier.jobCount > 1 ? 's' : ''}
+              </p>
+            )}
+          </div>
+        )}
 
         {/* ── Open jobs: one compact line, expandable ── */}
         {context.openJobs.length > 0 && !openJob && (
