@@ -392,6 +392,9 @@ function InvoiceTypeCard({
   const [genError, setGenError] = useState<string | null>(null);
   const [showDateForm, setShowDateForm] = useState(false);
   const [reInvoicedJobCount, setReInvoicedJobCount] = useState(0);
+  // Older approved work this invoice caught up on — completed before the start date
+  // and never picked up by a previous invoice.
+  const [earlierJobsIncluded, setEarlierJobsIncluded] = useState(0);
   const [previewOpen, setPreviewOpen] = useState(false);
   const [invoiceJobs, setInvoiceJobs] = useState<Array<{
     id: string;
@@ -414,6 +417,7 @@ function InvoiceTypeCard({
   const [periodBoundary, setPeriodBoundary] = useState<{
     hardMinFromDate: string | null;
     suggestedFromDate: string | null;
+    lastBilledJobDate: string | null;
     lastInvoice: { invoiceNumber: string | null; status: string; periodEndDate: string | null } | null;
   } | null>(null);
 
@@ -482,6 +486,7 @@ function InvoiceTypeCard({
     setGenerating(true);
     setGenError(null);
     setReInvoicedJobCount(0);
+    setEarlierJobsIncluded(0);
     try {
       // The backend now consolidates all open invoices automatically —
       // no need to manually delete the existing draft first.
@@ -504,6 +509,9 @@ function InvoiceTypeCard({
       const data = await res.json().catch(() => ({}));
       if ((data as any).reInvoicedJobCount > 0) {
         setReInvoicedJobCount((data as any).reInvoicedJobCount);
+      }
+      if ((data as any).earlierJobsIncluded > 0) {
+        setEarlierJobsIncluded((data as any).earlierJobsIncluded);
       }
       setShowDateForm(false);
       onRefresh();
@@ -706,7 +714,13 @@ function InvoiceTypeCard({
                   </div>
                 </div>
                 <p className="text-xs text-muted-foreground">{t('direct.invoice.dateRangeHint')}</p>
-                {periodBoundary?.lastInvoice?.periodEndDate && (
+                {periodBoundary?.lastBilledJobDate && (
+                  <p className="text-xs text-muted-foreground">
+                    Last job invoiced: {periodBoundary.lastBilledJobDate}
+                    {periodBoundary.suggestedFromDate && <> — this invoice starts {periodBoundary.suggestedFromDate}.</>}
+                  </p>
+                )}
+                {!periodBoundary?.lastBilledJobDate && periodBoundary?.lastInvoice?.periodEndDate && (
                   <p className="text-xs text-muted-foreground">
                     {periodBoundary.lastInvoice.invoiceNumber ?? 'The previous invoice'} was generated for the period up to{' '}
                     {periodBoundary.lastInvoice.periodEndDate}
@@ -758,6 +772,17 @@ function InvoiceTypeCard({
               <span>
                 <strong>{reInvoicedJobCount} {reInvoicedJobCount === 1 ? 'job' : 'jobs'}</strong> in this range{' '}
                 {reInvoicedJobCount === 1 ? 'was' : 'were'} previously invoiced and paid — confirm you intend to re-invoice {reInvoicedJobCount === 1 ? 'it' : 'them'}.
+              </span>
+            </div>
+          )}
+
+          {/* Older approved work picked up by this invoice */}
+          {earlierJobsIncluded > 0 && (
+            <div className="flex items-start gap-2 text-sm text-blue-900 rounded-lg bg-blue-50 border border-blue-200 p-3 mt-1">
+              <AlertCircle className="h-4 w-4 shrink-0 mt-0.5 text-blue-600" />
+              <span>
+                Includes <strong>{earlierJobsIncluded} approved {earlierJobsIncluded === 1 ? 'job' : 'jobs'}</strong> finished before this
+                period that had never been invoiced.
               </span>
             </div>
           )}

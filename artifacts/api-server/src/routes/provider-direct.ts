@@ -2072,6 +2072,7 @@ function invoicePeriodEnd(invoice: { periodEndDate: string | null; billingPeriod
 async function getInvoicePeriodBoundary(providerId: string, clientOrgId: string): Promise<{
   hardMinFromDate: string | null;
   suggestedFromDate: string | null;
+  lastBilledJobDate: string | null;
   lastInvoice: { invoiceNumber: string | null; status: string; periodStartDate: string | null; periodEndDate: string | null } | null;
 }> {
   const invoices = await db
@@ -2110,22 +2111,45 @@ async function getInvoicePeriodBoundary(providerId: string, clientOrgId: string)
     if (isTerminal && (!hardEnd || end > hardEnd)) hardEnd = end;
   }
 
-  // Once an invoice document exists, its period is closed: the next invoice starts
-  // the day after it. The one exception is the most recent invoice while it is still
-  // unpaid — it may be regenerated over its own period, so the floor is that
+  // The real boundary is the last job actually billed, not the period an invoice
+  // declared. An invoice dated 25 August may state a period running to the 31st
+  // while its last job was completed on the 24th; starting the next invoice on
+  // 1 September would then orphan everything finished in between.
+  const [lastBilled] = await db
+    .select({ completionDate: directAssignmentsTable.completionDate })
+    .from(directEligibleJobsTable)
+    .innerJoin(directAssignmentsTable, eq(directAssignmentsTable.id, directEligibleJobsTable.assignmentId))
+    .where(and(
+      eq(directEligibleJobsTable.providerId, providerId),
+      eq(directEligibleJobsTable.clientOrgId, clientOrgId),
+      sql`${directEligibleJobsTable.invoicedAt} IS NOT NULL`,
+      sql`${directAssignmentsTable.completionDate} IS NOT NULL`,
+    ))
+    .orderBy(desc(directAssignmentsTable.completionDate))
+    .limit(1);
+
+  const lastBilledJobDate = lastBilled?.completionDate ?? null;
+  // Prefer the last billed job; fall back to the declared period for older invoices
+  // that predate completion dates.
+  const boundaryDate = lastBilledJobDate ?? issuedEnd;
+
+  // Once an invoice document exists, the work it billed is closed: the next invoice
+  // starts the day after. The one exception is the most recent invoice while it is
+  // still unpaid — it may be regenerated over its own period, so the floor is that
   // invoice's own start, never anything earlier.
   let hardMin: string | null = hardEnd ? addOneDay(hardEnd) : null;
-  if (issuedEnd && lastInvoice) {
+  if (boundaryDate && lastInvoice) {
     const lastIsTerminal = (DIRECT_INVOICE_TERMINAL_STATUSES as readonly string[]).includes(lastInvoice.status);
     const floor = lastIsTerminal
-      ? addOneDay(issuedEnd)
-      : lastInvoice.periodStartDate ?? addOneDay(issuedEnd);
+      ? addOneDay(boundaryDate)
+      : lastInvoice.periodStartDate ?? addOneDay(boundaryDate);
     if (!hardMin || floor > hardMin) hardMin = floor;
   }
 
   return {
     hardMinFromDate: hardMin,
-    suggestedFromDate: issuedEnd ? addOneDay(issuedEnd) : null,
+    suggestedFromDate: boundaryDate ? addOneDay(boundaryDate) : null,
+    lastBilledJobDate,
     lastInvoice,
   };
 }
@@ -2363,7 +2387,11 @@ router.post("/invoices", async (req, res) => {
     categoryId: string | null;
     directCategoryId: string | null;
     completionBreakdownJson: string | null;
+    completionDate: string | null;
   }>;
+  // Jobs completed before fromDate that no invoice had picked up — reported back so
+  // the provider can see the new invoice is catching up on older work.
+  let earlierJobsIncluded = 0;
 
   if (fromDate && toDate) {
     // ── Date-range mode ──────────────────────────────────────────────────────
@@ -2474,7 +2502,12 @@ router.post("/invoices", async (req, res) => {
       // Filter by the assignment's completion date (service date on invoice), not eligibleAt.
       // eligibleAt is a UTC timestamp that can roll into the next calendar day for evening approvals.
       // completionDate is stored as "YYYY-MM-DD" so string comparison is correct and timezone-safe.
-      gte(directAssignmentsTable.completionDate, fromDate as string) as any,
+      // No lower bound on the completion date. Everything approved and not yet
+      // billed belongs on this invoice, including work finished before fromDate
+      // that no finalized invoice ever picked up — otherwise such a job is
+      // stranded forever, since each new invoice starts after the last one.
+      // Double billing stays impossible: jobs on a terminal invoice are excluded
+      // by terminalJobIds and jobs on an open invoice by ownedIds.
       lte(directAssignmentsTable.completionDate, toDate as string) as any,
       ...(ownedIds.length > 0 ? [notInArray(directEligibleJobsTable.id, ownedIds) as any] : []),
     ];
@@ -2485,6 +2518,7 @@ router.post("/invoices", async (req, res) => {
         categoryId: directAssignmentsTable.categoryId,
         directCategoryId: directAssignmentsTable.directCategoryId,
         completionBreakdownJson: directAssignmentsTable.completionBreakdownJson,
+        completionDate: directAssignmentsTable.completionDate,
       })
       .from(directEligibleJobsTable)
       .leftJoin(directAssignmentsTable, eq(directEligibleJobsTable.assignmentId, directAssignmentsTable.id))
@@ -2494,6 +2528,10 @@ router.post("/invoices", async (req, res) => {
       res.status(400).json({ error: "No eligible jobs found in this date range. Jobs may already be invoiced or none exist for this period." });
       return;
     }
+    earlierJobsIncluded = jobs.filter(row => {
+      const completed = row.completionDate;
+      return !!completed && completed < String(fromDate);
+    }).length;
 
   } else if (Array.isArray(eligibleJobIds) && eligibleJobIds.length > 0) {
     // ── Explicit job-IDs mode (existing behaviour) ───────────────────────────
@@ -2503,6 +2541,7 @@ router.post("/invoices", async (req, res) => {
         categoryId: directAssignmentsTable.categoryId,
         directCategoryId: directAssignmentsTable.directCategoryId,
         completionBreakdownJson: directAssignmentsTable.completionBreakdownJson,
+        completionDate: directAssignmentsTable.completionDate,
       })
       .from(directEligibleJobsTable)
       .leftJoin(directAssignmentsTable, eq(directEligibleJobsTable.assignmentId, directAssignmentsTable.id))
@@ -2647,6 +2686,7 @@ router.post("/invoices", async (req, res) => {
 
   res.status(201).json({
     ...invoice,
+    earlierJobsIncluded,
     reconciliation: {
       approvedAmount: financialTotals.approvedAmount,
       labourAmount: financialTotals.labourAmount,
