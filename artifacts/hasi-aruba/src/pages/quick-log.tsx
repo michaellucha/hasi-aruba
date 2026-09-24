@@ -10,7 +10,7 @@
  */
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useParams } from 'wouter';
-import { AlertTriangle, Camera, CheckCircle2, Loader2, Receipt, X } from 'lucide-react';
+import { AlertTriangle, Camera, CheckCircle2, ChevronRight, Loader2, Receipt, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
@@ -23,11 +23,23 @@ interface QuickSession {
   expiresAt: number;
 }
 
+interface OpenJob {
+  id: string;
+  assignmentNumber: string;
+  title: string;
+  propertyName: string;
+  status: string;
+  labourPrice: number | null;
+  approvedLabourPrice: number | null;
+  changesRequestedNotes: string | null;
+}
+
 interface QuickContext {
   provider: { displayName: string };
   organization: { id: string; name: string };
   properties: Array<{ id: string; name: string; address: string }>;
   categories: Array<{ id: string; name: string }>;
+  openJobs: OpenJob[];
 }
 
 interface UploadedPhoto {
@@ -95,6 +107,9 @@ export default function QuickLogPage() {
 
   // Submission — assignmentId is kept so a failure mid-way can resume at the failed step
   const [stage, setStage] = useState<Stage>('idle');
+  // When set, the form finishes this existing job instead of creating a new one.
+  const [openJob, setOpenJob] = useState<OpenJob | null>(null);
+  const [openJobsOpen, setOpenJobsOpen] = useState(false);
   const [assignmentId, setAssignmentId] = useState<string | null>(null);
   const [assignmentNumber, setAssignmentNumber] = useState<string | null>(null);
   const [submitError, setSubmitError] = useState<string | null>(null);
@@ -150,6 +165,19 @@ export default function QuickLogPage() {
     void boot().catch(() => { if (!cancelled) { setLoadError('This link could not be opened.'); setLoading(false); } });
     return () => { cancelled = true; };
   }, [linkToken, storageKey]);
+
+  const selectOpenJob = (job: OpenJob | null) => {
+    setOpenJobsOpen(false);
+    setSubmitError(null);
+    setOpenJob(job);
+    setAssignmentId(job ? job.id : null);
+    setAssignmentNumber(job ? job.assignmentNumber : null);
+    setStage(job && job.status !== 'accepted' ? 'started' : 'idle');
+    if (job) {
+      const agreed = job.approvedLabourPrice ?? job.labourPrice;
+      if (agreed != null && !amount) setAmount(agreed.toFixed(2));
+    }
+  };
 
   const filteredProperties = useMemo(() => {
     if (!context) return [];
@@ -225,7 +253,7 @@ export default function QuickLogPage() {
   const readyPhotos = photos.filter(p => p.objectPath && !p.uploading);
   const parsedAmount = Number(amount);
   const problems: string[] = [];
-  if (!selectedProperty) problems.push('Pick the property');
+  if (!openJob && !selectedProperty) problems.push('Pick the property');
   if (wordCount(description) < MIN_DESCRIPTION_WORDS) problems.push(`Describe what you did (at least ${MIN_DESCRIPTION_WORDS} words)`);
   if (readyPhotos.length === 0) problems.push('Add at least one photo');
   if (!Number.isFinite(parsedAmount) || parsedAmount <= 0) problems.push('Enter the amount');
@@ -235,12 +263,12 @@ export default function QuickLogPage() {
 
   // ── Submit: create → start → complete, resuming from the last successful step ──
   const submit = async () => {
-    if (!session || !context || !selectedProperty || problems.length > 0) return;
+    if (!session || !context || (!openJob && !selectedProperty) || problems.length > 0) return;
     setSubmitError(null);
     try {
       let id = assignmentId;
 
-      if (!id) {
+      if (!id && selectedProperty) {
         setStage('creating');
         const res = await fetch('/api/provider/direct/assignments/create', {
           method: 'POST',
@@ -299,7 +327,20 @@ export default function QuickLogPage() {
     }
   };
 
+  const refreshOpenJobs = async () => {
+    if (!session) return;
+    try {
+      const res = await fetch('/api/provider/direct/quick/context', { headers: authHeader() });
+      if (!res.ok) return;
+      const ctx = await res.json() as QuickContext;
+      setContext(ctx);
+    } catch { /* the list is a convenience; a stale one is harmless */ }
+  };
+
   const resetForm = () => {
+    setOpenJob(null);
+    setOpenJobsOpen(false);
+    void refreshOpenJobs();
     setPropertyId(context?.properties.length === 1 ? context.properties[0].id : '');
     setPropertyFilter('');
     setCategoryId('');
@@ -349,7 +390,7 @@ export default function QuickLogPage() {
             <div>
               <p className="text-lg font-semibold text-emerald-900">Job {assignmentNumber} submitted</p>
               <p className="text-sm text-emerald-800/80 mt-1">
-                {selectedProperty?.name} · AWG {parsedAmount.toFixed(2)}. Hasi will review it and it will show up on your next invoice.
+                {openJob?.propertyName ?? selectedProperty?.name} · AWG {parsedAmount.toFixed(2)}. Hasi will review it and it will show up on your next invoice.
               </p>
             </div>
             <Button onClick={resetForm} className="w-full">Log another job</Button>
@@ -369,10 +410,69 @@ export default function QuickLogPage() {
           <p className="text-sm text-muted-foreground">Hi {context.provider.displayName}. Fill this in after the work is done.</p>
         </div>
 
+        {/* ── Open jobs: one compact line, expandable ── */}
+        {context.openJobs.length > 0 && !openJob && (
+          <div className="rounded-lg border border-amber-300 bg-amber-50 text-amber-900">
+            <button
+              type="button"
+              onClick={() => setOpenJobsOpen(v => !v)}
+              className="w-full flex items-center justify-between gap-2 px-3 py-2.5 text-left min-h-11"
+              aria-expanded={openJobsOpen}
+            >
+              <span className="text-sm font-medium">
+                {context.openJobs.length} job{context.openJobs.length > 1 ? 's' : ''} still to finish
+              </span>
+              <ChevronRight className={`h-4 w-4 shrink-0 transition-transform ${openJobsOpen ? 'rotate-90' : ''}`} />
+            </button>
+            {openJobsOpen && (
+              <div className="border-t border-amber-200 divide-y divide-amber-200">
+                {context.openJobs.map(job => (
+                  <button
+                    key={job.id}
+                    type="button"
+                    onClick={() => selectOpenJob(job)}
+                    className="w-full text-left px-3 py-2.5 min-h-11 hover:bg-amber-100/70 focus:bg-amber-100/70 focus:outline-none"
+                  >
+                    <p className="text-sm font-medium truncate">{job.assignmentNumber} · {job.propertyName}</p>
+                    <p className="text-xs text-amber-900/75 truncate">
+                      {job.status === 'changes_requested' || job.status === 'completion_rejected'
+                        ? 'Changes requested — resubmit'
+                        : job.title}
+                    </p>
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+
         <Card>
           <CardContent className="pt-5 space-y-5">
+            {/* Finishing an existing job */}
+            {openJob && (
+              <div className="rounded-md border border-amber-300 bg-amber-50 px-3 py-2 flex items-start justify-between gap-2">
+                <div className="min-w-0">
+                  <p className="text-sm font-medium text-amber-900 truncate">
+                    Finishing {openJob.assignmentNumber} · {openJob.propertyName}
+                  </p>
+                  {(openJob.status === 'changes_requested' || openJob.status === 'completion_rejected') && openJob.changesRequestedNotes && (
+                    <p className="text-xs text-amber-900/75 mt-0.5">{openJob.changesRequestedNotes}</p>
+                  )}
+                </div>
+                {!submitting && (
+                  <button
+                    type="button"
+                    onClick={() => selectOpenJob(null)}
+                    className="shrink-0 text-xs font-medium text-amber-900 underline underline-offset-2"
+                  >
+                    New job instead
+                  </button>
+                )}
+              </div>
+            )}
+
             {/* Property */}
-            <div className="space-y-2">
+            <div className={`space-y-2 ${openJob ? 'hidden' : ''}`}>
               <Label>Property</Label>
               {selectedProperty ? (
                 <div className="flex items-start justify-between gap-2 rounded-md border bg-muted/40 px-3 py-2">
@@ -414,7 +514,7 @@ export default function QuickLogPage() {
             </div>
 
             {/* Category (optional) */}
-            {context.categories.length > 0 && (
+            {context.categories.length > 0 && !openJob && (
               <div className="space-y-2">
                 <Label htmlFor="quick-category">Type of work <span className="text-muted-foreground font-normal">(optional)</span></Label>
                 <select
@@ -567,7 +667,7 @@ export default function QuickLogPage() {
             {submitError && (
               <div className="rounded-md border border-destructive/40 bg-destructive/5 px-3 py-2 text-sm text-destructive">
                 {submitError}
-                {assignmentId && <span className="block text-xs mt-1 text-destructive/80">Job {assignmentNumber} was created — tap Submit again to finish it.</span>}
+                {assignmentId && !openJob && <span className="block text-xs mt-1 text-destructive/80">Job {assignmentNumber} was created — tap Submit again to finish it.</span>}
               </div>
             )}
 
@@ -579,7 +679,7 @@ export default function QuickLogPage() {
               {submitting ? (
                 <><Loader2 className="h-4 w-4 animate-spin mr-2" />
                   {stage === 'creating' ? 'Creating job…' : stage === 'starting' ? 'Opening job…' : 'Submitting…'}</>
-              ) : assignmentId ? 'Submit again' : 'Submit job'}
+              ) : submitError && assignmentId ? 'Submit again' : 'Submit job'}
             </Button>
             {problems.length > 0 && !submitting && (
               <p className="text-xs text-muted-foreground text-center">{problems[0]}</p>

@@ -83,18 +83,39 @@ router.get("/quick/context", async (req, res) => {
       .from(directClientOrganizationsTable).where(eq(directClientOrganizationsTable.id, auth.orgId)).limit(1),
   ]);
   if (!org) { res.status(404).json({ error: "Organization not found" }); return; }
-  const [properties, categories] = await Promise.all([
+  const [properties, categories, openJobs] = await Promise.all([
     organizationSelectableProperties(org.id),
     db.select({ id: directCategoriesTable.id, name: directCategoriesTable.name })
       .from(directCategoriesTable)
       .where(eq(directCategoriesTable.isActive, true))
       .orderBy(directCategoriesTable.name),
+    // Jobs already assigned to this provider that still need a completion submitted.
+    // "accepted" needs a start first; the other states can be completed directly.
+    db.select({
+      id: directAssignmentsTable.id,
+      assignmentNumber: directAssignmentsTable.assignmentNumber,
+      title: directAssignmentsTable.title,
+      propertyName: directAssignmentsTable.propertyName,
+      status: directAssignmentsTable.status,
+      labourPrice: directAssignmentsTable.labourPrice,
+      approvedLabourPrice: directAssignmentsTable.approvedLabourPrice,
+      changesRequestedNotes: directAssignmentsTable.changesRequestedNotes,
+    })
+      .from(directAssignmentsTable)
+      .where(and(
+        eq(directAssignmentsTable.assignedProviderId, auth.providerId ?? ""),
+        eq(directAssignmentsTable.clientOrgId, org.id),
+        inArray(directAssignmentsTable.status, ["accepted", "in_progress", "changes_requested", "completion_rejected"]),
+      ))
+      .orderBy(desc(directAssignmentsTable.createdAt))
+      .limit(20),
   ]);
   res.json({
     provider: { displayName: profile?.displayName ?? "" },
     organization: org,
     properties,
     categories,
+    openJobs,
   });
 });
 
