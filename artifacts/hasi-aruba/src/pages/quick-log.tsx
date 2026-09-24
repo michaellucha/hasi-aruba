@@ -97,6 +97,8 @@ export default function QuickLogPage() {
   // Form
   const [propertyId, setPropertyId] = useState('');
   const [propertyFilter, setPropertyFilter] = useState('');
+  // A property that is not in the organization's list yet — an admin matches it later.
+  const [customProperty, setCustomProperty] = useState<{ name: string; address: string } | null>(null);
   const [categoryId, setCategoryId] = useState('');
   const [description, setDescription] = useState('');
   const [amount, setAmount] = useState('');
@@ -170,6 +172,7 @@ export default function QuickLogPage() {
     setOpenJobsOpen(false);
     setSubmitError(null);
     setOpenJob(job);
+    if (job) setCustomProperty(null);
     setAssignmentId(job ? job.id : null);
     setAssignmentNumber(job ? job.assignmentNumber : null);
     setStage(job && job.status !== 'accepted' ? 'started' : 'idle');
@@ -187,6 +190,8 @@ export default function QuickLogPage() {
   }, [context, propertyFilter]);
 
   const selectedProperty = context?.properties.find(p => p.id === propertyId) ?? null;
+  const customPropertyReady = !!customProperty && customProperty.name.trim().length >= 2 && customProperty.address.trim().length >= 5;
+  const propertyChosen = !!openJob || !!selectedProperty || customPropertyReady;
 
   // ── Photo uploads (public storage endpoint, same as portal completion photos) ──
   const uploadPhoto = async (file: File): Promise<{ objectPath: string; uploadTokenId: string }> => {
@@ -253,7 +258,7 @@ export default function QuickLogPage() {
   const readyPhotos = photos.filter(p => p.objectPath && !p.uploading);
   const parsedAmount = Number(amount);
   const problems: string[] = [];
-  if (!openJob && !selectedProperty) problems.push('Pick the property');
+  if (!propertyChosen) problems.push(customProperty ? 'Enter the property name and address' : 'Pick the property');
   if (wordCount(description) < MIN_DESCRIPTION_WORDS) problems.push(`Describe what you did (at least ${MIN_DESCRIPTION_WORDS} words)`);
   if (readyPhotos.length === 0) problems.push('Add at least one photo');
   if (!Number.isFinite(parsedAmount) || parsedAmount <= 0) problems.push('Enter the amount');
@@ -263,22 +268,23 @@ export default function QuickLogPage() {
 
   // ── Submit: create → start → complete, resuming from the last successful step ──
   const submit = async () => {
-    if (!session || !context || (!openJob && !selectedProperty) || problems.length > 0) return;
+    if (!session || !context || !propertyChosen || problems.length > 0) return;
     setSubmitError(null);
     try {
       let id = assignmentId;
 
-      if (!id && selectedProperty) {
+      if (!id && !openJob) {
         setStage('creating');
         const res = await fetch('/api/provider/direct/assignments/create', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json', ...authHeader() },
           body: JSON.stringify({
             organizationId: context.organization.id,
-            propertyId: selectedProperty.id,
-            propertyName: selectedProperty.name,
+            propertyId: selectedProperty?.id,
+            propertyName: selectedProperty?.name ?? customProperty!.name.trim(),
+            propertyAddress: selectedProperty ? undefined : customProperty!.address.trim(),
             directCategoryId: categoryId || undefined,
-            title: deriveTitle(description, selectedProperty.name),
+            title: deriveTitle(description, selectedProperty?.name ?? customProperty!.name.trim()),
             description: description.trim(),
             priority: 'normal',
             priceMode: 'custom',
@@ -343,6 +349,7 @@ export default function QuickLogPage() {
     void refreshOpenJobs();
     setPropertyId(context?.properties.length === 1 ? context.properties[0].id : '');
     setPropertyFilter('');
+    setCustomProperty(null);
     setCategoryId('');
     setDescription('');
     setAmount('');
@@ -390,7 +397,7 @@ export default function QuickLogPage() {
             <div>
               <p className="text-lg font-semibold text-emerald-900">Job {assignmentNumber} submitted</p>
               <p className="text-sm text-emerald-800/80 mt-1">
-                {openJob?.propertyName ?? selectedProperty?.name} · AWG {parsedAmount.toFixed(2)}. Hasi will review it and it will show up on your next invoice.
+                {openJob?.propertyName ?? selectedProperty?.name ?? customProperty?.name} · AWG {parsedAmount.toFixed(2)}. Hasi will review it and it will show up on your next invoice.
               </p>
             </div>
             <Button onClick={resetForm} className="w-full">Log another job</Button>
@@ -480,8 +487,35 @@ export default function QuickLogPage() {
                     <p className="text-sm font-medium truncate">{selectedProperty.name}</p>
                     <p className="text-xs text-muted-foreground truncate">{selectedProperty.address}</p>
                   </div>
-                  {context.properties.length > 1 && (
-                    <Button size="sm" variant="ghost" onClick={() => setPropertyId('')} disabled={submitting}>Change</Button>
+                  <Button size="sm" variant="ghost" onClick={() => setPropertyId('')} disabled={submitting}>Change</Button>
+                </div>
+              ) : customProperty ? (
+                <div className="space-y-2 rounded-md border border-dashed bg-muted/30 px-3 py-3">
+                  <Input
+                    value={customProperty.name}
+                    onChange={e => setCustomProperty({ ...customProperty, name: e.target.value })}
+                    disabled={submitting}
+                    maxLength={160}
+                    placeholder="Property name, e.g. Palm Villa 12"
+                  />
+                  <Input
+                    value={customProperty.address}
+                    onChange={e => setCustomProperty({ ...customProperty, address: e.target.value })}
+                    disabled={submitting}
+                    maxLength={200}
+                    placeholder="Address, e.g. Kudawecha 53, Noord"
+                  />
+                  <p className="text-xs text-muted-foreground">
+                    Hasi will check this address and match it to the right property before the job is approved.
+                  </p>
+                  {!submitting && (
+                    <button
+                      type="button"
+                      onClick={() => setCustomProperty(null)}
+                      className="text-xs font-medium underline underline-offset-2"
+                    >
+                      Pick from the list instead
+                    </button>
                   )}
                 </div>
               ) : (
@@ -502,13 +536,21 @@ export default function QuickLogPage() {
                         key={p.id}
                         type="button"
                         onClick={() => setPropertyId(p.id)}
-                        className="w-full text-left px-3 py-2 hover:bg-muted/60 focus:bg-muted/60 focus:outline-none"
+                        className="w-full text-left px-3 py-2 min-h-11 hover:bg-muted/60 focus:bg-muted/60 focus:outline-none"
                       >
                         <p className="text-sm font-medium">{p.name}</p>
                         <p className="text-xs text-muted-foreground">{p.address}</p>
                       </button>
                     ))}
                   </div>
+                  <button
+                    type="button"
+                    onClick={() => setCustomProperty({ name: propertyFilter.trim(), address: '' })}
+                    className="w-full text-left rounded-md border border-dashed px-3 py-2 min-h-11 text-sm hover:bg-muted/40 focus:bg-muted/40 focus:outline-none"
+                  >
+                    <span className="font-medium">Not in the list — type the address</span>
+                    <span className="block text-xs text-muted-foreground">Hasi matches it to the right property before approving</span>
+                  </button>
                 </div>
               )}
             </div>

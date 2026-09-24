@@ -317,13 +317,30 @@ router.post("/assignments/create", async (req, res) => {
     priority,
     appointmentDatetime,
     locationNote,
+    propertyAddress,
     providerNotes,
     priceMode,
     customPrice,
     uploadTokenIds,
   } = req.body as Record<string, unknown>;
 
-  if (!organizationId || typeof organizationId !== "string" || !propertyId || typeof propertyId !== "string" || !propertyName || typeof propertyName !== "string" || propertyName.trim().length < 2 || propertyName.trim().length > 160) {
+  // A job normally names a saved property the organization has authorized. A provider
+  // may instead type an address for a property that is not in the list yet; the job is
+  // then flagged so an admin matches it to a saved property (or approves it as typed)
+  // before it is approved and invoiced.
+  const typedPropertyAddress = typeof propertyAddress === "string" ? propertyAddress.trim() : "";
+  const isUnlistedProperty = !propertyId;
+  if (!organizationId || typeof organizationId !== "string"
+    || !propertyName || typeof propertyName !== "string"
+    || propertyName.trim().length < 2 || propertyName.trim().length > 160) {
+    res.status(400).json({ error: "An organization and a property are required" });
+    return;
+  }
+  if (isUnlistedProperty && (typedPropertyAddress.length < 5 || typedPropertyAddress.length > 200)) {
+    res.status(400).json({ error: "Enter the address of the property (between 5 and 200 characters)" });
+    return;
+  }
+  if (!isUnlistedProperty && typeof propertyId !== "string") {
     res.status(400).json({ error: "An organization and an authorized saved property are required" });
     return;
   }
@@ -521,7 +538,11 @@ router.post("/assignments/create", async (req, res) => {
         requestedCompletionDate: null,
         appointmentDatetime: appointmentDatetime ? String(appointmentDatetime).trim() : null,
         mapLink: property?.mapLink ?? null,
-        locationNote: locationNote ? String(locationNote).trim() : property?.accessInstructions?.slice(0, 150) ?? null,
+        locationNote: locationNote
+          ? String(locationNote).trim()
+          : isUnlistedProperty
+            ? typedPropertyAddress.slice(0, 150)
+            : property?.accessInstructions?.slice(0, 150) ?? null,
         luchaPropertyId: property?.id ?? null,
         adminNotes: providerNotes ? String(providerNotes).trim().slice(0, 2000) : null,
         mediaJson: JSON.stringify(claimedMedia),
@@ -585,7 +606,7 @@ router.post("/assignments/create", async (req, res) => {
         actor: pid,
         actorRole: "provider",
         action: "provider_create_direct_assignment",
-        description: `Provider created ${assignmentNumber} from an outside-reported issue${property ? " using a saved property match" : " with an unverified property name"}${claimedMedia.length ? ` with ${claimedMedia.length} attachment(s)` : ""}`,
+        description: `Provider created ${assignmentNumber} from an outside-reported issue${property ? " using a saved property match" : ` with an unlisted property typed by the provider (${typedPropertyAddress || "no address given"}) — match it to a saved property before approving`}${claimedMedia.length ? ` with ${claimedMedia.length} attachment(s)` : ""}`,
       });
     });
   } catch (error) {
@@ -604,8 +625,10 @@ router.post("/assignments/create", async (req, res) => {
   ).catch((error) => logger.warn({ error, assignmentId }, "Direct job system message setup failed"));
   notifyAdmin({
     eventKey: `direct:${assignmentId}:provider_created`,
-    title: "New Hasi Direct job",
-    body: `${assignmentNumber} was added by a provider`,
+    title: isUnlistedProperty ? "New Hasi Direct job — property needs matching" : "New Hasi Direct job",
+    body: isUnlistedProperty
+      ? `${assignmentNumber} was added by a provider for an unlisted property: ${propertyName.trim()}, ${typedPropertyAddress}`
+      : `${assignmentNumber} was added by a provider`,
     linkPath: `/admin/direct/assignments/${assignmentId}`,
     type: "quote",
   }).catch(() => {});
