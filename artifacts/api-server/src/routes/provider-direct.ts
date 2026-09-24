@@ -2134,9 +2134,15 @@ async function getInvoicePeriodBoundary(providerId: string, clientOrgId: string)
     .limit(1);
 
   const lastBilledJobDate = lastBilled?.completionDate ?? null;
-  // Prefer the last billed job; fall back to the declared period for older invoices
-  // that predate completion dates.
-  const boundaryDate = lastBilledJobDate ?? issuedEnd;
+  // Take the LATER of the last billed job and the last invoice's declared period end.
+  // The job date alone is not enough: an invoice covering 15-25 August whose last job
+  // was completed on the 24th would still overlap a new invoice starting on the 25th,
+  // and the new one would consolidate — cancelling an invoice already sent out. Work
+  // finished inside the old period but never billed is not lost by starting later,
+  // because date-range selection has no lower bound and sweeps it up anyway.
+  const boundaryDate = lastBilledJobDate && issuedEnd
+    ? (lastBilledJobDate > issuedEnd ? lastBilledJobDate : issuedEnd)
+    : (lastBilledJobDate ?? issuedEnd);
 
   // Once an invoice document exists, the work it billed is closed: the next invoice
   // starts the day after. The one exception is the most recent invoice while it is
