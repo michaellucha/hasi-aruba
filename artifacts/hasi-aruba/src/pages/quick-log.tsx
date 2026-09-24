@@ -54,9 +54,9 @@ interface QuickContext {
   categories: Array<{ id: string; name: string }>;
   openJobs: OpenJob[];
   approved: {
-    billingPeriod: string;
-    thisMonth: ApprovedTotals;
-    earlier: ApprovedTotals | null;
+    currentPeriod: string;
+    total: ApprovedTotals;
+    months: Array<ApprovedTotals & { period: string }>;
     jobs: ApprovedJob[];
   };
 }
@@ -92,9 +92,10 @@ function awg(amount: number): string {
   return `AWG ${amount.toFixed(2)}`;
 }
 
-function monthLabel(period: string): string {
+function monthLabel(period: string, currentPeriod: string): string {
   const [y, m] = period.split('-').map(Number);
-  return new Date(y, m - 1, 1).toLocaleDateString(undefined, { month: 'long' });
+  const sameYear = period.slice(0, 4) === currentPeriod.slice(0, 4);
+  return new Date(y, m - 1, 1).toLocaleDateString(undefined, sameYear ? { month: 'long' } : { month: 'long', year: 'numeric' });
 }
 
 function wordCount(text: string): number {
@@ -451,18 +452,16 @@ export default function QuickLogPage() {
         {context.approved.jobs.length > 0 && (
           <div className="rounded-lg border bg-card">
             <div className="px-3 pt-2.5 pb-2">
-              <div className="flex items-baseline justify-between gap-2">
-                <p className="text-xs font-medium text-muted-foreground">
-                  Approved in {monthLabel(context.approved.billingPeriod)} · {context.approved.thisMonth.jobCount} job{context.approved.thisMonth.jobCount === 1 ? '' : 's'}
-                </p>
-                <p className="text-xs text-muted-foreground">not invoiced yet</p>
-              </div>
-              <p className="text-2xl font-semibold tracking-tight mt-1">{awg(context.approved.thisMonth.netTotal)}</p>
+              <p className="text-xs font-medium text-muted-foreground">
+                Waiting to be invoiced · {context.approved.total.jobCount} approved job{context.approved.total.jobCount === 1 ? '' : 's'}
+              </p>
+              <p className="text-2xl font-semibold tracking-tight mt-1">{awg(context.approved.total.netTotal)}</p>
               <p className="text-xs text-muted-foreground">Your amount after the Hasi fee</p>
-              {context.approved.earlier && (
+              {context.approved.months.length > 1 && (
                 <p className="text-xs text-muted-foreground mt-1.5">
-                  Earlier months, still not invoiced: {awg(context.approved.earlier.netTotal)} from{' '}
-                  {context.approved.earlier.jobCount} job{context.approved.earlier.jobCount === 1 ? '' : 's'}
+                  {context.approved.months
+                    .map(m => `${monthLabel(m.period, context.approved.currentPeriod)} ${awg(m.netTotal)}`)
+                    .join(' · ')}
                 </p>
               )}
             </div>
@@ -476,16 +475,31 @@ export default function QuickLogPage() {
               <ChevronRight className={`h-4 w-4 shrink-0 transition-transform ${approvedOpen ? 'rotate-90' : ''}`} />
             </button>
             {approvedOpen && (
-              <div className="border-t divide-y">
-                {context.approved.jobs.map((job, i) => (
-                  <div key={`${job.assignmentNumber ?? 'job'}-${i}`} className="flex items-baseline justify-between gap-3 px-3 py-2">
-                    <div className="min-w-0">
-                      <p className="text-sm truncate">{job.assignmentNumber} · {job.propertyName}</p>
-                      <p className="text-xs text-muted-foreground">{job.completionDate ?? 'no completion date'}</p>
+              <div className="border-t">
+                {context.approved.months.map(month => (
+                  <div key={month.period}>
+                    <div className="flex items-baseline justify-between gap-2 bg-muted/50 px-3 py-1.5">
+                      <p className="text-xs font-medium">
+                        Work finished in {monthLabel(month.period, context.approved.currentPeriod)}
+                      </p>
+                      <p className="text-xs tabular-nums text-muted-foreground">{awg(month.netTotal)}</p>
                     </div>
-                    <p className="text-sm tabular-nums shrink-0">{awg(job.netAmount)}</p>
+                    <div className="divide-y">
+                      {context.approved.jobs.filter(job => job.period === month.period).map((job, i) => (
+                        <div key={`${job.assignmentNumber ?? 'job'}-${i}`} className="flex items-baseline justify-between gap-3 px-3 py-2">
+                          <div className="min-w-0">
+                            <p className="text-sm truncate">{job.assignmentNumber} · {job.propertyName}</p>
+                            <p className="text-xs text-muted-foreground">{job.completionDate ?? 'no completion date'}</p>
+                          </div>
+                          <p className="text-sm tabular-nums shrink-0">{awg(job.netAmount)}</p>
+                        </div>
+                      ))}
+                    </div>
                   </div>
                 ))}
+                <p className="px-3 py-2 text-xs text-muted-foreground border-t">
+                  All of this goes on your next invoice.
+                </p>
               </div>
             )}
           </div>

@@ -171,12 +171,17 @@ router.get("/quick/context", async (req, res) => {
   });
   approvedJobs.sort((a, b) => (b.completionDate ?? "").localeCompare(a.completionDate ?? ""));
 
+  // Everything unbilled goes on the next invoice, so the headline is the whole
+  // waiting total. The per-month split is only there to explain where it comes from.
   const totalsFor = (jobs: typeof approvedJobs) => ({
     jobCount: jobs.length,
     netTotal: round2(jobs.reduce((sum, job) => sum + job.netAmount, 0)),
   });
-  const thisMonthJobs = approvedJobs.filter(job => job.period === currentPeriod);
-  const earlierJobs = approvedJobs.filter(job => job.period !== currentPeriod);
+  const monthPeriods = [...new Set(approvedJobs.map(job => job.period))].sort().reverse();
+  const months = monthPeriods.map(period => ({
+    period,
+    ...totalsFor(approvedJobs.filter(job => job.period === period)),
+  }));
 
   res.json({
     provider: { displayName: profile?.displayName ?? "" },
@@ -185,9 +190,9 @@ router.get("/quick/context", async (req, res) => {
     categories,
     openJobs,
     approved: {
-      billingPeriod: currentPeriod,
-      thisMonth: totalsFor(thisMonthJobs),
-      earlier: earlierJobs.length > 0 ? totalsFor(earlierJobs) : null,
+      currentPeriod,
+      total: totalsFor(approvedJobs),
+      months,
       jobs: approvedJobs,
     },
   });
