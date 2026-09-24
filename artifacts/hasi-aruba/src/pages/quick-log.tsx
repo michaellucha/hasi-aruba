@@ -254,8 +254,9 @@ export default function QuickLogPage() {
       try {
         const { objectPath, uploadTokenId } = await uploadPhoto(toProcess[i]);
         current = current.map(p => p.id === ph.id ? { ...p, uploading: false, objectPath, uploadTokenId } : p);
-      } catch {
-        current = current.map(p => p.id === ph.id ? { ...p, uploading: false, error: 'Upload failed' } : p);
+      } catch (e) {
+        const message = e instanceof Error ? e.message : 'Upload failed';
+        current = current.map(p => p.id === ph.id ? { ...p, uploading: false, error: message } : p);
       }
       setPhotos([...current]);
     }
@@ -678,8 +679,8 @@ export default function QuickLogPage() {
                       </div>
                     )}
                     {photo.error && (
-                      <div className="absolute inset-0 bg-destructive/70 flex items-center justify-center text-[11px] text-white text-center px-1">
-                        {photo.error}
+                      <div className="absolute inset-0 bg-destructive/80 flex items-center justify-center p-1">
+                        <span className="text-[10px] leading-tight text-white text-center line-clamp-4">{photo.error}</span>
                       </div>
                     )}
                     {!submitting && (
@@ -706,16 +707,25 @@ export default function QuickLogPage() {
                   </button>
                 )}
               </div>
+              {/* No capture attribute: it would force the camera and hide the gallery,
+                  so photos already taken could not be picked. Same accept list as the
+                  provider portal's completion upload. */}
               <input
                 ref={photoInputRef}
                 type="file"
-                accept="image/*,video/*"
+                accept="image/*,video/mp4,video/quicktime,video/webm,video/x-m4v"
                 multiple
-                capture="environment"
                 className="hidden"
                 onChange={e => { void handlePhotoFiles(e.target.files); e.target.value = ''; }}
               />
             </div>
+
+            {photos.some(p => p.error) && (
+              <div className="rounded-md border border-destructive/40 bg-destructive/5 px-3 py-2 text-xs text-destructive">
+                {photos.find(p => p.error)?.error}
+                <span className="block mt-0.5 text-destructive/80">Remove the failed photo with the × and add it again.</span>
+              </div>
+            )}
 
             {/* Amount + date */}
             <div className="grid grid-cols-2 gap-3">
@@ -773,7 +783,6 @@ export default function QuickLogPage() {
                 ref={receiptInputRef}
                 type="file"
                 accept="image/*"
-                capture="environment"
                 className="hidden"
                 onChange={e => { void handleReceiptFile(e.target.files?.[0]); e.target.value = ''; }}
               />
