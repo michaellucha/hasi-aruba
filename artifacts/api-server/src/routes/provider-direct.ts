@@ -4,11 +4,10 @@
  * Additional guard: requires hasDirectApproved = true on the provider profile.
  */
 import { Router } from "express";
-import { db, providerAccountsTable, directAssignmentsTable, directAssignmentInvitesTable, directAssignmentAuditTable, directAssignmentMediaTable, directClientOrganizationsTable, directClientOrgProvidersTable, directClientOrgPropertiesTable, providerProfilesTable, directEligibleJobsTable, directInvoicesTable, directInvoiceJobsTable, invoiceSequenceTable, directAssignmentSequenceTable, providerInvoiceTemplatesTable, mediaUploadTokensTable, directLabourPriceRequestsTable, serviceCategoriesTable, directCategoriesTable, arubaAreasTable, directJobReceiptsTable, orgAccountsTable, directProofTokensTable, directInvoiceProofTokensTable, luchaPropertiesTable, jobConversationsTable, jobConversationParticipantsTable, directConductAcknowledgmentsTable, directOperationalSnapshotsTable } from "@workspace/db";
+import { db, directAssignmentsTable, directAssignmentInvitesTable, directAssignmentAuditTable, directAssignmentMediaTable, directClientOrganizationsTable, directClientOrgProvidersTable, directClientOrgPropertiesTable, providerProfilesTable, directEligibleJobsTable, directInvoicesTable, directInvoiceJobsTable, invoiceSequenceTable, directAssignmentSequenceTable, providerInvoiceTemplatesTable, mediaUploadTokensTable, directLabourPriceRequestsTable, serviceCategoriesTable, directCategoriesTable, arubaAreasTable, directJobReceiptsTable, orgAccountsTable, directProofTokensTable, directInvoiceProofTokensTable, luchaPropertiesTable, jobConversationsTable, jobConversationParticipantsTable, directConductAcknowledgmentsTable, directOperationalSnapshotsTable } from "@workspace/db";
 import { randomBytes } from "crypto";
 import { eq, desc, and, isNull, inArray, sql, or, ne, gte, lt, lte, notInArray, ilike } from "drizzle-orm";
-import { requireAuth, signToken, type AuthenticatedRequest } from "../lib/auth";
-import { resolveQuickLinkToken, QUICK_SESSION_TTL_SECONDS } from "../lib/direct-quick-link";
+import { requireAuth, type AuthenticatedRequest } from "../lib/auth";
 import { generateId } from "../lib/tokens";
 import { notify, notifyAdmin, notifyOrgAssignmentParticipants } from "../lib/notify";
 import { openJobConversation, postSystemMessage, publishJobEvent } from "../lib/chatService";
@@ -44,63 +43,6 @@ import { organizationHasPropertyAccess, organizationSelectableProperties } from 
 const GUEST_CONDUCT_PROTOCOL_VERSION = "guest-in-house-v1";
 
 const router = Router();
-
-// ─── Quick-log link → scoped session (public; runs BEFORE provider auth) ──────
-// Exchanges a long-lived quick link (issued by an admin, see lib/direct-quick-link.ts)
-// for a short-lived provider JWT restricted to scope "direct_quick". The scope
-// allow-list in lib/auth.ts limits it to logging a finished job for one organization.
-router.post("/quick/session", async (req, res) => {
-  const token = typeof req.body?.token === "string" ? req.body.token.trim() : "";
-  const link = token ? await resolveQuickLinkToken(token) : null;
-  if (!link) { res.status(404).json({ error: "This quick link is invalid or has expired. Ask Hasi for a new one." }); return; }
-
-  const [[profile], [org], [access]] = await Promise.all([
-    db.select({
-      id: providerProfilesTable.id,
-      displayName: providerProfilesTable.displayName,
-      status: providerProfilesTable.status,
-      isPaused: providerProfilesTable.isPaused,
-      hasDirectApproved: providerProfilesTable.hasDirectApproved,
-      accountId: providerAccountsTable.id,
-      email: providerAccountsTable.email,
-    })
-      .from(providerProfilesTable)
-      .innerJoin(providerAccountsTable, eq(providerAccountsTable.id, providerProfilesTable.accountId))
-      .where(eq(providerProfilesTable.id, link.providerId))
-      .limit(1),
-    db.select({ id: directClientOrganizationsTable.id, name: directClientOrganizationsTable.name, isActive: directClientOrganizationsTable.isActive })
-      .from(directClientOrganizationsTable)
-      .where(eq(directClientOrganizationsTable.id, link.organizationId))
-      .limit(1),
-    db.select({ enabled: directClientOrgProvidersTable.enabled })
-      .from(directClientOrgProvidersTable)
-      .where(and(
-        eq(directClientOrgProvidersTable.providerId, link.providerId),
-        eq(directClientOrgProvidersTable.clientOrgId, link.organizationId),
-      ))
-      .limit(1),
-  ]);
-  if (!profile || profile.status !== "active" || profile.isPaused || !profile.hasDirectApproved
-    || !org || !org.isActive || !access?.enabled) {
-    res.status(403).json({ error: "This quick link is no longer active. Ask Hasi for a new one." }); return;
-  }
-
-  const session = signToken({
-    sub: profile.accountId,
-    role: "provider",
-    email: profile.email,
-    providerId: profile.id,
-    orgId: org.id,
-    scope: "direct_quick",
-  }, QUICK_SESSION_TTL_SECONDS);
-
-  res.json({
-    token: session,
-    expiresInSeconds: QUICK_SESSION_TTL_SECONDS,
-    provider: { id: profile.id, displayName: profile.displayName },
-    organization: { id: org.id, name: org.name },
-  });
-});
 
 // All routes require provider session auth, then additionally Hasi Direct approval
 router.use(requireAuth("provider"));

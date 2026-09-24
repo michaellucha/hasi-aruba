@@ -11,6 +11,7 @@ import adminRouter from "./admin";
 import adminDirectRouter from "./admin-direct";
 import adminLuchaPropertiesRouter from "./admin-lucha-properties";
 import providerDirectRouter from "./provider-direct";
+import providerDirectQuickRouter from "./provider-direct-quick";
 import pricingRouter from "./pricing";
 import settingsRouter from "./settings";
 import storageRouter from "./storage";
@@ -35,6 +36,9 @@ router.use("/categories", categoriesRouter);
 router.use("/areas", areasRouter);
 router.use("/providers", providersRouter);
 router.use("/requests", requestsRouter);
+// Public quick-log session exchange — must precede the /provider router, whose
+// blanket provider auth would otherwise reject this unauthenticated request.
+router.use("/provider/direct/quick", providerDirectQuickRouter);
 router.use("/provider", providerRouter);
 router.use("/provider/direct", providerDirectRouter);
 router.use("/admin", adminRouter);

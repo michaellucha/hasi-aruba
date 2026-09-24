@@ -323,7 +323,7 @@ router.post("/client-orgs/:id/providers/:providerId/quick-link", async (req, res
   const { org, provider, enabled } = await loadQuickLinkParties(req.params.id, req.params.providerId);
   if (!org || !provider) { res.status(404).json({ error: "Not found" }); return; }
   if (!enabled) { res.status(400).json({ error: "Enable this provider for the organization before issuing a quick link" }); return; }
-  const link = await issueQuickLink(provider.id, org.id);
+  const link = await issueQuickLink(provider.id, org.id, provider.displayName);
   await logAudit({
     actor: actorEmail(req), actorRole: "admin", action: "issue_direct_quick_link",
     entityType: "direct_client_org", entityId: org.id,

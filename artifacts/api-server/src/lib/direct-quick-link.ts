@@ -11,13 +11,41 @@
  * entityId "<providerId>:<orgId>"). Revoking deletes the row; the short-lived JWTs
  * already minted from it expire on their own within QUICK_SESSION_TTL_SECONDS.
  */
+import { randomInt } from "crypto";
 import { and, eq } from "drizzle-orm";
 import { db, secureTokensTable } from "@workspace/db";
-import { generateId, generateSecureToken } from "./tokens";
+import { generateId } from "./tokens";
 
 export const QUICK_LINK_ENTITY_TYPE = "direct_quick_link";
 export const QUICK_LINK_TTL_MS = 365 * 24 * 60 * 60 * 1000;
 export const QUICK_SESSION_TTL_SECONDS = 12 * 60 * 60;
+
+/** Unambiguous lowercase alphabet — no o/0, l/1/i, so a link can be read aloud. */
+const CODE_ALPHABET = "abcdefghjkmnpqrstuvwxyz23456789";
+const CODE_LENGTH = 12; // ~59 bits of entropy
+
+/** "Hilduard Croes" → "hilduard-croes", capped so the link stays short. */
+function nameSlug(name: string): string {
+  const slug = name.toLowerCase().normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 24)
+    .replace(/-+$/g, "");
+  return slug;
+}
+
+function randomCode(): string {
+  let out = "";
+  for (let i = 0; i < CODE_LENGTH; i++) out += CODE_ALPHABET[randomInt(CODE_ALPHABET.length)];
+  return out;
+}
+
+/** Readable but unguessable: "hilduard-croes-x7k2m9q4t8vb". */
+function buildToken(nameHint: string): string {
+  const slug = nameSlug(nameHint);
+  return slug ? `${slug}-${randomCode()}` : randomCode();
+}
 
 export interface QuickLink {
   id: string;
@@ -69,8 +97,8 @@ export async function findQuickLink(providerId: string, organizationId: string):
 }
 
 /** Issue a fresh link, replacing any existing one for the same provider + organization. */
-export async function issueQuickLink(providerId: string, organizationId: string): Promise<QuickLink> {
-  const token = generateSecureToken(24);
+export async function issueQuickLink(providerId: string, organizationId: string, nameHint = ""): Promise<QuickLink> {
+  const token = buildToken(nameHint);
   const row = await db.transaction(async (tx) => {
     await tx.delete(secureTokensTable).where(and(
       eq(secureTokensTable.entityType, QUICK_LINK_ENTITY_TYPE),
@@ -98,7 +126,9 @@ export async function revokeQuickLink(providerId: string, organizationId: string
 
 /** Resolve a raw link token to its provider + organization, or null if unknown/expired. */
 export async function resolveQuickLinkToken(token: string): Promise<QuickLink | null> {
-  if (!/^[a-f0-9]{48}$/.test(token)) return null;
+  // Cheap shape check only — the token is matched exactly against the stored row.
+  // Accepts both the readable "<name>-<code>" form and older all-hex links.
+  if (!/^[a-z0-9][a-z0-9-]{6,63}$/.test(token)) return null;
   const [row] = await db.select().from(secureTokensTable)
     .where(and(
       eq(secureTokensTable.token, token),
