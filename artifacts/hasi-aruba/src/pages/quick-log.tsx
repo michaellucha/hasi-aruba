@@ -212,6 +212,12 @@ export default function QuickLogPage() {
     }
   };
 
+  // The headline is this month's work; earlier months are listed under it so the
+  // figure a provider reads is the one for the month they are working in.
+  const thisMonth = context?.approved.months.find(m => m.period === context.approved.currentPeriod)
+    ?? { period: context?.approved.currentPeriod ?? '', jobCount: 0, netTotal: 0 };
+  const earlierMonths = context?.approved.months.filter(m => m.period !== context.approved.currentPeriod) ?? [];
+
   const filteredProperties = useMemo(() => {
     if (!context) return [];
     const q = propertyFilter.trim().toLowerCase();
@@ -452,17 +458,23 @@ export default function QuickLogPage() {
         {context.approved.jobs.length > 0 && (
           <div className="rounded-lg border bg-card">
             <div className="px-3 pt-2.5 pb-2">
-              <p className="text-xs font-medium text-muted-foreground">
-                Waiting to be invoiced · {context.approved.total.jobCount} approved job{context.approved.total.jobCount === 1 ? '' : 's'}
-              </p>
-              <p className="text-2xl font-semibold tracking-tight mt-1">{awg(context.approved.total.netTotal)}</p>
-              <p className="text-xs text-muted-foreground">Your amount after the Hasi fee</p>
-              {context.approved.months.length > 1 && (
-                <p className="text-xs text-muted-foreground mt-1.5">
-                  {context.approved.months
-                    .map(m => `${monthLabel(m.period, context.approved.currentPeriod)} ${awg(m.netTotal)}`)
-                    .join(' · ')}
+              <div className="flex items-baseline justify-between gap-2">
+                <p className="text-xs font-medium text-muted-foreground">
+                  {monthLabel(context.approved.currentPeriod, context.approved.currentPeriod)} · {thisMonth.jobCount} approved job{thisMonth.jobCount === 1 ? '' : 's'}
                 </p>
+                <p className="text-xs text-muted-foreground">not invoiced yet</p>
+              </div>
+              <p className="text-2xl font-semibold tracking-tight mt-1">{awg(thisMonth.netTotal)}</p>
+              <p className="text-xs text-muted-foreground">Your amount after the Hasi fee</p>
+              {earlierMonths.length > 0 && (
+                <div className="mt-2 pt-2 border-t space-y-0.5">
+                  {earlierMonths.map(m => (
+                    <p key={m.period} className="text-xs text-muted-foreground flex items-baseline justify-between gap-2">
+                      <span>{monthLabel(m.period, context.approved.currentPeriod)} — still not invoiced</span>
+                      <span className="tabular-nums">{awg(m.netTotal)}</span>
+                    </p>
+                  ))}
+                </div>
               )}
             </div>
             <button
