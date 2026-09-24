@@ -114,39 +114,69 @@ router.get("/quick/context", async (req, res) => {
   // Approved work that is waiting to be invoiced, with the Hasi fee actually
   // recorded for each job at approval — never recalculated here, so the provider
   // sees the same figures the monthly fee statement will use.
+  //
+  // Jobs are grouped by COMPLETION date, because that is what an invoice's date
+  // range selects on. The eligible-job row's own billingPeriod is the month it was
+  // approved in, which can be a later month than the work, so grouping on it would
+  // put a job in a month its invoice would never pick up.
   const approvedRows = await db
     .select({
+      assignmentId: directEligibleJobsTable.assignmentId,
       approvedAmount: directEligibleJobsTable.approvedAmount,
       billingPeriod: directEligibleJobsTable.billingPeriod,
-      feeAmount: providerFeeEntriesTable.amountAwg,
+      assignmentNumber: directAssignmentsTable.assignmentNumber,
+      propertyName: directAssignmentsTable.propertyName,
+      completionDate: directAssignmentsTable.completionDate,
     })
     .from(directEligibleJobsTable)
-    .leftJoin(providerFeeEntriesTable, and(
-      eq(providerFeeEntriesTable.directAssignmentId, directEligibleJobsTable.assignmentId),
-      eq(providerFeeEntriesTable.entryType, "hasi_fee"),
-    ))
+    .leftJoin(directAssignmentsTable, eq(directAssignmentsTable.id, directEligibleJobsTable.assignmentId))
     .where(and(
       eq(directEligibleJobsTable.providerId, auth.providerId ?? ""),
       eq(directEligibleJobsTable.clientOrgId, org.id),
       isNull(directEligibleJobsTable.invoicedAt),
     ));
 
-  const currentPeriod = new Date().toISOString().slice(0, 7);
+  // Fees are read separately and summed per assignment: joining them in could
+  // multiply an eligible row if a job ever carries more than one fee entry.
+  const feeByAssignment = new Map<string, number>();
+  if (approvedRows.length > 0) {
+    const feeRows = await db
+      .select({
+        directAssignmentId: providerFeeEntriesTable.directAssignmentId,
+        amountAwg: providerFeeEntriesTable.amountAwg,
+      })
+      .from(providerFeeEntriesTable)
+      .where(and(
+        inArray(providerFeeEntriesTable.directAssignmentId, approvedRows.map(r => r.assignmentId)),
+        eq(providerFeeEntriesTable.entryType, "hasi_fee"),
+      ));
+    for (const fee of feeRows) {
+      if (!fee.directAssignmentId) continue;
+      feeByAssignment.set(fee.directAssignmentId, (feeByAssignment.get(fee.directAssignmentId) ?? 0) + (fee.amountAwg ?? 0));
+    }
+  }
+
   const round2 = (n: number) => Math.round(n * 100) / 100;
-  const emptyTotals = () => ({ jobCount: 0, approvedTotal: 0, hasiFee: 0, netTotal: 0 });
-  const thisMonth = emptyTotals();
-  const earlier = emptyTotals();
-  for (const row of approvedRows) {
-    const bucket = row.billingPeriod === currentPeriod ? thisMonth : earlier;
-    bucket.jobCount += 1;
-    bucket.approvedTotal += row.approvedAmount ?? 0;
-    bucket.hasiFee += row.feeAmount ?? 0;
-  }
-  for (const bucket of [thisMonth, earlier]) {
-    bucket.approvedTotal = round2(bucket.approvedTotal);
-    bucket.hasiFee = round2(bucket.hasiFee);
-    bucket.netTotal = round2(bucket.approvedTotal - bucket.hasiFee);
-  }
+  const currentPeriod = new Date().toISOString().slice(0, 7);
+  const approvedJobs = approvedRows.map(row => {
+    const net = round2((row.approvedAmount ?? 0) - (feeByAssignment.get(row.assignmentId) ?? 0));
+    return {
+      assignmentNumber: row.assignmentNumber,
+      propertyName: row.propertyName,
+      completionDate: row.completionDate,
+      netAmount: net,
+      // The month an invoice would file this job under.
+      period: row.completionDate?.slice(0, 7) ?? row.billingPeriod,
+    };
+  });
+  approvedJobs.sort((a, b) => (b.completionDate ?? "").localeCompare(a.completionDate ?? ""));
+
+  const totalsFor = (jobs: typeof approvedJobs) => ({
+    jobCount: jobs.length,
+    netTotal: round2(jobs.reduce((sum, job) => sum + job.netAmount, 0)),
+  });
+  const thisMonthJobs = approvedJobs.filter(job => job.period === currentPeriod);
+  const earlierJobs = approvedJobs.filter(job => job.period !== currentPeriod);
 
   res.json({
     provider: { displayName: profile?.displayName ?? "" },
@@ -156,8 +186,9 @@ router.get("/quick/context", async (req, res) => {
     openJobs,
     approved: {
       billingPeriod: currentPeriod,
-      thisMonth,
-      earlier: earlier.jobCount > 0 ? earlier : null,
+      thisMonth: totalsFor(thisMonthJobs),
+      earlier: earlierJobs.length > 0 ? totalsFor(earlierJobs) : null,
+      jobs: approvedJobs,
     },
   });
 });

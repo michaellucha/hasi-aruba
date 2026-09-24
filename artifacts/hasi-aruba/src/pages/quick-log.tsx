@@ -36,9 +36,15 @@ interface OpenJob {
 
 interface ApprovedTotals {
   jobCount: number;
-  approvedTotal: number;
-  hasiFee: number;
   netTotal: number;
+}
+
+interface ApprovedJob {
+  assignmentNumber: string | null;
+  propertyName: string | null;
+  completionDate: string | null;
+  netAmount: number;
+  period: string;
 }
 
 interface QuickContext {
@@ -51,6 +57,7 @@ interface QuickContext {
     billingPeriod: string;
     thisMonth: ApprovedTotals;
     earlier: ApprovedTotals | null;
+    jobs: ApprovedJob[];
   };
 }
 
@@ -133,6 +140,7 @@ export default function QuickLogPage() {
   // When set, the form finishes this existing job instead of creating a new one.
   const [openJob, setOpenJob] = useState<OpenJob | null>(null);
   const [openJobsOpen, setOpenJobsOpen] = useState(false);
+  const [approvedOpen, setApprovedOpen] = useState(false);
   const [assignmentId, setAssignmentId] = useState<string | null>(null);
   const [assignmentNumber, setAssignmentNumber] = useState<string | null>(null);
   const [submitError, setSubmitError] = useState<string | null>(null);
@@ -439,20 +447,45 @@ export default function QuickLogPage() {
         </div>
 
         {/* ── Approved and waiting to be invoiced ── */}
-        {context.approved.thisMonth.jobCount > 0 && (
-          <div className="rounded-lg border bg-card px-3 py-2.5">
-            <div className="flex items-baseline justify-between gap-2">
-              <p className="text-xs font-medium text-muted-foreground">
-                Approved in {monthLabel(context.approved.billingPeriod)} · {context.approved.thisMonth.jobCount} job{context.approved.thisMonth.jobCount > 1 ? 's' : ''}
-              </p>
-              <p className="text-xs text-muted-foreground">not invoiced yet</p>
+        {context.approved.jobs.length > 0 && (
+          <div className="rounded-lg border bg-card">
+            <div className="px-3 pt-2.5 pb-2">
+              <div className="flex items-baseline justify-between gap-2">
+                <p className="text-xs font-medium text-muted-foreground">
+                  Approved in {monthLabel(context.approved.billingPeriod)} · {context.approved.thisMonth.jobCount} job{context.approved.thisMonth.jobCount === 1 ? '' : 's'}
+                </p>
+                <p className="text-xs text-muted-foreground">not invoiced yet</p>
+              </div>
+              <p className="text-2xl font-semibold tracking-tight mt-1">{awg(context.approved.thisMonth.netTotal)}</p>
+              <p className="text-xs text-muted-foreground">Your amount after the Hasi fee</p>
+              {context.approved.earlier && (
+                <p className="text-xs text-muted-foreground mt-1.5">
+                  Earlier months, still not invoiced: {awg(context.approved.earlier.netTotal)} from{' '}
+                  {context.approved.earlier.jobCount} job{context.approved.earlier.jobCount === 1 ? '' : 's'}
+                </p>
+              )}
             </div>
-            <p className="text-2xl font-semibold tracking-tight mt-1">{awg(context.approved.thisMonth.netTotal)}</p>
-            <p className="text-xs text-muted-foreground">Your amount after the Hasi fee</p>
-            {context.approved.earlier && (
-              <p className="text-xs text-muted-foreground mt-1.5 pt-1.5 border-t">
-                Earlier months: {awg(context.approved.earlier.netTotal)} from {context.approved.earlier.jobCount} job{context.approved.earlier.jobCount > 1 ? 's' : ''}
-              </p>
+            <button
+              type="button"
+              onClick={() => setApprovedOpen(v => !v)}
+              className="w-full flex items-center justify-between gap-2 border-t px-3 py-2 min-h-11 text-left text-xs font-medium text-muted-foreground"
+              aria-expanded={approvedOpen}
+            >
+              {approvedOpen ? 'Hide the jobs' : 'Which jobs?'}
+              <ChevronRight className={`h-4 w-4 shrink-0 transition-transform ${approvedOpen ? 'rotate-90' : ''}`} />
+            </button>
+            {approvedOpen && (
+              <div className="border-t divide-y">
+                {context.approved.jobs.map((job, i) => (
+                  <div key={`${job.assignmentNumber ?? 'job'}-${i}`} className="flex items-baseline justify-between gap-3 px-3 py-2">
+                    <div className="min-w-0">
+                      <p className="text-sm truncate">{job.assignmentNumber} · {job.propertyName}</p>
+                      <p className="text-xs text-muted-foreground">{job.completionDate ?? 'no completion date'}</p>
+                    </div>
+                    <p className="text-sm tabular-nums shrink-0">{awg(job.netAmount)}</p>
+                  </div>
+                ))}
+              </div>
             )}
           </div>
         )}
