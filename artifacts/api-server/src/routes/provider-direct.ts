@@ -2057,6 +2057,13 @@ router.get("/eligible-jobs", async (req, res) => {
 
 const DIRECT_INVOICE_ISSUED_STATUSES = ["finalized", "downloaded", "provider_marked_sent", "paid", "corrected"] as const;
 
+/**
+ * Open invoices that never produced a document for the client. Only these may be
+ * consolidated into a new invoice automatically; anything further along is replaced
+ * only when the provider explicitly asks for it (replaceInvoiceId).
+ */
+const UNISSUED_INVOICE_STATUSES: readonly string[] = ["draft", "finalizing"];
+
 function addOneDay(isoDate: string): string {
   const [y, m, d] = isoDate.split("-").map(Number);
   const next = new Date(Date.UTC(y, m - 1, d + 1));
@@ -2339,7 +2346,7 @@ router.get("/invoices", async (req, res) => {
 //   2. Explicit-IDs mode: pass eligibleJobIds (existing behaviour, kept for compatibility).
 router.post("/invoices", async (req, res) => {
   const pid = providerId(req as unknown as AuthenticatedRequest);
-  const { clientOrgId, billingPeriod, eligibleJobIds, fromDate, toDate, language, invoiceDate, invoiceType } = req.body ?? {};
+  const { clientOrgId, billingPeriod, eligibleJobIds, fromDate, toDate, language, invoiceDate, invoiceType, replaceInvoiceId } = req.body ?? {};
 
   if (!clientOrgId) {
     res.status(400).json({ error: "clientOrgId is required" });
@@ -2432,6 +2439,13 @@ router.post("/invoices", async (req, res) => {
         inArray(directInvoicesTable.status, OPEN_STATUSES),
       ));
     const openInvoices = openInvoiceRows.filter(invoice => {
+      // An invoice the provider explicitly chose to regenerate is always replaced.
+      if (replaceInvoiceId && invoice.id === String(replaceInvoiceId)) return true;
+      // Otherwise only invoices that never became a document may be absorbed. Once an
+      // invoice is finalized, downloaded or marked sent, the client has it: cancelling
+      // it as a side effect of generating the next one destroys its job links and puts
+      // work that was already billed — and possibly paid — back into the unbilled pool.
+      if (!UNISSUED_INVOICE_STATUSES.includes(invoice.status)) return false;
       const start = invoice.periodStartDate;
       const end = invoicePeriodEnd(invoice);
       if (!start || !end) return true; // no recorded period — behave as before

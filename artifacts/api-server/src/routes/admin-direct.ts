@@ -2753,7 +2753,7 @@ router.get("/invoices", async (req, res) => {
 //          billing period label), invoiceDate, billingPeriod, language.
 // All uninvoiced eligible jobs for the provider + org are included regardless of date.
 router.post("/invoices", async (req, res) => {
-  const { providerId, clientOrgId, fromDate, toDate, invoiceDate, billingPeriod, language } = req.body ?? {};
+  const { providerId, clientOrgId, fromDate, toDate, invoiceDate, billingPeriod, language, replaceInvoiceId } = req.body ?? {};
 
   if (!providerId) { res.status(400).json({ error: "providerId is required" }); return; }
   if (!clientOrgId) { res.status(400).json({ error: "clientOrgId is required" }); return; }
@@ -2771,19 +2771,24 @@ router.post("/invoices", async (req, res) => {
   if (!provider) { res.status(404).json({ error: "Provider not found" }); return; }
   if (!provider.hasDirectApproved) { res.status(400).json({ error: "Provider does not have Hasi Direct access" }); return; }
 
-  // Auto-replace ALL open invoices for this provider+org so every eligible job is consolidated
-  // into the new draft. "Open" = anything that isn't already paid or cancelled.
-  // Drafts are deleted entirely; finalized/downloaded/sent invoices are cancelled (preserving
-  // their PDF and audit history) and their junction rows are freed so the jobs reappear.
-  const OPEN_STATUSES = [...DIRECT_INVOICE_OPEN_STATUSES];
-  const openInvoices = await db
+  // Replace the invoices this new draft supersedes. Only invoices that never became a
+  // document are absorbed automatically — a finalized, downloaded or sent invoice is one
+  // the client already has, and cancelling it as a side effect would delete its job links
+  // and return already-billed work to the unbilled pool. To rebuild one of those, pass its
+  // id as replaceInvoiceId. Drafts are deleted entirely; an explicitly replaced invoice is
+  // cancelled, preserving its PDF and audit history.
+  const UNISSUED_STATUSES = ["draft", "finalizing"];
+  const openInvoiceRows = await db
     .select({ id: directInvoicesTable.id, status: directInvoicesTable.status })
     .from(directInvoicesTable)
     .where(and(
       eq(directInvoicesTable.providerId, providerId),
       eq(directInvoicesTable.clientOrgId, clientOrgId),
-      inArray(directInvoicesTable.status, OPEN_STATUSES),
+      inArray(directInvoicesTable.status, [...DIRECT_INVOICE_OPEN_STATUSES]),
     ));
+  const openInvoices = openInvoiceRows.filter(invoice =>
+    UNISSUED_STATUSES.includes(invoice.status)
+    || (replaceInvoiceId && invoice.id === String(replaceInvoiceId)));
 
   if (openInvoices.length > 0) {
     const draftIds = openInvoices.filter(i => i.status === "draft").map(i => i.id);

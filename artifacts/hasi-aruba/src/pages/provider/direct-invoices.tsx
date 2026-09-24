@@ -499,6 +499,9 @@ function InvoiceTypeCard({
           toDate,
           billingPeriod: period,
           invoiceDate: new Date().toISOString().slice(0, 10),
+          // Only an invoice the provider is looking at and chose to regenerate may be
+          // replaced. Without this the server leaves already-issued invoices alone.
+          replaceInvoiceId: invoice && invoice.status !== 'draft' ? invoice.id : undefined,
         }),
       });
       if (!res.ok) {
