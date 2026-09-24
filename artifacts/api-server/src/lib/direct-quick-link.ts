@@ -24,14 +24,26 @@ export const QUICK_SESSION_TTL_SECONDS = 12 * 60 * 60;
 const CODE_ALPHABET = "abcdefghjkmnpqrstuvwxyz23456789";
 const CODE_LENGTH = 12; // ~59 bits of entropy
 
-/** "Hilduard Croes" → "hilduard-croes", capped so the link stays short. */
+/**
+ * "Coolair Solution and Cleaning services" → "coolair-solution".
+ * Keeps whole words only, so a link never breaks mid-word.
+ */
+const SLUG_MAX_LENGTH = 18;
+
 function nameSlug(name: string): string {
-  const slug = name.toLowerCase().normalize("NFD")
+  const words = name.toLowerCase().normalize("NFD")
     .replace(/[\u0300-\u036f]/g, "")
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-+|-+$/g, "")
-    .slice(0, 24)
-    .replace(/-+$/g, "");
+    .replace(/[^a-z0-9]+/g, " ")
+    .trim()
+    .split(" ")
+    .filter(Boolean);
+  if (words.length === 0) return "";
+
+  let slug = words[0].slice(0, SLUG_MAX_LENGTH);
+  for (const word of words.slice(1)) {
+    if (slug.length + 1 + word.length > SLUG_MAX_LENGTH) break;
+    slug += `-${word}`;
+  }
   return slug;
 }
 
