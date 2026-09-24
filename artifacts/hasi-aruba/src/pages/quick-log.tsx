@@ -448,9 +448,7 @@ export default function QuickLogPage() {
               <p className="text-xs text-muted-foreground">not invoiced yet</p>
             </div>
             <p className="text-2xl font-semibold tracking-tight mt-1">{awg(context.approved.thisMonth.netTotal)}</p>
-            <p className="text-xs text-muted-foreground">
-              {awg(context.approved.thisMonth.approvedTotal)} approved − {awg(context.approved.thisMonth.hasiFee)} Hasi fee
-            </p>
+            <p className="text-xs text-muted-foreground">Your amount after the Hasi fee</p>
             {context.approved.earlier && (
               <p className="text-xs text-muted-foreground mt-1.5 pt-1.5 border-t">
                 Earlier months: {awg(context.approved.earlier.netTotal)} from {context.approved.earlier.jobCount} job{context.approved.earlier.jobCount > 1 ? 's' : ''}
