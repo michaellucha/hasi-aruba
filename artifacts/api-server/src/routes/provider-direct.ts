@@ -31,6 +31,7 @@ import {
 } from "../lib/directInvoiceRegeneration";
 import sharp from "sharp";
 import {
+  DIRECT_INVOICE_DATE_PATTERN,
   DIRECT_INVOICE_OPEN_STATUSES,
   DIRECT_INVOICE_TERMINAL_STATUSES,
   calculateDirectInvoiceJobFinancials,
@@ -1965,6 +1966,87 @@ router.get("/eligible-jobs", async (req, res) => {
   })));
 });
 
+// ─── Invoice period boundary ──────────────────────────────────────────────────
+// A new invoice must start after the period already billed.
+//
+//  - hardMinFromDate  — the day after the last PAID or CORRECTED period. That money
+//    is settled, so it can never be billed again; the create route rejects an
+//    earlier start date.
+//  - suggestedFromDate — the day after the last period that reached a finalized
+//    document (finalized, downloaded, provider_marked_sent, paid, corrected). This
+//    is what the provider's date form starts from, while still allowing an
+//    unpaid invoice to be regenerated or consolidated over its own period.
+
+const DIRECT_INVOICE_ISSUED_STATUSES = ["finalized", "downloaded", "provider_marked_sent", "paid", "corrected"] as const;
+
+function addOneDay(isoDate: string): string {
+  const [y, m, d] = isoDate.split("-").map(Number);
+  const next = new Date(Date.UTC(y, m - 1, d + 1));
+  return next.toISOString().slice(0, 10);
+}
+
+/** End of the billing period an invoice covers, falling back to its billing month. */
+function invoicePeriodEnd(invoice: { periodEndDate: string | null; billingPeriod: string | null; invoiceDate: string | null }): string | null {
+  if (invoice.periodEndDate && DIRECT_INVOICE_DATE_PATTERN.test(invoice.periodEndDate)) return invoice.periodEndDate;
+  if (invoice.billingPeriod && /^\d{4}-\d{2}$/.test(invoice.billingPeriod)) {
+    const [y, m] = invoice.billingPeriod.split("-").map(Number);
+    return new Date(Date.UTC(y, m, 0)).toISOString().slice(0, 10);
+  }
+  if (invoice.invoiceDate && DIRECT_INVOICE_DATE_PATTERN.test(invoice.invoiceDate)) return invoice.invoiceDate;
+  return null;
+}
+
+async function getInvoicePeriodBoundary(providerId: string, clientOrgId: string): Promise<{
+  hardMinFromDate: string | null;
+  suggestedFromDate: string | null;
+  lastInvoice: { invoiceNumber: string | null; status: string; periodEndDate: string | null } | null;
+}> {
+  const invoices = await db
+    .select({
+      invoiceNumber: directInvoicesTable.invoiceNumber,
+      status: directInvoicesTable.status,
+      periodEndDate: directInvoicesTable.periodEndDate,
+      billingPeriod: directInvoicesTable.billingPeriod,
+      invoiceDate: directInvoicesTable.invoiceDate,
+    })
+    .from(directInvoicesTable)
+    .where(and(
+      eq(directInvoicesTable.providerId, providerId),
+      eq(directInvoicesTable.clientOrgId, clientOrgId),
+      inArray(directInvoicesTable.status, [...DIRECT_INVOICE_ISSUED_STATUSES]),
+    ));
+
+  let hardEnd: string | null = null;
+  let issuedEnd: string | null = null;
+  let lastInvoice: { invoiceNumber: string | null; status: string; periodEndDate: string | null } | null = null;
+
+  for (const invoice of invoices) {
+    const end = invoicePeriodEnd(invoice);
+    if (!end) continue;
+    if (!issuedEnd || end > issuedEnd) {
+      issuedEnd = end;
+      lastInvoice = { invoiceNumber: invoice.invoiceNumber, status: invoice.status, periodEndDate: end };
+    }
+    const isTerminal = (DIRECT_INVOICE_TERMINAL_STATUSES as readonly string[]).includes(invoice.status);
+    if (isTerminal && (!hardEnd || end > hardEnd)) hardEnd = end;
+  }
+
+  return {
+    hardMinFromDate: hardEnd ? addOneDay(hardEnd) : null,
+    suggestedFromDate: issuedEnd ? addOneDay(issuedEnd) : null,
+    lastInvoice,
+  };
+}
+
+// GET /api/provider/direct/invoices/next-period?clientOrgId=...
+// Where the next invoice should start, and the earliest date it may start.
+router.get("/invoices/next-period", async (req, res) => {
+  const pid = providerId(req as unknown as AuthenticatedRequest);
+  const clientOrgId = typeof req.query.clientOrgId === "string" ? req.query.clientOrgId : "";
+  if (!clientOrgId) { res.status(400).json({ error: "clientOrgId is required" }); return; }
+  res.json(await getInvoicePeriodBoundary(pid, clientOrgId));
+});
+
 // ─── Direct Invoice routes ─────────────────────────────────────────────────────
 // All routes mounted under /api/provider/direct/invoices
 
@@ -2144,6 +2226,18 @@ router.post("/invoices", async (req, res) => {
     && !isValidDirectInvoiceDateRange(fromDate, toDate)) {
     res.status(400).json({ error: "fromDate and toDate must be valid YYYY-MM-DD values with fromDate on or before toDate" });
     return;
+  }
+
+  // A settled period can never be billed again.
+  if (fromDate) {
+    const boundary = await getInvoicePeriodBoundary(pid, String(clientOrgId));
+    if (boundary.hardMinFromDate && String(fromDate) < boundary.hardMinFromDate) {
+      res.status(400).json({
+        error: `${boundary.lastInvoice?.invoiceNumber ?? "A previous invoice"} already covers up to ${boundary.lastInvoice?.periodEndDate}. This invoice must start on ${boundary.hardMinFromDate} or later.`,
+        minFromDate: boundary.hardMinFromDate,
+      });
+      return;
+    }
   }
 
   // Paid/corrected invoice history is permanent. Keep the links and legacy

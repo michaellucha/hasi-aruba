@@ -410,6 +410,13 @@ function InvoiceTypeCard({
     return new Date(y, m, 0).toISOString().slice(0, 10);
   });
 
+  // Where the next invoice may start: the day after the period already invoiced.
+  const [periodBoundary, setPeriodBoundary] = useState<{
+    hardMinFromDate: string | null;
+    suggestedFromDate: string | null;
+    lastInvoice: { invoiceNumber: string | null; status: string; periodEndDate: string | null } | null;
+  } | null>(null);
+
   // Reset date range when the user switches the billing period filter
   useEffect(() => {
     const [y, m] = period.split('-').map(Number);
@@ -418,6 +425,33 @@ function InvoiceTypeCard({
     setShowDateForm(false);
     setGenError(null);
   }, [period]);
+
+  // The previous invoice decides where this one starts — never re-bill a covered period.
+  const boundaryOrgId = orgId || eligibleJobs[0]?.clientOrgId;
+  useEffect(() => {
+    if (!boundaryOrgId) return;
+    let cancelled = false;
+    void (async () => {
+      try {
+        const res = await fetch(`/api/provider/direct/invoices/next-period?clientOrgId=${encodeURIComponent(boundaryOrgId)}`, {
+          headers: { Authorization: `Bearer ${token}` },
+        });
+        if (!res.ok || cancelled) return;
+        const data = await res.json() as NonNullable<typeof periodBoundary>;
+        if (cancelled) return;
+        setPeriodBoundary(data);
+        // Start the day after the last invoiced period, so days between the two
+        // invoices are never skipped. Only when that day falls on or before the end
+        // of the period being viewed — an older period keeps its own range.
+        const [py, pm] = period.split('-').map(Number);
+        const periodEnd = new Date(py, pm, 0).toISOString().slice(0, 10);
+        if (data.suggestedFromDate && data.suggestedFromDate <= periodEnd) {
+          setFromDate(data.suggestedFromDate);
+        }
+      } catch { /* the form still works without a suggestion */ }
+    })();
+    return () => { cancelled = true; };
+  }, [boundaryOrgId, period, token]);
 
   const ah = () => ({ Authorization: `Bearer ${token}` });
   const currency = eligibleJobs[0]?.approvedAmount !== undefined ? 'AWG'
@@ -655,6 +689,7 @@ function InvoiceTypeCard({
                     <Input
                       type="date"
                       value={fromDate}
+                      min={periodBoundary?.hardMinFromDate ?? undefined}
                       onChange={e => setFromDate(e.target.value)}
                       className="h-8 text-xs"
                     />
@@ -664,12 +699,20 @@ function InvoiceTypeCard({
                     <Input
                       type="date"
                       value={toDate}
+                      min={fromDate || undefined}
                       onChange={e => setToDate(e.target.value)}
                       className="h-8 text-xs"
                     />
                   </div>
                 </div>
                 <p className="text-xs text-muted-foreground">{t('direct.invoice.dateRangeHint')}</p>
+                {periodBoundary?.lastInvoice?.periodEndDate && (
+                  <p className="text-xs text-muted-foreground">
+                    {periodBoundary.lastInvoice.invoiceNumber ?? 'The previous invoice'} covers up to{' '}
+                    {periodBoundary.lastInvoice.periodEndDate}
+                    {periodBoundary.suggestedFromDate && <> — this one starts {periodBoundary.suggestedFromDate}.</>}
+                  </p>
+                )}
                 {invoice && invoice.status !== 'draft' && (
                   <div className="flex items-start gap-2 text-xs text-amber-800 rounded-lg bg-amber-50 border border-amber-200 p-2">
                     <AlertCircle className="h-3 w-3 shrink-0 mt-0.5" />
