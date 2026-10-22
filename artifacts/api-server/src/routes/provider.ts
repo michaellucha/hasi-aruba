@@ -712,8 +712,10 @@ router.post("/invites/:token/respond", async (req, res) => {
         throw e;
       }
 
+      // Publish before replying: autoscale can pause work left running after the
+      // response, which would leave the quote unsent. autoPublish never throws.
+      await autoPublishResponse(responseId, invite.requestId, "quote");
       res.status(201).json({ responseId, message: "Final quote submitted" });
-      autoPublishResponse(responseId, invite.requestId, "quote").catch(() => {});
       return;
     }
 
@@ -912,11 +914,12 @@ router.post("/invites/:token/respond", async (req, res) => {
         type: "quote",
       }).catch(() => {});
     }
-    res.status(201).json({ responseId, message: "Response submitted" });
-    // Auto-publish valid responses immediately — fire-and-forget, non-fatal
+    // Auto-publish valid responses before replying (non-fatal) so autoscale
+    // cannot pause it after the response is sent.
     if (responseType === "quote" || responseType === "inspection") {
-      autoPublishResponse(responseId, invite.requestId, responseType).catch(() => {});
+      await autoPublishResponse(responseId, invite.requestId, responseType);
     }
+    res.status(201).json({ responseId, message: "Response submitted" });
     // Early-all-decline: if every early-access invite for this request has a decline
     // response, there's no point waiting for the window to expire — release now.
     if (responseType === "decline") {
@@ -1093,12 +1096,12 @@ router.put("/invites/:token/respond", async (req, res) => {
     })
     .where(eq(providerResponsesTable.id, existingResponse.id));
 
-  res.json({ responseId: existingResponse.id, message: "Quote updated" });
-
-  // Re-publish immediately so the customer comparison page reflects the new total
+  // Re-publish before replying so the customer comparison page reflects the new total
   if (wasApproved) {
-    autoPublishResponse(existingResponse.id, invite.requestId, "quote").catch(() => {});
+    await autoPublishResponse(existingResponse.id, invite.requestId, "quote");
   }
+
+  res.json({ responseId: existingResponse.id, message: "Quote updated" });
 });
 
 // GET /api/provider/responses — enriched with request context

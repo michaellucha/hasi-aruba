@@ -755,6 +755,16 @@ function ResponsesPanel({
   const POST_SELECTION_STATUSES = ['provider_selected', 'inspection_scheduled', 'work_in_progress', 'completion_pending', 'completed', 'issue_reported', 'cancelled'];
   const isLocked = POST_SELECTION_STATUSES.includes(request.status);
 
+  // Provider quotes are published automatically on submission; reflect that
+  // instead of asking the admin to send what the customer already has.
+  const autoPublishedUrl =
+    request.comparisonToken &&
+    ['options_available', 'looking_for_more_providers'].includes(request.status) &&
+    responses.some(r => r.status === 'approved')
+      ? `${window.location.origin}/comparison/${request.comparisonToken}`
+      : null;
+  const shownUrl = publishedUrl ?? autoPublishedUrl;
+
   const toggle = (id: string) => {
     setIncluded(prev => {
       const next = new Set(prev);
@@ -786,8 +796,8 @@ function ResponsesPanel({
   };
 
   const copyUrl = () => {
-    if (!publishedUrl) return;
-    navigator.clipboard.writeText(publishedUrl);
+    if (!shownUrl) return;
+    navigator.clipboard.writeText(shownUrl);
     setCopied(true);
     setTimeout(() => setCopied(false), 2000);
   };
@@ -917,7 +927,7 @@ function ResponsesPanel({
       )}
 
       {/* Send to customer */}
-      {!publishedUrl && !isLocked && (
+      {!shownUrl && !isLocked && (
         <div className="space-y-1.5">
           {checkedQuoteCount === 0 && (
             <p className="text-xs text-muted-foreground">Check at least one quote to send to the customer.</p>
@@ -935,15 +945,16 @@ function ResponsesPanel({
       )}
 
       {/* Published URL */}
-      {publishedUrl && !isLocked && (
+      {shownUrl && !isLocked && (
         <div className="space-y-1.5">
           <p className="text-xs font-semibold text-secondary flex items-center gap-1.5">
-            <CheckCircle2 className="h-3.5 w-3.5" /> Sent to customer!
+            <CheckCircle2 className="h-3.5 w-3.5" />
+            {publishedUrl ? 'Sent to customer!' : 'Sent to customer automatically'}
           </p>
           <div className="flex gap-1.5">
             <input
               readOnly
-              value={publishedUrl}
+              value={shownUrl}
               className="flex-1 text-xs px-2 py-1.5 border rounded bg-muted truncate font-mono"
             />
             <Button size="sm" variant="outline" onClick={copyUrl} className="text-xs shrink-0">
