@@ -380,6 +380,9 @@ export default function ProviderProfilePage() {
     finally { setDisconnecting(false); }
   };
 
+  // Declared before the early returns below so the hook order stays stable.
+  const [linkCopied, setLinkCopied] = useState(false);
+
   if (isLoading) {
     return (
       <ProviderLayout>
@@ -407,7 +410,6 @@ export default function ProviderProfilePage() {
   const completedCount = completionChecks.filter(c => c.done).length;
   const completionPct = Math.round((completedCount / completionChecks.length) * 100);
 
-  const [linkCopied, setLinkCopied] = useState(false);
   const profileSlug = profile.profileSlug;
   const shareUrl = typeof window !== 'undefined'
     ? `${window.location.origin}/providers/${profileSlug || profile.id}`
