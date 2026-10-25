@@ -143,6 +143,19 @@ router.get("/me", async (req, res) => {
   res.json({
     id: profile.id,
     displayName: profile.displayName,
+    // Editable profile fields — the provider profile page reads and pre-fills its
+    // edit form from this endpoint, so these must reflect what PATCH /me/profile saved.
+    profileSlug: profile.profileSlug,
+    isCompany: profile.isCompany,
+    companyName: profile.companyName,
+    legalFirstName: profile.legalFirstName,
+    legalLastName: profile.legalLastName,
+    bio: profile.bio,
+    logoUrl: profile.logoUrl,
+    whatsapp: profile.whatsapp,
+    email: profile.email,
+    minimumCallout: profile.minimumCallout,
+    quotesFromPhotos: profile.quotesFromPhotos,
     status: profile.status,
     hasDirectApproved: profile.hasDirectApproved,
     badges: {
