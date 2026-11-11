@@ -16,7 +16,7 @@ const COPY = {
     intro:
       'Hasi is where Aruba gets its repairs and maintenance done. There is more work than we have people for, so we are looking for good hands.',
     cta: 'Apply now',
-    ctaNote: 'Takes about 5 minutes. No CV needed.',
+    ctaNote: 'Takes about 5 minutes. No CV needed. Persoonsnummer required.',
     signIn: 'Already applied?',
     signInLink: 'Sign in',
     neededTitle: 'Most needed right now',
@@ -45,7 +45,7 @@ const COPY = {
       { title: 'Start taking jobs', text: 'Jobs show up on your phone. Take one, do the work, send before and after photos.' },
     ],
     lookTitle: 'Who we are looking for',
-    lookIntro: 'You do not need a big company. We want people we can count on.',
+    lookIntro: 'We want people we can count on.',
     look: [
       { title: 'Flexible', text: 'You can take jobs during the day, often at short notice.' },
       { title: 'Ready to go', text: 'You have your own transport and the tools for your trade.' },
@@ -64,7 +64,7 @@ const COPY = {
     intro:
       'Hasi es donde Aruba resuelve sus reparaciones y mantenimiento. Hay más trabajo que personas para hacerlo, por eso buscamos buenas manos.',
     cta: 'Aplicar ahora',
-    ctaNote: 'Toma unos 5 minutos. No necesitas CV.',
+    ctaNote: 'Toma unos 5 minutos. No necesitas CV. Se requiere persoonsnummer.',
     signIn: '¿Ya aplicaste?',
     signInLink: 'Inicia sesión',
     neededTitle: 'Lo que más necesitamos ahora',
@@ -93,7 +93,7 @@ const COPY = {
       { title: 'Empieza a tomar trabajos', text: 'Los trabajos aparecen en tu teléfono. Toma uno, haz el trabajo y envía fotos de antes y después.' },
     ],
     lookTitle: 'A quién buscamos',
-    lookIntro: 'No necesitas una empresa grande. Buscamos personas con las que se pueda contar.',
+    lookIntro: 'Buscamos personas con las que se pueda contar.',
     look: [
       { title: 'Flexible', text: 'Puedes tomar trabajos durante el día, muchas veces con poco aviso.' },
       { title: 'Listo para salir', text: 'Tienes transporte propio y las herramientas de tu oficio.' },

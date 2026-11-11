@@ -38,8 +38,8 @@ export const APPLICATION_QUESTIONS: ApplicationQuestion[] = [
     adminLabel: 'Registration',
     label: { en: 'How are you registered?', es: '¿Cómo estás registrado?' },
     hint: {
-      en: 'You need a persoonsnummer to be paid. Your personal one is fine, you do not need a company.',
-      es: 'Necesitas un persoonsnummer para cobrar. El personal es suficiente, no necesitas una empresa.',
+      en: 'You need a persoonsnummer to be paid. Your personal one is fine.',
+      es: 'Necesitas un persoonsnummer para cobrar. El personal es suficiente.',
     },
     options: [
       { code: 'personal', label: { en: 'I have a persoonsnummer', es: 'Tengo persoonsnummer' } },

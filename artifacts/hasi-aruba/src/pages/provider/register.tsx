@@ -491,7 +491,7 @@ export default function ProviderRegisterPage() {
               {t('register.title')}
             </h1>
             <p className="text-muted-foreground">
-              {lang === 'es' ? 'Toma unos 5 minutos. No necesitas CV ni empresa.' : 'Takes about 5 minutes. No CV and no company needed.'}
+              {lang === 'es' ? 'Toma unos 5 minutos. No necesitas CV. Se requiere persoonsnummer.' : 'Takes about 5 minutes. No CV needed. Persoonsnummer required.'}
             </p>
           </div>
 
