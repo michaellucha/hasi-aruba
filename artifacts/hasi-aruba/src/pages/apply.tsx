@@ -5,7 +5,7 @@ import { Footer } from '@/components/footer';
 import { Button } from '@/components/ui/button';
 import { useI18n } from '@/contexts/i18n-context';
 import { LanguageChoice } from '@/components/language-choice';
-import { ArrowRight, Check, Home, MapPin, Snowflake } from 'lucide-react';
+import { ArrowRight, Check, Home, MapPin, Wrench } from 'lucide-react';
 
 type Lang = 'en' | 'es';
 
@@ -20,10 +20,10 @@ const COPY = {
     signIn: 'Already applied?',
     signInLink: 'Sign in',
     neededTitle: 'Most needed right now',
-    acTitle: 'Air-conditioning technicians',
-    acText: 'Cleaning, servicing, repairs and installs. There is AC work almost every day.',
+    topTitle: 'Handymen',
+    topText: 'Small repairs, fixing, mounting and general maintenance. There is handyman work every day.',
     alsoTitle: 'Also wanted',
-    trades: ['Handyman', 'Plumbing', 'Electrical', 'Appliance repair', 'Pool care', 'Painting', 'Cleaning', 'Garden'],
+    trades: ['Air conditioning', 'Plumbing', 'Electrical', 'Appliance repair', 'Pool care', 'Painting', 'Cleaning', 'Garden'],
     tradesNote: 'Good at something else? Apply anyway and tick what fits.',
     storyTitle: 'Where the work comes from',
     storyIntro: 'Jobs reach you in two ways. One account covers both.',
@@ -68,10 +68,10 @@ const COPY = {
     signIn: '¿Ya aplicaste?',
     signInLink: 'Inicia sesión',
     neededTitle: 'Lo que más necesitamos ahora',
-    acTitle: 'Técnicos de aire acondicionado',
-    acText: 'Limpieza, mantenimiento, reparaciones e instalaciones. Hay trabajo de aire casi todos los días.',
+    topTitle: 'Handyman y mantenimiento general',
+    topText: 'Arreglos pequeños, instalaciones y mantenimiento general. Hay trabajo de handyman todos los días.',
     alsoTitle: 'También buscamos',
-    trades: ['Mantenimiento general', 'Plomería', 'Electricidad', 'Electrodomésticos', 'Piscinas', 'Pintura', 'Limpieza', 'Jardinería'],
+    trades: ['Aire acondicionado', 'Plomería', 'Electricidad', 'Electrodomésticos', 'Piscinas', 'Pintura', 'Limpieza', 'Jardinería'],
     tradesNote: '¿Eres bueno en otra cosa? Aplica igual y marca lo que encaje.',
     storyTitle: 'De dónde viene el trabajo',
     storyIntro: 'Los trabajos te llegan de dos formas. Una sola cuenta sirve para las dos.',
@@ -157,11 +157,11 @@ export default function ApplyPage() {
               </h2>
               <div className="flex items-start gap-4 rounded-xl border-2 border-secondary/40 bg-secondary/5 p-4 mb-5">
                 <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-secondary text-secondary-foreground">
-                  <Snowflake className="h-5 w-5" aria-hidden="true" />
+                  <Wrench className="h-5 w-5" aria-hidden="true" />
                 </div>
                 <div>
-                  <p className="font-display text-lg font-bold leading-snug">{c.acTitle}</p>
-                  <p className="text-sm text-muted-foreground mt-1">{c.acText}</p>
+                  <p className="font-display text-lg font-bold leading-snug">{c.topTitle}</p>
+                  <p className="text-sm text-muted-foreground mt-1">{c.topText}</p>
                 </div>
               </div>
               <p className="text-sm font-semibold mb-3">{c.alsoTitle}</p>
