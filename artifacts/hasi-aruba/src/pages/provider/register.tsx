@@ -471,8 +471,8 @@ export default function ProviderRegisterPage() {
     lang === 'es' ? 'Solo tu nombre, tu WhatsApp y una contraseña.' : 'Just your name, your WhatsApp and a password.',
     lang === 'es' ? 'Elige en qué eres bueno y dónde puedes trabajar.' : 'Pick what you are good at and where you can work.',
     lang === 'es'
-      ? 'Unos toques rápidos para enviarte los trabajos que te convienen. Toma un minuto.'
-      : 'A few quick taps so we send you the jobs that suit you. It takes about a minute.',
+      ? 'Unos toques rápidos para mostrarte los trabajos que te convienen. Toma un minuto.'
+      : 'A few quick taps so you see the jobs that suit you. It takes about a minute.',
     t('register.step3.desc'),
   ];
 

@@ -11,10 +11,10 @@ type Lang = 'en' | 'es';
 
 const COPY = {
   en: {
-    eyebrow: 'Work with Hasi Aruba',
+    eyebrow: 'Find jobs through Hasi Aruba',
     title: 'Get paid for every job you finish.',
     intro:
-      'Hasi is where Aruba gets its repairs and maintenance done. There is more work than we have people for, so we are looking for good hands.',
+      'Hasi is where Aruba gets its repairs and maintenance done. There are more jobs on Hasi than people to do them, so there is room for you.',
     cta: 'Apply now',
     ctaNote: 'Takes about 5 minutes. No CV needed. Persoonsnummer required.',
     signIn: 'Already applied?',
@@ -22,11 +22,11 @@ const COPY = {
     neededTitle: 'Most needed right now',
     topTitle: 'Handymen',
     topText: 'Small repairs, fixing, mounting and general maintenance. There is handyman work every day.',
-    alsoTitle: 'Also wanted',
+    alsoTitle: 'Also needed',
     trades: ['Air conditioning', 'Plumbing', 'Electrical', 'Appliance repair', 'Pool care', 'Painting', 'Cleaning', 'Garden'],
     tradesNote: 'Good at something else? Apply anyway and tick what fits.',
     storyTitle: 'Where the work comes from',
-    storyIntro: 'Jobs reach you in two ways. One account covers both.',
+    storyIntro: 'Hasi shows you the jobs that are available. They come from two places, and one account covers both.',
     homes: {
       tag: 'You send a quote',
       title: 'People at home ask for help',
@@ -34,18 +34,19 @@ const COPY = {
     },
     dispatch: {
       tag: 'Fixed price, paid every month',
-      title: 'We send you to homes that need a fix',
-      text: 'We also look after a lot of rental homes, and something needs fixing in them almost every day. We send you the job with the address. Each job has a fixed price that you see before you take it, and all your finished jobs are paid out at the end of the month.',
+      title: 'Rental homes that need a fix',
+      text: 'A lot of rental homes post their repairs through Hasi, and something needs fixing in them almost every day. You see each job with its fixed price, and you get the address when you take it. Finished jobs are paid out at the end of the month.',
     },
     storyOutro: 'You only take the jobs you want. The more you take, the more you earn.',
+    independent: 'You work for yourself, not for Hasi. Hasi is the platform that shows you the available jobs and handles the coordination.',
     stepsTitle: 'Getting started',
     steps: [
       { title: 'Apply', text: 'Your name, your WhatsApp, what you are good at and when you are free.' },
       { title: 'We message you', text: 'We look at your application and write to you on WhatsApp, usually within 2–3 business days.' },
-      { title: 'Start taking jobs', text: 'Jobs show up on your phone. Take one, do the work, send before and after photos.' },
+      { title: 'Start taking jobs', text: 'Available jobs show up on your phone. Take one, do the work, send before and after photos.' },
     ],
-    lookTitle: 'Who we are looking for',
-    lookIntro: 'We want people we can count on.',
+    lookTitle: 'Who this is for',
+    lookIntro: 'Independent people who do good work and can be counted on.',
     look: [
       { title: 'Flexible', text: 'You can take jobs during the day, often at short notice.' },
       { title: 'Ready to go', text: 'You have your own transport and the tools for your trade.' },
@@ -59,10 +60,10 @@ const COPY = {
     finalText: 'Fill in the application today and we will be in touch.',
   },
   es: {
-    eyebrow: 'Trabaja con Hasi Aruba',
+    eyebrow: 'Encuentra trabajos con Hasi Aruba',
     title: 'Cobra por cada trabajo que terminas.',
     intro:
-      'Hasi es donde Aruba resuelve sus reparaciones y mantenimiento. Hay más trabajo que personas para hacerlo, por eso buscamos buenas manos.',
+      'Hasi es donde Aruba resuelve sus reparaciones y mantenimiento. Hay más trabajos en Hasi que personas para hacerlos, así que hay lugar para ti.',
     cta: 'Aplicar ahora',
     ctaNote: 'Toma unos 5 minutos. No necesitas CV. Se requiere persoonsnummer.',
     signIn: '¿Ya aplicaste?',
@@ -70,11 +71,11 @@ const COPY = {
     neededTitle: 'Lo que más necesitamos ahora',
     topTitle: 'Handyman y mantenimiento general',
     topText: 'Arreglos pequeños, instalaciones y mantenimiento general. Hay trabajo de handyman todos los días.',
-    alsoTitle: 'También buscamos',
+    alsoTitle: 'También se necesitan',
     trades: ['Aire acondicionado', 'Plomería', 'Electricidad', 'Electrodomésticos', 'Piscinas', 'Pintura', 'Limpieza', 'Jardinería'],
     tradesNote: '¿Eres bueno en otra cosa? Aplica igual y marca lo que encaje.',
     storyTitle: 'De dónde viene el trabajo',
-    storyIntro: 'Los trabajos te llegan de dos formas. Una sola cuenta sirve para las dos.',
+    storyIntro: 'Hasi te muestra los trabajos disponibles. Vienen de dos lugares, y una sola cuenta sirve para los dos.',
     homes: {
       tag: 'Envías una cotización',
       title: 'Personas en su casa piden ayuda',
@@ -82,18 +83,19 @@ const COPY = {
     },
     dispatch: {
       tag: 'Precio fijo, pago cada mes',
-      title: 'Te enviamos a casas que necesitan un arreglo',
-      text: 'También atendemos muchas casas de alquiler, y casi todos los días hay algo que arreglar en ellas. Te enviamos el trabajo con la dirección. Cada trabajo tiene un precio fijo que ves antes de tomarlo, y todos tus trabajos terminados se pagan a fin de mes.',
+      title: 'Casas de alquiler que necesitan un arreglo',
+      text: 'Muchas casas de alquiler publican sus reparaciones en Hasi, y casi todos los días hay algo que arreglar en ellas. Ves cada trabajo con su precio fijo, y recibes la dirección cuando lo tomas. Los trabajos terminados se pagan a fin de mes.',
     },
     storyOutro: 'Solo tomas los trabajos que quieres. Mientras más tomas, más ganas.',
+    independent: 'Trabajas por tu cuenta, no para Hasi. Hasi es la plataforma que te muestra los trabajos disponibles y se encarga de la coordinación.',
     stepsTitle: 'Para empezar',
     steps: [
       { title: 'Aplica', text: 'Tu nombre, tu WhatsApp, en qué eres bueno y cuándo estás libre.' },
       { title: 'Te escribimos', text: 'Revisamos tu solicitud y te escribimos por WhatsApp, normalmente en 2–3 días hábiles.' },
-      { title: 'Empieza a tomar trabajos', text: 'Los trabajos aparecen en tu teléfono. Toma uno, haz el trabajo y envía fotos de antes y después.' },
+      { title: 'Empieza a tomar trabajos', text: 'Los trabajos disponibles aparecen en tu teléfono. Toma uno, haz el trabajo y envía fotos de antes y después.' },
     ],
-    lookTitle: 'A quién buscamos',
-    lookIntro: 'Buscamos personas con las que se pueda contar.',
+    lookTitle: 'Para quién es',
+    lookIntro: 'Personas independientes que trabajan bien y con las que se puede contar.',
     look: [
       { title: 'Flexible', text: 'Puedes tomar trabajos durante el día, muchas veces con poco aviso.' },
       { title: 'Listo para salir', text: 'Tienes transporte propio y las herramientas de tu oficio.' },
@@ -212,6 +214,7 @@ export default function ApplyPage() {
               </article>
             </div>
             <p className="font-display text-lg sm:text-xl font-bold mt-8">{c.storyOutro}</p>
+            <p className="text-sm text-muted-foreground mt-2 max-w-2xl">{c.independent}</p>
           </div>
         </section>
 
