@@ -6,6 +6,7 @@ import { eq, and, avg, count, sql, inArray } from "drizzle-orm";
 import { requireAuth, type AuthenticatedRequest } from "../lib/auth";
 import { generateId } from "../lib/tokens";
 import { logAudit } from "../lib/audit";
+import { serializeApplicationAnswers } from "../lib/applicationAnswers";
 import { getPublicInvoiceLogoUrl } from "../lib/provider-public-invoice-logo";
 
 const router = Router();
@@ -311,6 +312,18 @@ router.get("/:id/reviews", async (req, res) => {
   });
 });
 
+/**
+ * Who is told about a new provider application: the admin address plus any
+ * extra addresses in APPLICATION_NOTIFY_EMAIL (comma-separated).
+ */
+function applicationNotifyRecipients(adminEmail: string): string[] {
+  const extra = (process.env.APPLICATION_NOTIFY_EMAIL ?? "")
+    .split(",")
+    .map(e => e.trim().toLowerCase())
+    .filter(e => /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(e));
+  return [...new Set([adminEmail.toLowerCase(), ...extra])];
+}
+
 // POST /api/providers/apply
 router.post("/apply", async (req, res) => {
   const body = req.body as {
@@ -322,6 +335,7 @@ router.post("/apply", async (req, res) => {
     categoriesServed?: string[]; areasServed?: string[];
     minimumCallout?: number; quotesFromPhotos?: boolean; inspectionRequired?: boolean;
     agreementVersion?: string; agreementLanguage?: string;
+    applicationAnswers?: unknown;
   };
 
   // Support both old (displayName) and new (companyName + legalFirstName + legalLastName) shapes
@@ -386,6 +400,7 @@ router.post("/apply", async (req, res) => {
     minimumCallout: body.minimumCallout ?? null,
     quotesFromPhotos: body.quotesFromPhotos ?? false,
     inspectionPolicy: body.inspectionRequired ? "required" : "not_required",
+    applicationAnswers: serializeApplicationAnswers(body.applicationAnswers),
     status: "application_submitted",
   });
 
@@ -424,11 +439,13 @@ router.post("/apply", async (req, res) => {
     html: providerApplicationConfirmation(lang, resolvedCompanyName),
   }).catch(() => {});
 
-  sendEmail({
-    to: adminEmail,
-    subject: `New provider application: ${resolvedCompanyName}`,
-    html: adminNewApplicationNotification(resolvedCompanyName, body.email.toLowerCase(), `${publicUrl}/admin/providers`),
-  }).catch(() => {});
+  for (const to of applicationNotifyRecipients(adminEmail)) {
+    sendEmail({
+      to,
+      subject: `New provider application: ${resolvedCompanyName}`,
+      html: adminNewApplicationNotification(resolvedCompanyName, body.email.toLowerCase(), `${publicUrl}/admin/providers`),
+    }).catch(() => {});
+  }
 
   // Return a JWT so the provider can log in immediately
   const { signToken } = await import("../lib/auth");
@@ -448,6 +465,7 @@ router.post("/complete-application", requireAuth("provider"), async (req, res) =
     categoriesServed?: string[]; areasServed?: string[];
     minimumCallout?: number; quotesFromPhotos?: boolean; inspectionRequired?: boolean;
     agreementVersion?: string;
+    applicationAnswers?: unknown;
   };
 
   // Find existing profile in application_incomplete status
@@ -504,6 +522,7 @@ router.post("/complete-application", requireAuth("provider"), async (req, res) =
       minimumCallout: body.minimumCallout ?? null,
       quotesFromPhotos: body.quotesFromPhotos ?? false,
       inspectionPolicy: body.inspectionRequired ? "required" : "not_required",
+      applicationAnswers: serializeApplicationAnswers(body.applicationAnswers),
       status: "application_submitted",
     })
     .where(eq(providerProfilesTable.id, profile.id));
@@ -571,15 +590,17 @@ router.post("/complete-application", requireAuth("provider"), async (req, res) =
     html: providerApplicationConfirmation(lang, profile.displayName),
   }).catch(() => {});
 
-  sendEmail({
-    to: adminEmail,
-    subject: `New provider application: ${profile.displayName}`,
-    html: adminNewApplicationNotification(
-      profile.displayName,
-      auth.email,
-      `${publicUrl}/admin/providers`
-    ),
-  }).catch(() => {});
+  for (const to of applicationNotifyRecipients(adminEmail)) {
+    sendEmail({
+      to,
+      subject: `New provider application: ${profile.displayName}`,
+      html: adminNewApplicationNotification(
+        profile.displayName,
+        auth.email,
+        `${publicUrl}/admin/providers`
+      ),
+    }).catch(() => {});
+  }
 
   res.json({ success: true, providerId: profile.id, displayName: profile.displayName });
 });

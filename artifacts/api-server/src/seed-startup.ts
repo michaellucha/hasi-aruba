@@ -309,6 +309,8 @@ async function runSchemaMigrations(): Promise<void> {
   // Migration: Hasi Direct — client orgs, assignments, invites, audit + provider approval flag
   await db.execute(sql`ALTER TABLE provider_profiles ADD COLUMN IF NOT EXISTS has_direct_approved boolean NOT NULL DEFAULT false`);
   await db.execute(sql`ALTER TABLE provider_profiles ADD COLUMN IF NOT EXISTS is_hidden_from_directory boolean NOT NULL DEFAULT false`);
+  // Migration: screening answers from the provider application (JSON text, admin review only)
+  await db.execute(sql`ALTER TABLE provider_profiles ADD COLUMN IF NOT EXISTS application_answers text`);
   await db.execute(sql`
     CREATE TABLE IF NOT EXISTS direct_client_organizations (
       id text PRIMARY KEY,

@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { useLocation, Link } from 'wouter';
 import { PageHead } from '@/components/PageHead';
 import { Header } from '@/components/header';
@@ -6,15 +6,22 @@ import { Footer } from '@/components/footer';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import { Textarea } from '@/components/ui/textarea';
-import { Switch } from '@/components/ui/switch';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { useI18n } from '@/contexts/i18n-context';
+import { LanguageChoice } from '@/components/language-choice';
 import { useAuth } from '@/contexts/auth-context';
 import { CheckCircle2, ChevronLeft, ChevronRight, Eye, EyeOff } from 'lucide-react';
 import { useQuery } from '@tanstack/react-query';
 import { AGREEMENT_VERSION, AGREEMENT_TEXT } from '@/lib/agreement';
+import {
+  hasAcCategory,
+  questionsFor,
+  type ApplicationAnswers,
+  type ApplicationQuestion,
+} from '@/lib/provider-application';
+
+const TOTAL_STEPS = 4;
 
 function GoogleIcon() {
   return (
@@ -48,6 +55,8 @@ interface FormData {
   minimumCallout: string;
   quotesFromPhotos: boolean;
   inspectionRequired: boolean;
+  answers: ApplicationAnswers;
+  notes: string;
   acceptTerms: boolean;
 }
 
@@ -65,7 +74,7 @@ function StepIndicator({
     <div className="mb-8">
       {/* Step dots + connectors */}
       <div className="flex items-center justify-center">
-        {[1, 2, 3].map((s) => (
+        {stepTitles.map((_, i) => i + 1).map((s) => (
           <React.Fragment key={s}>
             <div className="flex flex-col items-center gap-1.5">
               <div
@@ -87,9 +96,9 @@ function StepIndicator({
                 {stepTitles[s - 1]}
               </span>
             </div>
-            {s < 3 && (
+            {s < stepTitles.length && (
               <div
-                className={`flex-1 h-0.5 mx-3 max-w-24 transition-colors duration-300 ${
+                className={`flex-1 h-0.5 mx-2 sm:mx-3 max-w-24 transition-colors duration-300 ${
                   step > s ? 'bg-secondary' : 'bg-border'
                 }`}
               />
@@ -105,6 +114,98 @@ function StepIndicator({
       <p className="text-center text-sm text-muted-foreground mt-2">
         {stepDescs[step - 1]}
       </p>
+    </div>
+  );
+}
+
+/** One screening question shown on its own, answered by tapping (no typing on a phone). */
+function QuestionCard({
+  question,
+  value,
+  lang,
+  invalid,
+  position,
+  total,
+  headingRef,
+  onChange,
+}: {
+  question: ApplicationQuestion;
+  value: string | string[] | undefined;
+  lang: 'en' | 'es';
+  invalid: boolean;
+  position: number;
+  total: number;
+  headingRef: React.RefObject<HTMLLegendElement | null>;
+  onChange: (next: string | string[]) => void;
+}) {
+  const selected = Array.isArray(value) ? value : value ? [value] : [];
+  const isDays = question.id === 'days';
+  const multi = question.type === 'multi';
+
+  const toggle = (code: string) => {
+    if (!multi) { onChange(code); return; }
+    onChange(selected.includes(code) ? selected.filter(c => c !== code) : [...selected, code]);
+  };
+
+  return (
+    <div>
+      <div className="mb-6">
+        <p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground mb-2">
+          {lang === 'es' ? `Pregunta ${position} de ${total}` : `Question ${position} of ${total}`}
+        </p>
+        <div
+          role="progressbar"
+          aria-valuemin={1}
+          aria-valuemax={total}
+          aria-valuenow={position}
+          aria-label={lang === 'es' ? 'Progreso de las preguntas' : 'Question progress'}
+          className="h-1.5 w-full rounded-full bg-muted overflow-hidden"
+        >
+          <div
+            className="h-full rounded-full bg-secondary transition-[width] duration-200 motion-reduce:transition-none"
+            style={{ width: `${(position / total) * 100}%` }}
+          />
+        </div>
+      </div>
+
+      <fieldset id={`q-${question.id}`} className="min-h-[19rem]">
+        <legend
+          ref={headingRef}
+          tabIndex={-1}
+          className={`font-display text-2xl font-bold leading-tight text-balance outline-none ${invalid ? 'text-destructive' : ''}`}
+        >
+          {question.label[lang]}
+        </legend>
+        <p className="text-sm text-muted-foreground mt-2 mb-5">
+          {question.hint ? question.hint[lang] + ' ' : ''}
+          {multi && !isDays ? (lang === 'es' ? 'Puedes elegir más de una.' : 'You can pick more than one.') : ''}
+        </p>
+        <div className={isDays ? 'grid grid-cols-4 gap-2' : 'grid gap-2.5'}>
+          {question.options.map(opt => {
+            const on = selected.includes(opt.code);
+            return (
+              <button
+                key={opt.code}
+                type="button"
+                aria-pressed={on}
+                onClick={() => toggle(opt.code)}
+                className={`min-h-14 rounded-xl border-2 text-base font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 ${
+                  isDays ? 'px-2 text-center' : 'px-5 flex items-center justify-between gap-3 text-left'
+                } ${
+                  on
+                    ? 'border-primary bg-primary text-primary-foreground'
+                    : invalid
+                    ? 'border-destructive/40 hover:border-primary/40'
+                    : 'border-border hover:border-primary/40 hover:bg-muted/40'
+                }`}
+              >
+                {opt.label[lang]}
+                {!isDays && on && <CheckCircle2 className="h-5 w-5 shrink-0" aria-hidden="true" />}
+              </button>
+            );
+          })}
+        </div>
+      </fieldset>
     </div>
   );
 }
@@ -132,6 +233,9 @@ export default function ProviderRegisterPage() {
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
+  const [missingQuestion, setMissingQuestion] = useState<string | null>(null);
+  const [questionIndex, setQuestionIndex] = useState(0);
+  const questionHeadingRef = useRef<HTMLLegendElement | null>(null);
 
   const [form, setForm] = useState<FormData>({
     displayName: '',
@@ -151,6 +255,8 @@ export default function ProviderRegisterPage() {
     minimumCallout: '',
     quotesFromPhotos: false,
     inspectionRequired: false,
+    answers: {},
+    notes: '',
     acceptTerms: false,
   });
 
@@ -172,15 +278,50 @@ export default function ProviderRegisterPage() {
       ? form.areasServed.filter(a => a !== id)
       : [...form.areasServed, id]);
 
+  // Air-conditioning questions only appear for applicants who picked an AC service
+  const screeningQuestions = questionsFor(hasAcCategory(categories, form.categoriesServed));
+  // Questions are shown one at a time
+  const currentIndex = Math.min(questionIndex, screeningQuestions.length - 1);
+  const currentQuestion = screeningQuestions[currentIndex];
+  const onLastQuestion = currentIndex === screeningQuestions.length - 1;
+
+  const setAnswer = (id: string, value: string | string[]) => {
+    setForm(prev => ({ ...prev, answers: { ...prev.answers, [id]: value } }));
+    if (missingQuestion === id) setMissingQuestion(null);
+    setError(null);
+    // A single-choice answer moves straight on; the last question waits for Continue
+    if (typeof value === 'string' && !onLastQuestion) {
+      const from = currentIndex;
+      window.setTimeout(() => setQuestionIndex(i => (i === from ? from + 1 : i)), 220);
+    }
+  };
+
+  // Move keyboard and screen-reader focus to each new question
+  useEffect(() => {
+    if (step === 3) questionHeadingRef.current?.focus({ preventScroll: true });
+  }, [step, currentIndex]);
+
+  /** Only the answers to questions this applicant was actually asked. */
+  const collectAnswers = (): ApplicationAnswers => {
+    const out: ApplicationAnswers = {};
+    for (const q of screeningQuestions) {
+      const v = form.answers[q.id];
+      if (v !== undefined && v.length > 0) out[q.id] = v;
+    }
+    if (form.notes.trim()) out.notes = form.notes.trim();
+    return out;
+  };
+
+  // Applicants are asked for their own name only; it doubles as the name shown on their profile.
+  const fullName = [form.legalFirstName.trim(), form.legalLastName.trim()].filter(Boolean).join(' ');
+
   const validateStep = (): string | null => {
     if (step === 1) {
-      if (!form.companyName.trim()) return lang === 'es' ? 'El nombre de empresa es obligatorio' : 'Company or business name is required';
-      if (!form.legalFirstName.trim()) return lang === 'es' ? 'El nombre legal es obligatorio' : 'Legal first name is required';
-      if (!form.legalLastName.trim()) return lang === 'es' ? 'El apellido legal es obligatorio' : 'Legal last name is required';
+      if (!form.legalFirstName.trim()) return lang === 'es' ? 'Escribe tu nombre' : 'Please enter your first name';
+      if (!form.legalLastName.trim()) return lang === 'es' ? 'Escribe tu apellido' : 'Please enter your last name';
       if (!googleMode) {
         if (!form.email.trim()) return t('register.error.required');
         if (form.password.length < 8) return t('register.error.passwordShort');
-        if (form.password !== form.confirmPassword) return t('register.error.passwordMismatch');
       }
       if (!form.whatsapp.trim()) return t('register.error.required');
     }
@@ -189,6 +330,14 @@ export default function ProviderRegisterPage() {
       if (form.areasServed.length === 0) return t('register.error.selectAreas');
     }
     if (step === 3) {
+      const v = form.answers[currentQuestion.id];
+      if (currentQuestion.required && (v === undefined || v.length === 0)) {
+        setMissingQuestion(currentQuestion.id);
+        return lang === 'es' ? 'Elige una respuesta para continuar.' : 'Pick an answer to continue.';
+      }
+      setMissingQuestion(null);
+    }
+    if (step === 4) {
       if (!form.acceptTerms) return t('register.error.acceptTerms');
     }
     return null;
@@ -199,7 +348,11 @@ export default function ProviderRegisterPage() {
     const err = validateStep();
     if (err) { setError(err); return; }
     setError(null);
-    setStep(s => Math.min(s + 1, 3));
+    if (step === 3 && !onLastQuestion) {
+      setQuestionIndex(currentIndex + 1);
+      return;
+    }
+    setStep(s => Math.min(s + 1, TOTAL_STEPS));
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
@@ -220,7 +373,7 @@ export default function ProviderRegisterPage() {
             ...(token ? { Authorization: `Bearer ${token}` } : {}),
           },
           body: JSON.stringify({
-            companyName: form.companyName.trim() || undefined,
+            companyName: fullName || undefined,
             legalFirstName: form.legalFirstName.trim() || undefined,
             legalLastName: form.legalLastName.trim() || undefined,
             whatsapp: form.whatsapp.trim(),
@@ -233,6 +386,7 @@ export default function ProviderRegisterPage() {
             quotesFromPhotos: form.quotesFromPhotos,
             inspectionRequired: form.inspectionRequired,
             agreementVersion: AGREEMENT_VERSION,
+            applicationAnswers: collectAnswers(),
           }),
         });
       } else {
@@ -240,10 +394,10 @@ export default function ProviderRegisterPage() {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
-            companyName: form.companyName.trim(),
+            companyName: fullName,
             legalFirstName: form.legalFirstName.trim(),
             legalLastName: form.legalLastName.trim(),
-            displayName: form.companyName.trim(), // backward compat
+            displayName: fullName, // backward compat
             isCompany: form.isCompany,
             email: form.email.trim().toLowerCase(),
             password: form.password,
@@ -257,6 +411,7 @@ export default function ProviderRegisterPage() {
             inspectionRequired: form.inspectionRequired,
             agreementVersion: AGREEMENT_VERSION,
             agreementLanguage: form.preferredLanguage,
+            applicationAnswers: collectAnswers(),
           }),
         });
       }
@@ -306,14 +461,18 @@ export default function ProviderRegisterPage() {
   }
 
   const stepTitles = [
-    t('register.step1.title'),
-    t('register.step2.title'),
+    lang === 'es' ? 'Sobre ti' : 'About you',
+    lang === 'es' ? 'Tu trabajo' : 'Your work',
+    lang === 'es' ? 'Cómo trabajas' : 'How you work',
     t('register.step3.title'),
   ];
 
   const stepDescs = [
-    t('register.step1.desc'),
-    t('register.step2.desc'),
+    lang === 'es' ? 'Solo tu nombre, tu WhatsApp y una contraseña.' : 'Just your name, your WhatsApp and a password.',
+    lang === 'es' ? 'Elige en qué eres bueno y dónde puedes trabajar.' : 'Pick what you are good at and where you can work.',
+    lang === 'es'
+      ? 'Unos toques rápidos para enviarte los trabajos que te convienen. Toma un minuto.'
+      : 'A few quick taps so we send you the jobs that suit you. It takes about a minute.',
     t('register.step3.desc'),
   ];
 
@@ -326,10 +485,14 @@ export default function ProviderRegisterPage() {
 
           {/* Page title */}
           <div className="text-center mb-8">
+            {/* Language first, so the whole application reads in the applicant's language */}
+            <LanguageChoice className="mb-5" onChoose={l => set('preferredLanguage', l)} />
             <h1 className="font-display text-3xl sm:text-4xl font-bold mb-2">
               {t('register.title')}
             </h1>
-            <p className="text-muted-foreground">{t('register.subtitle')}</p>
+            <p className="text-muted-foreground">
+              {lang === 'es' ? 'Toma unos 5 minutos. No necesitas CV ni empresa.' : 'Takes about 5 minutes. No CV and no company needed.'}
+            </p>
           </div>
 
           {/* Step indicator */}
@@ -378,74 +541,68 @@ export default function ProviderRegisterPage() {
           )}
 
           {/* Form card */}
-          <form onSubmit={step === 3 ? handleSubmit : handleNext}>
+          <form onSubmit={step === TOTAL_STEPS ? handleSubmit : handleNext}>
             <Card className="border-border/60 shadow-sm">
-              <CardHeader className="pb-4">
+              <CardHeader className={step === 3 ? 'sr-only' : 'pb-4'}>
                 <CardTitle className="text-xl">{stepTitles[step - 1]}</CardTitle>
               </CardHeader>
-              <CardContent className="space-y-5">
+              <CardContent className={step === 3 ? 'space-y-5 pt-6' : 'space-y-5'}>
 
-                {/* ── STEP 1: Account & Contact ───────────────────────────── */}
+                {/* ── STEP 1: About you — name, WhatsApp and a login, nothing else ── */}
                 {step === 1 && (
                   <>
-                    {/* Identity fields — shown for all registration modes */}
-                    <div className="space-y-2">
-                      <Label htmlFor="companyName" className="text-sm font-medium">
-                        {lang === 'es' ? 'Nombre de empresa o negocio *' : 'Company or business name *'}
-                      </Label>
-                      <Input
-                        id="companyName"
-                        value={form.companyName}
-                        onChange={e => set('companyName', e.target.value)}
-                        placeholder={lang === 'es' ? 'Ej. Electricidad Aruba S.A.' : 'e.g. Aruba Electric Co.'}
-                        autoComplete="organization"
-                        className="h-11"
-                        required
-                      />
-                      <p className="text-xs text-muted-foreground">
-                        {lang === 'es'
-                          ? 'Nombre visible para los clientes.'
-                          : 'This is the name customers will see.'}
-                      </p>
-                    </div>
-
                     <div className="grid grid-cols-2 gap-3">
                       <div className="space-y-2">
                         <Label htmlFor="legalFirstName" className="text-sm font-medium">
-                          {lang === 'es' ? 'Nombre legal *' : 'Legal first name *'}
+                          {lang === 'es' ? 'Nombre *' : 'First name *'}
                         </Label>
                         <Input
                           id="legalFirstName"
                           value={form.legalFirstName}
                           onChange={e => set('legalFirstName', e.target.value)}
-                          placeholder={lang === 'es' ? 'Ej. Juan' : 'e.g. John'}
                           autoComplete="given-name"
-                          className="h-11"
+                          className="h-12"
                           required
                         />
                       </div>
                       <div className="space-y-2">
                         <Label htmlFor="legalLastName" className="text-sm font-medium">
-                          {lang === 'es' ? 'Apellido legal *' : 'Legal last name *'}
+                          {lang === 'es' ? 'Apellido *' : 'Last name *'}
                         </Label>
                         <Input
                           id="legalLastName"
                           value={form.legalLastName}
                           onChange={e => set('legalLastName', e.target.value)}
-                          placeholder={lang === 'es' ? 'Ej. Pérez' : 'e.g. Smith'}
                           autoComplete="family-name"
-                          className="h-11"
+                          className="h-12"
                           required
                         />
                       </div>
                     </div>
-                    <p className="text-xs text-muted-foreground -mt-1">
-                      {lang === 'es'
-                        ? 'Nombre legal completo de la persona de contacto — se usa en facturas y reportes.'
-                        : 'Legal name of the contact person — used on invoices and reports.'}
-                    </p>
 
-                    {/* Standard mode: email and password */}
+                    <div className="space-y-2">
+                      <Label htmlFor="whatsapp" className="text-sm font-medium">
+                        {t('register.field.whatsapp')} *
+                      </Label>
+                      <Input
+                        id="whatsapp"
+                        type="tel"
+                        inputMode="tel"
+                        value={form.whatsapp}
+                        onChange={e => set('whatsapp', e.target.value)}
+                        placeholder="+297 5XX XXXX"
+                        autoComplete="tel"
+                        className="h-12"
+                        required
+                      />
+                      <p className="text-xs text-muted-foreground">
+                        {lang === 'es'
+                          ? 'Aquí te avisamos de los trabajos.'
+                          : 'This is where we tell you about jobs.'}
+                      </p>
+                    </div>
+
+                    {/* Standard mode: a login so they can see their jobs later */}
                     {!googleMode && (
                       <>
                         <div className="space-y-2">
@@ -455,18 +612,19 @@ export default function ProviderRegisterPage() {
                           <Input
                             id="email"
                             type="email"
+                            inputMode="email"
                             value={form.email}
                             onChange={e => set('email', e.target.value)}
                             placeholder="you@example.com"
                             autoComplete="email"
-                            className="h-11"
+                            className="h-12"
                             required
                           />
                         </div>
 
                         <div className="space-y-2">
                           <Label htmlFor="password" className="text-sm font-medium">
-                            {t('register.field.password')} *
+                            {lang === 'es' ? 'Elige una contraseña *' : 'Choose a password *'}
                           </Label>
                           <div className="relative">
                             <Input
@@ -474,83 +632,29 @@ export default function ProviderRegisterPage() {
                               type={showPassword ? 'text' : 'password'}
                               value={form.password}
                               onChange={e => set('password', e.target.value)}
-                              placeholder={lang === 'es' ? 'Mín. 8 caracteres' : 'Min. 8 characters'}
                               autoComplete="new-password"
-                              className="h-11 pr-10"
+                              className="h-12 pr-12"
                               required
                             />
                             <button
                               type="button"
                               onClick={() => setShowPassword(!showPassword)}
-                              className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground transition-colors"
-                              tabIndex={-1}
-                              aria-label={showPassword ? 'Hide password' : 'Show password'}
+                              className="absolute right-0 top-0 h-12 w-12 flex items-center justify-center text-muted-foreground hover:text-foreground transition-colors"
+                              aria-label={showPassword
+                                ? (lang === 'es' ? 'Ocultar contraseña' : 'Hide password')
+                                : (lang === 'es' ? 'Mostrar contraseña' : 'Show password')}
                             >
                               {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
                             </button>
                           </div>
-                        </div>
-
-                        <div className="space-y-2">
-                          <Label htmlFor="confirmPassword" className="text-sm font-medium">
-                            {t('register.field.confirmPassword')} *
-                          </Label>
-                          <Input
-                            id="confirmPassword"
-                            type="password"
-                            value={form.confirmPassword}
-                            onChange={e => set('confirmPassword', e.target.value)}
-                            placeholder={lang === 'es' ? 'Repite tu contraseña' : 'Repeat your password'}
-                            autoComplete="new-password"
-                            className="h-11"
-                            required
-                          />
+                          <p className="text-xs text-muted-foreground">
+                            {lang === 'es'
+                              ? 'Mínimo 8 caracteres. Con esto entras a ver tus trabajos.'
+                              : 'At least 8 characters. You use it to sign in and see your jobs.'}
+                          </p>
                         </div>
                       </>
                     )}
-
-                    <div className="space-y-2">
-                      <Label htmlFor="whatsapp" className="text-sm font-medium">
-                        {t('register.field.whatsapp')} *
-                      </Label>
-                      <Input
-                        id="whatsapp"
-                        type="tel"
-                        value={form.whatsapp}
-                        onChange={e => set('whatsapp', e.target.value)}
-                        placeholder="+297 5XX XXXX"
-                        autoComplete="tel"
-                        className="h-11"
-                        required
-                      />
-                      <p className="text-xs text-muted-foreground">
-                        {lang === 'es'
-                          ? 'Clientes y el equipo Hasi te contactarán aquí.'
-                          : 'Customers and the Hasi team will reach you here.'}
-                      </p>
-                    </div>
-
-                    <div className="space-y-2">
-                      <Label className="text-sm font-medium">
-                        {t('register.field.preferredLanguage')}
-                      </Label>
-                      <div className="flex gap-3">
-                        {(['en', 'es'] as const).map(l => (
-                          <button
-                            key={l}
-                            type="button"
-                            onClick={() => set('preferredLanguage', l)}
-                            className={`flex-1 py-3 px-4 rounded-md border-2 text-sm font-medium transition-all ${
-                              form.preferredLanguage === l
-                                ? 'border-primary bg-primary/5 text-primary'
-                                : 'border-border hover:border-primary/40'
-                            }`}
-                          >
-                            {l === 'en' ? '🇬🇧 English' : '🇪🇸 Español'}
-                          </button>
-                        ))}
-                      </div>
-                    </div>
                   </>
                 )}
 
@@ -558,32 +662,13 @@ export default function ProviderRegisterPage() {
                 {step === 2 && (
                   <>
                     <div className="space-y-2">
-                      <Label htmlFor="bio" className="text-sm font-medium">
-                        {t('register.field.bio')}
-                      </Label>
-                      <Textarea
-                        id="bio"
-                        value={form.bio}
-                        onChange={e => set('bio', e.target.value.slice(0, 400))}
-                        placeholder={lang === 'es'
-                          ? 'Ej. Electricista certificado con 10 años de experiencia en instalaciones residenciales y comerciales...'
-                          : 'e.g. Certified electrician with 10 years of experience in residential and commercial installations...'}
-                        className="resize-none"
-                        rows={3}
-                      />
-                      <p className="text-xs text-muted-foreground text-right">
-                        {form.bio.length}/400
-                      </p>
-                    </div>
-
-                    <div className="space-y-2">
                       <Label className="text-sm font-medium">
-                        {t('register.field.categories')} *
+                        {lang === 'es' ? '¿En qué trabajos eres bueno? *' : 'What work are you good at? *'}
                       </Label>
                       <p className="text-xs text-muted-foreground">
                         {lang === 'es'
-                          ? 'Selecciona todos los servicios que ofreces.'
-                          : 'Select all services you offer.'}
+                          ? 'Elige todo en lo que eres bueno. Solo recibes trabajos de lo que marques.'
+                          : 'Pick everything you are good at. You only get jobs in what you choose.'}
                       </p>
                       <div className="border rounded-md p-3 max-h-56 overflow-y-auto grid grid-cols-1 sm:grid-cols-2 gap-1">
                         {categories.map(cat => (
@@ -611,12 +696,12 @@ export default function ProviderRegisterPage() {
 
                     <div className="space-y-2">
                       <Label className="text-sm font-medium">
-                        {t('register.field.areas')} *
+                        {lang === 'es' ? '¿Dónde puedes trabajar? *' : 'Where can you work? *'}
                       </Label>
                       <p className="text-xs text-muted-foreground">
                         {lang === 'es'
-                          ? 'Selecciona las áreas donde prestas tus servicios.'
-                          : 'Select the areas where you provide your services.'}
+                          ? 'Marca todas las zonas a las que puedes llegar.'
+                          : 'Tick every area you can get to.'}
                       </p>
                       <div className="border rounded-md p-3 max-h-52 overflow-y-auto grid grid-cols-1 sm:grid-cols-2 gap-1">
                         {areas.map(area => (
@@ -642,70 +727,26 @@ export default function ProviderRegisterPage() {
                       )}
                     </div>
 
-                    <div className="space-y-2">
-                      <Label htmlFor="minimumCallout" className="text-sm font-medium">
-                        {t('register.field.minimumCallout')}
-                      </Label>
-                      <div className="relative">
-                        <span className="absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground text-sm font-medium">
-                          AWG
-                        </span>
-                        <Input
-                          id="minimumCallout"
-                          type="number"
-                          min="0"
-                          step="5"
-                          value={form.minimumCallout}
-                          onChange={e => set('minimumCallout', e.target.value)}
-                          placeholder="50"
-                          className="pl-14 h-11"
-                        />
-                      </div>
-                      <p className="text-xs text-muted-foreground">
-                        {t('register.field.minimumCallout.hint')}
-                      </p>
-                    </div>
-
-                    <div className="space-y-0 border rounded-md bg-muted/20 divide-y divide-border/60">
-                      <div className="flex items-center justify-between gap-4 px-4 py-4">
-                        <div className="space-y-0.5">
-                          <p className="text-sm font-medium">
-                            {t('register.field.quotesFromPhotos')}
-                          </p>
-                          <p className="text-xs text-muted-foreground">
-                            {lang === 'es'
-                              ? 'Puedes dar una cotización aproximada sin visitar el lugar'
-                              : 'You can give an estimate without visiting the site'}
-                          </p>
-                        </div>
-                        <Switch
-                          checked={form.quotesFromPhotos}
-                          onCheckedChange={v => set('quotesFromPhotos', v)}
-                        />
-                      </div>
-
-                      <div className="flex items-center justify-between gap-4 px-4 py-4">
-                        <div className="space-y-0.5">
-                          <p className="text-sm font-medium">
-                            {t('register.field.inspectionRequired')}
-                          </p>
-                          <p className="text-xs text-muted-foreground">
-                            {lang === 'es'
-                              ? 'Necesitas ver el trabajo antes de dar un precio definitivo'
-                              : 'You need to see the job before giving a final price'}
-                          </p>
-                        </div>
-                        <Switch
-                          checked={form.inspectionRequired}
-                          onCheckedChange={v => set('inspectionRequired', v)}
-                        />
-                      </div>
-                    </div>
                   </>
                 )}
 
-                {/* ── STEP 3: Review & Submit ──────────────────────────────── */}
-                {step === 3 && (
+                {/* ── STEP 3: How you work (screening questions) ──────────── */}
+                {step === 3 && currentQuestion && (
+                  <QuestionCard
+                    key={currentQuestion.id}
+                    question={currentQuestion}
+                    value={form.answers[currentQuestion.id]}
+                    lang={lang}
+                    invalid={missingQuestion === currentQuestion.id}
+                    position={currentIndex + 1}
+                    total={screeningQuestions.length}
+                    headingRef={questionHeadingRef}
+                    onChange={v => setAnswer(currentQuestion.id, v)}
+                  />
+                )}
+
+                {/* ── STEP 4: Review & Submit ──────────────────────────────── */}
+                {step === TOTAL_STEPS && (
                   <>
                     {/* Summary card */}
                     <div className="bg-muted/40 border border-border/60 rounded-lg p-4 space-y-2.5">
@@ -717,17 +758,9 @@ export default function ProviderRegisterPage() {
                           <>
                             <div className="flex gap-2 flex-wrap">
                               <dt className="text-muted-foreground min-w-32 shrink-0">
-                                {lang === 'es' ? 'Empresa:' : 'Company:'}
+                                {lang === 'es' ? 'Nombre:' : 'Name:'}
                               </dt>
-                              <dd className="font-medium">{form.companyName || '—'}</dd>
-                            </div>
-                            <div className="flex gap-2 flex-wrap">
-                              <dt className="text-muted-foreground min-w-32 shrink-0">
-                                {lang === 'es' ? 'Persona de contacto:' : 'Contact person:'}
-                              </dt>
-                              <dd className="font-medium">
-                                {[form.legalFirstName, form.legalLastName].filter(Boolean).join(' ') || '—'}
-                              </dd>
+                              <dd className="font-medium">{fullName || '—'}</dd>
                             </div>
                             <div className="flex gap-2 flex-wrap">
                               <dt className="text-muted-foreground min-w-32 shrink-0">
@@ -759,6 +792,18 @@ export default function ProviderRegisterPage() {
                           <dd>
                             {form.areasServed.length}{' '}
                             {lang === 'es' ? 'seleccionadas' : 'selected'}
+                          </dd>
+                        </div>
+                        <div className="flex gap-2 flex-wrap">
+                          <dt className="text-muted-foreground min-w-32 shrink-0">
+                            {lang === 'es' ? 'Disponibilidad:' : 'Availability:'}
+                          </dt>
+                          <dd>
+                            {(() => {
+                              const n = Array.isArray(form.answers.days) ? form.answers.days.length : 0;
+                              if (lang === 'es') return `${n} ${n === 1 ? 'día' : 'días'} por semana`;
+                              return `${n} ${n === 1 ? 'day' : 'days'} a week`;
+                            })()}
                           </dd>
                         </div>
                         {form.minimumCallout && (
@@ -850,7 +895,7 @@ export default function ProviderRegisterPage() {
 
                 {/* Error display */}
                 {error && (
-                  <div className="bg-destructive/10 text-destructive text-sm rounded-md px-4 py-3 border border-destructive/20">
+                  <div role="alert" className="bg-destructive/10 text-destructive text-sm rounded-md px-4 py-3 border border-destructive/20">
                     {error}
                   </div>
                 )}
@@ -863,6 +908,11 @@ export default function ProviderRegisterPage() {
                       variant="outline"
                       onClick={() => {
                         setError(null);
+                        setMissingQuestion(null);
+                        if (step === 3 && currentIndex > 0) {
+                          setQuestionIndex(currentIndex - 1);
+                          return;
+                        }
                         setStep(s => s - 1);
                         window.scrollTo({ top: 0, behavior: 'smooth' });
                       }}
@@ -872,7 +922,7 @@ export default function ProviderRegisterPage() {
                       {t('register.back')}
                     </Button>
                   )}
-                  {step < 3 ? (
+                  {step < TOTAL_STEPS ? (
                     <Button type="submit" className="gap-2 h-11 px-6">
                       {t('register.next')}
                       <ChevronRight className="h-4 w-4" />

@@ -13,6 +13,7 @@ import {
   DialogDescription,
 } from '@/components/ui/dialog';
 import { useAuth } from '@/contexts/auth-context';
+import { describeApplicationAnswers, parseApplicationAnswers } from '@/lib/provider-application';
 import { Loader2, User, CheckCircle, XCircle, AlertCircle, Clock, ChevronRight, Star, TrendingUp } from 'lucide-react';
 
 interface Provider {
@@ -40,6 +41,7 @@ interface Provider {
   servesAllAruba?: boolean;
   hasDirectApproved?: boolean;
   isHiddenFromDirectory?: boolean;
+  applicationAnswers?: string | null;
 }
 
 const STATUS_LABELS: Record<string, { label: string; color: string; icon: typeof Clock }> = {
@@ -477,6 +479,34 @@ export default function AdminProvidersPage() {
                       <p className="text-sm leading-relaxed">{selected.bio}</p>
                     </section>
                   )}
+
+                  {/* Screening answers from the application */}
+                  {(() => {
+                    const answers = parseApplicationAnswers(selected.applicationAnswers);
+                    if (!answers) return null;
+                    const rows = describeApplicationAnswers(answers);
+                    const notes = typeof answers.notes === 'string' ? answers.notes : null;
+                    if (rows.length === 0 && !notes) return null;
+                    return (
+                      <section>
+                        <h3 className="text-sm font-semibold text-muted-foreground uppercase tracking-wide mb-3">How they work</h3>
+                        <dl className="grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-2 text-sm">
+                          {rows.map(row => (
+                            <div key={row.id}>
+                              <dt className="text-muted-foreground">{row.label}</dt>
+                              <dd className="font-medium">{row.value}</dd>
+                            </div>
+                          ))}
+                        </dl>
+                        {notes && (
+                          <div className="mt-3 text-sm">
+                            <p className="text-muted-foreground">A recent job they did well</p>
+                            <p className="leading-relaxed whitespace-pre-wrap break-words">{notes}</p>
+                          </div>
+                        )}
+                      </section>
+                    );
+                  })()}
 
                   {/* Services & Areas */}
                   <section>

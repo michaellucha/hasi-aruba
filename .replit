@@ -29,6 +29,7 @@ defaultBucketID = "replit-objstore-21217d2b-5701-4d88-a70c-04e2a89f2e07"
 [userenv]
 
 [userenv.shared]
+APPLICATION_NOTIFY_EMAIL = "russmain2025@gmail.com"
 INDEXNOW_KEY = "aca4b7c982dd441ca78732015b8c6033"
 HOSTFULLY_AGENCY_UID = "c15fab25-16f5-4448-86dc-aa2183084939"
 HOSTFULLY_API_BASE_URL = "https://api.hostfully.com"
