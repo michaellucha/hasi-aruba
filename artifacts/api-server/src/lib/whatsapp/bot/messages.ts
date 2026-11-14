@@ -123,7 +123,7 @@ export const MESSAGES = {
   "intake.voice_limit": {
     en: "You have sent many voice messages today. Please type your message.",
     es: "Hoy ya mandaste muchos mensajes de voz. Por favor, escribe tu mensaje.",
-    pap: "Bo a manda hopi mensahe di bos awe. Por fabor, skirbi bo mensahe.",
+    pap: "Bo a manda hopi mensahe di vos awe. Por fabor, skirbi bo mensahe.",
   },
   "intake.ask_urgency": { en: "Is it urgent?", es: "¿Es urgente?" },
   "intake.btn_urgent": { en: "Yes, urgent", es: "Sí, urgente" },
@@ -152,7 +152,7 @@ export const MESSAGES = {
   "cust.link_confirm_reminder": {
     en: "Hasi Aruba · {requestNumber}\nReminder: is the job done? Please confirm it here:\n{link}",
     es: "Hasi Aruba · {requestNumber}\nRecordatorio: ¿el trabajo está hecho? Confírmalo aquí:\n{link}",
-    pap: "Hasi Aruba · {requestNumber}\nRecordatorio: e trabao ta cla? Confirm'e aki:\n{link}",
+    pap: "Hasi Aruba · {requestNumber}\nRecordatorio: e trabou ta cla? Confirm'e aki:\n{link}",
   },
   "cust.link_open": { en: "Here is your link:\n{link}", es: "Aquí está tu enlace:\n{link}", pap: "Aki ta bo link:\n{link}" },
 
