@@ -18,6 +18,7 @@ import { sendEmail, customerRequestConfirmation, completionConfirmationEmail, re
 import { logger } from "../lib/logger";
 import { triggerGeneralRelease, inviteMoreProviders } from "../lib/autoRelease";
 import { requestLinkCode } from "../lib/whatsapp/bot/contacts";
+import { whatsappEnabled } from "../lib/whatsapp/config";
 import { autoPublishResponse } from "../lib/autoPublish";
 import { notify, notifyCustomersByRequest, deactivateCustomerPushSubscriptions } from "../lib/notify";
 import { openJobConversation, postSystemMessage, ensureCustomerConversation, publishJobEvent } from "../lib/chatService";
@@ -447,7 +448,10 @@ router.get("/status/:token", async (req, res) => {
     requestId: request.id,
     // "Get updates on WhatsApp": opens Hasi's WhatsApp with a code that links this request to the
     // number that sends it (the number typed on the form is never trusted on its own).
-    whatsappLink: `https://wa.me/${String(hasiWhatsapp).replace(/\D/g, "")}?text=${encodeURIComponent(`Hasi: link ${request.requestNumber} ${requestLinkCode(request.id)}`)}`,
+    // Only once WhatsApp is connected and the real number is set in admin settings (not the placeholder).
+    ...(whatsappEnabled() && !["", "2975000000"].includes(String(hasiWhatsapp).replace(/\D/g, ""))
+      ? { whatsappLink: `https://wa.me/${String(hasiWhatsapp).replace(/\D/g, "")}?text=${encodeURIComponent(`Hasi: link ${request.requestNumber} ${requestLinkCode(request.id)}`)}` }
+      : {}),
     title: request.title,
     status: request.status,
     statusLabel: STATUS_LABELS[request.status]?.en ?? request.status,

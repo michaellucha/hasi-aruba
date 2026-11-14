@@ -56,7 +56,15 @@ describe("WhatsApp phase 3: quotes to the customer", () => {
     // with the code from her status page (what the "Get updates on WhatsApp" button sends).
     await ana.tap("menu:mine");
     expect(h.sent.some((s) => s.to === CUSTOMER_WA && /no open requests/.test(textOf(s.body)))).toBe(true);
-    const status = await request(app).get(`/api/requests/status/${res.body.statusUrl.split("/status/")[1]}`);
+    const statusPath = `/api/requests/status/${res.body.statusUrl.split("/status/")[1]}`;
+    // No link while the admin setting still has the placeholder number.
+    const prevNumber = (await pool.query("SELECT hasi_whatsapp_number FROM platform_settings WHERE id = 'singleton'")).rows[0]?.hasi_whatsapp_number;
+    await pool.query("UPDATE platform_settings SET hasi_whatsapp_number = '+2975000000' WHERE id = 'singleton'");
+    expect((await request(app).get(statusPath)).body.whatsappLink).toBeUndefined();
+    await pool.query("UPDATE platform_settings SET hasi_whatsapp_number = '+2975550999' WHERE id = 'singleton'");
+    const status = await request(app).get(statusPath);
+    await pool.query("UPDATE platform_settings SET hasi_whatsapp_number = $1 WHERE id = 'singleton'", [prevNumber ?? "+2975000000"]);
+    expect(String(status.body.whatsappLink)).toMatch(/^https:\/\/wa\.me\/2975550999\?text=/);
     const linkText = decodeURIComponent(String(status.body.whatsappLink).split("?text=")[1]);
     await ana.say(linkText.slice(0, -8) + "00000000");
     expect(textOf(ana.last())).toMatch(/doesn't match/);
