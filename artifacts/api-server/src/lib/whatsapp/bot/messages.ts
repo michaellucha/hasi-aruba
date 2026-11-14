@@ -4,6 +4,11 @@
  * keep keys stable so wording can change without touching the flows.
  * Limits: button title 20 chars, list row 24, list button 20, body 1024.
  */
+import {
+  CATEGORY_LIST_NAMES_PAP, MESSAGES_PAP, NEW_MESSAGES, PAP_MONTHS, PAP_WEEKDAYS,
+  TITLES_PAP as TITLES_PAP_COPY, TITLE_FALLBACK_PAP,
+} from "./messages.pap";
+
 export type Lang = "en" | "es" | "pap";
 
 export const LANGS: readonly Lang[] = ["pap", "en", "es"];
@@ -432,8 +437,8 @@ export const CATEGORY_LIST_NAMES: Record<string, { en: string; es: string; pap?:
 };
 
 /** A notification title in the person's language, without a trailing full stop (template-safe). */
-/** Papiamento notification titles, same keys as TITLES_ES (from Hasi Design). */
-export const TITLES_PAP: Record<string, string> = {};
+/** Papiamento notification titles, same keys as TITLES_ES (Hasi Design, messages.pap.ts). */
+export const TITLES_PAP: Record<string, string> = TITLES_PAP_COPY;
 
 export function titleFor(lang: Lang, title: string): string {
   let s = title;
@@ -441,7 +446,7 @@ export function titleFor(lang: Lang, title: string): string {
     const table = lang === "es" ? TITLES_ES : TITLES_PAP;
     const key = Object.keys(table).find((k) => k.toLowerCase() === title.trim().toLowerCase());
     // No translation yet for this title: a neutral title in their language instead of English.
-    s = key ? table[key] : lang === "es" ? "Novedad de Hasi" : "Notisia di Hasi";
+    s = key ? table[key] : lang === "es" ? "Novedad de Hasi" : TITLE_FALLBACK_PAP;
   }
   return s.replace(/[.\s]+$/, "");
 }
@@ -454,24 +459,24 @@ export function bodyFor(lang: Lang, body: string): string {
 /** Short category name for a list row or summary, in the person's language. */
 export function categoryShortName(lang: Lang, id: string, nameEn: string, nameEs: string): string {
   const short = CATEGORY_LIST_NAMES[id];
-  if (lang === "pap") return short?.pap ?? short?.en ?? nameEn;
+  if (lang === "pap") return CATEGORY_LIST_NAMES_PAP[id] ?? short?.pap ?? short?.en ?? nameEn;
   return short?.[lang] ?? (lang === "es" ? nameEs : nameEn);
 }
 
-/** Month names in Aruban Papiamento (Hasi Design / Michael to confirm). */
-const PAP_MONTHS = ["januari", "februari", "maart", "april", "mei", "juni", "juli", "augustus", "september", "october", "november", "december"];
 
 /**
  * A date (and time) in the person's language. Node has no Papiamento locale, so Papiamento is
- * built by hand: "14 november, 10:00" (day, month, 24-hour time; no weekday name).
+ * built by hand from Hasi Design's names: "dialuna 16 nov, 10:00" (weekday when asked, day, month, 24-hour time).
  */
 export function fmtDate(lang: Lang, d: Date, opts: Intl.DateTimeFormatOptions): string {
   if (lang !== "pap") return d.toLocaleString(lang === "es" ? "es-ES" : "en-US", opts);
   const parts = Object.fromEntries(new Intl.DateTimeFormat("en-US", {
-    timeZone: opts.timeZone, day: "numeric", month: "numeric", year: "numeric", hour: "2-digit", minute: "2-digit", hourCycle: "h23",
+    timeZone: opts.timeZone, weekday: "short", day: "numeric", month: "numeric", year: "numeric", hour: "2-digit", minute: "2-digit", hourCycle: "h23",
   }).formatToParts(d).map((p) => [p.type, p.value]));
+  const weekday = PAP_WEEKDAYS[["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"].indexOf(parts["weekday"] ?? "")] ?? "";
   const month = PAP_MONTHS[Number(parts["month"]) - 1] ?? "";
   let s = opts.month || opts.day ? `${Number(parts["day"])} ${opts.month === "long" ? month : month.slice(0, 3)}` : "";
+  if (opts.weekday && weekday) s = `${weekday} ${s}`.trim();
   if (opts.year) s += ` ${parts["year"]}`;
   if (opts.hour) s += `${s ? ", " : ""}${parts["hour"]}:${parts["minute"]}`;
   return s;
@@ -491,7 +496,9 @@ export type MessageKey = keyof typeof MESSAGES;
 
 export function t(lang: Lang, key: MessageKey, vars: Record<string, string | number> = {}): string {
   const entry = MESSAGES[key] as Entry;
-  let s = (lang === "pap" ? entry.pap : entry[lang]) ?? entry.en;
+  // Hasi Design's newest wording wins (messages.pap.ts); "media.unsupported" is their name for fallback.unsupported.
+  const fresh = NEW_MESSAGES[key === "fallback.unsupported" ? "media.unsupported" : key];
+  let s = (lang === "pap" ? MESSAGES_PAP[key] ?? fresh?.pap ?? entry.pap : fresh?.[lang] ?? entry[lang]) ?? entry.en;
   for (const [k, v] of Object.entries(vars)) s = s.split(`{${k}}`).join(String(v));
   return s;
 }
@@ -499,7 +506,7 @@ export function t(lang: Lang, key: MessageKey, vars: Record<string, string | num
 /** The language of the words in a first message, when it is clear. Papiamento is checked first. */
 export function guessLang(text: string): Lang | null {
   const s = text.toLowerCase();
-  if (/\b(bon dia|bon tardi|bon nochi|danki|mi tin|mi ta|mi ke|mi mester|kiko|unda|kon ta|por fabor|yuda|ta kore|kibra|kapot|bo por|no ta|ta traha|mi tin un)\b/.test(s)) return "pap";
+  if (/\b(bon dia|bon tardi|bon nochi|danki|kico|kiko|awa|mi tin|mi ta|mi ke|mi mester|kiko|unda|kon ta|por fabor|yuda|ta kore|kibra|kapot|bo por|no ta|ta traha|mi tin un)\b/.test(s)) return "pap";
   if (/\b(hola|buenos|buenas|necesito|ayuda|gracias|quiero|por favor|aire|plomero|electricista)\b/.test(s)) return "es";
   if (/\b(hi|hello|hey|need|help|please|thanks|good (morning|afternoon|evening))\b/.test(s)) return "en";
   return null;

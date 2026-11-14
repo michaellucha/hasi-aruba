@@ -18,6 +18,7 @@ import { handleChat } from "./chat";
 import { handleJobs } from "./jobs";
 import { handleStatementTap } from "../statements";
 import { asLang, guessLang, pick, t, type Lang } from "./messages";
+import { STATUS_LABELS_PAP } from "./messages.pap";
 
 const STATUS_LABELS: Record<string, { en: string; es: string; pap?: string }> = {
   received: { en: "received", es: "recibida" },
@@ -199,7 +200,7 @@ async function sendMyRequests(c: Contact): Promise<void> {
   }
   const base = await publicUrl();
   const lines = list.map((r) => {
-    const label = STATUS_LABELS[r.status] ? pick(c.language, STATUS_LABELS[r.status]) : r.status;
+    const label = STATUS_LABELS[r.status] ? pick(c.language, { ...STATUS_LABELS[r.status], pap: STATUS_LABELS_PAP[r.status] }) : r.status;
     return `• ${r.requestNumber} · ${r.title} · ${label}\n  ${base}/status/${r.statusToken}`;
   }).join("\n");
   await sendText(c.waId, t(c.language, "mine.list", { lines }));
@@ -221,7 +222,7 @@ async function askForPerson(c: Contact, text: string): Promise<void> {
   }).catch(() => {});
 }
 
-const HELP_WORDS = new Set(["help", "ayuda", "agent", "person", "persona", "human", "yudami"]);
+const HELP_WORDS = new Set(["help", "ayuda", "agent", "person", "persona", "human", "yudami", "yuda"]);
 const START_WORDS = new Set(["hasi", "start", "inicio", "hi", "hello", "hola", "bon dia", "bon tardi", "bon nochi", "hello?", "hola?", "hi?"]);
 const CANCEL_RE = /^(cancel|cancelar|stop|kanselá)\b/i;
 const THANKS_RE = /^(gracias|thanks|thank you|thx|danki|ok|okay|oki|perfect|perfecto|great|👍|🙏|🙂|😊)[.! ]*$/i;

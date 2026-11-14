@@ -31,7 +31,7 @@ async function toStep(p: ReturnType<typeof person>, step: "problem" | "area" | "
   await p.pick("area:area-001");
 }
 
-const ASK_PROBLEM = /What's the problem/;
+const ASK_PROBLEM = /What (is|'s) the problem/;
 
 describe("WhatsApp robustness (Hasi Check break scenarios)", () => {
   beforeAll(cleanup);
@@ -116,7 +116,7 @@ describe("WhatsApp robustness (Hasi Check break scenarios)", () => {
     h.sent = [];
     // No OpenAI and no media in the test: the voice message can't be turned into text.
     await p.send({ type: "audio", audio: { id: "voice-x", voice: true } });
-    expect(textOf(p.last())).toMatch(/couldn't understand that voice message/);
+    expect(textOf(p.last())).toBe(t("en", "intake.voice_failed"));
   });
 
   it("Papiamento: recognised from the words, and the problem starts the job", async () => {
@@ -158,7 +158,7 @@ describe("WhatsApp wording helpers", () => {
     expect(titleFor("es", "Completion Approved")).toBe("Trabajo confirmado"); // case-insensitive
     expect(titleFor("es", "New Hasi Direct Assignment")).not.toBe("New Hasi Direct Assignment"); // translated
     expect(titleFor("es", "Some brand-new title")).toBe("Novedad de Hasi"); // no translation yet
-    expect(titleFor("pap", "Some brand-new title")).toBe("Notisia di Hasi");
+    expect(titleFor("pap", "Some brand-new title")).toBe("Noticia di Hasi");
     expect(titleFor("en", "Visit reminder.")).toBe("Visit reminder"); // no trailing full stop
     expect(bodyFor("es", "Your visit is tomorrow")).toBe("");
     expect(bodyFor("pap", "Your visit is tomorrow")).toBe("");
@@ -171,5 +171,17 @@ describe("WhatsApp wording helpers", () => {
     expect(fmtDate("pap", new Date("2026-11-14T14:30:00Z"), { timeZone: "America/Aruba", day: "numeric", month: "long", hour: "numeric", minute: "2-digit" })).toBe("14 november, 10:30");
     expect(guessLang("Bon dia, mi airco ta kore awa")).toBe("pap");
     expect(guessLang("Hola, necesito ayuda")).toBe("es");
+  });
+
+  it("every message the bot still uses has Papiamento", async () => {
+    const { MESSAGES } = await import("../../lib/whatsapp/bot/messages.js");
+    const { MESSAGES_PAP, NEW_MESSAGES } = await import("../../lib/whatsapp/bot/messages.pap.js");
+    // Keys of the old long intake, no longer sent to customers (Hasi Design: no pap needed).
+    const retired = new Set(["intake.ask_ac_units", "intake.ac_more", "intake.ask_ac_units_number", "intake.ask_description",
+      "intake.description_short", "intake.ask_photos", "intake.added_to_description", "intake.btn_done", "intake.btn_skip",
+      "intake.ask_timing", "intake.timing_flexible", "intake.ask_inspection", "intake.btn_yes", "intake.btn_no", "intake.ask_name",
+      "intake.btn_use_name", "intake.ask_email", "intake.email_invalid", "intake.summary", "intake.btn_restart"]);
+    const missing = Object.keys(MESSAGES).filter((k) => !retired.has(k) && !MESSAGES_PAP[k] && !NEW_MESSAGES[k]?.pap);
+    expect(missing).toEqual([]);
   });
 });

@@ -178,7 +178,7 @@ describe("WhatsApp phase 5: booking and completion", () => {
     h.sent = [];
     await tom.say("Hi");
     // Customer flow, not the provider menu: with no jobs of his own, straight to "What's the problem?".
-    expect(textOf(tom.last())).toMatch(/What's the problem/);
+    expect(textOf(tom.last())).toMatch(/What (is|'s) the problem/);
     expect(buttonIds(tom.last())).not.toContain("prov:alerts_on");
     const r = await pool.query("SELECT provider_id FROM wa_contacts WHERE wa_id = $1", [TOM]);
     expect(r.rows[0].provider_id).toBeNull();
