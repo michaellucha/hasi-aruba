@@ -302,7 +302,7 @@ export const MESSAGES = {
  * Spanish for notification titles that are English-only today and reach WhatsApp as {title}
  * (update.generic, prov.update) or as template variables (hasi_update {{1}},
  * hasi_request_update {{2}}). Keyed by the exact English title in the API code.
- * Template variables: no emoji is required, no new lines, no full stop at the end.
+ * Template-safe: no new line, no full stop at the end. The code's lookup ignores case.
  */
 export const TITLES_ES: Record<string, string> = {
   "You've been selected! 🎉": "¡Te eligieron! 🎉",
@@ -325,6 +325,47 @@ export const TITLES_ES: Record<string, string> = {
   "Job details updated": "Detalles del trabajo actualizados",
   "Official quotation requested": "Piden una cotización oficial",
   "You have been added to a conversation": "Te agregaron a una conversación",
+  // Hasi Direct and other provider titles (added after Hasi Check's review of 2e5cd6c)
+  "New Hasi Direct Assignment": "Nueva asignación de Hasi Direct",
+  "Assignment Cancelled": "Asignación cancelada",
+  "Labour Price Increase Approved": "Aumento del precio de mano de obra aprobado",
+  "Labour Price Request Declined": "Solicitud de precio de mano de obra rechazada",
+  "Labour Price Request — Clarification Needed": "Precio de mano de obra: se necesita una aclaración",
+  "Completion Review Reopened": "Se reabrió la revisión del trabajo terminado",
+  "Changes Requested": "Cambios solicitados",
+  "Property Access Shared": "Te compartieron el acceso a la propiedad",
+  "📬 Direct booking request": "📬 Solicitud directa",
+  // Titles chosen at runtime (provider.ts on-call response, autoPublish.ts first response)
+  "A provider is available! 🔔": "¡Hay un proveedor disponible! 🔔",
+  "New provider response": "Nueva respuesta de un proveedor",
+  "New quote available": "Nueva cotización disponible",
+  "Inspection offer available": "Nueva oferta de inspección",
+};
+
+/**
+ * Short list-row titles per category (WhatsApp row title max 24). Keyed by service_categories.id.
+ * Use these as the row title and the full database name as the row description.
+ * A category not listed here (e.g. newly re-enabled by an admin): database name, cut to 24.
+ */
+export const CATEGORY_LIST_NAMES: Record<string, { en: string; es: string }> = {
+  "cat-000": { en: "General handyman", es: "Mantenimiento general" },
+  "cat-001": { en: "Plumbing", es: "Plomería" },
+  "cat-002": { en: "Electrical", es: "Electricidad" },
+  "cat-003": { en: "Air conditioning", es: "Aire acondicionado" },
+  "cat-012": { en: "Appliance repair", es: "Electrodomésticos" },
+  "cat-004": { en: "Painting", es: "Pintura" },
+  "cat-005": { en: "Tiling & flooring", es: "Azulejos y pisos" },
+  "cat-006": { en: "Carpentry", es: "Carpintería" },
+  "cat-007": { en: "Masonry & construction", es: "Albañilería y obra" },
+  "cat-015": { en: "Roofing & waterproofing", es: "Techos e impermeabilizar" },
+  "cat-008": { en: "Garden & landscaping", es: "Jardinería y paisajismo" },
+  "cat-009": { en: "Pool maintenance", es: "Piscinas" },
+  "cat-010": { en: "Cleaning", es: "Limpieza" },
+  "cat-016": { en: "Pest control", es: "Control de plagas" },
+  "cat-014": { en: "Security systems", es: "Sistemas de seguridad" },
+  "cat-011": { en: "Moving & hauling", es: "Mudanzas y transporte" },
+  "cat-013": { en: "Home electronics", es: "Electrónica del hogar" },
+  "cat-099": { en: "Other property work", es: "Otro mantenimiento" },
 };
 
 /** A notification title in the person's language, without a trailing full stop (template-safe). */

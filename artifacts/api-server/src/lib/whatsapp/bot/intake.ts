@@ -10,7 +10,7 @@ import { sendButtons, sendList, sendText, downloadMedia, type ListRow } from "..
 import { callApi, uploadRequestMedia } from "../internalApi";
 import type { WaInboundMessage } from "../frontDoor";
 import { saveState, type Contact, type BotState } from "./contacts";
-import { t, type Lang } from "./messages";
+import { CATEGORY_LIST_NAMES, t, type Lang } from "./messages";
 
 const AC_CATEGORY_ID = "cat-003"; // same rule as POST /api/requests
 const PAGE = 9; // 9 choices + "More…" fits WhatsApp's 10-row list
@@ -46,7 +46,12 @@ async function categories(lang: Lang): Promise<ListRow[]> {
   const rows = await db.select().from(serviceCategoriesTable)
     .where(eq(serviceCategoriesTable.isActive, true))
     .orderBy(asc(serviceCategoriesTable.sortOrder), asc(serviceCategoriesTable.name));
-  return rows.map((r) => ({ id: `cat:${r.id}`, title: lang === "es" ? r.nameEs : r.name }));
+  // Short list names from Hasi Design (≤24 characters); the full name goes underneath when different.
+  return rows.map((r) => {
+    const full = lang === "es" ? r.nameEs : r.name;
+    const short = CATEGORY_LIST_NAMES[r.id]?.[lang] ?? full;
+    return { id: `cat:${r.id}`, title: short, ...(short !== full ? { description: full } : {}) };
+  });
 }
 
 async function areas(lang: Lang): Promise<ListRow[]> {

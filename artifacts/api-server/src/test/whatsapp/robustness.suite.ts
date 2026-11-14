@@ -162,7 +162,8 @@ describe("WhatsApp wording helpers", () => {
   it("Spanish contacts never get an English title or body", async () => {
     const { titleFor, bodyFor, tidy } = await import("../../lib/whatsapp/bot/messages.js");
     expect(titleFor("es", "Completion Approved")).toBe("Trabajo confirmado"); // case-insensitive
-    expect(titleFor("es", "New Hasi Direct Assignment")).toBe("Novedad de Hasi"); // not yet translated
+    expect(titleFor("es", "New Hasi Direct Assignment")).not.toBe("New Hasi Direct Assignment"); // translated
+    expect(titleFor("es", "Some brand-new title")).toBe("Novedad de Hasi"); // no translation yet
     expect(titleFor("en", "Visit reminder.")).toBe("Visit reminder"); // no trailing full stop
     expect(bodyFor("es", "Your visit is tomorrow")).toBe("");
     expect(bodyFor("en", "Your visit is tomorrow")).toBe("Your visit is tomorrow");
