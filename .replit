@@ -38,3 +38,4 @@ HOSTFULLY_PROPERTIES_PATH = "/api/v3.3/properties"
 
 [userenv.production]
 GOOGLE_REDIRECT_URI = "https://hasiaruba.com/api/auth/google/callback"
+HASI_PUBLIC_URL = "https://hasiaruba.com"

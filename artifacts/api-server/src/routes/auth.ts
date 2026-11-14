@@ -197,29 +197,33 @@ async function exchangeGoogleCode(
       }),
     });
     if (!tokenRes.ok) {
-      logger.warn({ status: tokenRes.status }, "Google token exchange failed");
+      const errBody = await tokenRes.text().catch(() => "");
+  logger.warn({ status: tokenRes.status, body: errBody.slice(0, 300) }, "Google token exchange failed");
       return null;
     }
     const tokenData = (await tokenRes.json()) as { id_token?: string };
-    if (!tokenData.id_token) return null;
+    if (!tokenData.id_token) { logger.warn("Google token response missing id_token"); return null; }
 
-    // Verify via Google's tokeninfo endpoint
-    const infoRes = await fetch(
-      `https://oauth2.googleapis.com/oauth2/v3/tokeninfo?id_token=${tokenData.id_token}`
-    );
-    if (!infoRes.ok) return null;
-    const info = (await infoRes.json()) as {
-      aud?: string;
-      sub?: string;
-      email?: string;
-      name?: string;
-      email_verified?: string | boolean;
-    };
-    if (info.aud !== clientId) {
+    // The ID token came directly from Google's token endpoint over HTTPS,
+  // so decoding its payload locally is safe (no extra network call).
+  const parts = String(tokenData.id_token).split('.');
+  if (parts.length < 2 || !parts[1]) {
+    logger.warn('Google id_token missing payload segment');
+    return null;
+  }
+  let info: { aud?: string; sub?: string; email?: string; name?: string; email_verified?: string | boolean } | null = null;
+  try {
+    info = JSON.parse(Buffer.from(parts[1], 'base64url').toString('utf8'));
+  } catch (err) {
+    logger.warn({ err: String(err) }, 'Google id_token payload decode failed');
+    return null;
+  }
+  if (!info) { logger.warn('Google id_token payload empty'); return null; }
+  if (info.aud !== clientId) {
       logger.warn({ aud: info.aud, expected: clientId }, "Google ID token audience mismatch");
       return null;
     }
-    if (!info.sub || !info.email) return null;
+    if (!info.sub || !info.email) { logger.warn({ hasSub: !!info.sub, hasEmail: !!info.email }, "Google tokeninfo missing sub or email"); return null; }
     return {
       sub: info.sub,
       email: info.email,
