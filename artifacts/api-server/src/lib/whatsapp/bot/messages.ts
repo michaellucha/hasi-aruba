@@ -151,6 +151,44 @@ export const MESSAGES = {
   "prov.declined": { en: "Thanks, noted. We won't send this job again.", es: "Gracias, anotado. No te enviaremos este trabajo de nuevo." },
   "prov.update": { en: "Hasi Aruba · {title}\n{body}{link}", es: "Hasi Aruba · {title}\n{body}{link}" },
 
+  // ── Quotes for the customer ─────────────────────────────────────────────────
+  "quotes.ready": {
+    en: "Hasi Aruba · {requestNumber} 🎉\nYou have {count} option(s). Providers stay anonymous until you choose. Tap to compare.",
+    es: "Hasi Aruba · {requestNumber} 🎉\nTienes {count} opción(es). Los proveedores son anónimos hasta que elijas. Toca para comparar.",
+  },
+  "quotes.button": { en: "See options", es: "Ver opciones" },
+  "quotes.none": { en: "No options to choose from yet for {requestNumber}. We'll message you as soon as one arrives.", es: "Aún no hay opciones para {requestNumber}. Te escribiremos en cuanto llegue una." },
+  "quotes.row_quote": { en: "AWG {price}", es: "AWG {price}" },
+  "quotes.row_inspection": { en: "Inspection {fee}", es: "Inspección {fee}" },
+  "quotes.free": { en: "free", es: "gratis" },
+  "quotes.row_desc": { en: "Start: {when} · {rating} · {jobs} jobs done", es: "Inicio: {when} · {rating} · {jobs} trabajos" },
+  "quotes.no_rating": { en: "new on Hasi", es: "nuevo en Hasi" },
+  "quotes.detail_quote": {
+    en: "{provider} · {badges}\nTotal AWG {price}\n{lines}\nStart: {when}{duration}\n{included}{notes}{rating}",
+    es: "{provider} · {badges}\nTotal AWG {price}\n{lines}\nInicio: {when}{duration}\n{included}{notes}{rating}",
+  },
+  "quotes.detail_inspection": {
+    en: "{provider} · {badges}\nWants to see the job first: inspection {fee}.\n{notes}{rating}\nAfter the visit you get a final price and decide then.",
+    es: "{provider} · {badges}\nQuiere ver el trabajo primero: inspección {fee}.\n{notes}{rating}\nDespués de la visita recibes un precio final y decides.",
+  },
+  "quotes.btn_choose": { en: "Choose this one", es: "Elegir esta" },
+  "quotes.btn_accept_inspection": { en: "Book inspection", es: "Agendar inspección" },
+  "quotes.btn_others": { en: "Other options", es: "Otras opciones" },
+  "quotes.confirm": { en: "Choose {provider} for {what}? The other providers will be told politely.", es: "¿Elegir a {provider} por {what}? Avisaremos amablemente a los demás." },
+  "quotes.btn_yes": { en: "Yes, choose", es: "Sí, elegir" },
+  "quotes.btn_back": { en: "Back", es: "Atrás" },
+  "quotes.chosen": {
+    en: "✅ Done! You chose {provider} for {requestNumber}.\nThey'll contact you to plan the visit. You can message them right here through Hasi.",
+    es: "✅ ¡Listo! Elegiste a {provider} para {requestNumber}.\nTe contactarán para planear la visita. Puedes escribirles aquí mismo a través de Hasi.",
+  },
+  "quotes.inspection_booked": {
+    en: "✅ Inspection booked with {provider} for {requestNumber}. They'll contact you to set a time.",
+    es: "✅ Inspección agendada con {provider} para {requestNumber}. Te contactarán para fijar la hora.",
+  },
+  "quotes.already_chosen": { en: "A provider was already chosen for {requestNumber}.", es: "Ya se eligió un proveedor para {requestNumber}." },
+  "quotes.failed": { en: "Sorry, that didn't work ({reason}). You can also choose on the website: {link}", es: "Lo siento, no funcionó ({reason}). También puedes elegir en la web: {link}" },
+  "update.generic": { en: "Hasi Aruba · {requestNumber}\n{title}\n{body}\n{link}", es: "Hasi Aruba · {requestNumber}\n{title}\n{body}\n{link}" },
+
   // ── My requests / help / fallbacks ──────────────────────────────────────────
   "mine.none": { en: "You have no open requests with this number yet.", es: "Aún no tienes solicitudes abiertas con este número." },
   "mine.list": { en: "Your requests:\n{lines}", es: "Tus solicitudes:\n{lines}" },

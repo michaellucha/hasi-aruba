@@ -213,6 +213,12 @@ export async function notifyCustomersByRequest(
 
     const linkPath = `/status/${request.statusToken}`;
 
+    // Mirror to WhatsApp for customers who wrote to the WhatsApp number themselves
+    // (no-op when WhatsApp is not configured). Fire-and-forget, like the push fan-out below.
+    import("./whatsapp/customerNotify")
+      .then((m) => m.mirrorCustomerNotification(requestId, opts))
+      .catch((err) => logger.warn({ err, eventKey: opts.eventKey }, "WhatsApp mirror of customer notification failed"));
+
     if (!VAPID_PUBLIC || !VAPID_PRIVATE) return;
 
     const subs = await db

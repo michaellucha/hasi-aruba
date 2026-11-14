@@ -12,6 +12,7 @@ import { messageText, replyId, type WaInboundMessage, type WaPayload } from "../
 import { customerRequestsFor, saveState, setLanguage, touchInbound, type Contact, type BotState } from "./contacts";
 import { handleIntake, startIntake } from "./intake";
 import { handleProvider, sendProviderMenu } from "./provider";
+import { handleQuoteTap } from "./quotes";
 import { guessLang, t, type Lang } from "./messages";
 
 const STATUS_LABELS: Record<string, { en: string; es: string }> = {
@@ -185,6 +186,9 @@ async function dispatch(c: Contact, m: WaInboundMessage): Promise<void> {
 
   // Providers: alerts, open jobs, quotes, inspections, declines.
   if (c.providerId && flow !== "intake" && (await handleProvider({ contact: c, lang: c.language, text, rid }))) return;
+
+  // Customers: compare and choose quotes (cq:/cs:/cy: buttons and list rows).
+  if (/^(cq|cs|cy):/.test(rid) && (await handleQuoteTap(c, rid))) return;
 
   if (rid === "menu:new") return startIntake(c);
   if (rid === "menu:mine") return sendMyRequests(c);
