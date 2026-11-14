@@ -4,9 +4,27 @@
  * keep keys stable so wording can change without touching the flows.
  * Limits: button title 20 chars, list row 24, list button 20, body 1024.
  */
-export type Lang = "en" | "es";
+export type Lang = "en" | "es" | "pap";
 
-type Entry = { en: string; es: string };
+export const LANGS: readonly Lang[] = ["pap", "en", "es"];
+
+/** Stored language (wa_contacts.language) → Lang; anything unknown is English. */
+export function asLang(v: unknown): Lang {
+  return v === "es" || v === "pap" ? v : "en";
+}
+
+/** The language the website and emails use: they have English and Spanish only. */
+export function siteLang(lang: Lang): "en" | "es" {
+  return lang === "es" ? "es" : "en";
+}
+
+/** A short inline word in the person's language (Papiamento falls back to English when missing). */
+export function pick(lang: Lang, words: { en: string; es: string; pap?: string }): string {
+  return lang === "pap" ? (words.pap ?? words.en) : words[lang];
+}
+
+/** Papiamento wording comes from Hasi Design (copy/messages.pap.ts); until a key has it, English. */
+type Entry = { en: string; es: string; pap?: string };
 
 export const MESSAGES = {
   // ── Language & menu ─────────────────────────────────────────────────────────
@@ -14,8 +32,9 @@ export const MESSAGES = {
     en: "Hasi Aruba 🔧 is Sync Technologies' home-repair service. Tell us what needs fixing, local pros send you prices, and you choose.\n\nWhich language do you prefer? · ¿Qué idioma prefieres?",
     es: "Hasi Aruba 🔧 es el servicio de reparaciones del hogar de Sync Technologies. Cuéntanos qué hay que arreglar, profesionales locales te envían precios y tú eliges.\n\n¿Qué idioma prefieres? · Which language do you prefer?",
   },
-  "lang.btn_en": { en: "English", es: "English" },
-  "lang.btn_es": { en: "Español", es: "Español" },
+  "lang.btn_en": { en: "English", es: "English", pap: "English" },
+  "lang.btn_es": { en: "Español", es: "Español", pap: "Español" },
+  "lang.btn_pap": { en: "Papiamento", es: "Papiamento", pap: "Papiamento" },
   "menu.body": {
     en: "Hasi Aruba 🔧\nWe find trusted local providers for your repair, put their prices side by side and keep everything in this chat.\n\nWhat would you like to do?",
     es: "Hasi Aruba 🔧\nBuscamos proveedores locales de confianza para tu reparación, comparamos sus precios y todo queda en este chat.\n\n¿Qué te gustaría hacer?",
@@ -78,6 +97,46 @@ export const MESSAGES = {
     en: "Sorry, your request didn't go through. Nothing is lost: tap *Send request* to try again, or type *help*.",
     es: "Lo siento, tu solicitud no se envió. No se perdió nada: toca *Enviar solicitud* para intentarlo de nuevo o escribe *ayuda*.",
   },
+  // Simple flow (Nov 2026): problem → area → urgent? → send. Drafts; Hasi Design finalises.
+  "intake.ask_problem": {
+    en: "Hasi Aruba 🔧\nWhat's the problem?\nType it, send a photo, or send a voice message 🎤",
+    es: "Hasi Aruba 🔧\n¿Cuál es el problema?\nEscríbelo, manda una foto o un mensaje de voz 🎤",
+  },
+  "intake.ask_problem_after_photo": {
+    en: "Photo received ✓\nNow tell us in a few words what's wrong, or send a voice message 🎤",
+    es: "Foto recibida ✓\nAhora dinos en pocas palabras qué pasa, o manda un mensaje de voz 🎤",
+  },
+  "intake.photo_ok": { en: "Photo received ✓", es: "Foto recibida ✓" },
+  "intake.voice_failed": {
+    en: "Sorry, I couldn't understand that voice message. Please try again, or type it.",
+    es: "Lo siento, no entendí ese mensaje de voz. Inténtalo otra vez o escríbelo.",
+  },
+  "intake.voice_too_long": {
+    en: "That voice message is too long. Please keep it under 2 minutes.",
+    es: "Ese mensaje de voz es muy largo. Que dure menos de 2 minutos, por favor.",
+  },
+  "intake.ask_urgency": { en: "Is it urgent?", es: "¿Es urgente?" },
+  "intake.btn_urgent": { en: "Yes, urgent", es: "Sí, urgente" },
+  "intake.btn_not_urgent": { en: "No, this week", es: "No, esta semana" },
+  "intake.summary_simple": {
+    en: "Please check:\n\n🔧 {category}\n📍 {area}\n⏱ {timing}\n📝 {description}\n{photos}\nBy sending, you agree to Hasi's terms: {termsUrl}",
+    es: "Revisa, por favor:\n\n🔧 {category}\n📍 {area}\n⏱ {timing}\n📝 {description}\n{photos}\nAl enviar, aceptas los términos de Hasi: {termsUrl}",
+  },
+  "intake.summary_photos": { en: "📷 Photos: {count}", es: "📷 Fotos: {count}" },
+  "intake.btn_change": { en: "Change something", es: "Cambiar algo" },
+  "intake.ask_change": { en: "What do you want to change?", es: "¿Qué quieres cambiar?" },
+  "intake.btn_change_problem": { en: "The problem", es: "El problema" },
+  "intake.btn_change_area": { en: "The place", es: "El lugar" },
+  "intake.btn_change_type": { en: "Type of work", es: "Tipo de trabajo" },
+  // Short words that used to be inline in the code (moved here so they get Papiamento too).
+  "word.provider": { en: "provider", es: "proveedor" },
+  "word.deducted": { en: " (deducted)", es: " (se descuenta)" },
+  "quotes.badge_id": { en: "ID verified", es: "ID verificada" },
+  "quotes.badge_business": { en: "registered business", es: "empresa registrada" },
+  "quotes.jobs_done": { en: "{count} jobs done", es: "{count} trabajos hechos" },
+  "prov.section_jobs": { en: "Your jobs", es: "Tus trabajos" },
+  "prov.section_quote": { en: "To quote", es: "Para cotizar" },
+  "intake.customer_fallback_name": { en: "WhatsApp customer", es: "Cliente de WhatsApp" },
   "intake.cancelled": { en: "No problem, nothing was sent. Type *menu* whenever you're ready.", es: "Sin problema, no se envió nada. Escribe *menú* cuando quieras." },
 
   // ── Providers ───────────────────────────────────────────────────────────────
@@ -297,8 +356,8 @@ export const MESSAGES = {
     es: "Perdón, no entendí. Toca uno de los botones o escribe *menú* para empezar de nuevo.",
   },
   "fallback.unsupported": {
-    en: "Sorry, I can only read text, photos and videos here. Voice messages and stickers can't be read. Please type it.",
-    es: "Lo siento, aquí solo puedo leer texto, fotos y videos. Los mensajes de voz y stickers no se pueden leer. Escríbelo, por favor.",
+    en: "Sorry, I can't read that here. Please type your message, or send a photo or a voice message.",
+    es: "Lo siento, eso no lo puedo leer aquí. Escribe tu mensaje, o manda una foto o un mensaje de voz.",
   },
 } satisfies Record<string, Entry>;
 
@@ -351,7 +410,7 @@ export const TITLES_ES: Record<string, string> = {
  * Use these as the row title and the full database name as the row description.
  * A category not listed here (e.g. newly re-enabled by an admin): database name, cut to 24.
  */
-export const CATEGORY_LIST_NAMES: Record<string, { en: string; es: string }> = {
+export const CATEGORY_LIST_NAMES: Record<string, { en: string; es: string; pap?: string }> = {
   "cat-000": { en: "General handyman", es: "Mantenimiento general" },
   "cat-001": { en: "Plumbing", es: "Plomería" },
   "cat-002": { en: "Electrical", es: "Electricidad" },
@@ -373,19 +432,54 @@ export const CATEGORY_LIST_NAMES: Record<string, { en: string; es: string }> = {
 };
 
 /** A notification title in the person's language, without a trailing full stop (template-safe). */
+/** Papiamento notification titles, same keys as TITLES_ES (from Hasi Design). */
+export const TITLES_PAP: Record<string, string> = {};
+
 export function titleFor(lang: Lang, title: string): string {
   let s = title;
-  if (lang === "es") {
-    const key = Object.keys(TITLES_ES).find((k) => k.toLowerCase() === title.trim().toLowerCase());
-    // No Spanish yet for this title: a neutral Spanish title instead of English.
-    s = key ? TITLES_ES[key] : "Novedad de Hasi";
+  if (lang === "es" || lang === "pap") {
+    const table = lang === "es" ? TITLES_ES : TITLES_PAP;
+    const key = Object.keys(table).find((k) => k.toLowerCase() === title.trim().toLowerCase());
+    // No translation yet for this title: a neutral title in their language instead of English.
+    s = key ? table[key] : lang === "es" ? "Novedad de Hasi" : "Notisia di Hasi";
   }
   return s.replace(/[.\s]+$/, "");
 }
 
-/** Notification bodies are English-only in the API: Spanish contacts get title and link only. */
+/** Notification bodies are English-only in the API: Spanish and Papiamento contacts get title and link only. */
 export function bodyFor(lang: Lang, body: string): string {
-  return lang === "es" ? "" : body;
+  return lang === "en" ? body : "";
+}
+
+/** Short category name for a list row or summary, in the person's language. */
+export function categoryShortName(lang: Lang, id: string, nameEn: string, nameEs: string): string {
+  const short = CATEGORY_LIST_NAMES[id];
+  if (lang === "pap") return short?.pap ?? short?.en ?? nameEn;
+  return short?.[lang] ?? (lang === "es" ? nameEs : nameEn);
+}
+
+/** Month names in Aruban Papiamento (Hasi Design / Michael to confirm). */
+const PAP_MONTHS = ["januari", "februari", "maart", "april", "mei", "juni", "juli", "augustus", "september", "october", "november", "december"];
+
+/**
+ * A date (and time) in the person's language. Node has no Papiamento locale, so Papiamento is
+ * built by hand: "14 november, 10:00" (day, month, 24-hour time; no weekday name).
+ */
+export function fmtDate(lang: Lang, d: Date, opts: Intl.DateTimeFormatOptions): string {
+  if (lang !== "pap") return d.toLocaleString(lang === "es" ? "es-ES" : "en-US", opts);
+  const parts = Object.fromEntries(new Intl.DateTimeFormat("en-US", {
+    timeZone: opts.timeZone, day: "numeric", month: "numeric", year: "numeric", hour: "2-digit", minute: "2-digit", hourCycle: "h23",
+  }).formatToParts(d).map((p) => [p.type, p.value]));
+  const month = PAP_MONTHS[Number(parts["month"]) - 1] ?? "";
+  let s = opts.month || opts.day ? `${Number(parts["day"])} ${opts.month === "long" ? month : month.slice(0, 3)}` : "";
+  if (opts.year) s += ` ${parts["year"]}`;
+  if (opts.hour) s += `${s ? ", " : ""}${parts["hour"]}:${parts["minute"]}`;
+  return s;
+}
+
+/** Database names (categories, areas): Spanish column for Spanish, English otherwise. */
+export function dbName(lang: Lang, nameEn: string | null | undefined, nameEs: string | null | undefined): string {
+  return (lang === "es" ? nameEs : nameEn) ?? nameEn ?? "";
 }
 
 /** Remove the empty lines left by an empty placeholder. */
@@ -397,14 +491,15 @@ export type MessageKey = keyof typeof MESSAGES;
 
 export function t(lang: Lang, key: MessageKey, vars: Record<string, string | number> = {}): string {
   const entry = MESSAGES[key] as Entry;
-  let s = entry[lang] ?? entry.en;
+  let s = (lang === "pap" ? entry.pap : entry[lang]) ?? entry.en;
   for (const [k, v] of Object.entries(vars)) s = s.split(`{${k}}`).join(String(v));
   return s;
 }
 
-/** Spanish when the person writes Spanish words in their first message. */
+/** The language of the words in a first message, when it is clear. Papiamento is checked first. */
 export function guessLang(text: string): Lang | null {
   const s = text.toLowerCase();
+  if (/\b(bon dia|bon tardi|bon nochi|danki|mi tin|mi ta|mi ke|mi mester|kiko|unda|kon ta|por fabor|yuda|ta kore|kibra|kapot|bo por|no ta|ta traha|mi tin un)\b/.test(s)) return "pap";
   if (/\b(hola|buenos|buenas|necesito|ayuda|gracias|quiero|por favor|aire|plomero|electricista)\b/.test(s)) return "es";
   if (/\b(hi|hello|hey|need|help|please|thanks|good (morning|afternoon|evening))\b/.test(s)) return "en";
   return null;

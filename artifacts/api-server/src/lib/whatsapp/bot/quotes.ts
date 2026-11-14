@@ -38,7 +38,7 @@ const choosable = (o: Option) => o.responseType === "quote" || o.responseType ==
 
 function feeLabel(lang: Lang, o: Option): string {
   if (o.inspectionType === "free" || !o.inspectionFee) return t(lang, "quotes.free");
-  return `AWG ${money(Number(o.inspectionFee))}${o.inspectionType === "deducted" ? (lang === "es" ? " (se descuenta)" : " (deducted)") : ""}`;
+  return `AWG ${money(Number(o.inspectionFee))}${o.inspectionType === "deducted" ? t(lang, "word.deducted") : ""}`;
 }
 
 function ratingLabel(lang: Lang, o: Option): string {
@@ -47,11 +47,11 @@ function ratingLabel(lang: Lang, o: Option): string {
 
 function badges(lang: Lang, o: Option): string {
   const b: string[] = [];
-  if (o.badges["identityVerified"]) b.push(lang === "es" ? "ID verificada" : "ID verified");
-  if (o.badges["businessRegVerified"]) b.push(lang === "es" ? "empresa registrada" : "registered business");
+  if (o.badges["identityVerified"]) b.push(t(lang, "quotes.badge_id"));
+  if (o.badges["businessRegVerified"]) b.push(t(lang, "quotes.badge_business"));
   if (o.badges["hasiPreferred"]) b.push("Hasi Preferred");
   // No verification badges: show the track record (the rating line already says "new on Hasi").
-  return b.length ? b.join(" · ") : `${o.completedJobs} ${lang === "es" ? "trabajos hechos" : "jobs done"}`;
+  return b.length ? b.join(" · ") : t(lang, "quotes.jobs_done", { count: o.completedJobs });
 }
 
 /** Send the list of options for one request (or say there are none yet). */

@@ -1,4 +1,5 @@
 import { Router } from "express";
+import { isInternalCall } from "../lib/whatsapp/internalApi";
 import { db, customerRequestsTable, requestStatusHistoryTable, requestSequenceTable, requestProviderInvitesTable, providerResponsesTable, providerProfilesTable, jobsTable, jobOriginRecordsTable, completionConfirmationsTable, reviewsTable, platformSettingsTable, requestMediaTable, mediaUploadTokensTable, providerFeeEntriesTable, requestOpportunityEventsTable, providerServicesTable, providerAreasTable, providerAccountsTable, serviceCategoriesTable, arubaAreasTable, providerAgreementsTable, antiBypassResponsesTable, circumventionFlagsTable, customerPushSubscriptionsTable, jobConversationParticipantsTable, jobConversationsTable, onCallResponsesTable } from "@workspace/db";
 import { eq, and, sql, avg, count, or, isNull } from "drizzle-orm";
 import { ObjectStorageService, ObjectNotFoundError } from "../lib/objectStorage";
@@ -82,7 +83,11 @@ router.post("/", async (req, res) => {
     acDetails?: string;
   };
 
-  if (!body.fullName || !body.email || !body.whatsapp || !body.categoryId || !body.areaId || !body.title || !body.description) {
+  // WhatsApp customers (the bot, recognised by its start-up key) get their updates on WhatsApp and
+  // are not asked for an email; the website still requires one.
+  const fromWhatsappBot = isInternalCall(req.header("x-hasi-internal"));
+  if (!body.email && fromWhatsappBot) body.email = "";
+  if (!body.fullName || (!body.email && !fromWhatsappBot) || !body.whatsapp || !body.categoryId || !body.areaId || !body.title || !body.description) {
     res.status(400).json({ error: "Missing required fields" });
     return;
   }
@@ -114,7 +119,7 @@ router.post("/", async (req, res) => {
     preferredLanguage: lang,
     fullName: body.fullName,
     whatsapp: body.whatsapp,
-    email: body.email.toLowerCase(),
+    email: (body.email ?? "").trim().toLowerCase(),
     categoryId: body.categoryId,
     subcategoryId: body.subcategoryId,
     areaId: body.areaId,
@@ -213,7 +218,7 @@ router.post("/", async (req, res) => {
   const onCallComparisonUrl = onCallComparisonToken ? `${publicUrl}/comparison/${onCallComparisonToken}` : null;
   const emailHtml = customerRequestConfirmation(lang, requestNumber, statusUrl, hasiWhatsapp, onCallComparisonUrl ?? undefined);
   await sendEmail({ to: body.email, subject: lang === "es" ? `Solicitud recibida — ${requestNumber}` : `Request received — ${requestNumber}`, html: emailHtml });
-  await logAudit({ actor: body.email, action: "submit_request", entityType: "request", entityId: requestId, description: `Customer submitted request ${requestNumber}` });
+  await logAudit({ actor: body.email || "whatsapp", action: "submit_request", entityType: "request", entityId: requestId, description: `Customer submitted request ${requestNumber}` });
 
   // Create the Customer↔HASI conversation thread immediately so customers can
   // communicate with HASI from the moment their request is submitted.
@@ -294,7 +299,8 @@ router.post("/find", async (req, res) => {
 
   // Always respond generically — never reveal whether a request/email exists
   try {
-    if (email && requestNumber) {
+    // A blank email never matches (WhatsApp requests are stored without one).
+    if (email?.trim() && requestNumber) {
       // Exact lookup: email + request number provided
       const [request] = await db
         .select()
@@ -325,7 +331,7 @@ router.post("/find", async (req, res) => {
           description: `Customer requested tracking link recovery for ${request.requestNumber}`,
         });
       }
-    } else if (email) {
+    } else if (email?.trim()) {
       // Email-only lookup: send tracking links for all non-cancelled requests (cap at 5)
       const requests = await db
         .select()
@@ -1044,7 +1050,7 @@ router.post("/comparison/:token/select", async (req, res) => {
           id: generateId(),
           requestId: request.id,
           requestNumber: request.requestNumber,
-          customerReference: request.email,
+          customerReference: request.email || request.whatsapp,
           providerId: response.providerId,
           invitationDate: quoteInvite?.sentAt ?? quoteInvite?.createdAt ?? null,
           responseDate: response.createdAt,
@@ -1196,7 +1202,7 @@ router.post("/comparison/:token/select", async (req, res) => {
           id: generateId(),
           requestId: request.id,
           requestNumber: request.requestNumber,
-          customerReference: request.email,
+          customerReference: request.email || request.whatsapp,
           providerId: response.providerId,
           invitationDate: inspectionInvite?.sentAt ?? inspectionInvite?.createdAt ?? null,
           responseDate: response.createdAt,

@@ -10,9 +10,9 @@ import { logger } from "../logger";
 import { notifyAdmin } from "../notify";
 import { ObjectStorageService } from "../objectStorage";
 import { whatsappEnabled } from "./config";
-import { sendButtons, sendDocument, sendTemplate, sendText, uploadMedia, windowOpen } from "./cloudApi";
+import { sendButtons, sendDocument, sendTemplate, sendText, uploadMedia, windowOpen, templateLang } from "./cloudApi";
 import { claimForHasi } from "./service";
-import { t, type Lang } from "./bot/messages";
+import { asLang, t, type Lang } from "./bot/messages";
 import { money } from "./bot/util";
 import type { Contact } from "./bot/contacts";
 
@@ -52,10 +52,10 @@ export async function sendStatementOnWhatsapp(statementId: string): Promise<void
       [s.providerId],
     );
     for (const row of r.rows as Array<{ wa_id: string; language: string; last_inbound_at: string | null }>) {
-      const lang: Lang = row.language === "es" ? "es" : "en";
+      const lang: Lang = asLang(row.language);
       await claimForHasi(row.wa_id);
       if (windowOpen(row.last_inbound_at)) await sendCard(row.wa_id, lang, s);
-      else await sendTemplate(row.wa_id, STATEMENT_TEMPLATE, lang, [s.statementNumber, money(Number(s.totalDueAwg))], { quickReplyPayloads: [`st:show:${s.id}`] });
+      else await sendTemplate(row.wa_id, STATEMENT_TEMPLATE, templateLang(lang), [s.statementNumber, money(Number(s.totalDueAwg))], { quickReplyPayloads: [`st:show:${s.id}`] });
     }
   } catch (err) {
     logger.warn({ err: String(err), statementId }, "WhatsApp: statement not sent");

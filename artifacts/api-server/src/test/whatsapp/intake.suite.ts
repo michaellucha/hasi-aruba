@@ -2,16 +2,18 @@
 import { describe, it, expect, beforeAll, afterAll, beforeEach } from "vitest";
 import crypto from "node:crypto";
 import request from "supertest";
-import { eq, inArray, like } from "drizzle-orm";
+import { desc, eq, inArray, like } from "drizzle-orm";
 import { db, pool, customerRequestsTable, waContactsTable, waMessagesTable, mediaUploadTokensTable } from "@workspace/db";
 import app from "../../app.js";
 import { resetWhatsappConfigCache } from "../../lib/whatsapp/config.js";
+import { setAssistForTests } from "../../lib/whatsapp/bot/assist.js";
 import { AT_LEARNER, SECRET, buttonIds, configure, h, inbound, lastTo, person, post, textOf } from "./harness.js";
 
 const CUSTOMER = "2975550101";
 const DUP = "2975550103";
 const PHOTO = "2975550104";
-const ALL = [CUSTOMER, AT_LEARNER, DUP, PHOTO];
+const VOICE = "2975550105";
+const ALL = [CUSTOMER, AT_LEARNER, DUP, PHOTO, VOICE];
 
 async function cleanup() {
   await pool.query("DELETE FROM wa_router_assignments WHERE wa_id = ANY($1)", [ALL]);
@@ -79,66 +81,100 @@ describe("WhatsApp phases 0-1", () => {
     });
   });
 
-  describe("customer intake", () => {
-    it("takes a Spanish-speaking stranger from the menu to a real request", async () => {
+  describe("customer intake (4 steps: problem, place, urgent, send)", () => {
+    beforeAll(() => {
+      // Hasi Assist without OpenAI: words about AC → AC, leaks → plumbing; voice → fixed text.
+      setAssistForTests({
+        classify: async (d) => (/aire|airco|\bac\b/i.test(d) ? "cat-003" : /sink|tap|leak|ducha|awa/i.test(d) ? "cat-001" : null),
+        transcribe: async () => "Mi airco ta kore awa den kamber",
+      });
+    });
+    afterAll(() => setAssistForTests({ classify: null, transcribe: null }));
+
+    async function latestRequest(wa: string) {
+      const [req] = await db.select().from(customerRequestsTable)
+        .where(eq(customerRequestsTable.whatsapp, `+${wa}`)).orderBy(desc(customerRequestsTable.createdAt)).limit(1);
+      return req;
+    }
+
+    it("a Spanish stranger's own words become the job: no menu, no category, no email", async () => {
       const p = person(CUSTOMER);
       await p.say("Hola, necesito ayuda con mi aire");
       expect(buttonIds(p.last())).toEqual(["route:aruba-theory", "route:hasi"]);
 
       await p.tap("route:hasi", "Home repairs");
-      expect(textOf(p.last())).toContain("Hasi Aruba");
-      expect(buttonIds(p.last())).toEqual(["menu:new", "menu:mine", "menu:help"]);
+      // Their waiting message is the problem: straight to the place question, in Spanish.
+      expect(buttonIds(p.last())).toContain("area:area-001");
+      expect(textOf(p.last())).toMatch(/parte de Aruba/);
       expect(h.atDeliveries).toHaveLength(0);
 
-      await p.tap("menu:new");
-      expect(buttonIds(p.last())).toContain("cat:cat-003");
-      await p.pick("cat:cat-003");
-      expect(buttonIds(p.last())).toContain("area:area-001");
       await p.pick("area:area-001");
-      expect(buttonIds(p.last())).toEqual(["ac:1", "ac:2", "ac:3plus"]);
-      await p.tap("ac:2");
-      expect(textOf(p.last())).toMatch(/problema|problem/i);
-
-      await p.say("ok");
-      expect(textOf(p.last())).toMatch(/detalle/);
-      await p.say("El aire del cuarto gotea agua y no enfría");
-      expect(buttonIds(p.last())).toEqual(["photos:done", "photos:skip"]);
-      await p.tap("photos:skip");
-      expect(buttonIds(p.last())).toEqual(["timing:urgent", "timing:week", "timing:flex"]);
-      await p.tap("timing:week");
-      expect(buttonIds(p.last())).toEqual(["insp:yes", "insp:no"]);
-      await p.tap("insp:yes");
-      expect(buttonIds(p.last())).toEqual(["name:profile"]);
-      await p.tap("name:profile");
-      await p.say("not-an-email");
-      expect(textOf(p.last())).toMatch(/correo/);
-      const email = `wa-intake-${crypto.randomUUID().slice(0, 8)}@example.invalid`;
-      await p.say(email);
+      expect(buttonIds(p.last())).toEqual(["urg:yes", "urg:no"]);
+      await p.tap("urg:no");
       const summary = textOf(p.last());
-      expect(summary).toContain("Maria Test");
+      expect(summary).toContain("Aire acondicionado"); // guessed by Hasi Assist
       expect(summary).toContain("/terms");
-      expect(buttonIds(p.last())).toEqual(["confirm:send", "confirm:restart", "confirm:cancel"]);
+      expect(buttonIds(p.last())).toEqual(["confirm:send", "confirm:change"]);
+
+      // Change the problem from the summary, then straight back to the summary.
+      await p.tap("confirm:change");
+      expect(buttonIds(p.last())).toEqual(["chg:problem", "chg:area", "chg:type"]);
+      await p.tap("chg:problem");
+      await p.say("El aire del cuarto gotea agua y no enfría");
+      expect(textOf(p.last())).toContain("gotea agua");
+      expect(buttonIds(p.last())).toEqual(["confirm:send", "confirm:change"]);
 
       await p.tap("confirm:send");
       const done = textOf(p.last());
-
-      const [req] = await db.select().from(customerRequestsTable).where(eq(customerRequestsTable.email, email)).limit(1);
+      const req = await latestRequest(CUSTOMER);
       expect(req).toBeTruthy();
-      expect(req.whatsapp).toBe(`+${CUSTOMER}`);
       expect(req.categoryId).toBe("cat-003");
       expect(req.areaId).toBe("area-001");
-      expect(req.numAcUnits).toBe(2);
+      expect(req.numAcUnits).toBe(1);
       expect(req.preferredLanguage).toBe("es");
       expect(req.inspectionAccepted).toBe(true);
       expect(req.fullName).toBe("Maria Test");
+      expect(req.email).toBe("");
+      expect(req.description).toContain("gotea agua");
       expect(done).toContain(req.requestNumber);
 
       await p.tap("confirm:send");
-      const all = await db.select().from(customerRequestsTable).where(eq(customerRequestsTable.email, email));
+      const all = await db.select().from(customerRequestsTable).where(eq(customerRequestsTable.requestNumber, req.requestNumber));
       expect(all).toHaveLength(1);
 
       await p.tap("menu:mine");
       expect(textOf(p.last())).toContain(req.requestNumber);
+    });
+
+    it("Papiamento with a voice message: language first, then the voice message is the problem", async () => {
+      configure(false);
+      h.extra = (url) => {
+        if (url.includes("graph.facebook.com") && url.includes("/voice-1")) {
+          return Promise.resolve(new Response(JSON.stringify({ url: "https://lookaside.test/voice-1", mime_type: "audio/ogg; codecs=opus", file_size: 4 }), { status: 200 }));
+        }
+        if (url.startsWith("https://lookaside.test/voice-1")) return Promise.resolve(new Response(new Uint8Array([1, 2, 3, 4]), { status: 200, headers: { "content-type": "audio/ogg" } }));
+        return null;
+      };
+      try {
+        const p = person(VOICE, "Shon Pedro");
+        await p.send({ type: "audio", audio: { id: "voice-1", mime_type: "audio/ogg; codecs=opus", voice: true } });
+        expect(buttonIds(p.last())).toEqual(["lang:pap", "lang:en", "lang:es"]);
+        await p.tap("lang:pap");
+        expect(buttonIds(p.last())).toContain("area:area-001"); // the voice message became the problem
+        await p.pick("area:area-001");
+        await p.say("si");
+        const summary = textOf(p.last());
+        expect(summary).toContain("🎤 Mi airco ta kore awa");
+        await p.say("manda");
+        const req = await latestRequest(VOICE);
+        expect(req.isUrgent).toBe(true);
+        expect(req.preferredLanguage).toBe("en"); // the website has no Papiamento
+        expect(req.fullName).toBe("Shon Pedro");
+        const [contact] = await db.select().from(waContactsTable).where(eq(waContactsTable.waId, VOICE));
+        expect(contact.language).toBe("pap");
+      } finally {
+        h.extra = null;
+      }
     });
 
     it("keeps photos for the request using the website's upload tokens", async () => {
@@ -160,16 +196,19 @@ describe("WhatsApp phases 0-1", () => {
         return null;
       };
       try {
-        await p.say("Hi, I need help");
-        await p.tap("menu:new");
-        await p.pick("cat:cat-001");
-        await p.pick("area:area-001");
-        await p.say("Kitchen sink is leaking under the cabinet");
+        // A photo first, without words: it is kept and we ask for the words once.
         await p.send({ type: "image", image: { id: "media-123", mime_type: "image/jpeg" } });
-        expect(textOf(lastTo(PHOTO))).toMatch(/Received: 1|Recibid[oa]: 1/);
+        await p.tap("lang:en");
+        expect(textOf(lastTo(PHOTO))).toMatch(/Photo received/);
+        await p.say("Kitchen sink is leaking under the cabinet");
+        expect(buttonIds(lastTo(PHOTO))).toContain("area:area-001");
+        await p.send({ type: "image", image: { id: "media-123", mime_type: "image/jpeg" } });
+        expect(textOf(lastTo(PHOTO))).toMatch(/Photo received/);
         const contact = await db.select().from(waContactsTable).where(eq(waContactsTable.waId, PHOTO));
-        const data = (contact[0].state as { data?: { uploadTokenIds?: string[] } }).data;
+        const data = (contact[0].state as { data?: { uploadTokenIds?: string[]; description?: string } }).data;
         expect(data?.uploadTokenIds).toEqual(uploads);
+        expect(uploads).toHaveLength(2);
+        expect(data?.description).toContain("sink");
       } finally {
         h.extra = null;
         await db.delete(mediaUploadTokensTable).where(inArray(mediaUploadTokensTable.id, uploads.length ? uploads : ["none"]));

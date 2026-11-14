@@ -13,7 +13,7 @@ import { logger } from "../../logger";
 import { sendButtons, sendList, sendText } from "../cloudApi";
 import { callApi, providerBearer } from "../internalApi";
 import { saveState, type BotState, type Contact } from "./contacts";
-import { t, type Lang } from "./messages";
+import { dbName, siteLang, t, type Lang } from "./messages";
 import { money, parseAwg, publicUrl } from "./util";
 
 type Ctx = { contact: Contact; lang: Lang; text: string; rid: string };
@@ -38,7 +38,7 @@ export async function loadInvite(inviteId: string, providerId: string, lang: Lan
     inviteId: inv.id, token: inv.inviteToken, status: inv.status, expired: !!inv.expiresAt && inv.expiresAt < new Date(),
     requestNumber: req.requestNumber, title: req.title, description: req.description,
     timingType: req.timingType ?? "standard", isUrgent: !!req.isUrgent,
-    categoryName: (lang === "es" ? cat?.nameEs : cat?.name) ?? "", areaName: (lang === "es" ? area?.nameEs : area?.name) ?? "",
+    categoryName: dbName(lang, cat?.name, cat?.nameEs), areaName: dbName(lang, area?.name, area?.nameEs),
     photos: Number(ph?.n ?? 0), requestStatus: req.status,
   };
 }
@@ -111,8 +111,8 @@ async function sendOpenInvites(c: Contact) {
      ORDER BY j.created_at DESC LIMIT 5`, [c.providerId]);
   if (views.length === 0 && jobs.rows.length === 0) return void sendText(c.waId, t(c.language, "prov.no_invites"));
   const sections = [];
-  if (jobs.rows.length) sections.push({ title: c.language === "es" ? "Tus trabajos" : "Your jobs", rows: jobs.rows.map((j: { id: string; request_number: string; title: string }) => ({ id: `pj:view:${j.id}`, title: j.request_number, description: j.title })) });
-  if (views.length) sections.push({ title: c.language === "es" ? "Para cotizar" : "To quote", rows: views.slice(0, 10).map((v) => ({ id: `pv:${v.inviteId}`, title: `${v.requestNumber} ${v.categoryName}`, description: `${v.areaName} · ${v.title}` })) });
+  if (jobs.rows.length) sections.push({ title: t(c.language, "prov.section_jobs"), rows: jobs.rows.map((j: { id: string; request_number: string; title: string }) => ({ id: `pj:view:${j.id}`, title: j.request_number, description: j.title })) });
+  if (views.length) sections.push({ title: t(c.language, "prov.section_quote"), rows: views.slice(0, 10).map((v) => ({ id: `pv:${v.inviteId}`, title: `${v.requestNumber} ${v.categoryName}`, description: `${v.areaName} · ${v.title}` })) });
   await sendList(c.waId, t(c.language, "prov.invites_list"), t(c.language, "intake.list_button"), sections, { header: "Hasi Aruba" });
 }
 
@@ -227,8 +227,8 @@ export async function handleProvider(ctx: Ctx): Promise<boolean> {
       if (rid !== "pq:send") { await quoteSummary(c, inv, d); return true; }
       await setFlow(c, "quote", "sending", d);
       const labour = Number(d["labour"]), materials = Number(d["materials"] ?? 0);
-      const lineItemsJson = [{ type: "labour", description: lang === "es" ? "Mano de obra" : "Labour", qty: 1, unitPrice: labour }];
-      if (materials > 0) lineItemsJson.push({ type: "materials", description: lang === "es" ? "Materiales" : "Materials", qty: 1, unitPrice: materials });
+      const lineItemsJson = [{ type: "labour", description: siteLang(lang) === "es" ? "Mano de obra" : "Labour", qty: 1, unitPrice: labour }];
+      if (materials > 0) lineItemsJson.push({ type: "materials", description: siteLang(lang) === "es" ? "Materiales" : "Materials", qty: 1, unitPrice: materials });
       const r = await respond(c, inv, {
         responseType: "quote",
         quoteTitle: `${inv.categoryName} – ${inv.requestNumber}`,
@@ -278,7 +278,7 @@ export async function handleProvider(ctx: Ctx): Promise<boolean> {
     }
     const inspSummary = () => sendButtons(c.waId, t(lang, "prov.insp_summary", {
       requestNumber: inv.requestNumber,
-      fee: d["type"] === "free" ? t(lang, "quotes.free") : `AWG ${money(Number(d["fee"] ?? 0))}${d["type"] === "deducted" ? (lang === "es" ? " (se descuenta)" : " (deducted)") : ""}`,
+      fee: d["type"] === "free" ? t(lang, "quotes.free") : `AWG ${money(Number(d["fee"] ?? 0))}${d["type"] === "deducted" ? t(lang, "word.deducted") : ""}`,
       note: String(d["note"] ?? "").slice(0, 300),
     }), [
       { id: "ip:send", title: t(lang, "prov.btn_send_inspection") },

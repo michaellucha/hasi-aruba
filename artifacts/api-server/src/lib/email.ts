@@ -71,6 +71,11 @@ async function sendEmailInternal(options: EmailWithAttachmentsOptions): Promise<
   // may supply a stable event key when they need retries to remain one delivery.
   const outboxId = options.idempotencyKey ?? generateId();
 
+  // WhatsApp customers have no email address (their updates go to WhatsApp): nothing to send.
+  if (!options.to || !options.to.includes("@")) {
+    return { status: "failed", outboxId, resendMessageId: null, senderAddress: fromEmail, errorMessage: "No email address (WhatsApp customer)" };
+  }
+
   if (resendKey && resendKey !== "dev") {
     try {
       const payload: Record<string, unknown> = {

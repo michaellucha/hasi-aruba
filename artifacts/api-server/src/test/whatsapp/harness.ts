@@ -45,7 +45,7 @@ export function fakeFetch(input: string | URL | Request, init: RequestInit = {})
     const body = JSON.parse(String(init.body)) as Record<string, unknown>;
     if (body["status"] === "read") return Promise.resolve(new Response("{}", { status: 200 }));
     h.sent.push({ to: String(body["to"]), body });
-    return Promise.resolve(new Response(JSON.stringify({ messages: [{ id: `wamid.out.${++h.seq}` }] }), { status: 200 }));
+    return Promise.resolve(new Response(JSON.stringify({ messages: [{ id: `wamid.out.${++h.seq}.${crypto.randomUUID().slice(0, 6)}` }] }), { status: 200 }));
   }
   if (url.includes("graph.facebook.com") && url.endsWith("/media")) {
     h.uploads.push(url);

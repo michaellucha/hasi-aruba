@@ -14,9 +14,9 @@ import { and, eq, sql } from "drizzle-orm";
 import { logger } from "../logger";
 import { ObjectStorageService } from "../objectStorage";
 import { normalizeWaId, whatsappEnabled } from "./config";
-import { sendImage, sendTemplate, sendText, uploadMedia, windowOpen } from "./cloudApi";
+import { sendImage, sendTemplate, sendText, uploadMedia, windowOpen, templateLang } from "./cloudApi";
 import { claimForHasi } from "./service";
-import { t, type Lang } from "./bot/messages";
+import { asLang, dbName, t, type Lang } from "./bot/messages";
 import { waIdsForRequest } from "./bot/contacts";
 
 export const CHAT_TEMPLATE = "hasi_new_message"; // {{1}} job reference; quick reply: Read it
@@ -43,7 +43,7 @@ async function targetsFor(participant: { participantType: string; userId: string
 
 function toTarget(x: Record<string, string | null>, side: "customer" | "provider"): Target {
   return {
-    waId: x["wa_id"]!, language: x["language"] === "es" ? "es" : "en", side,
+    waId: x["wa_id"]!, language: asLang(x["language"]), side,
     lastInboundAt: x["last_inbound_at"] ? new Date(x["last_inbound_at"]) : null,
     lastOutboundAt: x["last_outbound_at"] ? new Date(x["last_outbound_at"]) : null,
   };
@@ -68,15 +68,15 @@ async function relayRef(conv: typeof jobConversationsTable.$inferSelect, lang: L
     `SELECT c.name, c.name_es, a.name AS area, a.name_es AS area_es FROM customer_requests cr
      LEFT JOIN service_categories c ON c.id = cr.category_id LEFT JOIN aruba_areas a ON a.id = cr.area_id WHERE cr.id = $1`, [conv.requestId]);
   const x = r.rows[0] as { name?: string; name_es?: string; area?: string; area_es?: string } | undefined;
-  const cat = lang === "es" ? x?.name_es : x?.name;
-  const area = lang === "es" ? x?.area_es : x?.area;
+  const cat = x?.name ? dbName(lang, x.name, x.name_es) : undefined;
+  const area = x?.area ? dbName(lang, x.area, x.area_es) : undefined;
   return cat && area ? `${cat}, ${area} (${ref})` : ref;
 }
 
 async function senderLabel(lang: Lang, msg: typeof jobMessagesTable.$inferSelect): Promise<string> {
   if (msg.senderType === "provider" && msg.senderUserId) {
     const [p] = await db.select({ name: providerProfilesTable.displayName }).from(providerProfilesTable).where(eq(providerProfilesTable.id, msg.senderUserId)).limit(1);
-    return p?.name ? `${p.name} (${lang === "es" ? "proveedor" : "provider"})` : t(lang, "chat.sender_provider");
+    return p?.name ? `${p.name} (${t(lang, "word.provider")})` : t(lang, "chat.sender_provider");
   }
   if (msg.senderType === "customer") return t(lang, "chat.sender_customer");
   return t(lang, "chat.sender_hasi");
@@ -154,7 +154,7 @@ export async function mirrorJobMessage(conversationId: string, senderParticipant
         await pool.query("UPDATE wa_contacts SET active_conversation_id = $2, updated_at = now() WHERE wa_id = $1", [target.waId, conversationId]);
         if (!windowOpen(target.lastInboundAt)) {
           if (!(await templatePending(target.waId, conversationId))) {
-            await sendTemplate(target.waId, CHAT_TEMPLATE, target.language, [ref], { quickReplyPayloads: [`chat:open:${conversationId}`], extra: { conversationId } });
+            await sendTemplate(target.waId, CHAT_TEMPLATE, templateLang(target.language), [ref], { quickReplyPayloads: [`chat:open:${conversationId}`], extra: { conversationId } });
           }
           return;
         }
@@ -182,7 +182,7 @@ export async function sendMissedMessages(waId: string, conversationId: string, s
     since ? sql`${jobMessagesTable.createdAt} > ${since}` : sql`TRUE`,
   )).orderBy(jobMessagesTable.createdAt).limit(10);
   const r = await pool.query("SELECT language FROM wa_contacts WHERE wa_id = $1", [waId]);
-  const lang: Lang = r.rows[0]?.language === "es" ? "es" : "en";
+  const lang: Lang = asLang(r.rows[0]?.language);
   const [conv] = await db.select().from(jobConversationsTable).where(eq(jobConversationsTable.id, conversationId)).limit(1);
   if (!conv) return 0;
   const ref = await jobRef(conv);

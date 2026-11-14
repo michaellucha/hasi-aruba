@@ -177,7 +177,9 @@ describe("WhatsApp phase 5: booking and completion", () => {
     await pool.query("UPDATE provider_profiles SET whatsapp = '+2975550599' WHERE id = $1", [providerId]);
     h.sent = [];
     await tom.say("Hi");
-    expect(buttonIds(tom.last())).toEqual(["menu:new", "menu:mine", "menu:help"]); // customer menu, not provider menu
+    // Customer flow, not the provider menu: with no jobs of his own, straight to "What's the problem?".
+    expect(textOf(tom.last())).toMatch(/What's the problem/);
+    expect(buttonIds(tom.last())).not.toContain("prov:alerts_on");
     const r = await pool.query("SELECT provider_id FROM wa_contacts WHERE wa_id = $1", [TOM]);
     expect(r.rows[0].provider_id).toBeNull();
     await pool.query("UPDATE provider_profiles SET whatsapp = $2 WHERE id = $1", [providerId, `+${TOM}`]);

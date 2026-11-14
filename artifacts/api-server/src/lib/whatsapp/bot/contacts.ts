@@ -1,7 +1,7 @@
 import crypto from "node:crypto";
 import { pool } from "@workspace/db";
 import { normalizeWaId } from "../config";
-import type { Lang } from "./messages";
+import { asLang, type Lang } from "./messages";
 
 export type BotState = {
   flow?: string;
@@ -26,7 +26,7 @@ function rowToContact(r: Record<string, unknown>): Contact {
   return {
     waId: r["wa_id"] as string,
     profileName: (r["profile_name"] as string | null) ?? null,
-    language: r["language"] === "es" ? "es" : "en",
+    language: asLang(r["language"]),
     providerId: (r["provider_id"] as string | null) ?? null,
     providerAlertsOptIn: r["provider_alerts_opt_in"] ? new Date(r["provider_alerts_opt_in"] as string) : null,
     state: (r["state"] as BotState) ?? {},

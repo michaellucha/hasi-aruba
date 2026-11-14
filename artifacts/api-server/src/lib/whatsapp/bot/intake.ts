@@ -1,6 +1,12 @@
 /**
- * Customer intake on WhatsApp: the same request the website form creates, asked one question
- * at a time with buttons and lists, then submitted through POST /api/requests.
+ * Customer intake on WhatsApp, made for everyone including older customers: four steps.
+ *   1. What's the problem?  (typed, a photo with a caption, or a voice message)
+ *   2. Which area?          (one list)
+ *   3. Urgent or not?       (two buttons)
+ *   4. Check and send       (Send / Change something)
+ * The category is guessed by Hasi Assist from their words (General handyman when it can't), the name
+ * comes from the WhatsApp profile, an inspection visit is allowed, AC jobs start at 1 unit, and no
+ * email is asked: updates come on WhatsApp. Submitted through POST /api/requests like the website.
  */
 import { db, serviceCategoriesTable, arubaAreasTable, platformSettingsTable } from "@workspace/db";
 import { and, asc, eq } from "drizzle-orm";
@@ -10,22 +16,27 @@ import { sendButtons, sendList, sendText, downloadMedia, type ListRow } from "..
 import { callApi, uploadRequestMedia } from "../internalApi";
 import type { WaInboundMessage } from "../frontDoor";
 import { saveState, type Contact, type BotState } from "./contacts";
-import { CATEGORY_LIST_NAMES, t, type Lang } from "./messages";
+import { categoryShortName, dbName, siteLang, t, type Lang } from "./messages";
+import { guessCategory, MAX_VOICE_BYTES, transcribeVoice } from "./assist";
 
-const AC_CATEGORY_ID = "cat-003"; // same rule as POST /api/requests
+const AC_CATEGORY_ID = "cat-003"; // same rule as POST /api/requests: AC jobs need a unit count
+const GENERAL_CATEGORY_ID = "cat-000"; // when Hasi Assist can't tell
 const PAGE = 9; // 9 choices + "More…" fits WhatsApp's 10-row list
 const MAX_MEDIA = 10;
 
 export type IntakeData = {
   categoryId?: string; categoryName?: string;
   areaId?: string; areaName?: string;
-  numAcUnits?: number;
   description?: string;
   uploadTokenIds?: string[];
-  timing?: "urgent" | "week" | "flex";
-  inspectionAccepted?: boolean;
-  fullName?: string;
-  email?: string;
+  timing?: "urgent" | "week";
+  /** Set while the person changes one thing from the summary: go back to the summary after it. */
+  changing?: boolean;
+  /** A photo arrived without words: we asked for the words once. */
+  askedAfterPhoto?: boolean;
+  submittingAt?: number;
+  /** When "What's the problem?" was last asked (no repeat within 2 minutes). */
+  askedAt?: number;
 };
 
 type Ctx = { contact: Contact; lang: Lang; text: string; rid: string; msg: WaInboundMessage };
@@ -42,50 +53,79 @@ async function publicUrl(): Promise<string> {
   return (s?.url ?? "https://hasiaruba.com").replace(/\/+$/, "");
 }
 
-async function categories(lang: Lang): Promise<ListRow[]> {
-  const rows = await db.select().from(serviceCategoriesTable)
+async function activeCategories() {
+  return db.select().from(serviceCategoriesTable)
     .where(eq(serviceCategoriesTable.isActive, true))
     .orderBy(asc(serviceCategoriesTable.sortOrder), asc(serviceCategoriesTable.name));
+}
+
+async function categoryRows(lang: Lang): Promise<ListRow[]> {
   // Short list names from Hasi Design (≤24 characters); the full name goes underneath when different.
-  return rows.map((r) => {
-    const full = lang === "es" ? r.nameEs : r.name;
-    const short = CATEGORY_LIST_NAMES[r.id]?.[lang] ?? full;
+  return (await activeCategories()).map((r) => {
+    const full = dbName(lang, r.name, r.nameEs);
+    const short = categoryShortName(lang, r.id, r.name, r.nameEs);
     return { id: `cat:${r.id}`, title: short, ...(short !== full ? { description: full } : {}) };
   });
 }
 
-async function areas(lang: Lang): Promise<ListRow[]> {
+async function areaRows(lang: Lang): Promise<ListRow[]> {
   const rows = await db.select().from(arubaAreasTable)
     .where(eq(arubaAreasTable.isActive, true))
     .orderBy(asc(arubaAreasTable.name));
-  return rows.map((r) => ({ id: `area:${r.id}`, title: lang === "es" ? r.nameEs : r.name }));
+  return rows.map((r) => ({ id: `area:${r.id}`, title: dbName(lang, r.name, r.nameEs) }));
 }
 
 async function sendPagedList(waId: string, lang: Lang, body: string, all: ListRow[], page: number, morePrefix: string) {
   const start = page * PAGE;
-  const slice = all.slice(start, start + PAGE);
-  const rows = [...slice];
+  const rows = [...all.slice(start, start + PAGE)];
   if (start + PAGE < all.length) rows.push({ id: `${morePrefix}:${page + 1}`, title: t(lang, "intake.more") });
   else if (page > 0 && all.length > PAGE) rows.push({ id: `${morePrefix}:0`, title: t(lang, "intake.more") });
   await sendList(waId, body, t(lang, "intake.list_button"), [{ rows }], { header: "Hasi Aruba" });
 }
 
-export async function startIntake(c: Contact): Promise<void> {
-  await setStep(c, "category", {});
-  await sendPagedList(c.waId, c.language, t(c.language, "intake.ask_category"), await categories(c.language), 0, "catpage");
+/** Greeting and filler words; a message made only of these does not describe a problem. */
+const FILLER = new Set([
+  "hi", "hello", "hey", "good", "morning", "afternoon", "evening", "i", "need", "help", "please", "thanks", "thank", "you",
+  "anyone", "there", "someone", "is", "a", "an", "the", "with", "my", "me", "problem", "ok", "okay", "yes", "no",
+  "hola", "buenos", "buenas", "dias", "días", "tardes", "noches", "necesito", "ayuda", "por", "favor", "gracias", "alguien",
+  "hay", "con", "un", "una", "tengo", "problema", "si", "sí",
+  "sir", "madam", "señor", "señora", "shon", "bon", "dia", "tardi", "nochi", "danki", "yudami", "mi", "tin", "mester", "yuda", "ku", "bo", "por", "fabor", "ta", "e",
+]);
+
+/** The words that say something about the problem (greetings and fillers removed). */
+export function problemWords(text: string): string[] {
+  return text.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter((w) => w && !FILLER.has(w));
 }
 
-/** Save a photo or video the person sent; returns true when it was a media message. */
-async function takeMedia(ctx: Ctx, data: IntakeData): Promise<"saved" | "failed" | "none" | "full"> {
-  const m = ctx.msg;
-  const media = m.type === "image" ? m.image : m.type === "video" ? m.video : undefined;
+const askProblem = async (c: Contact): Promise<void> => { await sendText(c.waId, t(c.language, "intake.ask_problem")); };
+const askArea = async (c: Contact) => sendPagedList(c.waId, c.language, t(c.language, "intake.ask_area"), await areaRows(c.language), 0, "areapage");
+const askCategory = async (c: Contact) => sendPagedList(c.waId, c.language, t(c.language, "intake.ask_category"), await categoryRows(c.language), 0, "catpage");
+const askUrgency = (c: Contact) => sendButtons(c.waId, t(c.language, "intake.ask_urgency"), [
+  { id: "urg:yes", title: t(c.language, "intake.btn_urgent") },
+  { id: "urg:no", title: t(c.language, "intake.btn_not_urgent") },
+]);
+
+export async function startIntake(c: Contact): Promise<void> {
+  await setStep(c, "problem", { askedAt: Date.now() });
+  await askProblem(c);
+}
+
+/** Start a new job from a message they already sent (their problem, a photo or a voice message). */
+export async function startIntakeWith(c: Contact, msg: WaInboundMessage, text: string): Promise<void> {
+  await setStep(c, "problem", {});
+  await handleIntake({ contact: c, lang: c.language, text, rid: "", msg });
+}
+
+/** Save a photo or video; "none" when the message has no picture. */
+async function takeMedia(msg: WaInboundMessage, data: IntakeData): Promise<"saved" | "failed" | "none" | "full"> {
+  const media = msg.type === "image" ? msg.image : msg.type === "video" ? msg.video : undefined;
   if (!media?.id) return "none";
   const tokens = data.uploadTokenIds ?? [];
   if (tokens.length >= MAX_MEDIA) return "full";
   const file = await downloadMedia(media.id);
   if (!file) return "failed";
   const ext = (file.mimeType.split("/")[1] ?? "bin").split(";")[0];
-  const tokenId = await uploadRequestMedia(file.bytes, file.mimeType, `whatsapp-${m.id.slice(-8)}.${ext}`).catch((err) => {
+  const tokenId = await uploadRequestMedia(file.bytes, file.mimeType, `whatsapp-${msg.id.slice(-8)}.${ext}`).catch((err) => {
     logger.warn({ err: String(err) }, "WhatsApp intake: media upload failed");
     return null;
   });
@@ -94,50 +134,51 @@ async function takeMedia(ctx: Ctx, data: IntakeData): Promise<"saved" | "failed"
   return "saved";
 }
 
-function timingLabel(lang: Lang, timing: IntakeData["timing"]): string {
-  if (timing === "urgent") return t(lang, "intake.timing_urgent");
-  if (timing === "flex") return t(lang, "intake.timing_flexible");
-  return t(lang, "intake.timing_week");
+/** A voice message as text: the text, "too_long", or "failed". */
+async function takeVoice(msg: WaInboundMessage): Promise<string | "too_long" | "failed" | "none"> {
+  if (msg.type !== "audio" || !msg.audio?.id) return "none";
+  const file = await downloadMedia(msg.audio.id);
+  if (!file) return "failed";
+  if (file.bytes.length > MAX_VOICE_BYTES) return "too_long";
+  return (await transcribeVoice(file.bytes, file.mimeType)) ?? "failed";
 }
 
-async function askPhotos(c: Contact) {
-  await sendButtons(c.waId, t(c.language, "intake.ask_photos"), [
-    { id: "photos:done", title: t(c.language, "intake.btn_done") },
-    { id: "photos:skip", title: t(c.language, "intake.btn_skip") },
-  ]);
-}
-
-async function askTiming(c: Contact) {
-  await sendButtons(c.waId, t(c.language, "intake.ask_timing"), [
-    { id: "timing:urgent", title: t(c.language, "intake.timing_urgent") },
-    { id: "timing:week", title: t(c.language, "intake.timing_week") },
-    { id: "timing:flex", title: t(c.language, "intake.timing_flexible") },
-  ]);
-}
-
-async function askName(c: Contact) {
-  const name = (c.profileName ?? "").trim();
-  if (name) {
-    await sendButtons(c.waId, t(c.language, "intake.ask_name"), [{ id: "name:profile", title: t(c.language, "intake.btn_use_name", { name }) }]);
-  } else {
-    await sendText(c.waId, t(c.language, "intake.ask_name"));
-  }
+/** Hasi Assist's category, else General handyman, else the first active category. */
+async function chooseCategory(c: Contact, d: IntakeData): Promise<void> {
+  const cats = await activeCategories();
+  const guessed = await guessCategory(d.description ?? "", cats.map((x) => ({ id: x.id, name: x.name })));
+  const cat = cats.find((x) => x.id === guessed) ?? cats.find((x) => x.id === GENERAL_CATEGORY_ID) ?? cats[0];
+  if (!cat) return;
+  d.categoryId = cat.id;
+  d.categoryName = categoryShortName(c.language, cat.id, cat.name, cat.nameEs);
 }
 
 async function sendSummary(c: Contact, d: IntakeData) {
-  const body = t(c.language, "intake.summary", {
-    category: d.categoryName ?? "", area: d.areaName ?? "", timing: timingLabel(c.language, d.timing),
-    description: (d.description ?? "").slice(0, 300), photos: (d.uploadTokenIds ?? []).length,
-    name: d.fullName ?? "", email: d.email ?? "", termsUrl: `${await publicUrl()}/terms`,
+  const photos = (d.uploadTokenIds ?? []).length;
+  const body = t(c.language, "intake.summary_simple", {
+    category: d.categoryName ?? "", area: d.areaName ?? "",
+    timing: t(c.language, d.timing === "urgent" ? "intake.btn_urgent" : "intake.timing_week"),
+    description: (d.description ?? "").slice(0, 400),
+    photos: photos ? `${t(c.language, "intake.summary_photos", { count: photos })}\n` : "",
+    termsUrl: `${await publicUrl()}/terms`,
   });
   await sendButtons(c.waId, body, [
     { id: "confirm:send", title: t(c.language, "intake.btn_send") },
-    { id: "confirm:restart", title: t(c.language, "intake.btn_restart") },
-    { id: "confirm:cancel", title: t(c.language, "intake.btn_cancel") },
+    { id: "confirm:change", title: t(c.language, "intake.btn_change") },
   ]);
 }
 
-const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
+/** After a step: back to the summary when they were changing one thing, otherwise the next step. */
+async function afterProblem(c: Contact, d: IntakeData) {
+  if (d.changing) {
+    await chooseCategory(c, d); // new words can mean another type of work
+    d.changing = false;
+    await setStep(c, "confirm", d);
+    return sendSummary(c, d);
+  }
+  await setStep(c, "area", d);
+  return askArea(c);
+}
 
 function titleFrom(d: IntakeData): string {
   const first = (d.description ?? "").split(/[.!?\n]/)[0].trim();
@@ -146,22 +187,24 @@ function titleFrom(d: IntakeData): string {
 }
 
 async function submit(c: Contact, d: IntakeData): Promise<void> {
+  const profile = (c.profileName ?? "").trim();
+  const fullName = profile.length >= 2 && profile.length <= 80 ? profile : t(c.language, "intake.customer_fallback_name");
   const res = await callApi<{ requestNumber?: string; requestId?: string; statusUrl?: string; error?: string }>("POST", "/requests", {
     body: {
-      fullName: d.fullName,
+      fullName,
       whatsapp: `+${c.waId}`,
-      email: d.email,
+      // No email on WhatsApp: the API accepts this only from the bot (updates go to WhatsApp).
       categoryId: d.categoryId,
       areaId: d.areaId,
       title: titleFrom(d),
       description: d.description,
       isUrgent: d.timing === "urgent",
-      isFlexibleDate: d.timing === "flex",
-      inspectionAccepted: d.inspectionAccepted ?? true,
-      preferredLanguage: c.language,
+      isFlexibleDate: false,
+      inspectionAccepted: true,
+      preferredLanguage: siteLang(c.language),
       timingType: "standard",
       uploadTokenIds: d.uploadTokenIds ?? [],
-      ...(d.categoryId === AC_CATEGORY_ID ? { numAcUnits: d.numAcUnits ?? 1 } : {}),
+      ...(d.categoryId === AC_CATEGORY_ID ? { numAcUnits: 1 } : {}),
     },
   }).catch((err) => ({ ok: false, status: 0, data: { error: String(err) } as { requestNumber?: string; requestId?: string; statusUrl?: string; error?: string } }));
   if (!res.ok || !res.data.requestNumber) {
@@ -184,194 +227,136 @@ async function submit(c: Contact, d: IntakeData): Promise<void> {
   await sendText(c.waId, t(c.language, "intake.sent", { requestNumber: res.data.requestNumber, statusUrl: res.data.statusUrl ?? "" }));
 }
 
-/** Handle one message while the person is in the intake flow. */
 /** Typed answers people use instead of tapping, mapped to the button ids. */
 function typedChoice(step: string, text: string): string {
   const s = text.trim().toLowerCase().replace(/[.!¡¿?]+/g, "");
   if (!s) return "";
   const any = (...w: string[]) => w.includes(s);
-  if (step === "photos") {
-    if (any("done", "ready", "finished", "listo", "lista", "terminé", "termine", "ya")) return "photos:done";
-    if (any("no", "skip", "none", "no photos", "sin fotos", "ninguna", "no tengo")) return "photos:skip";
-  }
-  if (step === "timing") {
-    if (any("urgent", "today", "now", "asap", "urgente", "hoy", "ahora", "awe")) return "timing:urgent";
-    if (any("this week", "week", "esta semana", "semana")) return "timing:week";
-    if (any("flexible", "flex", "anytime", "whenever", "cuando sea", "flexibel")) return "timing:flex";
-  }
-  if (step === "inspection") {
-    if (any("yes", "y", "ok", "okay", "si", "sí", "claro", "sure", "bon")) return "insp:yes";
-    if (any("no", "nope", "quotes only", "solo precios")) return "insp:no";
+  if (step === "urgency") {
+    if (any("yes", "y", "si", "sí", "urgent", "urgente", "today", "hoy", "awe", "ta urgente", "yes urgent", "sí urgente", "si urgente")) return "urg:yes";
+    if (any("no", "nò", "not urgent", "no urgente", "this week", "esta semana", "e siman aki", "no, this week")) return "urg:no";
   }
   if (step === "confirm") {
-    if (any("send", "yes", "ok", "si", "sí", "enviar", "confirm", "confirmar", "manda")) return "confirm:send";
+    if (any("send", "yes", "ok", "okay", "si", "sí", "enviar", "manda", "mand'e", "confirm", "confirmar", "bon")) return "confirm:send";
   }
-  if (step === "ac_units" && /^\d{1,2}$/.test(s)) return "";
   return "";
 }
 
+/** Handle one message while the person is in the intake flow. */
 export async function handleIntake(ctx: Ctx): Promise<void> {
-  const { contact: c, lang, text } = ctx;
-  const rid = ctx.rid || typedChoice(c.state.step ?? "", text);
+  const { contact: c, lang, text, msg } = ctx;
+  const step = c.state.step ?? "problem";
+  const rid = ctx.rid || typedChoice(step, text);
   const d: IntakeData = { ...((c.state.data ?? {}) as IntakeData) };
-  const step = c.state.step ?? "category";
 
-  // A photo can arrive at any step; keep it for the request.
-  if (step !== "photos") {
-    const media = await takeMedia(ctx, d);
-    if (media === "saved") {
-      if (step === "description" && ctx.msg.image?.caption && ctx.msg.image.caption.trim().length >= 8) {
-        d.description = ctx.msg.image.caption.trim();
-        await setStep(c, "photos", d);
-        await sendText(c.waId, t(lang, "intake.photo_saved", { count: d.uploadTokenIds?.length ?? 1 }));
-        return askPhotos(c);
-      }
+  // A photo can arrive at any step: keep it for the job.
+  const media = await takeMedia(msg, d);
+  if (media === "failed") return void sendText(c.waId, t(lang, "intake.photo_failed"));
+  const caption = (msg.image?.caption ?? msg.video?.caption ?? "").trim();
+  if ((media === "saved" || media === "full") && !(step === "problem" && caption.length >= 3)) {
+    if (step === "problem" && !d.askedAfterPhoto) {
+      d.askedAfterPhoto = true;
       await setStep(c, step, d);
-      await sendText(c.waId, t(lang, "intake.photo_saved", { count: d.uploadTokenIds?.length ?? 1 }));
-      return;
+      return void sendText(c.waId, t(lang, "intake.ask_problem_after_photo"));
     }
-    if (media === "failed") { await sendText(c.waId, t(lang, "intake.photo_failed")); return; }
+    await setStep(c, step, d);
+    return void sendText(c.waId, t(lang, "intake.photo_ok"));
   }
 
   switch (step) {
-    case "category": {
-      if (rid.startsWith("catpage:")) {
-        return sendPagedList(c.waId, lang, t(lang, "intake.ask_category"), await categories(lang), Number(rid.slice(8)) || 0, "catpage");
+    case "problem": {
+      // A voice message, a photo caption, or typed words.
+      const voice = await takeVoice(msg);
+      if (voice === "too_long") return void sendText(c.waId, t(lang, "intake.voice_too_long"));
+      if (voice === "failed") return void sendText(c.waId, t(lang, "intake.voice_failed"));
+      const words = voice !== "none" ? `🎤 ${voice}` : caption.length >= 3 ? caption : rid ? "" : text.trim();
+      if (words.length < 3 || (voice === "none" && problemWords(words).length === 0)) {
+        // "hello?" or "thanks" while we wait: ask again, but not twice in a row within 2 minutes.
+        if (Date.now() - Number(d.askedAt ?? 0) < 2 * 60_000) return;
+        d.askedAt = Date.now();
+        await setStep(c, "problem", d);
+        return askProblem(c);
       }
-      if (rid.startsWith("cat:")) {
-        const id = rid.slice(4);
-        const [cat] = await db.select().from(serviceCategoriesTable)
-          .where(and(eq(serviceCategoriesTable.id, id), eq(serviceCategoriesTable.isActive, true))).limit(1);
-        if (cat) {
-          d.categoryId = cat.id;
-          d.categoryName = lang === "es" ? cat.nameEs : cat.name;
-          await setStep(c, "area", d);
-          return sendPagedList(c.waId, lang, t(lang, "intake.ask_area"), await areas(lang), 0, "areapage");
-        }
-      }
-      return sendPagedList(c.waId, lang, t(lang, "intake.ask_category"), await categories(lang), 0, "catpage");
+      d.description = words.slice(0, 2000);
+      return afterProblem(c, d);
     }
     case "area": {
       if (rid.startsWith("areapage:")) {
-        return sendPagedList(c.waId, lang, t(lang, "intake.ask_area"), await areas(lang), Number(rid.slice(9)) || 0, "areapage");
+        return sendPagedList(c.waId, lang, t(lang, "intake.ask_area"), await areaRows(lang), Number(rid.slice(9)) || 0, "areapage");
       }
       if (rid.startsWith("area:")) {
-        const id = rid.slice(5);
         const [area] = await db.select().from(arubaAreasTable)
-          .where(and(eq(arubaAreasTable.id, id), eq(arubaAreasTable.isActive, true))).limit(1);
+          .where(and(eq(arubaAreasTable.id, rid.slice(5)), eq(arubaAreasTable.isActive, true))).limit(1);
         if (area) {
           d.areaId = area.id;
-          d.areaName = lang === "es" ? area.nameEs : area.name;
-          if (d.categoryId === AC_CATEGORY_ID) {
-            await setStep(c, "ac_units", d);
-            return void sendButtons(c.waId, t(lang, "intake.ask_ac_units"), [
-              { id: "ac:1", title: "1" }, { id: "ac:2", title: "2" }, { id: "ac:3plus", title: t(lang, "intake.ac_more") },
-            ]);
+          d.areaName = dbName(lang, area.name, area.nameEs);
+          if (d.changing) {
+            d.changing = false;
+            await setStep(c, "confirm", d);
+            return sendSummary(c, d);
           }
-          await setStep(c, "description", d);
-          return void sendText(c.waId, t(lang, "intake.ask_description"));
+          await setStep(c, "urgency", d);
+          return void askUrgency(c);
         }
       }
-      return sendPagedList(c.waId, lang, t(lang, "intake.ask_area"), await areas(lang), 0, "areapage");
+      // More words about the problem while we wait for the area: keep them.
+      if (!rid && text.trim().length >= 3) d.description = `${d.description ?? ""}\n${text.trim()}`.trim().slice(0, 2000);
+      await setStep(c, "area", d);
+      return askArea(c);
     }
-    case "ac_units": {
-      let n = 0;
-      if (rid === "ac:1") n = 1; else if (rid === "ac:2") n = 2;
-      else if (rid === "ac:3plus") { await sendText(c.waId, t(lang, "intake.ask_ac_units_number")); return; }
-      else if (/^\d{1,2}$/.test(text)) n = Number(text);
-      if (n >= 1 && n <= 50) {
-        d.numAcUnits = n;
-        await setStep(c, "description", d);
-        return void sendText(c.waId, t(lang, "intake.ask_description"));
-      }
-      return void sendText(c.waId, t(lang, "intake.ask_ac_units_number"));
-    }
-    case "description": {
-      const words = text.split(/\s+/).filter(Boolean);
-      if (!text || rid) return void sendText(c.waId, t(lang, "intake.ask_description"));
-      if (text.length < 8 || words.length < 2) return void sendText(c.waId, t(lang, "intake.description_short"));
-      d.description = text.slice(0, 2000);
-      await setStep(c, "photos", d);
-      return askPhotos(c);
-    }
-    case "photos": {
-      const media = await takeMedia(ctx, d);
-      if (media === "saved" || media === "full") {
-        await setStep(c, "photos", d);
-        if (media === "full") { await setStep(c, "timing", d); return askTiming(c); }
-        return void sendButtons(c.waId, t(lang, "intake.photo_saved", { count: d.uploadTokenIds?.length ?? 1 }), [
-          { id: "photos:done", title: t(lang, "intake.btn_done") },
-        ]);
-      }
-      if (media === "failed") return void sendText(c.waId, t(lang, "intake.photo_failed"));
-      if (rid === "photos:done" || rid === "photos:skip") {
-        await setStep(c, "timing", d);
-        return askTiming(c);
-      }
-      // Extra words at the photo step add to the description instead of being lost.
-      if (!rid && text.length >= 3) {
-        d.description = `${d.description ?? ""}\n${text}`.trim().slice(0, 2000);
-        await setStep(c, "photos", d);
-        return void sendButtons(c.waId, t(lang, "intake.added_to_description"), [
-          { id: "photos:done", title: t(lang, "intake.btn_done") },
-          { id: "photos:skip", title: t(lang, "intake.btn_skip") },
-        ]);
-      }
-      return askPhotos(c);
-    }
-    case "timing": {
-      if (rid === "timing:urgent" || rid === "timing:week" || rid === "timing:flex") {
-        d.timing = rid.slice(7) as IntakeData["timing"];
-        await setStep(c, "inspection", d);
-        return void sendButtons(c.waId, t(lang, "intake.ask_inspection"), [
-          { id: "insp:yes", title: t(lang, "intake.btn_yes") },
-          { id: "insp:no", title: t(lang, "intake.btn_no") },
-        ]);
-      }
-      return askTiming(c);
-    }
-    case "inspection": {
-      if (rid === "insp:yes" || rid === "insp:no") {
-        d.inspectionAccepted = rid === "insp:yes";
-        await setStep(c, "name", d);
-        return askName(c);
-      }
-      return void sendButtons(c.waId, t(lang, "intake.ask_inspection"), [
-        { id: "insp:yes", title: t(lang, "intake.btn_yes") },
-        { id: "insp:no", title: t(lang, "intake.btn_no") },
-      ]);
-    }
-    case "name": {
-      const name = rid === "name:profile" ? (c.profileName ?? "").trim() : (rid ? "" : text.trim());
-      if (name.length >= 2 && name.length <= 80) {
-        d.fullName = name;
-        await setStep(c, "email", d);
-        return void sendText(c.waId, t(lang, "intake.ask_email"));
-      }
-      return askName(c);
-    }
-    case "email": {
-      const email = text.trim().toLowerCase();
-      if (!rid && EMAIL_RE.test(email) && email.length <= 200) {
-        d.email = email;
+    case "urgency": {
+      if (rid === "urg:yes" || rid === "urg:no") {
+        d.timing = rid === "urg:yes" ? "urgent" : "week";
+        await chooseCategory(c, d);
         await setStep(c, "confirm", d);
         return sendSummary(c, d);
       }
-      return void sendText(c.waId, t(lang, "intake.email_invalid"));
+      return void askUrgency(c);
+    }
+    case "category": {
+      // Only from "Change something" → "Type of work".
+      if (rid.startsWith("catpage:")) {
+        return sendPagedList(c.waId, lang, t(lang, "intake.ask_category"), await categoryRows(lang), Number(rid.slice(8)) || 0, "catpage");
+      }
+      if (rid.startsWith("cat:")) {
+        const [cat] = await db.select().from(serviceCategoriesTable)
+          .where(and(eq(serviceCategoriesTable.id, rid.slice(4)), eq(serviceCategoriesTable.isActive, true))).limit(1);
+        if (cat) {
+          d.categoryId = cat.id;
+          d.categoryName = categoryShortName(lang, cat.id, cat.name, cat.nameEs);
+          d.changing = false;
+          await setStep(c, "confirm", d);
+          return sendSummary(c, d);
+        }
+      }
+      return askCategory(c);
+    }
+    case "change": {
+      if (rid === "chg:problem") { d.changing = true; await setStep(c, "problem", d); return askProblem(c); }
+      if (rid === "chg:area") { d.changing = true; await setStep(c, "area", d); return askArea(c); }
+      if (rid === "chg:type") { d.changing = true; await setStep(c, "category", d); return askCategory(c); }
+      await setStep(c, "confirm", d);
+      return sendSummary(c, d);
     }
     case "submitting": {
       // A second tap while sending is ignored; a send interrupted (e.g. by a restart) is offered again.
-      const since = Number((c.state.data as Record<string, unknown> | undefined)?.["submittingAt"] ?? 0);
-      if (Date.now() - since < 2 * 60_000) return;
+      if (Date.now() - Number(d.submittingAt ?? 0) < 2 * 60_000) return;
       await setStep(c, "confirm", d);
       return sendSummary(c, d);
     }
     case "confirm": {
       if (rid === "confirm:send") {
-        await setStep(c, "submitting", { ...d, submittingAt: Date.now() } as IntakeData);
+        await setStep(c, "submitting", { ...d, submittingAt: Date.now() });
         return submit(c, d);
       }
-      if (rid === "confirm:restart") return startIntake(c);
+      if (rid === "confirm:change") {
+        await setStep(c, "change", d);
+        return void sendButtons(c.waId, t(lang, "intake.ask_change"), [
+          { id: "chg:problem", title: t(lang, "intake.btn_change_problem") },
+          { id: "chg:area", title: t(lang, "intake.btn_change_area") },
+          { id: "chg:type", title: t(lang, "intake.btn_change_type") },
+        ]);
+      }
       if (rid === "confirm:cancel") {
         const state: BotState = { langSet: c.state.langSet };
         c.state = state;

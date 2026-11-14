@@ -11,15 +11,15 @@ import { markRead, sendButtons, sendText } from "../cloudApi";
 import { normalizeWaId } from "../config";
 import { messageText, replyId, type WaInboundMessage, type WaPayload } from "../frontDoor";
 import { customerRequestsFor, ownedRequestIds, requestLinkCode, saveState, setLanguage, touchInbound, type Contact, type BotState } from "./contacts";
-import { handleIntake, startIntake } from "./intake";
+import { handleIntake, problemWords, startIntake, startIntakeWith } from "./intake";
 import { handleProvider, sendProviderMenu } from "./provider";
 import { handleQuoteTap } from "./quotes";
 import { handleChat } from "./chat";
 import { handleJobs } from "./jobs";
 import { handleStatementTap } from "../statements";
-import { guessLang, t, type Lang } from "./messages";
+import { asLang, guessLang, pick, t, type Lang } from "./messages";
 
-const STATUS_LABELS: Record<string, { en: string; es: string }> = {
+const STATUS_LABELS: Record<string, { en: string; es: string; pap?: string }> = {
   received: { en: "received", es: "recibida" },
   under_review: { en: "under review", es: "en revisión" },
   providers_contacted: { en: "providers contacted", es: "proveedores contactados" },
@@ -91,6 +91,31 @@ async function handleMessage(m: WaInboundMessage, profileName: string | null): P
 /** Timestamp (ms) of the message being handled; see sendMainMenu. */
 let menuMsgTs = 0;
 
+/** Messages waiting in the front door for this person (released to Hasi right after a menu tap). */
+async function waitingMessages(waId: string): Promise<WaInboundMessage[]> {
+  const r = await pool.query("SELECT payload FROM wa_router_held WHERE wa_id = $1 ORDER BY created_at", [waId]).catch(() => ({ rows: [] }));
+  const out: WaInboundMessage[] = [];
+  for (const row of r.rows as { payload: string }[]) {
+    try {
+      const p = JSON.parse(row.payload) as WaPayload;
+      for (const e of p.entry ?? []) for (const ch of e.changes ?? []) out.push(...(ch.value?.messages ?? []));
+    } catch { /* not a payload we can read */ }
+  }
+  return out;
+}
+
+/** A photo, video or voice message: something a new job can start from. */
+function isJobMedia(m: WaInboundMessage): boolean {
+  return m.type === "audio" || m.type === "image" || m.type === "video";
+}
+
+/** Words that describe a problem (not "hi" or "ok"): a new job can start from them. */
+function looksLikeProblem(text: string): boolean {
+  // At least one real word once greetings and fillers are left out: "Hola, necesito ayuda con mi aire"
+  // → "aire"; "airco kapot" → both. "Hello?", "anyone there?" and "ok thanks" have none.
+  return problemWords(text).some((w) => w.length >= 3);
+}
+
 async function linkRequest(c: Contact, requestNumber: string, code: string): Promise<void> {
   const [req] = await db.select().from(customerRequestsTable).where(eq(customerRequestsTable.requestNumber, requestNumber)).limit(1);
   if (!req || requestLinkCode(req.id) !== code) return void sendText(c.waId, t(c.language, "link.bad"));
@@ -98,7 +123,8 @@ async function linkRequest(c: Contact, requestNumber: string, code: string): Pro
     actor: `whatsapp:${c.waId}`, actorRole: "customer", action: "whatsapp_link_request", entityType: "request",
     entityId: req.id, description: `Request ${req.requestNumber} linked to a WhatsApp number (…${c.waId.slice(-4)})`,
   });
-  const lang: Lang = req.preferredLanguage === "es" ? "es" : "en";
+  // Someone who chose Papiamento keeps it (the website request itself is English or Spanish).
+  const lang: Lang = c.state.langSet && c.language === "pap" ? "pap" : asLang(req.preferredLanguage);
   await setLanguage(c.waId, lang);
   c.language = lang;
   c.state = { langSet: true };
@@ -130,13 +156,23 @@ async function resetState(c: Contact, extra: BotState = {}): Promise<void> {
 async function askLanguage(c: Contact): Promise<void> {
   c.state = { ...c.state, flow: "lang" };
   await saveState(c.waId, c.state);
-  await sendButtons(c.waId, t(guessLang(c.profileName ?? "") ?? "en", "lang.ask"), [
+  await sendButtons(c.waId, t(guessLang(c.profileName ?? "") ?? "pap", "lang.ask"), [
+    { id: "lang:pap", title: t("pap", "lang.btn_pap") },
     { id: "lang:en", title: t("en", "lang.btn_en") },
     { id: "lang:es", title: t("es", "lang.btn_es") },
   ]);
 }
 
 export async function sendMainMenu(c: Contact): Promise<void> {
+  // Someone with no jobs yet goes straight to "What's the problem?" (one step less, easier for everyone).
+  if (!c.providerId && (await customerRequestsFor(c.waId, 1)).length === 0) {
+    const started = Number(c.state.data?.["startedAt"] ?? 0);
+    if (c.state.flow === "intake" && c.state.step === "problem" && Date.now() - started < 60_000) return;
+    await startIntake(c);
+    // auto: started by the bot, not by "New request"; an open job chat goes first (see dispatch).
+    c.state = { ...c.state, data: { ...(c.state.data ?? {}), startedAt: Date.now(), auto: true } };
+    return saveState(c.waId, c.state);
+  }
   // Several messages in a row (e.g. released by the front door) get one menu, not one each.
   // Messages that were waiting (sent before the menu went out) don't get a menu each.
   const last = Number(c.state.data?.["menuAt"] ?? 0);
@@ -163,7 +199,7 @@ async function sendMyRequests(c: Contact): Promise<void> {
   }
   const base = await publicUrl();
   const lines = list.map((r) => {
-    const label = STATUS_LABELS[r.status]?.[c.language] ?? r.status;
+    const label = STATUS_LABELS[r.status] ? pick(c.language, STATUS_LABELS[r.status]) : r.status;
     return `• ${r.requestNumber} · ${r.title} · ${label}\n  ${base}/status/${r.statusToken}`;
   }).join("\n");
   await sendText(c.waId, t(c.language, "mine.list", { lines }));
@@ -194,7 +230,7 @@ async function dispatch(c: Contact, m: WaInboundMessage): Promise<void> {
   const text = messageText(m).trim();
   const lower = text.toLowerCase();
   const rid = replyId(m);
-  const flow = c.state.flow;
+  let flow = c.state.flow;
 
   // A 👍 or other reaction on one of our messages needs no answer.
   if (m.type === "reaction") return;
@@ -208,16 +244,33 @@ async function dispatch(c: Contact, m: WaInboundMessage): Promise<void> {
   // The person picked "Home repairs" in the front door's menu.
   if (rid.startsWith("route:")) {
     await resetState(c);
+    // What they sent before choosing arrives right after this tap (the front door releases it next).
+    const waiting = await waitingMessages(c.waId);
+    if (!c.state.langSet) {
+      const guess = waiting.map((w) => guessLang(messageText(w))).find((g) => g) ?? null;
+      if (guess) {
+        await setLanguage(c.waId, guess);
+        c.language = guess;
+        c.state = { ...c.state, langSet: true };
+        await saveState(c.waId, c.state);
+      }
+    }
+    // Their waiting message already describes the problem: it starts the job, no menu first.
+    const startsJob = !c.providerId && waiting.some((w) => isJobMedia(w) || looksLikeProblem(messageText(w)));
     if (!c.state.langSet) return askLanguage(c);
+    if (startsJob) return;
     return c.providerId ? sendProviderMenu(c) : sendMainMenu(c);
   }
 
-  if (rid === "lang:en" || rid === "lang:es") {
-    const lang: Lang = rid === "lang:es" ? "es" : "en";
+  if (rid === "lang:en" || rid === "lang:es" || rid === "lang:pap") {
+    const lang: Lang = asLang(rid.slice(5));
     await setLanguage(c.waId, lang);
     c.language = lang;
-    c.state = { ...c.state, langSet: true };
+    const pending = c.state.data?.["pendingMsg"] as WaInboundMessage | undefined;
+    c.state = { ...c.state, langSet: true, data: {} };
     await saveState(c.waId, c.state);
+    // What they wrote or said before choosing the language becomes their job.
+    if (pending && !c.providerId) return startIntakeWith(c, pending, messageText(pending).trim());
     return c.providerId ? sendProviderMenu(c) : sendMainMenu(c);
   }
 
@@ -225,15 +278,41 @@ async function dispatch(c: Contact, m: WaInboundMessage): Promise<void> {
   // A button tap (e.g. on a job alert) keeps the stored language and carries on.
   if (!c.state.langSet) {
     const guess = guessLang(text);
-    // Ask once; if they keep typing instead of tapping (e.g. in Papiamento), carry on in English.
-    if (!guess && !rid && flow !== "lang") return askLanguage(c);
+    const pending = c.state.data?.["pendingMsg"] as WaInboundMessage | undefined;
+    const jobLike = !c.providerId && (isJobMedia(m) || looksLikeProblem(text)) && !(await hasOpenConversation(c));
+    if (!guess && !rid && flow !== "lang") {
+      // Ask once, and keep their problem (words, photo or voice message) for after the answer.
+      if (jobLike) c.state = { ...c.state, data: { ...(c.state.data ?? {}), pendingMsg: m } };
+      return askLanguage(c);
+    }
+    if (!guess && !rid && flow === "lang" && jobLike && !pending) {
+      // Their problem came after the question (e.g. released by the front door): keep it and wait.
+      c.state = { ...c.state, data: { ...(c.state.data ?? {}), pendingMsg: m } };
+      return saveState(c.waId, c.state);
+    }
+    if (!guess && !rid && flow === "lang" && pending) {
+      // They keep typing instead of tapping: carry on in English with everything they wrote.
+      c.state = { ...c.state, langSet: true, data: {} };
+      await saveState(c.waId, c.state);
+      await startIntakeWith(c, pending, messageText(pending).trim());
+      return handleIntake({ contact: c, lang: c.language, text, rid: "", msg: m });
+    }
+    // Ask once; if they keep typing instead of tapping, carry on in English.
     if (guess) {
       await setLanguage(c.waId, guess);
       c.language = guess;
     }
     c.state = { ...c.state, langSet: true };
     await saveState(c.waId, c.state);
-    if (flow !== "intake" && !rid) return c.providerId ? sendProviderMenu(c) : sendMainMenu(c);
+    if (flow !== "intake" && !rid && !jobLike) {
+      return c.providerId ? sendProviderMenu(c) : sendMainMenu(c);
+    }
+  }
+
+  // A job the bot started on its own ("Hello" → "What's the problem?") gives way to an open job chat.
+  if (flow === "intake" && c.state.step === "problem" && c.state.data?.["auto"] && !c.state.data?.["description"] && !rid && (await hasOpenConversation(c))) {
+    await resetState(c);
+    flow = undefined;
   }
 
   if (!rid && HELP_WORDS.has(lower)) return askForPerson(c, text);
@@ -264,7 +343,8 @@ async function dispatch(c: Contact, m: WaInboundMessage): Promise<void> {
   if (rid.startsWith("st:") && (await handleStatementTap(c, rid))) return;
 
   // Booking and completion (provider: propose time / mark done; customer: confirm visit / job).
-  if (flow !== "intake" && (await handleJobs(c, text, rid))) return;
+  // A tap on a job card works even while a new job is being described.
+  if ((flow !== "intake" || rid) && (await handleJobs(c, text, rid))) return;
 
   // Job chat: "Read it" / "Which job?" taps.
   if (rid.startsWith("chat:") && (await handleChat(c, m, text, rid))) return;
@@ -277,6 +357,9 @@ async function dispatch(c: Contact, m: WaInboundMessage): Promise<void> {
 
   // Free text, photos and voice notes from people with an open job go into that job's chat.
   if (!rid && (await handleChat(c, m, text, ""))) return;
+
+  // Customers often just write or say the problem: start a new job with it, no menu first.
+  if (!c.providerId && !rid && (isJobMedia(m) || looksLikeProblem(text))) return startIntakeWith(c, m, text);
 
   // Things the bot can't read (voice notes outside a job chat, locations, stickers, contacts):
   // say so at most every 10 minutes instead of resending the menu.

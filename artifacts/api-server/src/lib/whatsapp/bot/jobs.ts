@@ -13,14 +13,14 @@ import { logger } from "../../logger";
 import { normalizeWaId } from "../config";
 import { callApi } from "../internalApi";
 import { ownsRequest, saveState, type Contact } from "./contacts";
-import { t, type Lang } from "./messages";
+import { dbName, fmtDate, siteLang, t, type Lang } from "./messages";
 import { providerSession } from "./provider";
 import { money, parseAwg, publicUrl } from "./util";
 
 const TZ = "America/Aruba";
 
 export function arubaWhen(d: Date, lang: Lang): string {
-  return d.toLocaleString(lang === "es" ? "es-ES" : "en-US", { timeZone: TZ, weekday: "short", day: "numeric", month: "short", hour: "numeric", minute: "2-digit" });
+  return fmtDate(lang, d, { timeZone: TZ, weekday: "short", day: "numeric", month: "short", hour: "numeric", minute: "2-digit" });
 }
 
 /** yyyy-mm-dd in Aruba, `days` from now. */
@@ -30,7 +30,7 @@ function arubaDate(days: number): string {
 }
 
 function dayLabel(iso: string, lang: Lang): string {
-  return new Date(`${iso}T12:00:00-04:00`).toLocaleDateString(lang === "es" ? "es-ES" : "en-US", { timeZone: TZ, weekday: "short", day: "numeric", month: "short" });
+  return fmtDate(lang, new Date(`${iso}T12:00:00-04:00`), { timeZone: TZ, weekday: "short", day: "numeric", month: "short" });
 }
 
 type JobView = {
@@ -48,7 +48,7 @@ async function loadJob(jobId: string, lang: Lang): Promise<JobView | null> {
   const [p] = await db.select({ name: providerProfilesTable.displayName }).from(providerProfilesTable).where(eq(providerProfilesTable.id, job.providerId)).limit(1);
   return {
     job, req, provider: p?.name ?? "Provider",
-    category: (lang === "es" ? cat?.nameEs : cat?.name) ?? "", area: (lang === "es" ? area?.nameEs : area?.name) ?? "",
+    category: dbName(lang, cat?.name, cat?.nameEs), area: dbName(lang, area?.name, area?.nameEs),
   };
 }
 
@@ -110,7 +110,7 @@ async function askDay(c: Contact) {
 async function askTime(c: Contact, day: string) {
   const rows = [8, 9, 10, 11, 12, 13, 14, 15, 16, 17].map((h) => ({
     id: `pt:time:${String(h).padStart(2, "0")}:00`,
-    title: new Date(`${day}T${String(h).padStart(2, "0")}:00:00-04:00`).toLocaleTimeString(c.language === "es" ? "es-ES" : "en-US", { timeZone: TZ, hour: "numeric", minute: "2-digit" }),
+    title: fmtDate(c.language, new Date(`${day}T${String(h).padStart(2, "0")}:00:00-04:00`), { timeZone: TZ, hour: "numeric", minute: "2-digit" }),
   }));
   await sendList(c.waId, t(c.language, "job.ask_time", { day: dayLabel(day, c.language) }), t(c.language, "intake.list_button"), [{ rows }], { header: "Hasi Aruba" });
 }
@@ -266,8 +266,9 @@ async function sendJobSummary(c: Contact, v: JobView, amount: number): Promise<v
   const [job] = await db.select().from(jobsTable).where(eq(jobsTable.id, v.job.id)).limit(1);
   const pdf = await generateJobSummaryPdf({
     requestNumber: v.req.requestNumber, jobNumber: v.job.jobNumber, title: v.req.title, category: v.category, area: v.area,
-    providerName: v.provider, amountPaidAwg: amount, lang: c.language,
-    completedOn: (job?.completedAt ?? new Date()).toLocaleDateString(c.language === "es" ? "es-ES" : "en-US", { timeZone: TZ, day: "numeric", month: "long", year: "numeric" }),
+    // The PDF has English and Spanish labels only: Papiamento gets the English PDF.
+    providerName: v.provider, amountPaidAwg: amount, lang: siteLang(c.language),
+    completedOn: fmtDate(siteLang(c.language), job?.completedAt ?? new Date(), { timeZone: TZ, day: "numeric", month: "long", year: "numeric" }),
     warrantyInfo: job?.warrantyInfo ?? null, completionNotes: job?.completionNotes ?? null,
   });
   const filename = `Hasi-${v.req.requestNumber}-summary.pdf`;

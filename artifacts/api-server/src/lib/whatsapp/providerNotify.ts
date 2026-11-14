@@ -10,13 +10,13 @@ import { and, eq } from "drizzle-orm";
 import type { NotifyOptions } from "../notify";
 import { logger } from "../logger";
 import { whatsappEnabled } from "./config";
-import { sendTemplate, sendText, windowOpen } from "./cloudApi";
+import { sendTemplate, sendText, windowOpen, templateLang } from "./cloudApi";
 import { claimForHasi } from "./service";
 import { pool } from "@workspace/db";
 import { loadInvite, sendJobCard } from "./bot/provider";
 import { sendProviderJobCard } from "./bot/jobs";
 import { jobsTable } from "@workspace/db";
-import { bodyFor, t, tidy, titleFor, type Lang } from "./bot/messages";
+import { asLang, bodyFor, t, tidy, titleFor, type Lang } from "./bot/messages";
 import { publicUrl } from "./bot/util";
 
 /** Template names Michael submits to Meta (wording by Hasi Design). */
@@ -34,7 +34,7 @@ async function optedInContacts(providerId: string): Promise<ProviderContact[]> {
     [providerId],
   );
   return r.rows.map((x: { wa_id: string; language: string; last_inbound_at: string | null }) => ({
-    waId: x.wa_id, language: x.language === "es" ? "es" : "en", lastInboundAt: x.last_inbound_at ? new Date(x.last_inbound_at) : null,
+    waId: x.wa_id, language: asLang(x.language), lastInboundAt: x.last_inbound_at ? new Date(x.last_inbound_at) : null,
   }));
 }
 
@@ -58,7 +58,7 @@ export async function mirrorProviderNotification(opts: NotifyOptions): Promise<v
         if (open) await sendJobCard(c.waId, c.language, inv);
         // Outside the 24-hour window: the Utility update template (Meta rates a dedicated job-alert
         // template as Marketing, which costs more). "Show me" opens the job card, free from then on.
-        else await sendTemplate(c.waId, TEMPLATES.update, c.language, [titleFor(c.language, opts.title)],
+        else await sendTemplate(c.waId, TEMPLATES.update, templateLang(c.language), [titleFor(templateLang(c.language), opts.title)],
           { quickReplyPayloads: [`pv:${inv.inviteId}`] });
         continue;
       }
@@ -74,14 +74,14 @@ export async function mirrorProviderNotification(opts: NotifyOptions): Promise<v
             if (change) await sendText(c.waId, tidy(t(c.language, "prov.update", { title: titleFor(c.language, opts.title), body: bodyFor(c.language, opts.body), link: "" })));
             await sendProviderJobCard(c.waId, c.language, job.id, !!chosen);
           } else {
-            await sendTemplate(c.waId, TEMPLATES.update, c.language, [titleFor(c.language, opts.title)], { quickReplyPayloads: [`pj:view:${job.id}`] });
+            await sendTemplate(c.waId, TEMPLATES.update, templateLang(c.language), [titleFor(templateLang(c.language), opts.title)], { quickReplyPayloads: [`pj:view:${job.id}`] });
           }
           continue;
         }
       }
       const link = opts.linkPath ? `\n${await publicUrl()}${opts.linkPath}` : "";
       if (open) await sendText(c.waId, tidy(t(c.language, "prov.update", { title: titleFor(c.language, opts.title), body: bodyFor(c.language, opts.body), link })));
-      else await sendTemplate(c.waId, TEMPLATES.update, c.language, [titleFor(c.language, opts.title)], { quickReplyPayloads: ["prov:invites"] });
+      else await sendTemplate(c.waId, TEMPLATES.update, templateLang(c.language), [titleFor(templateLang(c.language), opts.title)], { quickReplyPayloads: ["prov:invites"] });
     } catch (err) {
       logger.warn({ err: String(err), eventKey: opts.eventKey }, "WhatsApp: provider mirror failed");
     }
