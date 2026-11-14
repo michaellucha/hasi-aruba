@@ -1,0 +1,67 @@
+/**
+ * Mirror provider notifications to WhatsApp (called from notify()).
+ * Only for providers who turned alerts on in WhatsApp. New-job invites get a job card with
+ * buttons; other notifications a short message with a link to the portal.
+ * Outside WhatsApp's 24-hour window a Meta-approved template is used instead (paid per message),
+ * and the provider's replies are routed back to Hasi.
+ */
+import { db, requestProviderInvitesTable } from "@workspace/db";
+import { and, eq } from "drizzle-orm";
+import type { NotifyOptions } from "../notify";
+import { logger } from "../logger";
+import { whatsappEnabled } from "./config";
+import { sendTemplate, sendText, windowOpen } from "./cloudApi";
+import { claimForHasi } from "./service";
+import { pool } from "@workspace/db";
+import { loadInvite, sendJobCard } from "./bot/provider";
+import { t, type Lang } from "./bot/messages";
+import { publicUrl } from "./bot/util";
+
+/** Template names Michael submits to Meta (wording by Hasi Design). */
+export const TEMPLATES = {
+  jobAlert: "hasi_new_job",      // {{1}} category, {{2}} area, {{3}} request number; quick replies: Send a price / Not for me
+  update: "hasi_update",         // {{1}} short title; quick reply: Show me
+};
+
+const INVITE_KEY = /^(generalrelease|directbooking):([^:]+):([^:]+)$/;
+
+type ProviderContact = { waId: string; language: Lang; lastInboundAt: Date | null };
+
+async function optedInContacts(providerId: string): Promise<ProviderContact[]> {
+  const r = await pool.query(
+    "SELECT wa_id, language, last_inbound_at FROM wa_contacts WHERE provider_id = $1 AND provider_alerts_opt_in IS NOT NULL",
+    [providerId],
+  );
+  return r.rows.map((x: { wa_id: string; language: string; last_inbound_at: string | null }) => ({
+    waId: x.wa_id, language: x.language === "es" ? "es" : "en", lastInboundAt: x.last_inbound_at ? new Date(x.last_inbound_at) : null,
+  }));
+}
+
+export async function mirrorProviderNotification(opts: NotifyOptions): Promise<void> {
+  if (!whatsappEnabled() || opts.recipientType !== "provider" || !opts.recipientId) return;
+  const contacts = await optedInContacts(opts.recipientId);
+  if (contacts.length === 0) return;
+
+  const invite = INVITE_KEY.exec(opts.eventKey);
+  for (const c of contacts) {
+    try {
+      await claimForHasi(c.waId);
+      const open = windowOpen(c.lastInboundAt);
+      if (invite) {
+        const [row] = await db.select({ id: requestProviderInvitesTable.id }).from(requestProviderInvitesTable)
+          .where(and(eq(requestProviderInvitesTable.requestId, invite[2]), eq(requestProviderInvitesTable.providerId, opts.recipientId))).limit(1);
+        const inv = row ? await loadInvite(row.id, opts.recipientId, c.language) : null;
+        if (!inv) continue;
+        if (open) await sendJobCard(c.waId, c.language, inv);
+        else await sendTemplate(c.waId, TEMPLATES.jobAlert, c.language, [inv.categoryName, inv.areaName, inv.requestNumber],
+          { quickReplyPayloads: [`pv:${inv.inviteId}`, `pd:${inv.inviteId}`] });
+        continue;
+      }
+      const link = opts.linkPath ? `\n${await publicUrl()}${opts.linkPath}` : "";
+      if (open) await sendText(c.waId, t(c.language, "prov.update", { title: opts.title, body: opts.body, link }));
+      else await sendTemplate(c.waId, TEMPLATES.update, c.language, [opts.title], { quickReplyPayloads: ["prov:invites"] });
+    } catch (err) {
+      logger.warn({ err: String(err), eventKey: opts.eventKey }, "WhatsApp: provider mirror failed");
+    }
+  }
+}

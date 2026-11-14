@@ -73,6 +73,14 @@ export async function notify(opts: NotifyOptions): Promise<void> {
     // its push fan-out. Do not repeat a Web Push delivery on scheduler retries.
     if (!created) return;
 
+    // Mirror provider notifications to WhatsApp for providers who opted in (no-op when
+    // WhatsApp is not configured). Fire-and-forget, like the push fan-out below.
+    if (opts.recipientType === "provider" && opts.recipientId) {
+      import("./whatsapp/providerNotify")
+        .then((m) => m.mirrorProviderNotification(opts))
+        .catch((err) => logger.warn({ err, eventKey: opts.eventKey }, "WhatsApp mirror of provider notification failed"));
+    }
+
     // Fan out to push subscriptions (only if VAPID is configured)
     if (!VAPID_PUBLIC || !VAPID_PRIVATE) return;
 

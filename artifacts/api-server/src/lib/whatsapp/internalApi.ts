@@ -38,9 +38,9 @@ export async function callApi<T = Record<string, unknown>>(
   return { ok: r.ok, status: r.status, data };
 }
 
-/** A 10-minute provider session for one bot action, the same token the provider portal uses. */
-export function providerBearer(providerAccountId: string, email: string): string {
-  return signToken({ sub: providerAccountId, role: "provider", email }, 600);
+/** A 10-minute provider session for one bot action, shaped like the provider portal's login token. */
+export function providerBearer(p: { accountId: string; email: string; providerId: string }): string {
+  return signToken({ sub: p.accountId, role: "provider", email: p.email, providerId: p.providerId }, 600);
 }
 
 /** Upload one photo or video the way the website does, and return its server-issued upload token id. */

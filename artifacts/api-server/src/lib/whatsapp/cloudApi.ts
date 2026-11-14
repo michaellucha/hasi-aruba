@@ -134,10 +134,14 @@ export function sendList(waId: string, body: string, buttonLabel: string, sectio
 }
 
 /** An approved template; needed when the person has not written in the last 24 hours. */
-export function sendTemplate(waId: string, name: string, language: string, bodyParams: string[], opts: { buttonUrlSuffix?: string; extra?: { conversationId?: string } } = {}) {
+export function sendTemplate(waId: string, name: string, language: string, bodyParams: string[], opts: { buttonUrlSuffix?: string; quickReplyPayloads?: string[]; extra?: { conversationId?: string } } = {}) {
   const components: unknown[] = [];
   if (bodyParams.length) components.push({ type: "body", parameters: bodyParams.map((t) => ({ type: "text", text: clip(t, 900) })) });
   if (opts.buttonUrlSuffix) components.push({ type: "button", sub_type: "url", index: "0", parameters: [{ type: "text", text: opts.buttonUrlSuffix }] });
+  // Quick-reply buttons come back as a "button" message carrying this payload (our button id).
+  (opts.quickReplyPayloads ?? []).forEach((payload, i) => {
+    components.push({ type: "button", sub_type: "quick_reply", index: String(i), parameters: [{ type: "payload", payload }] });
+  });
   return send(waId, "template", `template:${name} ${bodyParams.join(" | ")}`, {
     type: "template",
     template: { name, language: { code: language }, ...(components.length ? { components } : {}) },

@@ -11,6 +11,7 @@ import { normalizeWaId } from "../config";
 import { messageText, replyId, type WaInboundMessage, type WaPayload } from "../frontDoor";
 import { customerRequestsFor, saveState, setLanguage, touchInbound, type Contact, type BotState } from "./contacts";
 import { handleIntake, startIntake } from "./intake";
+import { handleProvider, sendProviderMenu } from "./provider";
 import { guessLang, t, type Lang } from "./messages";
 
 const STATUS_LABELS: Record<string, { en: string; es: string }> = {
@@ -148,7 +149,8 @@ async function dispatch(c: Contact, m: WaInboundMessage): Promise<void> {
   // The person picked "Home repairs" in the front door's menu.
   if (rid.startsWith("route:")) {
     await resetState(c);
-    return c.state.langSet ? sendMainMenu(c) : askLanguage(c);
+    if (!c.state.langSet) return askLanguage(c);
+    return c.providerId ? sendProviderMenu(c) : sendMainMenu(c);
   }
 
   if (rid === "lang:en" || rid === "lang:es") {
@@ -157,18 +159,21 @@ async function dispatch(c: Contact, m: WaInboundMessage): Promise<void> {
     c.language = lang;
     c.state = { ...c.state, langSet: true };
     await saveState(c.waId, c.state);
-    return sendMainMenu(c);
+    return c.providerId ? sendProviderMenu(c) : sendMainMenu(c);
   }
 
   // First contact: guess the language from the words, otherwise ask.
+  // A button tap (e.g. on a job alert) keeps the stored language and carries on.
   if (!c.state.langSet) {
     const guess = guessLang(text);
-    if (!guess) return askLanguage(c);
-    await setLanguage(c.waId, guess);
-    c.language = guess;
+    if (!guess && !rid) return askLanguage(c);
+    if (guess) {
+      await setLanguage(c.waId, guess);
+      c.language = guess;
+    }
     c.state = { ...c.state, langSet: true };
     await saveState(c.waId, c.state);
-    if (flow !== "intake") return sendMainMenu(c);
+    if (flow !== "intake" && !rid) return c.providerId ? sendProviderMenu(c) : sendMainMenu(c);
   }
 
   if (!rid && HELP_WORDS.has(lower)) return askForPerson(c, text);
@@ -176,7 +181,10 @@ async function dispatch(c: Contact, m: WaInboundMessage): Promise<void> {
     await resetState(c);
     return void sendText(c.waId, t(c.language, "intake.cancelled"));
   }
-  if (!rid && START_WORDS.has(lower) && flow !== "intake") return sendMainMenu(c);
+  if (!rid && START_WORDS.has(lower) && flow !== "intake") return c.providerId ? sendProviderMenu(c) : sendMainMenu(c);
+
+  // Providers: alerts, open jobs, quotes, inspections, declines.
+  if (c.providerId && flow !== "intake" && (await handleProvider({ contact: c, lang: c.language, text, rid }))) return;
 
   if (rid === "menu:new") return startIntake(c);
   if (rid === "menu:mine") return sendMyRequests(c);
@@ -187,6 +195,6 @@ async function dispatch(c: Contact, m: WaInboundMessage): Promise<void> {
   if (m.type === "unsupported" || m.type === "sticker" || m.type === "contacts") {
     return void sendText(c.waId, t(c.language, "fallback.unsupported"));
   }
-  // Later phases (provider alerts, quotes, chat relay) hook in here.
-  return sendMainMenu(c);
+  // Later phases (quotes to customers, chat relay) hook in here.
+  return c.providerId ? sendProviderMenu(c) : sendMainMenu(c);
 }

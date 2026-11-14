@@ -1,0 +1,23 @@
+import { db, platformSettingsTable } from "@workspace/db";
+import { eq } from "drizzle-orm";
+
+export async function publicUrl(): Promise<string> {
+  const [s] = await db.select({ url: platformSettingsTable.hasiPublicUrl }).from(platformSettingsTable)
+    .where(eq(platformSettingsTable.id, "singleton")).limit(1).catch(() => []);
+  return (s?.url ?? "https://hasiaruba.com").replace(/\/+$/, "");
+}
+
+/** "150", "150.5", "AWG 1,250", "ƒ 99,50" → number; null when it is not a sensible amount. */
+export function parseAwg(text: string): number | null {
+  let s = text.trim().replace(/^(awg|afl\.?|ƒ|fl\.?)\s*/i, "").replace(/\s*(awg|florin|fl)$/i, "").replace(/\s/g, "");
+  if (/^\d{1,3}(\.\d{3})+(,\d{1,2})?$/.test(s)) s = s.replace(/\./g, "").replace(",", ".");
+  else if (/^\d+(,\d{1,2})$/.test(s)) s = s.replace(",", ".");
+  else s = s.replace(/,/g, "");
+  if (!/^\d+(\.\d{1,2})?$/.test(s)) return null;
+  const n = Number(s);
+  return Number.isFinite(n) && n >= 0 && n <= 1_000_000 ? Math.round(n * 100) / 100 : null;
+}
+
+export function money(n: number): string {
+  return n.toLocaleString("en-US", { minimumFractionDigits: n % 1 ? 2 : 0, maximumFractionDigits: 2 });
+}
