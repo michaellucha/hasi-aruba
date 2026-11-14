@@ -112,7 +112,18 @@ const FILLER = new Set([
 ]);
 
 /** Repair words in Papiamento, English, Spanish and Dutch: a message with one of them describes a job. */
-const REPAIR_RE = /(?:^|[^\p{L}])(airco|aircon|aire|a\/c|ac|frig|nevera|koelkast|refri|leak|lek|gotea|awa|water|agua|kore|drip|tap|kraan|toilet|wc|baño|bano|ducha|shower|sink|fregadero|lababo|pipe|tubo|plumb|plomer|luz|light|electric|stroom|corriente|power|socket|enchufe|breaker|roof|dak|techo|paint|pinta|wall|muraya|pared|door|porta|puerta|window|bentana|ventana|lock|slot|cerradura|tile|tegel|floor|vloer|piso|garden|hardin|jardin|pool|piscina|clean|limpi|termite|plaga|pest|cucaracha|broken|kibra|kapot|daña|roto|stuck|fix|repair|drecha|reparar|install|instala|washing|laba|lavadora|stove|fogon|estufa|oven|heater|boiler|solar|gate|porton|fence|cerca|mold|humedad|moho)/iu;
+// Whole words (so "acá", "portal", "awaiting" or "cerca" do not count) and word stems (any ending).
+const REPAIR_WORDS = ["ac", "a/c", "aire", "agua", "water", "awa", "kore", "drip", "tap", "lek", "wc", "luz", "light", "power",
+  "roof", "dak", "wall", "door", "porta", "window", "lock", "slot", "tile", "floor", "piso", "pool", "fix", "laba", "oven", "solar",
+  "gate", "sink", "pipe", "tubo", "paint", "mold", "moho", "daña", "roto", "kibra", "kapot", "stuck", "fence"];
+const REPAIR_STEMS = ["airco", "aircon", "frig", "nevera", "koelkast", "refri", "leak", "gotea", "toilet", "baño", "bano", "ducha",
+  "shower", "fregadero", "lababo", "kraan", "plumb", "plomer", "electric", "stroom", "corriente", "socket", "enchufe", "breaker",
+  "techo", "pinta", "muraya", "pared", "puerta", "bentana", "ventana", "cerradura", "tegel", "vloer", "garden", "hardin", "jardin",
+  "piscina", "limpi", "clean", "termite", "plaga", "pest", "cucaracha", "broken", "drecha", "repair", "repara", "install", "instala",
+  "washing", "lavadora", "fogon", "estufa", "heater", "boiler", "porton", "humedad", "dripping"];
+const esc = (w: string) => w.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&");
+const REPAIR_RE = new RegExp(
+  `(?:^|[^\\p{L}])(?:(?:${REPAIR_WORDS.map(esc).join("|")})(?![\\p{L}])|(?:${REPAIR_STEMS.map(esc).join("|")}))`, "iu");
 
 /** Questions about an existing request ("any news?"), not a new problem. */
 const STATUS_RE = /(?:^|[^\p{L}])(news|update|status|my request|solicitud|pedido|noticia|website|web)(?:[^\p{L}]|$)/iu;
@@ -168,7 +179,7 @@ async function takeMedia(msg: WaInboundMessage, data: IntakeData): Promise<"save
 }
 
 /** A voice message as text: the text, "too_long", or "failed". */
-async function takeVoice(msg: WaInboundMessage): Promise<string | "too_long" | "failed" | "none"> {
+async function takeVoice(msg: WaInboundMessage): Promise<string | "too_long" | "failed" | "limit" | "none"> {
   if (msg.type !== "audio" || !msg.audio?.id) return "none";
   const file = await downloadMedia(msg.audio.id);
   if (!file) return "failed";
@@ -178,7 +189,7 @@ async function takeVoice(msg: WaInboundMessage): Promise<string | "too_long" | "
     "SELECT count(*)::int AS n FROM wa_messages WHERE wa_id = $1 AND direction = 'in' AND msg_type = 'audio' AND created_at > now() - interval '24 hours'",
     [normalizeFrom(msg.from)],
   ).catch(() => ({ rows: [{ n: 0 }] }));
-  if (Number(today.rows[0]?.n ?? 0) > MAX_VOICE_PER_DAY) return "failed";
+  if (Number(today.rows[0]?.n ?? 0) > MAX_VOICE_PER_DAY) return "limit";
   return (await transcribeVoice(file.bytes, file.mimeType)) ?? "failed";
 }
 
@@ -229,9 +240,9 @@ function titleFrom(d: IntakeData): string {
 async function recentSameRequest(c: Contact, d: IntakeData): Promise<{ id: string; requestNumber: string; statusToken: string } | null> {
   const r = await pool.query(
     `SELECT id, request_number, status_token FROM customer_requests
-     WHERE whatsapp = $1 AND description = $2 AND status <> 'cancelled' AND created_at > now() - interval '15 minutes'
+     WHERE whatsapp = $1 AND description = $2 AND area_id = $3 AND status <> 'cancelled' AND created_at > now() - interval '15 minutes'
      ORDER BY created_at DESC LIMIT 1`,
-    [`+${c.waId}`, d.description ?? ""],
+    [`+${c.waId}`, d.description ?? "", d.areaId ?? ""],
   ).catch(() => ({ rows: [] as Record<string, string>[] }));
   const x = r.rows[0] as { id: string; request_number: string; status_token: string } | undefined;
   return x ? { id: x.id, requestNumber: x.request_number, statusToken: x.status_token } : null;
@@ -330,6 +341,7 @@ export async function handleIntake(ctx: Ctx): Promise<void> {
       // A voice message, a photo caption, or typed words.
       const voice = await takeVoice(msg);
       if (voice === "too_long") return void sendText(c.waId, t(lang, "intake.voice_too_long"));
+      if (voice === "limit") return void sendText(c.waId, t(lang, "intake.voice_limit"));
       if (voice === "failed") return void sendText(c.waId, t(lang, "intake.voice_failed"));
       const words = voice !== "none" ? `🎤 ${voice}` : caption.length >= 3 ? caption : rid ? "" : text.trim();
       // "Any news about my request?" is not a new problem.

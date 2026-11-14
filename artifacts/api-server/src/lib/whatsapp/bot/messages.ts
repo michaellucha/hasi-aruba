@@ -120,6 +120,11 @@ export const MESSAGES = {
     en: "That voice message is too long. Please keep it under 2 minutes.",
     es: "Ese mensaje de voz es muy largo. Que dure menos de 2 minutos, por favor.",
   },
+  "intake.voice_limit": {
+    en: "You have sent many voice messages today. Please type your message.",
+    es: "Hoy ya mandaste muchos mensajes de voz. Por favor, escribe tu mensaje.",
+    pap: "Bo a manda hopi mensahe di bos awe. Por fabor, skirbi bo mensahe.",
+  },
   "intake.ask_urgency": { en: "Is it urgent?", es: "¿Es urgente?" },
   "intake.btn_urgent": { en: "Yes, urgent", es: "Sí, urgente" },
   "intake.btn_not_urgent": { en: "No, this week", es: "No, esta semana" },

@@ -229,6 +229,16 @@ describe("WhatsApp phases 0-1", () => {
       expect(tpl["type"]).toBe("template");
       await person(GREET).send({ type: "button", button: { text: "Show me", payload: "go:/review/rev-12345678" } });
       expect(textOf(lastTo(GREET))).toContain("/review/rev-12345678");
+      // A message Meta refuses (e.g. template not approved in that language) does not count as sent.
+      h.extra = (url) => (url.includes("graph.facebook.com") && url.endsWith("/messages")
+        ? Promise.resolve(new Response(JSON.stringify({ error: { code: 132001, message: "Template name does not exist in the translation" } }), { status: 404 }))
+        : null);
+      try {
+        const refused = await sendCustomerLink(req.id, { key: "cust.link_antibypass", title: "A question about your job", path: "/anti-bypass/tok-87654321" });
+        expect(refused).toBe(false);
+      } finally {
+        h.extra = null;
+      }
       // The website still needs a real email address.
       const bad = await request(app).post("/api/requests").send({
         fullName: "Web", whatsapp: "+2975550999", email: " ", categoryId: "cat-001", areaId: "area-001",

@@ -43,13 +43,13 @@ export async function sendCustomerLink(
     if (!contact) continue;
     try {
       await claimForHasi(contact.waId);
-      if (windowOpen(contact.lastInboundAt)) {
-        await sendText(contact.waId, t(contact.language, o.key, { requestNumber: req.requestNumber, link: `${await publicUrl()}${o.path}`, ...(o.vars ?? {}) }));
-      } else {
-        const tl = templateLang(contact.language);
-        await sendTemplate(contact.waId, CUSTOMER_TEMPLATES.update, tl, [req.requestNumber, titleFor(tl, o.title)], { quickReplyPayloads: [`go:${o.path}`] });
-      }
-      sent++;
+      const r = windowOpen(contact.lastInboundAt)
+        ? await sendText(contact.waId, t(contact.language, o.key, { requestNumber: req.requestNumber, link: `${await publicUrl()}${o.path}`, ...(o.vars ?? {}) }))
+        : await sendTemplate(contact.waId, CUSTOMER_TEMPLATES.update, templateLang(contact.language),
+          [req.requestNumber, titleFor(templateLang(contact.language), o.title)], { quickReplyPayloads: [`go:${o.path}`] });
+      // Only a message Meta accepted counts; otherwise the caller does not mark it sent and retries later.
+      if (r.ok) sent++;
+      else logger.warn({ error: r.error, key: o.key }, "WhatsApp: customer link not accepted by Meta");
     } catch (err) {
       logger.warn({ err: String(err), key: o.key }, "WhatsApp: customer link failed");
     }

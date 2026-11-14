@@ -176,6 +176,13 @@ describe("WhatsApp wording helpers", () => {
     expect(fmtDate("pap", new Date("2026-11-14T14:30:00Z"), { timeZone: "America/Aruba", day: "numeric", month: "long", hour: "numeric", minute: "2-digit" })).toBe("14 november, 10:30");
     expect(guessLang("Bon dia, mi airco ta kore awa")).toBe("pap");
     expect(guessLang("Hola, necesito ayuda")).toBe("es");
+    const { describesRepair } = await import("../../lib/whatsapp/bot/intake.js");
+    for (const no of ["Hola, ¿hay alguien cerca?", "Actually, who is this?", "Awaiting your answer", "Is the portal working?", "Ven acá", "hello how are you"]) {
+      expect(describesRepair(no), no).toBe(false);
+    }
+    for (const yes of ["Mi airco ta kore awa", "The AC is leaking", "Kitchen sink is dripping", "la puerta no cierra", "dak ta lek", "Tengo una gotera en el techo"]) {
+      expect(describesRepair(yes), yes).toBe(true);
+    }
   });
 
   it("every message the bot still uses has Papiamento", async () => {
