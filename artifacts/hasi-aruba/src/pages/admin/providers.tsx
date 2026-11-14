@@ -596,7 +596,7 @@ export default function AdminProvidersPage() {
                       <div className="flex items-center justify-between gap-4 text-sm">
                         <div>
                           <p className="font-medium">Hasi Preferred badge</p>
-                          <p className="text-xs text-muted-foreground mt-0.5">Gets exclusive 30-min early access to new requests.</p>
+                          <p className="text-xs text-muted-foreground mt-0.5">Shown to customers on quotes and the public profile. New jobs still reach every matching provider at the same time.</p>
                         </div>
                         <button
                           onClick={() => toggleBadge('hasiPreferred', !selected.badgeHasiPreferred)}

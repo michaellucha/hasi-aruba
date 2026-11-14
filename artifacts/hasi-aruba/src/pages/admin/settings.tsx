@@ -14,7 +14,6 @@ interface PlatformSettings {
   billingCutoffDay: number;
   foundingProviderEnabled: boolean;
   foundingProviderFreeJobs: number;
-  preferredProviderEarlyAccessMinutes: number;
   maxActiveInvitations: number;
   targetValidOptions: number;
   assistEnabled: boolean;
@@ -32,7 +31,6 @@ function toPlatformSettings(data: Partial<PlatformSettings>): PlatformSettings {
     billingCutoffDay: data.billingCutoffDay ?? 26,
     foundingProviderEnabled: data.foundingProviderEnabled ?? true,
     foundingProviderFreeJobs: data.foundingProviderFreeJobs ?? 2,
-    preferredProviderEarlyAccessMinutes: data.preferredProviderEarlyAccessMinutes ?? 30,
     maxActiveInvitations: data.maxActiveInvitations ?? 6,
     targetValidOptions: data.targetValidOptions ?? 3,
     assistEnabled: data.assistEnabled ?? false,
@@ -73,7 +71,6 @@ export default function AdminSettingsPage() {
         billingCutoffDay: settings.billingCutoffDay,
         foundingProviderEnabled: settings.foundingProviderEnabled,
         foundingProviderFreeJobs: settings.foundingProviderFreeJobs,
-        preferredProviderEarlyAccessMinutes: settings.preferredProviderEarlyAccessMinutes,
         maxActiveInvitations: settings.maxActiveInvitations,
         targetValidOptions: settings.targetValidOptions,
         assistEnabled: settings.assistEnabled,
@@ -136,28 +133,6 @@ export default function AdminSettingsPage() {
                 <div className="space-y-1.5">
                   <Label htmlFor="public-url">Public URL</Label>
                   <Input id="public-url" value={settings.hasiPublicUrl} onChange={e => update('hasiPublicUrl', e.target.value)} placeholder="https://hasiaruba.com" />
-                </div>
-              </CardContent>
-            </Card>
-
-            {/* Preferred Provider */}
-            <Card>
-              <CardHeader className="pb-3">
-                <CardTitle className="text-base">⭐ Preferred Provider Early Access</CardTitle>
-              </CardHeader>
-              <CardContent className="space-y-4">
-                <div className="space-y-1.5">
-                  <Label htmlFor="early-access-minutes">Early-access window (minutes)</Label>
-                  <p className="text-xs text-muted-foreground">Hasi Preferred Providers have exclusive access to a new request for this many minutes before it is released to all matching providers.</p>
-                  <Input
-                    id="early-access-minutes"
-                    type="number"
-                    min={5}
-                    max={1440}
-                    value={settings.preferredProviderEarlyAccessMinutes}
-                    onChange={e => update('preferredProviderEarlyAccessMinutes', Math.max(5, parseInt(e.target.value) || 30))}
-                    className="max-w-[160px]"
-                  />
                 </div>
               </CardContent>
             </Card>

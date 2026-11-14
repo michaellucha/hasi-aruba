@@ -217,7 +217,9 @@ export async function triggerGeneralRelease(requestId: string): Promise<void> {
 export async function checkAndReleaseExpiredRequests(): Promise<void> {
   const now = new Date();
 
-  // Case 1: Preferred-window expired — release to all regular providers
+  // Case 1: Preferred-window expired — release to all regular providers.
+  // New requests no longer get a preferred window (they are released at once in
+  // routes/requests.ts); this still releases older requests created with one.
   const expired = await db.select({ id: customerRequestsTable.id })
     .from(customerRequestsTable)
     .where(and(
@@ -233,9 +235,9 @@ export async function checkAndReleaseExpiredRequests(): Promise<void> {
   // earlyAccessGrantAttempted=true guards against picking up pre-feature requests.
   // autoReleasePaused=false: respect admin Pause control here exactly as for Case 1.
   // createdAt < now-2min: grace period — skip requests that were just created, because
-  // grantEarlyAccess() may still be in-flight setting earlyAccessExpiresAt. A 2-minute
-  // window is well beyond any normal DB operation, preventing the scheduler from racing
-  // with a concurrent initial grant and violating the Preferred Provider exclusivity window.
+  // the initial release in routes/requests.ts may still be in flight. A 2-minute
+  // window is well beyond any normal DB operation, so the scheduler does not race it
+  // (triggerGeneralRelease is also guarded by an atomic claim).
   const graceCutoff = new Date(now.getTime() - 2 * 60 * 1000);
   const stuckRequests = await db.select({ id: customerRequestsTable.id })
     .from(customerRequestsTable)

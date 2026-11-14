@@ -12,7 +12,6 @@ const EDITABLE_SETTING_FIELDS = [
   "billingCutoffDay",
   "foundingProviderEnabled",
   "foundingProviderFreeJobs",
-  "preferredProviderEarlyAccessMinutes",
   "maxActiveInvitations",
   "targetValidOptions",
   "assistEnabled",
@@ -69,7 +68,6 @@ router.get("/", requireAuth("admin"), async (_req, res) => {
       billingCutoffDay: 26,
       foundingProviderEnabled: true,
       foundingProviderFreeJobs: 2,
-      preferredProviderEarlyAccessMinutes: 30,
     });
     return;
   }
