@@ -140,13 +140,13 @@ describe("WhatsApp phase 2: providers", () => {
     const req = await customerRequest("Third AC not cooling");
     const tpl = await waitFor(() => toJuan().find((s) => s.body["type"] === "template"));
     const template = tpl.body["template"] as { name: string; components: Array<{ type: string; parameters: Array<{ text?: string; payload?: string }> }> };
-    expect(template.name).toBe("hasi_new_job");
-    expect(template.components[0].parameters.map((p) => p.text)).toContain(req.requestNumber);
+    expect(template.name).toBe("hasi_update"); // Utility, never a Marketing job-alert template
+    expect(template.components[0].parameters.map((p) => p.text)).toEqual(["New opportunity"]);
     const inv = await inviteFor(req.id);
-    expect(template.components.filter((c) => c.type === "button").map((c) => c.parameters[0].payload)).toEqual([`pv:${inv.id}`, `pd:${inv.id}`]);
+    expect(template.components.filter((c) => c.type === "button").map((c) => c.parameters[0].payload)).toEqual([`pv:${inv.id}`]);
 
     h.sent = [];
-    await juan.send({ type: "button", button: { text: "Send a price", payload: `pv:${inv.id}` } });
+    await juan.send({ type: "button", button: { text: "Show me", payload: `pv:${inv.id}` } });
     expect(ids(juan.last())).toEqual([`pq:${inv.id}`, `pi:${inv.id}`, `pd:${inv.id}`]);
   });
 

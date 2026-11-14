@@ -21,7 +21,6 @@ import { publicUrl } from "./bot/util";
 
 /** Template names Michael submits to Meta (wording by Hasi Design). */
 export const TEMPLATES = {
-  jobAlert: "hasi_new_job",      // {{1}} category, {{2}} area, {{3}} request number; quick replies: Send a price / Not for me
   update: "hasi_update",         // {{1}} short title; quick reply: Show me
 };
 
@@ -57,8 +56,10 @@ export async function mirrorProviderNotification(opts: NotifyOptions): Promise<v
         const inv = row ? await loadInvite(row.id, opts.recipientId, c.language) : null;
         if (!inv) continue;
         if (open) await sendJobCard(c.waId, c.language, inv);
-        else await sendTemplate(c.waId, TEMPLATES.jobAlert, c.language, [inv.categoryName, inv.areaName, inv.requestNumber],
-          { quickReplyPayloads: [`pv:${inv.inviteId}`, `pd:${inv.inviteId}`] });
+        // Outside the 24-hour window: the Utility update template (Meta rates a dedicated job-alert
+        // template as Marketing, which costs more). "Show me" opens the job card, free from then on.
+        else await sendTemplate(c.waId, TEMPLATES.update, c.language, [titleFor(c.language, opts.title)],
+          { quickReplyPayloads: [`pv:${inv.inviteId}`] });
         continue;
       }
       // Chosen for a job, or the customer wants another time: job card with "Propose a time" / "Mark job done".
