@@ -50,7 +50,8 @@ function badges(lang: Lang, o: Option): string {
   if (o.badges["identityVerified"]) b.push(lang === "es" ? "ID verificada" : "ID verified");
   if (o.badges["businessRegVerified"]) b.push(lang === "es" ? "empresa registrada" : "registered business");
   if (o.badges["hasiPreferred"]) b.push("Hasi Preferred");
-  return b.length ? b.join(" · ") : ratingLabel(lang, o);
+  // No verification badges: show the track record (the rating line already says "new on Hasi").
+  return b.length ? b.join(" · ") : `${o.completedJobs} ${lang === "es" ? "trabajos hechos" : "jobs done"}`;
 }
 
 /** Send the list of options for one request (or say there are none yet). */
@@ -92,7 +93,7 @@ export async function handleQuoteTap(c: Contact, rid: string): Promise<boolean> 
   m = /^(cq|cs|cy):([A-Za-z0-9_-]+):([A-Za-z0-9_-]+)$/.exec(rid);
   if (!m) return false;
   const found = await findOption(c, m[2], m[3]);
-  if (!found) { await sendText(c.waId, t(lang, "quotes.none", { requestNumber: "" }).replace("  ", " ")); return true; }
+  if (!found) { await sendText(c.waId, t(lang, "job.not_yours")); return true; }
   const { req, cmp, o } = found;
   const link = `${await publicUrl()}/comparison/${req.comparisonToken}`;
   if (cmp.selectedProvider) { await sendText(c.waId, t(lang, "quotes.already_chosen", { requestNumber: req.requestNumber })); return true; }

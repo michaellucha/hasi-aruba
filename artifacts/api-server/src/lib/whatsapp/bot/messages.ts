@@ -329,8 +329,23 @@ export const TITLES_ES: Record<string, string> = {
 
 /** A notification title in the person's language, without a trailing full stop (template-safe). */
 export function titleFor(lang: Lang, title: string): string {
-  const s = lang === "es" ? (TITLES_ES[title] ?? title) : title;
+  let s = title;
+  if (lang === "es") {
+    const key = Object.keys(TITLES_ES).find((k) => k.toLowerCase() === title.trim().toLowerCase());
+    // No Spanish yet for this title: a neutral Spanish title instead of English.
+    s = key ? TITLES_ES[key] : "Novedad de Hasi";
+  }
   return s.replace(/[.\s]+$/, "");
+}
+
+/** Notification bodies are English-only in the API: Spanish contacts get title and link only. */
+export function bodyFor(lang: Lang, body: string): string {
+  return lang === "es" ? "" : body;
+}
+
+/** Remove the empty lines left by an empty placeholder. */
+export function tidy(text: string): string {
+  return text.replace(/\n[ \t]*(?=\n)/g, "").replace(/\n{3,}/g, "\n\n").trim();
 }
 
 export type MessageKey = keyof typeof MESSAGES;

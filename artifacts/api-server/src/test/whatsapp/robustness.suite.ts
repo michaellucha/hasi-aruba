@@ -157,3 +157,15 @@ describe("WhatsApp robustness (Hasi Check break scenarios)", () => {
     expect(textOf(p.last())).toMatch(/Sent to the Hasi team/);
   });
 });
+
+describe("WhatsApp wording helpers", () => {
+  it("Spanish contacts never get an English title or body", async () => {
+    const { titleFor, bodyFor, tidy } = await import("../../lib/whatsapp/bot/messages.js");
+    expect(titleFor("es", "Completion Approved")).toBe("Trabajo confirmado"); // case-insensitive
+    expect(titleFor("es", "New Hasi Direct Assignment")).toBe("Novedad de Hasi"); // not yet translated
+    expect(titleFor("en", "Visit reminder.")).toBe("Visit reminder"); // no trailing full stop
+    expect(bodyFor("es", "Your visit is tomorrow")).toBe("");
+    expect(bodyFor("en", "Your visit is tomorrow")).toBe("Your visit is tomorrow");
+    expect(tidy("Hasi Aruba · X\n\nhttps://x")).toBe("Hasi Aruba · X\nhttps://x");
+  });
+});

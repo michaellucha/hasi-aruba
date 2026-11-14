@@ -122,9 +122,11 @@ export function sendList(waId: string, body: string, buttonLabel: string, sectio
   opts = { ...opts, header: brandHeader(body, opts.header) };
   let left = 10;
   const secs = sections.map((s) => {
-    const rows = s.rows.slice(0, Math.max(0, left)).map((r) => ({
-      id: r.id, title: clip(r.title, LIMITS.row), ...(r.description ? { description: clip(r.description, LIMITS.rowDescription) } : {}),
-    }));
+    const rows = s.rows.slice(0, Math.max(0, left)).map((r) => {
+      // A title cut to 24 characters keeps its full text in the description line.
+      const description = r.description || (r.title.trim().length > LIMITS.row ? r.title : "");
+      return { id: r.id, title: clip(r.title, LIMITS.row), ...(description ? { description: clip(description, LIMITS.rowDescription) } : {}) };
+    });
     left -= rows.length;
     return { ...(s.title ? { title: clip(s.title, LIMITS.section) } : {}), rows };
   }).filter((s) => s.rows.length > 0);

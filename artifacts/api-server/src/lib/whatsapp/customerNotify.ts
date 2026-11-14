@@ -16,7 +16,7 @@ import { sendQuotes } from "./bot/quotes";
 import { sendAppointmentCard, sendCompletionCard } from "./bot/jobs";
 import { jobsTable } from "@workspace/db";
 import { and, ne } from "drizzle-orm";
-import { t, titleFor } from "./bot/messages";
+import { bodyFor, t, tidy, titleFor } from "./bot/messages";
 import { publicUrl } from "./bot/util";
 
 export const CUSTOMER_TEMPLATES = {
@@ -66,7 +66,7 @@ async function mirrorTo(contact: Contact, req: typeof customerRequestsTable.$inf
       return;
     }
     const link = `${await publicUrl()}/status/${req.statusToken}`;
-    if (open) await sendText(contact.waId, t(contact.language, "update.generic", { requestNumber: req.requestNumber, title: titleFor(contact.language, opts.title), body: opts.body, link }));
+    if (open) await sendText(contact.waId, tidy(t(contact.language, "update.generic", { requestNumber: req.requestNumber, title: titleFor(contact.language, opts.title), body: bodyFor(contact.language, opts.body), link })));
     else await sendTemplate(contact.waId, CUSTOMER_TEMPLATES.update, contact.language, [req.requestNumber, titleFor(contact.language, opts.title)], { quickReplyPayloads: ["menu:mine"] });
   } catch (err) {
     logger.warn({ err: String(err), eventKey: opts.eventKey }, "WhatsApp: customer mirror failed");
