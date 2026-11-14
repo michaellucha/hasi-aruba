@@ -168,6 +168,10 @@ describe("WhatsApp wording helpers", () => {
     expect(templateLang("pap")).toBe("en");
     expect(templateLang("es")).toBe("en");
     expect(templateLang("en")).toBe("en");
+    process.env["WHATSAPP_TEMPLATE_LANGS"] = "en,pap";
+    expect(templateLang("pap")).toBe("pap"); // sent in the Dutch (BEL) slot, like Aruba Theory
+    expect(templateLang("es")).toBe("en");
+    delete process.env["WHATSAPP_TEMPLATE_LANGS"];
     expect(fmtDate("pap", new Date("2026-11-14T14:30:00Z"), { timeZone: "America/Aruba", day: "numeric", month: "long", hour: "numeric", minute: "2-digit" })).toBe("14 november, 10:30");
     expect(guessLang("Bon dia, mi airco ta kore awa")).toBe("pap");
     expect(guessLang("Hola, necesito ayuda")).toBe("es");

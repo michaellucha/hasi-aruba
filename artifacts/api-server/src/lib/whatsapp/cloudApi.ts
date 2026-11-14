@@ -144,9 +144,10 @@ export function sendList(waId: string, body: string, buttonLabel: string, sectio
 }
 
 /**
- * The language to send a template in. Meta has no Papiamento, and a template only exists in the
- * languages Meta approved (WHATSAPP_TEMPLATE_LANGS, default "en"; set "en,es" once the Spanish
- * versions are approved). Anything else gets English, including the words filled into it.
+ * The language to send a template in. A template only exists in the languages Meta approved
+ * (WHATSAPP_TEMPLATE_LANGS, default "en"; e.g. "en,es,pap" once those versions are approved).
+ * Anything else gets English, including the words filled into it. Meta has no Papiamento: like
+ * Aruba Theory on this number, Hasi's Papiamento versions sit in the "Dutch (BEL)" slot (nl_BE).
  */
 export function templateLang<L extends string>(lang: L): L | "en" {
   const approved = (process.env["WHATSAPP_TEMPLATE_LANGS"] || "en").split(",").map((s) => s.trim()).filter(Boolean);
@@ -164,7 +165,7 @@ export function sendTemplate(waId: string, name: string, language: string, bodyP
   });
   return send(waId, "template", `template:${name} ${bodyParams.join(" | ")}`, {
     type: "template",
-    template: { name, language: { code: language }, ...(components.length ? { components } : {}) },
+    template: { name, language: { code: language === "pap" ? "nl_BE" : language }, ...(components.length ? { components } : {}) },
   }, opts.extra ?? {});
 }
 
