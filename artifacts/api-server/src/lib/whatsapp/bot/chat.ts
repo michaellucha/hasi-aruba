@@ -156,7 +156,9 @@ export async function handleChat(c: Contact, m: WaInboundMessage, text: string, 
   mm = /^chat:pick:([A-Za-z0-9_-]+)$/.exec(rid);
   if (mm) {
     const conv = open.find((x) => x.id === mm![1]);
-    const pending = (c.state.data?.["pendingChat"] ?? null) as { text?: string; msg?: WaInboundMessage; hasiOnly?: boolean } | null;
+    type Pending = { text?: string; msg?: WaInboundMessage; hasiOnly?: boolean };
+    const raw = c.state.data?.["pendingChat"] as Pending | Pending[] | undefined;
+    const pending: Pending[] = Array.isArray(raw) ? raw : raw ? [raw] : [];
     if (mm[1] === "none") {
       // Keep asking for the next texts too, until they pick a job or reply to a chat message.
       c.state = { langSet: c.state.langSet, data: { askJobAt: Date.now() } };
@@ -167,7 +169,11 @@ export async function handleChat(c: Contact, m: WaInboundMessage, text: string, 
     await saveState(c.waId, { langSet: c.state.langSet });
     c.state = { langSet: c.state.langSet };
     if (!conv) { await sendText(c.waId, t(c.language, "chat.closed")); return true; }
-    if (pending?.msg) return post(c, conv, pending.msg, pending.text ?? "", !!pending.hasiOnly);
+    // Every text that waited for the answer goes in, in order.
+    if (pending.length) {
+      for (const p of pending) if (p.msg) await post(c, conv, p.msg, p.text ?? "", !!p.hasiOnly);
+      return true;
+    }
     await pool.query("UPDATE wa_contacts SET active_conversation_id = $2 WHERE wa_id = $1", [c.waId, conv.id]);
     return true;
   }
@@ -212,7 +218,10 @@ export async function handleChat(c: Contact, m: WaInboundMessage, text: string, 
     description: x.conversationSide === "provider" ? t(c.language, "chat.who_customer") : t(c.language, "chat.who_provider"),
   })));
   rows.push({ id: "chat:pick:none", title: t(c.language, "chat.not_for_job"), description: "" });
-  const state = { ...c.state, data: { ...(c.state.data ?? {}), askJobAt: Date.now(), pendingChat: { text, msg: m, hasiOnly: !!opts.hasiOnly } } };
+  // Keep every text sent while the question is open (up to 5), not only the last one.
+  const before = c.state.data?.["pendingChat"] as unknown;
+  const queue = (Array.isArray(before) ? before : before ? [before] : []).slice(-4);
+  const state = { ...c.state, data: { ...(c.state.data ?? {}), askJobAt: Date.now(), pendingChat: [...queue, { text, msg: m, hasiOnly: !!opts.hasiOnly }] } };
   c.state = state;
   await saveState(c.waId, state);
   await sendList(c.waId, t(c.language, "chat.which_job"), t(c.language, "intake.list_button"), [{ rows }], { header: "Hasi Aruba" });

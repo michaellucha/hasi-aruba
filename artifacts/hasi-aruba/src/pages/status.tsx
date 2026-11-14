@@ -443,7 +443,7 @@ export default function StatusPage() {
   const activeStepIndex = getJourneyStepIndex(statusCode);
   const statusLabel = lang === 'es' && status.statusLabelEs ? status.statusLabelEs : status.statusLabel;
   const hasiWhatsapp = status.hasiWhatsapp ?? '+2975000000';
-  // Not in the generated client type yet; the API adds it on branch openbot/whatsapp-bot.
+  // Links this request to the customer's WhatsApp ("Get updates on WhatsApp" card).
   const whatsappLink = status.whatsappLink || null;
 
   // Last update from history

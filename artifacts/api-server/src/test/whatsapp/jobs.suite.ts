@@ -124,6 +124,23 @@ describe("WhatsApp phase 5: booking and completion", () => {
     expect(h.sent.some((s) => s.to === ROSA && JSON.stringify(s.body).includes("fifty"))).toBe(false);
   });
 
+  it("several stray texts before picking a job all go in, in order", async () => {
+    h.sent = [];
+    await pool.query("UPDATE wa_contacts SET state = jsonb_set(state, '{data,askJobAt}', to_jsonb((extract(epoch from now()) * 1000)::bigint)) WHERE wa_id = $1", [TOM]);
+    await tom.say("First note for the customer");
+    await tom.say("Second note for the customer");
+    const jobRow = buttonIds(tom.last()).find((id) => id.startsWith("chat:pick:") && id !== "chat:pick:none")!;
+    await tom.tap(jobRow);
+    const toRosa = await waitFor(() => {
+      const xs = h.sent.filter((s) => s.to === ROSA && s.body["type"] === "text").map((s) => textOf(s.body));
+      return xs.some((x) => x.includes("Second note")) ? xs : null;
+    });
+    const i1 = toRosa.findIndex((x) => x.includes("First note"));
+    const i2 = toRosa.findIndex((x) => x.includes("Second note"));
+    expect(i1).toBeGreaterThanOrEqual(0);
+    expect(i1).toBeLessThan(i2);
+  });
+
   it("lets the provider mark the job done and the customer confirm the amount paid", async () => {
     h.sent = [];
     await tom.tap(`pj:done:${jobId}`);
