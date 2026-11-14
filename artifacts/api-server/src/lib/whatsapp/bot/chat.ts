@@ -157,9 +157,15 @@ export async function handleChat(c: Contact, m: WaInboundMessage, text: string, 
   if (mm) {
     const conv = open.find((x) => x.id === mm![1]);
     const pending = (c.state.data?.["pendingChat"] ?? null) as { text?: string; msg?: WaInboundMessage; hasiOnly?: boolean } | null;
+    if (mm[1] === "none") {
+      // Keep asking for the next texts too, until they pick a job or reply to a chat message.
+      c.state = { langSet: c.state.langSet, data: { askJobAt: Date.now() } };
+      await saveState(c.waId, c.state);
+      await sendText(c.waId, t(c.language, "chat.not_sent"));
+      return true;
+    }
     await saveState(c.waId, { langSet: c.state.langSet });
     c.state = { langSet: c.state.langSet };
-    if (mm[1] === "none") { await sendText(c.waId, t(c.language, "chat.not_sent")); return true; }
     if (!conv) { await sendText(c.waId, t(c.language, "chat.closed")); return true; }
     if (pending?.msg) return post(c, conv, pending.msg, pending.text ?? "", !!pending.hasiOnly);
     await pool.query("UPDATE wa_contacts SET active_conversation_id = $2 WHERE wa_id = $1", [c.waId, conv.id]);
@@ -178,7 +184,14 @@ export async function handleChat(c: Contact, m: WaInboundMessage, text: string, 
   // Right after a bot step (a quote, an inspection, a visit time…), stray text is not sent to a job
   // chat on its own: the person confirms which job it is for (or that it isn't for one).
   const justEnded = Date.now() - Number(c.state.data?.["flowEndedAt"] ?? 0) < 3 * 60_000;
-  if (!conv && !justEnded && !opts.hasiOnly) {
+  // After "Which job?" was asked (answered "Not for a job" or not answered), keep asking for up to
+  // 2 hours until they pick a job or reply to a chat message.
+  const stillAsking = Date.now() - Number(c.state.data?.["askJobAt"] ?? 0) < 2 * 3600_000;
+  if (conv && stillAsking) {
+    c.state = { langSet: c.state.langSet };
+    await saveState(c.waId, c.state);
+  }
+  if (!conv && !justEnded && !stillAsking && !opts.hasiOnly) {
     // 2. The conversation they were talking in during the last 30 minutes.
     const active = open.find((x) => x.id === c.activeConversationId);
     if (active) {
@@ -199,7 +212,7 @@ export async function handleChat(c: Contact, m: WaInboundMessage, text: string, 
     description: x.conversationSide === "provider" ? t(c.language, "chat.who_customer") : t(c.language, "chat.who_provider"),
   })));
   rows.push({ id: "chat:pick:none", title: t(c.language, "chat.not_for_job"), description: "" });
-  const state = { ...c.state, data: { ...(c.state.data ?? {}), pendingChat: { text, msg: m, hasiOnly: !!opts.hasiOnly } } };
+  const state = { ...c.state, data: { ...(c.state.data ?? {}), askJobAt: Date.now(), pendingChat: { text, msg: m, hasiOnly: !!opts.hasiOnly } } };
   c.state = state;
   await saveState(c.waId, state);
   await sendList(c.waId, t(c.language, "chat.which_job"), t(c.language, "intake.list_button"), [{ rows }], { header: "Hasi Aruba" });

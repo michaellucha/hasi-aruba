@@ -111,6 +111,15 @@ describe("WhatsApp phase 5: booking and completion", () => {
     expect(pick.some((id) => id.startsWith("chat:pick:") && id !== "chat:pick:none")).toBe(true);
     await tom.tap("chat:pick:none");
     expect(textOf(tom.last())).toMatch(/not sent/);
+    // The next stray text is asked about again, even with recent chat activity.
+    await tom.say("Need to check the outdoor unit please");
+    expect(buttonIds(tom.last())).toContain("chat:pick:none");
+    await tom.tap("chat:pick:none");
+    // Even after the 3-minute window: still asked, until a job is picked or a chat message is answered.
+    await pool.query("UPDATE wa_contacts SET state = jsonb_set(state, '{data,askJobAt}', to_jsonb((extract(epoch from now()) * 1000 - 600000)::bigint)) WHERE wa_id = $1", [TOM]);
+    await tom.say("50");
+    expect(buttonIds(tom.last())).toContain("chat:pick:none");
+    await tom.tap("chat:pick:none");
     await new Promise((r) => setTimeout(r, 300));
     expect(h.sent.some((s) => s.to === ROSA && JSON.stringify(s.body).includes("fifty"))).toBe(false);
   });
