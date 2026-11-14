@@ -95,7 +95,14 @@ export function sendText(waId: string, body: string, extra: { replyTo?: string; 
 }
 
 /** Up to 3 reply buttons. */
+/** Every button/list message carries the brand, unless its text already starts with it. */
+function brandHeader(body: string, header?: string): string | undefined {
+  if (header) return header;
+  return /^\s*Hasi Aruba/i.test(body) ? undefined : "Hasi Aruba";
+}
+
 export function sendButtons(waId: string, body: string, buttons: Button[], opts: { header?: string; footer?: string } = {}) {
+  opts = { ...opts, header: brandHeader(body, opts.header) };
   const b = buttons.slice(0, 3).map((x) => ({ type: "reply", reply: { id: x.id, title: clip(x.title, LIMITS.button) } }));
   const text = clip(body, LIMITS.body);
   return send(waId, "interactive", `${text}\n[${b.map((x) => x.reply.title).join("] [")}]`, {
@@ -112,6 +119,7 @@ export function sendButtons(waId: string, body: string, buttons: Button[], opts:
 
 /** A list with up to 10 rows in total. */
 export function sendList(waId: string, body: string, buttonLabel: string, sections: ListSection[], opts: { header?: string; footer?: string } = {}) {
+  opts = { ...opts, header: brandHeader(body, opts.header) };
   let left = 10;
   const secs = sections.map((s) => {
     const rows = s.rows.slice(0, Math.max(0, left)).map((r) => ({

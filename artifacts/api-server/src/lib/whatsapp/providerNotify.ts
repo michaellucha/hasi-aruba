@@ -16,7 +16,7 @@ import { pool } from "@workspace/db";
 import { loadInvite, sendJobCard } from "./bot/provider";
 import { sendProviderJobCard } from "./bot/jobs";
 import { jobsTable } from "@workspace/db";
-import { t, type Lang } from "./bot/messages";
+import { t, titleFor, type Lang } from "./bot/messages";
 import { publicUrl } from "./bot/util";
 
 /** Template names Michael submits to Meta (wording by Hasi Design). */
@@ -70,17 +70,17 @@ export async function mirrorProviderNotification(opts: NotifyOptions): Promise<v
           : [{ id: change![1] }];
         if (job) {
           if (open) {
-            if (change) await sendText(c.waId, t(c.language, "prov.update", { title: opts.title, body: opts.body, link: "" }));
+            if (change) await sendText(c.waId, t(c.language, "prov.update", { title: titleFor(c.language, opts.title), body: opts.body, link: "" }));
             await sendProviderJobCard(c.waId, c.language, job.id, !!chosen);
           } else {
-            await sendTemplate(c.waId, TEMPLATES.update, c.language, [opts.title], { quickReplyPayloads: [`pj:view:${job.id}`] });
+            await sendTemplate(c.waId, TEMPLATES.update, c.language, [titleFor(c.language, opts.title)], { quickReplyPayloads: [`pj:view:${job.id}`] });
           }
           continue;
         }
       }
       const link = opts.linkPath ? `\n${await publicUrl()}${opts.linkPath}` : "";
-      if (open) await sendText(c.waId, t(c.language, "prov.update", { title: opts.title, body: opts.body, link }));
-      else await sendTemplate(c.waId, TEMPLATES.update, c.language, [opts.title], { quickReplyPayloads: ["prov:invites"] });
+      if (open) await sendText(c.waId, t(c.language, "prov.update", { title: titleFor(c.language, opts.title), body: opts.body, link }));
+      else await sendTemplate(c.waId, TEMPLATES.update, c.language, [titleFor(c.language, opts.title)], { quickReplyPayloads: ["prov:invites"] });
     } catch (err) {
       logger.warn({ err: String(err), eventKey: opts.eventKey }, "WhatsApp: provider mirror failed");
     }

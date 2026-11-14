@@ -110,7 +110,7 @@ describe("WhatsApp phase 5: booking and completion", () => {
     expect(pick).toContain("chat:pick:none");
     expect(pick.some((id) => id.startsWith("chat:pick:") && id !== "chat:pick:none")).toBe(true);
     await tom.tap("chat:pick:none");
-    expect(textOf(tom.last())).toMatch(/not sent/);
+    expect(textOf(tom.last())).toMatch(/wasn't sent/);
     // The next stray text is asked about again, even with recent chat activity.
     await tom.say("Need to check the outdoor unit please");
     expect(buttonIds(tom.last())).toContain("chat:pick:none");

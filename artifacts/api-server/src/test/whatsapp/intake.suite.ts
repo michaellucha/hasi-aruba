@@ -97,7 +97,7 @@ describe("WhatsApp phases 0-1", () => {
       await p.pick("area:area-001");
       expect(buttonIds(p.last())).toEqual(["ac:1", "ac:2", "ac:3plus"]);
       await p.tap("ac:2");
-      expect(textOf(p.last())).toMatch(/Describe/);
+      expect(textOf(p.last())).toMatch(/problema|problem/i);
 
       await p.say("ok");
       expect(textOf(p.last())).toMatch(/detalle/);
@@ -166,7 +166,7 @@ describe("WhatsApp phases 0-1", () => {
         await p.pick("area:area-001");
         await p.say("Kitchen sink is leaking under the cabinet");
         await p.send({ type: "image", image: { id: "media-123", mime_type: "image/jpeg" } });
-        expect(textOf(lastTo(PHOTO))).toMatch(/\(1\)/);
+        expect(textOf(lastTo(PHOTO))).toMatch(/Received: 1|Recibid[oa]: 1/);
         const contact = await db.select().from(waContactsTable).where(eq(waContactsTable.waId, PHOTO));
         const data = (contact[0].state as { data?: { uploadTokenIds?: string[] } }).data;
         expect(data?.uploadTokenIds).toEqual(uploads);

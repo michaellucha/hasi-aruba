@@ -130,7 +130,7 @@ async function resetState(c: Contact, extra: BotState = {}): Promise<void> {
 async function askLanguage(c: Contact): Promise<void> {
   c.state = { ...c.state, flow: "lang" };
   await saveState(c.waId, c.state);
-  await sendButtons(c.waId, `${t("en", "lang.ask")}\n${t("es", "lang.ask").split("\n")[1]}`, [
+  await sendButtons(c.waId, t(guessLang(c.profileName ?? "") ?? "en", "lang.ask"), [
     { id: "lang:en", title: t("en", "lang.btn_en") },
     { id: "lang:es", title: t("es", "lang.btn_es") },
   ]);

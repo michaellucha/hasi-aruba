@@ -85,7 +85,7 @@ describe("WhatsApp phase 4: chat through Hasi", () => {
     await lia.say("Can you come at 2pm today?");
     const toPedro = await waitFor(() => textsTo(PEDRO).find((x) => x.includes("Can you come at 2pm today?")));
     expect(toPedro).toContain(requestNumber);
-    expect(toPedro).toContain("Customer:");
+    expect(toPedro).toContain("Customer ·");
     expect(toPedro).not.toContain(LIA);
     expect(textsTo(LIA).join("\n")).toMatch(/Sent to your provider/);
 
@@ -95,7 +95,7 @@ describe("WhatsApp phase 4: chat through Hasi", () => {
     expect(mirrored).toBeTruthy();
     await pedro.send({ type: "text", text: { body: "Yes, 2pm works. See you!" }, context: { id: wamid.rows[0].wamid } });
     const toLia = await waitFor(() => textsTo(LIA).find((x) => x.includes("Yes, 2pm works")));
-    expect(toLia).toContain("Pedro Frio:");
+    expect(toLia).toContain("Pedro Frio (provider) ·");
 
     // Both sides keep the full history in Hasi's job chat; copies are marked as relayed.
     const [custConv] = await conversations("customer");
@@ -143,14 +143,14 @@ describe("WhatsApp phase 4: chat through Hasi", () => {
 
   it("'ok' in a job chat reaches the provider; a message for the Hasi team does not", async () => {
     await lia.say("ok");
-    await waitFor(() => textsTo(PEDRO).find((x) => x.includes("Customer: ok")));
+    await waitFor(() => textsTo(PEDRO).find((x) => x.includes("Customer ·") && x.includes("ok")));
     expect(textsTo(LIA).some((x) => /welcome/.test(x))).toBe(false);
 
     h.sent = [];
     await lia.say("help");
     expect(textOf(lia.last())).toMatch(/Type your question/);
     await lia.say("Private question for Hasi: is this provider insured?");
-    expect(textOf(lia.last())).toMatch(/Sent to Hasi/);
+    expect(textOf(lia.last())).toMatch(/Sent to the Hasi team/);
     await new Promise((r) => setTimeout(r, 500));
     expect(textsTo(PEDRO).some((x) => x.includes("Private question"))).toBe(false);
   });

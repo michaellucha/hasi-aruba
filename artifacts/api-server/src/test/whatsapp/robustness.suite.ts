@@ -154,6 +154,6 @@ describe("WhatsApp robustness (Hasi Check break scenarios)", () => {
     const convs = await db.select().from(jobConversationsTable).where(eq(jobConversationsTable.requestId, req.id));
     const msgs = await db.select().from(jobMessagesTable).where(inArray(jobMessagesTable.conversationId, convs.map((c) => c.id)));
     expect(msgs.some((m) => m.body === "Can the provider come after 5pm?" && m.senderType === "customer")).toBe(true);
-    expect(textOf(p.last())).toMatch(/Sent to Hasi/);
+    expect(textOf(p.last())).toMatch(/Sent to the Hasi team/);
   });
 });

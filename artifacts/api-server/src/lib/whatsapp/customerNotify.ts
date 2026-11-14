@@ -16,7 +16,7 @@ import { sendQuotes } from "./bot/quotes";
 import { sendAppointmentCard, sendCompletionCard } from "./bot/jobs";
 import { jobsTable } from "@workspace/db";
 import { and, ne } from "drizzle-orm";
-import { t } from "./bot/messages";
+import { t, titleFor } from "./bot/messages";
 import { publicUrl } from "./bot/util";
 
 export const CUSTOMER_TEMPLATES = {
@@ -46,7 +46,7 @@ async function mirrorTo(contact: Contact, req: typeof customerRequestsTable.$inf
     const appt = /^appointment:proposed:([^:]+):/.exec(opts.eventKey);
     if (appt) {
       if (open) await sendAppointmentCard(contact.waId, contact.language, appt[1]);
-      else await sendTemplate(contact.waId, CUSTOMER_TEMPLATES.update, contact.language, [req.requestNumber, opts.title], { quickReplyPayloads: [`ap:card:${appt[1]}`] });
+      else await sendTemplate(contact.waId, CUSTOMER_TEMPLATES.update, contact.language, [req.requestNumber, titleFor(contact.language, opts.title)], { quickReplyPayloads: [`ap:card:${appt[1]}`] });
       return;
     }
     // Provider marked the job done: confirm the amount paid, or report a problem.
@@ -55,7 +55,7 @@ async function mirrorTo(contact: Contact, req: typeof customerRequestsTable.$inf
         .where(and(eq(jobsTable.requestId, requestId), ne(jobsTable.status, "cancelled"))).limit(1);
       if (job) {
         if (open) await sendCompletionCard(contact.waId, contact.language, job.id);
-        else await sendTemplate(contact.waId, CUSTOMER_TEMPLATES.update, contact.language, [req.requestNumber, opts.title], { quickReplyPayloads: [`cd:card:${job.id}`] });
+        else await sendTemplate(contact.waId, CUSTOMER_TEMPLATES.update, contact.language, [req.requestNumber, titleFor(contact.language, opts.title)], { quickReplyPayloads: [`cd:card:${job.id}`] });
         return;
       }
     }
@@ -66,8 +66,8 @@ async function mirrorTo(contact: Contact, req: typeof customerRequestsTable.$inf
       return;
     }
     const link = `${await publicUrl()}/status/${req.statusToken}`;
-    if (open) await sendText(contact.waId, t(contact.language, "update.generic", { requestNumber: req.requestNumber, title: opts.title, body: opts.body, link }));
-    else await sendTemplate(contact.waId, CUSTOMER_TEMPLATES.update, contact.language, [req.requestNumber, opts.title], { quickReplyPayloads: ["menu:mine"] });
+    if (open) await sendText(contact.waId, t(contact.language, "update.generic", { requestNumber: req.requestNumber, title: titleFor(contact.language, opts.title), body: opts.body, link }));
+    else await sendTemplate(contact.waId, CUSTOMER_TEMPLATES.update, contact.language, [req.requestNumber, titleFor(contact.language, opts.title)], { quickReplyPayloads: ["menu:mine"] });
   } catch (err) {
     logger.warn({ err: String(err), eventKey: opts.eventKey }, "WhatsApp: customer mirror failed");
   }

@@ -68,7 +68,7 @@ describe("WhatsApp phase 2: providers", () => {
     expect(textOf(juan.last())).toContain("Juan Fixit");
     expect(ids(juan.last())).toEqual(["prov:alerts_on", "prov:invites", "menu:help"]);
     await juan.tap("prov:alerts_on");
-    expect(textOf(juan.last())).toMatch(/ON/);
+    expect(textOf(juan.last())).toMatch(/alerts are on/i);
     const r = await pool.query("SELECT provider_id, provider_alerts_opt_in FROM wa_contacts WHERE wa_id = $1", [PROVIDER_WA]);
     expect(r.rows[0].provider_id).toBe(providerId);
     expect(r.rows[0].provider_alerts_opt_in).not.toBeNull();
@@ -84,7 +84,7 @@ describe("WhatsApp phase 2: providers", () => {
     await juan.tap(`pq:${inv.id}`);
     expect(textOf(juan.last())).toMatch(/Labour price/);
     await juan.say("a lot");
-    expect(textOf(juan.last())).toMatch(/number/);
+    expect(textOf(juan.last())).toMatch(/amount in AWG/);
     await juan.say("AWG 150");
     expect(ids(juan.last())).toEqual(["pm:none"]);
     await juan.say("40,50");
@@ -92,7 +92,7 @@ describe("WhatsApp phase 2: providers", () => {
     await juan.tap("when:week");
     expect(ids(juan.last())).toEqual(["pn:skip"]);
     await juan.say("Includes cleaning the drain line. 3 months warranty.");
-    expect(textOf(juan.last())).toContain("Total AWG 190.50");
+    expect(textOf(juan.last())).toContain("Total: AWG 190.50");
     await juan.tap("pq:send");
     expect(textOf(juan.last())).toMatch(/Quote sent/);
 
@@ -132,7 +132,7 @@ describe("WhatsApp phase 2: providers", () => {
     await juan.say("Need to see the outdoor unit");
     expect(ids(juan.last())).toEqual(["ip:send", "pq:cancel"]); // summary first, like quotes
     await juan.tap("ip:send");
-    expect(textOf(juan.last())).toMatch(/Inspection request sent/);
+    expect(textOf(juan.last())).toMatch(/Inspection offer sent/);
   });
 
   it("uses an approved template when the provider has not written for a day", async () => {

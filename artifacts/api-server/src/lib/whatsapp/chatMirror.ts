@@ -61,10 +61,22 @@ async function jobRef(conv: typeof jobConversationsTable.$inferSelect): Promise<
   return "Hasi";
 }
 
+/** "AC repair, Noord (HA-1042)" for relayed messages; the plain reference when details are missing. */
+async function relayRef(conv: typeof jobConversationsTable.$inferSelect, lang: Lang, ref: string): Promise<string> {
+  if (!conv.requestId) return ref;
+  const r = await pool.query(
+    `SELECT c.name, c.name_es, a.name AS area, a.name_es AS area_es FROM customer_requests cr
+     LEFT JOIN service_categories c ON c.id = cr.category_id LEFT JOIN aruba_areas a ON a.id = cr.area_id WHERE cr.id = $1`, [conv.requestId]);
+  const x = r.rows[0] as { name?: string; name_es?: string; area?: string; area_es?: string } | undefined;
+  const cat = lang === "es" ? x?.name_es : x?.name;
+  const area = lang === "es" ? x?.area_es : x?.area;
+  return cat && area ? `${cat}, ${area} (${ref})` : ref;
+}
+
 async function senderLabel(lang: Lang, msg: typeof jobMessagesTable.$inferSelect): Promise<string> {
   if (msg.senderType === "provider" && msg.senderUserId) {
     const [p] = await db.select({ name: providerProfilesTable.displayName }).from(providerProfilesTable).where(eq(providerProfilesTable.id, msg.senderUserId)).limit(1);
-    return p?.name ?? t(lang, "chat.sender_provider");
+    return p?.name ? `${p.name} (${lang === "es" ? "proveedor" : "provider"})` : t(lang, "chat.sender_provider");
   }
   if (msg.senderType === "customer") return t(lang, "chat.sender_customer");
   return t(lang, "chat.sender_hasi");
@@ -150,7 +162,7 @@ export async function mirrorJobMessage(conversationId: string, senderParticipant
         const first = !target.lastOutboundAt;
         const body = msg.body?.trim();
         if (body) {
-          await sendText(target.waId, t(target.language, "chat.relay", { ref, sender, body })
+          await sendText(target.waId, t(target.language, "chat.relay", { ref: await relayRef(conv, target.language, ref), sender, body })
             + (first ? `\n\n${t(target.language, "chat.reply_hint")}` : ""), extra);
         }
         for (const a of atts) await sendAttachment(target, a, extra);
@@ -178,7 +190,7 @@ export async function sendMissedMessages(waId: string, conversationId: string, s
   for (const msg of rows) {
     if (msg.clientMessageId?.startsWith(`wa:${waId}`)) continue;
     const sender = await senderLabel(lang, msg);
-    if (msg.body?.trim()) { await sendText(waId, t(lang, "chat.relay", { ref, sender, body: msg.body.trim() }), { conversationId, jobMessageId: msg.id }); n++; }
+    if (msg.body?.trim()) { await sendText(waId, t(lang, "chat.relay", { ref: await relayRef(conv, lang, ref), sender, body: msg.body.trim() }), { conversationId, jobMessageId: msg.id }); n++; }
   }
   return n;
 }

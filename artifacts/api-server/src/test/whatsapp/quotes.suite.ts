@@ -85,7 +85,7 @@ describe("WhatsApp phase 3: quotes to the customer", () => {
     expect(JSON.stringify(list.body)).not.toContain("Quote Test Provider");
 
     await ana.pick(rows[0]);
-    expect(textOf(ana.last())).toContain("Total AWG");
+    expect(textOf(ana.last())).toContain("Total: AWG");
     const responseId = rows[0].split(":")[2];
     expect(buttonIds(ana.last())).toEqual([`cs:${requestId}:${responseId}`, `cq:list:${requestId}`]);
 
