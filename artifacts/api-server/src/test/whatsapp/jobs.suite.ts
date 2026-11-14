@@ -9,7 +9,7 @@ import {
 import app from "../../app.js";
 import { AGREEMENT_VERSION } from "../../lib/agreement.js";
 import { providerBearer } from "../../lib/whatsapp/internalApi.js";
-import { buttonIds, configure, h, person, textOf, uid, waitFor } from "./harness.js";
+import { buttonIds, configure, h, linkRequest, person, textOf, uid, waitFor } from "./harness.js";
 
 const ROSA = "2975550501";   // customer
 const TOM = "2975550502";    // provider
@@ -50,6 +50,7 @@ describe("WhatsApp phase 5: booking and completion", () => {
       agreeToTerms: true, timingType: "standard", inspectionAccepted: true, numAcUnits: 1, preferredLanguage: "en",
     });
     requestId = res.body.requestId;
+    await linkRequest(ROSA, requestId);
     const [inv] = await db.select().from(requestProviderInvitesTable)
       .where(and(eq(requestProviderInvitesTable.requestId, requestId), eq(requestProviderInvitesTable.providerId, providerId)));
     await request(app).post(`/api/provider/invites/${inv.inviteToken}/respond`).set("authorization", `Bearer ${providerBearer({ accountId, email: providerEmail, providerId })}`).send({
@@ -125,6 +126,23 @@ describe("WhatsApp phase 5: booking and completion", () => {
     expect(req.status).toBe("completed");
     const [job] = await db.select().from(jobsTable).where(eq(jobsTable.id, jobId));
     expect(job.status).toBe("completed");
+  });
+
+  it("an old Confirm button does not confirm twice or resend the summary", async () => {
+    h.sent = [];
+    await rosa.tap(`cd:ok:${jobId}`);
+    expect(textOf(rosa.last())).toMatch(/already confirmed/);
+    expect(h.sent.filter((s) => s.to === ROSA && s.body["type"] === "document")).toHaveLength(0);
+  });
+
+  it("a provider's old number loses access when the profile number changes", async () => {
+    await pool.query("UPDATE provider_profiles SET whatsapp = '+2975550599' WHERE id = $1", [providerId]);
+    h.sent = [];
+    await tom.say("Hi");
+    expect(buttonIds(tom.last())).toEqual(["menu:new", "menu:mine", "menu:help"]); // customer menu, not provider menu
+    const r = await pool.query("SELECT provider_id FROM wa_contacts WHERE wa_id = $1", [TOM]);
+    expect(r.rows[0].provider_id).toBeNull();
+    await pool.query("UPDATE provider_profiles SET whatsapp = $2 WHERE id = $1", [providerId, `+${TOM}`]);
   });
 
   it("does not let another number act on the job", async () => {

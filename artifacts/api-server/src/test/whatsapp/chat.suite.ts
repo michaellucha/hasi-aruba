@@ -9,7 +9,7 @@ import {
 import app from "../../app.js";
 import { AGREEMENT_VERSION } from "../../lib/agreement.js";
 import { providerBearer } from "../../lib/whatsapp/internalApi.js";
-import { configure, h, person, textOf, uid, waitFor, waitForAsync } from "./harness.js";
+import { configure, h, linkRequest, person, textOf, uid, waitFor, waitForAsync } from "./harness.js";
 
 const LIA = "2975550401";      // customer
 const PEDRO = "2975550402";    // provider
@@ -54,6 +54,7 @@ describe("WhatsApp phase 4: chat through Hasi", () => {
       agreeToTerms: true, timingType: "standard", inspectionAccepted: true, numAcUnits: 1, preferredLanguage: "en",
     });
     requestId = res.body.requestId; requestNumber = res.body.requestNumber;
+    await linkRequest(LIA, requestId);
     const [inv] = await db.select().from(requestProviderInvitesTable)
       .where(and(eq(requestProviderInvitesTable.requestId, requestId), eq(requestProviderInvitesTable.providerId, providerId)));
     const bearer = providerBearer({ accountId, email: providerEmail, providerId });
@@ -110,15 +111,40 @@ describe("WhatsApp phase 4: chat through Hasi", () => {
     expect(provMsgs.filter((m) => m.body === "Can you come at 2pm today?")).toHaveLength(1);
   });
 
-  it("delivers a message written on the website to WhatsApp", async () => {
+  it("keeps website messages between each side and Hasi by default", async () => {
+    const [provConv] = await conversations("provider");
+    const bearer = providerBearer({ accountId, email: providerEmail, providerId });
+    await request(app).post(`/api/jobs/${provConv.id}/messages`).set("authorization", `Bearer ${bearer}`).send({ body: "Note for Hasi: invoice question" });
+    await new Promise((r) => setTimeout(r, 500));
+    expect(textsTo(LIA).some((x) => x.includes("Note for Hasi"))).toBe(false);
+  });
+
+  it("delivers a message written on the website to WhatsApp when the relay is set to all", async () => {
+    process.env["HASI_CHAT_RELAY"] = "all";
     const [provConv] = await conversations("provider");
     const bearer = providerBearer({ accountId, email: providerEmail, providerId });
     const r = await request(app).post(`/api/jobs/${provConv.id}/messages`).set("authorization", `Bearer ${bearer}`).send({ body: "I'm on my way" });
     expect(r.status).toBe(201);
     await waitFor(() => textsTo(LIA).find((x) => x.includes("I'm on my way")));
+    delete process.env["HASI_CHAT_RELAY"];
+  });
+
+  it("'ok' in a job chat reaches the provider; a message for the Hasi team does not", async () => {
+    await lia.say("ok");
+    await waitFor(() => textsTo(PEDRO).find((x) => x.includes("Customer: ok")));
+    expect(textsTo(LIA).some((x) => /welcome/.test(x))).toBe(false);
+
+    h.sent = [];
+    await lia.say("help");
+    expect(textOf(lia.last())).toMatch(/Type your question/);
+    await lia.say("Private question for Hasi: is this provider insured?");
+    expect(textOf(lia.last())).toMatch(/Sent to Hasi/);
+    await new Promise((r) => setTimeout(r, 500));
+    expect(textsTo(PEDRO).some((x) => x.includes("Private question"))).toBe(false);
   });
 
   it("uses one template when the person has not written for a day, then sends what they missed", async () => {
+    process.env["HASI_CHAT_RELAY"] = "all";
     await pool.query("UPDATE wa_contacts SET last_inbound_at = now() - interval '2 days' WHERE wa_id = $1", [LIA]);
     const [provConv] = await conversations("provider");
     const bearer = providerBearer({ accountId, email: providerEmail, providerId });
@@ -136,5 +162,6 @@ describe("WhatsApp phase 4: chat through Hasi", () => {
     const missed = textsTo(LIA).join("\n");
     expect(missed).toContain("Running 10 minutes late");
     expect(missed).toContain("Parking now");
+    delete process.env["HASI_CHAT_RELAY"];
   });
 });

@@ -249,8 +249,18 @@ export async function handleProvider(ctx: Ctx): Promise<boolean> {
   if (flow === "inspect") {
     const step = c.state.step;
     if (step === "type") {
-      const type = rid.startsWith("it:") ? rid.slice(3) : "";
-      if (!["free", "paid", "deducted"].includes(type)) return false;
+      const typed = text.toLowerCase();
+      const type = rid.startsWith("it:") ? rid.slice(3)
+        : /deduct|descont/.test(typed) ? "deducted"
+        : /\b(paid|pagada|pago|cobro)\b/.test(typed) ? "paid"
+        : /\b(free|gratis)\b/.test(typed) ? "free" : "";
+      if (!["free", "paid", "deducted"].includes(type)) {
+        // Unexpected answer: ask again instead of dropping the inspection.
+        await sendButtons(c.waId, t(lang, "prov.ask_insp_type"), [
+          { id: "it:free", title: t(lang, "prov.insp_free") }, { id: "it:paid", title: t(lang, "prov.insp_paid") }, { id: "it:deducted", title: t(lang, "prov.insp_deducted") },
+        ]);
+        return true;
+      }
       d["type"] = type;
       if (type === "free") { await setFlow(c, "inspect", "note", d); await sendText(c.waId, t(lang, "prov.ask_insp_note")); return true; }
       await setFlow(c, "inspect", "fee", d);
@@ -287,7 +297,12 @@ export async function handleProvider(ctx: Ctx): Promise<boolean> {
   // decline
   const reasons: Record<string, string> = { "dr:busy": "Too busy", "dr:scope": "Not my type of work", "dr:area": "Too far" };
   const reason = reasons[rid] ?? (!rid && text.length >= 3 ? text.slice(0, 500) : "");
-  if (!reason) return false;
+  if (!reason) {
+    await sendButtons(c.waId, t(lang, "prov.ask_decline"), [
+      { id: "dr:busy", title: t(lang, "prov.decline_busy") }, { id: "dr:scope", title: t(lang, "prov.decline_scope") }, { id: "dr:area", title: t(lang, "prov.decline_area") },
+    ]);
+    return true;
+  }
   const r = await respond(c, inv, { responseType: "decline", declineReason: reason });
   await setFlow(c, undefined);
   await sendText(c.waId, r.ok ? t(lang, "prov.declined") : t(lang, "prov.quote_failed", { reason: r.reason ?? "", link: portal }));

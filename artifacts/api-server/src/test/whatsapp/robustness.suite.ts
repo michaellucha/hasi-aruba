@@ -72,6 +72,11 @@ describe("WhatsApp robustness (Hasi Check break scenarios)", () => {
     await p.say("Cancel please");
     expect(textOf(p.last())).toMatch(/nothing was sent/i);
 
+    await toStep(p, "description");
+    await p.say("Para el baño: la ducha no tiene presión");
+    expect(buttonIds(p.last())).toEqual(["photos:done", "photos:skip"]); // saved as the description, not cancelled
+    await p.say("cancel");
+
     await toStep(p, "photos");
     await p.say("It is the one in the guest bathroom");
     expect(textOf(p.last())).toMatch(/Added to your description/);

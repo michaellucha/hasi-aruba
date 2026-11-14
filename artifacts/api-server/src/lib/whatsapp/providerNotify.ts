@@ -31,7 +31,7 @@ type ProviderContact = { waId: string; language: Lang; lastInboundAt: Date | nul
 
 async function optedInContacts(providerId: string): Promise<ProviderContact[]> {
   const r = await pool.query(
-    "SELECT wa_id, language, last_inbound_at FROM wa_contacts WHERE provider_id = $1 AND provider_alerts_opt_in IS NOT NULL",
+    "SELECT wa_id, language, last_inbound_at FROM wa_contacts WHERE provider_id = $1 AND provider_alerts_opt_in IS NOT NULL AND EXISTS (SELECT 1 FROM provider_profiles p WHERE p.id = wa_contacts.provider_id AND regexp_replace(coalesce(p.whatsapp, ''), '\\D', '', 'g') IN (wa_contacts.wa_id, substr(wa_contacts.wa_id, 4)))",
     [providerId],
   );
   return r.rows.map((x: { wa_id: string; language: string; last_inbound_at: string | null }) => ({

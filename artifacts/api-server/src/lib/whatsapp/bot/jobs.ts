@@ -12,7 +12,7 @@ import { generateJobSummaryPdf } from "../jobSummaryPdf";
 import { logger } from "../../logger";
 import { normalizeWaId } from "../config";
 import { callApi } from "../internalApi";
-import { saveState, type Contact } from "./contacts";
+import { ownsRequest, saveState, type Contact } from "./contacts";
 import { t, type Lang } from "./messages";
 import { providerSession } from "./provider";
 import { money, parseAwg, publicUrl } from "./util";
@@ -53,7 +53,7 @@ async function loadJob(jobId: string, lang: Lang): Promise<JobView | null> {
 }
 
 const ownsAsProvider = (c: Contact, v: JobView) => !!c.providerId && v.job.providerId === c.providerId;
-const ownsAsCustomer = (c: Contact, v: JobView) => normalizeWaId(v.req.whatsapp) === c.waId;
+const ownsAsCustomer = (c: Contact, v: JobView) => ownsRequest(c.waId, v.req.id);
 
 async function setFlow(c: Contact, flow?: string, step?: string, data?: Record<string, unknown>) {
   c.state = { langSet: c.state.langSet, ...(flow ? { flow, step, data } : {}) };
@@ -194,7 +194,7 @@ export async function handleJobs(c: Contact, text: string, rid: string): Promise
   m = /^(ap|cd):(ok|chg|amt|issue|card):([A-Za-z0-9_-]+)$/.exec(rid);
   if (m) {
     const v = await loadJob(m[3], lang);
-    if (!v || !ownsAsCustomer(c, v)) { await sendText(c.waId, t(lang, "job.not_yours")); return true; }
+    if (!v || !(await ownsAsCustomer(c, v))) { await sendText(c.waId, t(lang, "job.not_yours")); return true; }
     const status = `${await publicUrl()}/status/${v.req.statusToken}`;
     if (m[1] === "ap") {
       if (m[2] === "card") { await sendAppointmentCard(c.waId, lang, v.job.id); return true; }
@@ -219,7 +219,7 @@ export async function handleJobs(c: Contact, text: string, rid: string): Promise
 
   if (flow === "appt_change" || flow === "done_amount" || flow === "done_issue") {
     const v = await loadJob(String(d["jobId"] ?? ""), lang);
-    if (!v || !ownsAsCustomer(c, v)) { await setFlow(c); return false; }
+    if (!v || !(await ownsAsCustomer(c, v))) { await setFlow(c); return false; }
     const status = `${await publicUrl()}/status/${v.req.statusToken}`;
     if (rid) return false;
     if (flow === "appt_change") {
@@ -245,6 +245,12 @@ export async function handleJobs(c: Contact, text: string, rid: string): Promise
 
 async function confirmDone(c: Contact, v: JobView, amount: number): Promise<boolean> {
   const lang = c.language;
+  // An old "Confirm" button tapped again: no second confirmation or summary.
+  if (v.job.status === "completed" || v.req.status === "completed") {
+    await setFlow(c);
+    await sendText(c.waId, t(lang, "done.already", { ref: v.req.requestNumber }));
+    return true;
+  }
   const status = `${await publicUrl()}/status/${v.req.statusToken}`;
   const res = await callApi<{ error?: string }>("POST", `/requests/confirm/${encodeURIComponent(v.req.confirmationToken ?? "")}`, { body: { outcome: "confirmed", finalAmountPaid: amount } });
   await setFlow(c);

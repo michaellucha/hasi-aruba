@@ -17,6 +17,7 @@ import { logAudit } from "../lib/audit";
 import { sendEmail, customerRequestConfirmation, completionConfirmationEmail, reviewInvitationEmail, providerSelectedEmail, customerSelectionConfirmationEmail, providerInviteEmail, inspectionScheduledEmail, antiBypassQuestionEmail, inspectionCompletedEmail, providerDeclinedByCustomerEmail, appointmentConfirmedEmail, appointmentChangeRequestedEmail } from "../lib/email";
 import { logger } from "../lib/logger";
 import { triggerGeneralRelease, inviteMoreProviders } from "../lib/autoRelease";
+import { requestLinkCode } from "../lib/whatsapp/bot/contacts";
 import { autoPublishResponse } from "../lib/autoPublish";
 import { notify, notifyCustomersByRequest, deactivateCustomerPushSubscriptions } from "../lib/notify";
 import { openJobConversation, postSystemMessage, ensureCustomerConversation, publishJobEvent } from "../lib/chatService";
@@ -444,6 +445,9 @@ router.get("/status/:token", async (req, res) => {
   res.json({
     requestNumber: request.requestNumber,
     requestId: request.id,
+    // "Get updates on WhatsApp": opens Hasi's WhatsApp with a code that links this request to the
+    // number that sends it (the number typed on the form is never trusted on its own).
+    whatsappLink: `https://wa.me/${String(hasiWhatsapp).replace(/\D/g, "")}?text=${encodeURIComponent(`Hasi: link ${request.requestNumber} ${requestLinkCode(request.id)}`)}`,
     title: request.title,
     status: request.status,
     statusLabel: STATUS_LABELS[request.status]?.en ?? request.status,

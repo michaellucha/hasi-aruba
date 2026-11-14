@@ -20,9 +20,16 @@ import { notifyChatMessage } from "./notify";
 
 const ACTIVE_JOB = sql`${jobsTable.status} NOT IN ('cancelled')`;
 
-export function relayEnabled(): boolean {
-  return (process.env["HASI_CHAT_RELAY"] ?? "on").toLowerCase() !== "off";
+/**
+ * HASI_CHAT_RELAY: "whatsapp" (default) relays only messages written on WhatsApp, so the website
+ * chat stays private between each side and Hasi as before; "all" relays website messages too;
+ * "off" relays nothing. Messages sent to "the Hasi team" (client_message_id wa-hasi:…) never relay.
+ */
+export function relayMode(): "off" | "whatsapp" | "all" {
+  const v = (process.env["HASI_CHAT_RELAY"] ?? "whatsapp").toLowerCase();
+  return v === "off" ? "off" : v === "all" ? "all" : "whatsapp";
 }
+export function relayEnabled(): boolean { return relayMode() !== "off"; }
 
 export async function relayAcrossSides(conversationId: string, messageId: string): Promise<void> {
   if (!relayEnabled()) return;
@@ -31,6 +38,8 @@ export async function relayAcrossSides(conversationId: string, messageId: string
     if (!msg || msg.removedAt) return;
     if (msg.senderType !== "customer" && msg.senderType !== "provider") return;
     if (msg.messageType === "internal_note" || msg.clientMessageId?.startsWith("relay:")) return;
+    if (msg.clientMessageId?.startsWith("wa-hasi:")) return; // written to "the Hasi team" only
+    if (relayMode() === "whatsapp" && !msg.clientMessageId?.startsWith("wa:")) return;
 
     const [conv] = await db.select().from(jobConversationsTable).where(eq(jobConversationsTable.id, conversationId)).limit(1);
     if (!conv?.requestId || conv.conversationType !== "marketplace" || conv.conversationStatus !== "active") return;

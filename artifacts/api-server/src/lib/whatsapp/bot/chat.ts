@@ -16,7 +16,7 @@ import { normalizeWaId } from "../config";
 import type { WaInboundMessage } from "../frontDoor";
 import { callApi, providerBearer } from "../internalApi";
 import { sendMissedMessages } from "../chatMirror";
-import { saveState, type Contact } from "./contacts";
+import { ownedRequestIds, ownsRequest, saveState, type Contact } from "./contacts";
 import { t } from "./messages";
 import { publicUrl } from "./util";
 
@@ -26,12 +26,7 @@ type Auth = { bearer?: string; guestToken?: string; side: "customer" | "provider
 /** Open conversations this person may write in, newest first. */
 async function openConversations(c: Contact): Promise<Conv[]> {
   const out: Conv[] = [];
-  const local = c.waId.startsWith("297") ? c.waId.slice(3) : c.waId;
-  const reqs = await pool.query(
-    `SELECT id FROM customer_requests WHERE regexp_replace(whatsapp, '\\D', '', 'g') IN ($1, $2) AND status NOT IN ('cancelled')`,
-    [c.waId, local],
-  );
-  const reqIds = reqs.rows.map((r: { id: string }) => r.id);
+  const reqIds = await ownedRequestIds(c.waId);
   if (reqIds.length) {
     out.push(...await db.select().from(jobConversationsTable).where(and(
       inArray(jobConversationsTable.requestId, reqIds),
@@ -61,7 +56,7 @@ async function authFor(c: Contact, conv: Conv): Promise<Auth | null> {
   const base = await publicUrl();
   if (conv.conversationSide === "customer" && conv.requestId) {
     const [req] = await db.select().from(customerRequestsTable).where(eq(customerRequestsTable.id, conv.requestId)).limit(1);
-    if (!req || normalizeWaId(req.whatsapp) !== c.waId) return null;
+    if (!req || !(await ownsRequest(c.waId, req.id))) return null;
     return { guestToken: req.statusToken, side: "customer", link: `${base}/status/${req.statusToken}` };
   }
   if (conv.conversationSide === "provider" && c.providerId) {
@@ -91,7 +86,7 @@ async function refOf(conv: Conv): Promise<string> {
 
 /** Who will read it: Hasi, or the other party when a provider is chosen and the relay is on. */
 async function recipientLabel(c: Contact, conv: Conv): Promise<string> {
-  if (!conv.requestId || (process.env["HASI_CHAT_RELAY"] ?? "on").toLowerCase() === "off") return t(c.language, "chat.who_hasi");
+  if (!conv.requestId || (process.env["HASI_CHAT_RELAY"] ?? "whatsapp").toLowerCase() === "off") return t(c.language, "chat.who_hasi");
   const r = await pool.query("SELECT 1 FROM jobs WHERE request_id = $1 AND status <> 'cancelled' LIMIT 1", [conv.requestId]);
   if (!r.rowCount) return t(c.language, "chat.who_hasi");
   return t(c.language, conv.conversationSide === "customer" ? "chat.who_provider" : "chat.who_customer");
@@ -99,7 +94,7 @@ async function recipientLabel(c: Contact, conv: Conv): Promise<string> {
 
 const CHAT_MEDIA = new Set(["image", "audio", "video"]);
 
-async function post(c: Contact, conv: Conv, m: WaInboundMessage, text: string): Promise<boolean> {
+async function post(c: Contact, conv: Conv, m: WaInboundMessage, text: string, hasiOnly = false): Promise<boolean> {
   const auth = await authFor(c, conv);
   if (!auth) return false;
   const opts = { bearer: auth.bearer, guestToken: auth.guestToken };
@@ -124,7 +119,7 @@ async function post(c: Contact, conv: Conv, m: WaInboundMessage, text: string): 
   }
   const res = await callApi<{ error?: string }>("POST", `/jobs/${encodeURIComponent(conv.id)}/messages`, {
     ...opts,
-    body: { ...(body ? { body } : {}), ...(uploadTokenIds.length ? { uploadTokenIds } : {}), clientMessageId: `wa:${c.waId}:${m.id}` },
+    body: { ...(body ? { body } : {}), ...(uploadTokenIds.length ? { uploadTokenIds } : {}), clientMessageId: `${hasiOnly ? "wa-hasi" : "wa"}:${c.waId}:${m.id}` },
   });
   if (!res.ok) {
     logger.warn({ status: res.status, error: res.data.error }, "WhatsApp → chat post failed");
@@ -135,12 +130,12 @@ async function post(c: Contact, conv: Conv, m: WaInboundMessage, text: string): 
   const prior = await pool.query("SELECT 1 FROM wa_messages WHERE wa_id = $1 AND direction = 'in' AND conversation_id = $2 LIMIT 1", [c.waId, conv.id]);
   await pool.query("UPDATE wa_messages SET conversation_id = $2 WHERE wamid = $1", [m.id, conv.id]);
   await pool.query("UPDATE wa_contacts SET active_conversation_id = $2, updated_at = now() WHERE wa_id = $1", [c.waId, conv.id]);
-  if (!prior.rowCount) await sendText(c.waId, t(c.language, "chat.sent", { who: await recipientLabel(c, conv), ref: await refOf(conv) }));
+  if (!prior.rowCount || hasiOnly) await sendText(c.waId, t(c.language, "chat.sent", { who: hasiOnly ? t(c.language, "chat.who_hasi") : await recipientLabel(c, conv), ref: await refOf(conv) }));
   return true;
 }
 
 /** Handle chat taps and free text/media for people with an open job conversation. */
-export async function handleChat(c: Contact, m: WaInboundMessage, text: string, rid: string): Promise<boolean> {
+export async function handleChat(c: Contact, m: WaInboundMessage, text: string, rid: string, opts: { hasiOnly?: boolean } = {}): Promise<boolean> {
   const open = await openConversations(c);
 
   // "Read it" on the new-message template: send what they missed.
@@ -161,11 +156,11 @@ export async function handleChat(c: Contact, m: WaInboundMessage, text: string, 
   mm = /^chat:pick:([A-Za-z0-9_-]+)$/.exec(rid);
   if (mm) {
     const conv = open.find((x) => x.id === mm![1]);
-    const pending = (c.state.data?.["pendingChat"] ?? null) as { text?: string; msg?: WaInboundMessage } | null;
+    const pending = (c.state.data?.["pendingChat"] ?? null) as { text?: string; msg?: WaInboundMessage; hasiOnly?: boolean } | null;
     await saveState(c.waId, { langSet: c.state.langSet });
     c.state = { langSet: c.state.langSet };
     if (!conv) { await sendText(c.waId, t(c.language, "chat.closed")); return true; }
-    if (pending?.msg) return post(c, conv, pending.msg, pending.text ?? "");
+    if (pending?.msg) return post(c, conv, pending.msg, pending.text ?? "", !!pending.hasiOnly);
     await pool.query("UPDATE wa_contacts SET active_conversation_id = $2 WHERE wa_id = $1", [c.waId, conv.id]);
     return true;
   }
@@ -182,14 +177,14 @@ export async function handleChat(c: Contact, m: WaInboundMessage, text: string, 
   // 2. The conversation they last heard from or wrote in. 3. Their only open conversation.
   conv ??= open.find((x) => x.id === c.activeConversationId);
   if (!conv && open.length === 1) conv = open[0];
-  if (conv) return post(c, conv, m, text);
+  if (conv) return post(c, conv, m, text, opts.hasiOnly);
 
   // 4. Ask which job.
   const rows = await Promise.all(open.slice(0, 10).map(async (x) => ({
     id: `chat:pick:${x.id}`, title: await refOf(x),
     description: x.conversationSide === "provider" ? t(c.language, "chat.who_customer") : t(c.language, "chat.who_provider"),
   })));
-  const state = { ...c.state, data: { ...(c.state.data ?? {}), pendingChat: { text, msg: m } } };
+  const state = { ...c.state, data: { ...(c.state.data ?? {}), pendingChat: { text, msg: m, hasiOnly: !!opts.hasiOnly } } };
   c.state = state;
   await saveState(c.waId, state);
   await sendList(c.waId, t(c.language, "chat.which_job"), t(c.language, "intake.list_button"), [{ rows }], { header: "Hasi Aruba" });

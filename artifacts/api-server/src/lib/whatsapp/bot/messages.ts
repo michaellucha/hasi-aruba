@@ -258,6 +258,17 @@ export const MESSAGES = {
   "st.paid_thanks": { en: "Thanks! Hasi will check the payment and confirm here.", es: "¡Gracias! Hasi revisará el pago y lo confirmará aquí." },
   "st.already_paid": { en: "Statement {number} is already marked as paid. Thank you!", es: "El estado {number} ya está pagado. ¡Gracias!" },
 
+  // ── Linking a website request ───────────────────────────────────────────────
+  "link.done": {
+    en: "✅ Linked! Updates for request {requestNumber} (quotes, messages, visit times) will now come here.",
+    es: "✅ ¡Vinculado! Las novedades de la solicitud {requestNumber} (cotizaciones, mensajes, visitas) llegarán aquí.",
+  },
+  "link.bad": {
+    en: "That link code doesn't match. Please use the WhatsApp button on your request's status page.",
+    es: "Ese código no coincide. Usa el botón de WhatsApp en la página de estado de tu solicitud.",
+  },
+  "done.already": { en: "Job {ref} is already confirmed. Thank you!", es: "El trabajo {ref} ya está confirmado. ¡Gracias!" },
+
   // ── My requests / help / fallbacks ──────────────────────────────────────────
   "mine.none": { en: "You have no open requests with this number yet.", es: "Aún no tienes solicitudes abiertas con este número." },
   "mine.list": { en: "Your requests:\n{lines}", es: "Tus solicitudes:\n{lines}" },

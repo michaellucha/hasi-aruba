@@ -99,7 +99,7 @@ export function inbound(from: string, msg: Record<string, unknown>, name = "Mari
     entry: [{ id: "WABA", changes: [{ field: "messages", value: {
       messaging_product: "whatsapp", metadata: { phone_number_id: PNID },
       contacts: [{ wa_id: from, profile: { name } }],
-      messages: [{ from, id: `wamid.in.${++h.seq}.${crypto.randomUUID().slice(0, 6)}`, timestamp: "1", ...msg }],
+      messages: [{ from, id: `wamid.in.${++h.seq}.${crypto.randomUUID().slice(0, 6)}`, timestamp: String(Math.floor(Date.now() / 1000)), ...msg }],
     } }] }],
   };
 }
@@ -162,4 +162,16 @@ export async function waitForAsync<T>(fn: () => Promise<T | undefined | null | f
     if (Date.now() > end) throw new Error("timed out waiting");
     await new Promise((r) => setTimeout(r, 50));
   }
+}
+
+/**
+ * Link a request to a WhatsApp number the way the status-page button does, so tests of website
+ * requests can follow them on WhatsApp (website numbers are never trusted on their own).
+ */
+export async function linkRequest(waId: string, requestId: string) {
+  const { db: d, auditLogsTable } = await import("@workspace/db");
+  await d.insert(auditLogsTable).values({
+    id: `audit-link-${crypto.randomUUID()}`, actor: `whatsapp:${waId}`, actorRole: "customer",
+    action: "whatsapp_link_request", entityType: "request", entityId: requestId, description: "test link",
+  });
 }

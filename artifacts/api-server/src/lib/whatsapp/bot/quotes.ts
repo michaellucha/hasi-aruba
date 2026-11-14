@@ -8,7 +8,7 @@ import { eq } from "drizzle-orm";
 import { sendButtons, sendList, sendText } from "../cloudApi";
 import { callApi } from "../internalApi";
 import { normalizeWaId } from "../config";
-import type { Contact } from "./contacts";
+import { ownsRequest, type Contact } from "./contacts";
 import { t, type Lang } from "./messages";
 import { money, publicUrl } from "./util";
 
@@ -25,7 +25,7 @@ type Comparison = { requestNumber: string; isPublished: boolean; options: Option
 /** The request, only when it belongs to this WhatsApp number. */
 export async function ownRequest(c: Contact, requestId: string) {
   const [r] = await db.select().from(customerRequestsTable).where(eq(customerRequestsTable.id, requestId)).limit(1);
-  if (!r || normalizeWaId(r.whatsapp) !== c.waId) return null;
+  if (!r || !(await ownsRequest(c.waId, r.id))) return null;
   return r;
 }
 

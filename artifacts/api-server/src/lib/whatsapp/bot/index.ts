@@ -2,14 +2,15 @@
  * Hasi's WhatsApp bot: receives Meta payloads from the front door (in-process), logs each
  * message once, and moves the person through the right flow.
  */
-import { pool, platformSettingsTable, db } from "@workspace/db";
+import { pool, platformSettingsTable, db, customerRequestsTable } from "@workspace/db";
 import { eq } from "drizzle-orm";
 import { logger } from "../../logger";
+import { logAudit } from "../../audit";
 import { notifyAdmin } from "../../notify";
 import { markRead, sendButtons, sendText } from "../cloudApi";
 import { normalizeWaId } from "../config";
 import { messageText, replyId, type WaInboundMessage, type WaPayload } from "../frontDoor";
-import { customerRequestsFor, saveState, setLanguage, touchInbound, type Contact, type BotState } from "./contacts";
+import { customerRequestsFor, ownedRequestIds, requestLinkCode, saveState, setLanguage, touchInbound, type Contact, type BotState } from "./contacts";
 import { handleIntake, startIntake } from "./intake";
 import { handleProvider, sendProviderMenu } from "./provider";
 import { handleQuoteTap } from "./quotes";
@@ -87,13 +88,31 @@ async function handleMessage(m: WaInboundMessage, profileName: string | null): P
   }
 }
 
+/** Timestamp (ms) of the message being handled; see sendMainMenu. */
+let menuMsgTs = 0;
+
+async function linkRequest(c: Contact, requestNumber: string, code: string): Promise<void> {
+  const [req] = await db.select().from(customerRequestsTable).where(eq(customerRequestsTable.requestNumber, requestNumber)).limit(1);
+  if (!req || requestLinkCode(req.id) !== code) return void sendText(c.waId, t(c.language, "link.bad"));
+  await logAudit({
+    actor: `whatsapp:${c.waId}`, actorRole: "customer", action: "whatsapp_link_request", entityType: "request",
+    entityId: req.id, description: `Request ${req.requestNumber} linked to a WhatsApp number (…${c.waId.slice(-4)})`,
+  });
+  const lang: Lang = req.preferredLanguage === "es" ? "es" : "en";
+  await setLanguage(c.waId, lang);
+  c.language = lang;
+  c.state = { langSet: true };
+  await saveState(c.waId, c.state);
+  await sendText(c.waId, t(lang, "link.done", { requestNumber: req.requestNumber }));
+}
+
 async function hasOpenConversation(c: Contact): Promise<boolean> {
-  const local = c.waId.startsWith("297") ? c.waId.slice(3) : c.waId;
-  const r = await pool.query(
-    `SELECT 1 FROM job_conversations jc JOIN customer_requests cr ON cr.id = jc.request_id
-     WHERE jc.conversation_side = 'customer' AND jc.conversation_status = 'active'
-       AND regexp_replace(cr.whatsapp, '\\D', '', 'g') IN ($1, $2) AND cr.status <> 'cancelled' LIMIT 1`, [c.waId, local]);
-  if (r.rowCount) return true;
+  const owned = await ownedRequestIds(c.waId);
+  if (owned.length) {
+    const r = await pool.query(
+      `SELECT 1 FROM job_conversations WHERE conversation_side = 'customer' AND conversation_status = 'active' AND request_id = ANY($1) LIMIT 1`, [owned]);
+    if (r.rowCount) return true;
+  }
   if (!c.providerId) return false;
   const p = await pool.query(
     `SELECT 1 FROM job_conversation_participants p JOIN job_conversations jc ON jc.id = p.conversation_id
@@ -119,8 +138,9 @@ async function askLanguage(c: Contact): Promise<void> {
 
 export async function sendMainMenu(c: Contact): Promise<void> {
   // Several messages in a row (e.g. released by the front door) get one menu, not one each.
+  // Messages that were waiting (sent before the menu went out) don't get a menu each.
   const last = Number(c.state.data?.["menuAt"] ?? 0);
-  if (c.state.flow === "menu" && Date.now() - last < 20_000) return;
+  if (c.state.flow === "menu" && menuMsgTs > 0 && menuMsgTs <= last && Date.now() - last < 60_000) return;
   await resetState(c, { flow: "menu", data: { menuAt: Date.now() } });
   await sendButtons(c.waId, t(c.language, "menu.body"), [
     { id: "menu:new", title: t(c.language, "menu.btn_new") },
@@ -167,7 +187,7 @@ async function askForPerson(c: Contact, text: string): Promise<void> {
 
 const HELP_WORDS = new Set(["help", "ayuda", "agent", "person", "persona", "human", "yudami"]);
 const START_WORDS = new Set(["hasi", "start", "inicio", "hi", "hello", "hola", "bon dia", "bon tardi", "bon nochi", "hello?", "hola?", "hi?"]);
-const CANCEL_RE = /^(cancel|cancelar|stop|para|kanselá)\b/i;
+const CANCEL_RE = /^(cancel|cancelar|stop|kanselá)\b/i;
 const THANKS_RE = /^(gracias|thanks|thank you|thx|danki|ok|okay|oki|perfect|perfecto|great|👍|🙏|🙂|😊)[.! ]*$/i;
 
 async function dispatch(c: Contact, m: WaInboundMessage): Promise<void> {
@@ -178,6 +198,12 @@ async function dispatch(c: Contact, m: WaInboundMessage): Promise<void> {
 
   // A 👍 or other reaction on one of our messages needs no answer.
   if (m.type === "reaction") return;
+
+  // "Hasi: link HA-1234 ABCD1234" from the status page: this number may now follow that request.
+  const link = /\blink\s+([A-Z]{1,4}-\d+)\s+([A-F0-9]{8})\b/i.exec(text);
+  if (link) return linkRequest(c, link[1].toUpperCase(), link[2].toUpperCase());
+
+  menuMsgTs = Number(m.timestamp ?? 0) * 1000;
 
   // The person picked "Home repairs" in the front door's menu.
   if (rid.startsWith("route:")) {
@@ -211,17 +237,21 @@ async function dispatch(c: Contact, m: WaInboundMessage): Promise<void> {
   }
 
   if (!rid && HELP_WORDS.has(lower)) return askForPerson(c, text);
-  if (!rid && CANCEL_RE.test(lower) && flow && !["menu", "provider_menu", "lang"].includes(flow)) {
+  // Only a short "cancel" message cancels (not a sentence that happens to start with the word).
+  if (!rid && CANCEL_RE.test(lower) && lower.split(/\s+/).length <= 3 && flow && !["menu", "provider_menu", "lang"].includes(flow)) {
     await resetState(c);
     return void sendText(c.waId, t(c.language, "intake.cancelled"));
   }
   if (!rid && START_WORDS.has(lower) && flow !== "intake") return c.providerId ? sendProviderMenu(c) : sendMainMenu(c);
-  if (!rid && THANKS_RE.test(text) && flow !== "intake" && flow !== "help_msg") return void sendText(c.waId, t(c.language, "fallback.thanks"));
+  // "ok" / "thanks" in an open job chat is a real message for the other side; otherwise a short reply.
+  if (!rid && THANKS_RE.test(text) && flow !== "intake" && flow !== "help_msg" && !(await hasOpenConversation(c))) {
+    return void sendText(c.waId, t(c.language, "fallback.thanks"));
+  }
 
   // "Talk to a person": the next message goes to the Hasi team in the job chat.
   if (flow === "help_msg" && !rid) {
     await resetState(c);
-    if (await handleChat(c, m, text, "")) return;
+    if (await handleChat(c, m, text, "", { hasiOnly: true })) return;
   }
 
   // Providers: alerts, open jobs, quotes, inspections, declines.

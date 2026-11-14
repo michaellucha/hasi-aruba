@@ -11,7 +11,7 @@ import { logger } from "../logger";
 import { normalizeWaId, whatsappEnabled } from "./config";
 import { sendTemplate, sendText, windowOpen } from "./cloudApi";
 import { claimForHasi } from "./service";
-import { getContact } from "./bot/contacts";
+import { getContact, waIdsForRequest, type Contact } from "./bot/contacts";
 import { sendQuotes } from "./bot/quotes";
 import { sendAppointmentCard, sendCompletionCard } from "./bot/jobs";
 import { jobsTable } from "@workspace/db";
@@ -29,10 +29,16 @@ const QUOTE_EVENT = /:(first_quote|first_inspection|more_options)(:|$)|:grouped_
 export async function mirrorCustomerNotification(requestId: string, opts: CustomerNotifyOptions): Promise<void> {
   if (!whatsappEnabled()) return;
   const [req] = await db.select().from(customerRequestsTable).where(eq(customerRequestsTable.id, requestId)).limit(1);
-  if (!req?.whatsapp) return;
-  const contact = await getContact(normalizeWaId(req.whatsapp));
-  if (!contact) return; // never wrote to us on WhatsApp: email and push only, as before
+  if (!req) return;
+  // Only numbers that own the request (created it in WhatsApp, or linked it with the status-page code).
+  // Everyone else keeps getting email and push only, as before.
+  for (const waId of await waIdsForRequest(requestId)) {
+    const contact = await getContact(waId);
+    if (contact) await mirrorTo(contact, req, requestId, opts);
+  }
+}
 
+async function mirrorTo(contact: Contact, req: typeof customerRequestsTable.$inferSelect, requestId: string, opts: CustomerNotifyOptions): Promise<void> {
   try {
     await claimForHasi(contact.waId);
     const open = windowOpen(contact.lastInboundAt);

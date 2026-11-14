@@ -120,6 +120,19 @@ describe("WhatsApp phase 2: providers", () => {
     expect(resp.responseType).toBe("decline");
   });
 
+  it("an unexpected answer in the inspection steps asks again instead of dropping it", async () => {
+    const req = await customerRequest("AC needs a look first");
+    await waitFor(() => toJuan().find((s) => textOf(s.body).includes(req.requestNumber)));
+    const inv = await inviteFor(req.id);
+    await juan.tap(`pi:${inv.id}`);
+    await juan.say("hmm not sure");
+    expect(ids(juan.last())).toEqual(["it:free", "it:paid", "it:deducted"]);
+    await juan.say("free please");
+    expect(textOf(juan.last())).toMatch(/check on site/);
+    await juan.say("Need to see the outdoor unit");
+    expect(textOf(juan.last())).toMatch(/Inspection request sent/);
+  });
+
   it("uses an approved template when the provider has not written for a day", async () => {
     await pool.query("UPDATE wa_contacts SET last_inbound_at = now() - interval '2 days' WHERE wa_id = $1", [PROVIDER_WA]);
     const req = await customerRequest("Third AC not cooling");

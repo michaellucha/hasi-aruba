@@ -51,6 +51,17 @@ describe("WhatsApp phase 3: quotes to the customer", () => {
     expect(res.status).toBe(201);
     const requestId = res.body.requestId as string;
     requestIds.push(requestId);
+
+    // A number typed on the website is not trusted: nothing is shown until Ana links the request
+    // with the code from her status page (what the "Get updates on WhatsApp" button sends).
+    await ana.tap("menu:mine");
+    expect(h.sent.some((s) => s.to === CUSTOMER_WA && /no open requests/.test(textOf(s.body)))).toBe(true);
+    const status = await request(app).get(`/api/requests/status/${res.body.statusUrl.split("/status/")[1]}`);
+    const linkText = decodeURIComponent(String(status.body.whatsappLink).split("?text=")[1]);
+    await ana.say(linkText.slice(0, -8) + "00000000");
+    expect(textOf(ana.last())).toMatch(/doesn't match/);
+    await ana.say(linkText);
+    expect(textOf(ana.last())).toMatch(/Linked/);
     const [inv] = await db.select().from(requestProviderInvitesTable)
       .where(and(eq(requestProviderInvitesTable.requestId, requestId), eq(requestProviderInvitesTable.providerId, providerId)));
     expect(inv).toBeTruthy();

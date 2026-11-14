@@ -48,7 +48,7 @@ export async function sendStatementOnWhatsapp(statementId: string): Promise<void
     const [s] = await db.select().from(monthlyStatementsTable).where(eq(monthlyStatementsTable.id, statementId)).limit(1);
     if (!s) return;
     const r = await pool.query(
-      "SELECT wa_id, language, last_inbound_at FROM wa_contacts WHERE provider_id = $1 AND provider_alerts_opt_in IS NOT NULL",
+      "SELECT wa_id, language, last_inbound_at FROM wa_contacts WHERE provider_id = $1 AND provider_alerts_opt_in IS NOT NULL AND EXISTS (SELECT 1 FROM provider_profiles p WHERE p.id = wa_contacts.provider_id AND regexp_replace(coalesce(p.whatsapp, ''), '\\D', '', 'g') IN (wa_contacts.wa_id, substr(wa_contacts.wa_id, 4)))",
       [s.providerId],
     );
     for (const row of r.rows as Array<{ wa_id: string; language: string; last_inbound_at: string | null }>) {

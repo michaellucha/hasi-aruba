@@ -17,6 +17,7 @@ import { normalizeWaId, whatsappEnabled } from "./config";
 import { sendImage, sendTemplate, sendText, uploadMedia, windowOpen } from "./cloudApi";
 import { claimForHasi } from "./service";
 import { t, type Lang } from "./bot/messages";
+import { waIdsForRequest } from "./bot/contacts";
 
 export const CHAT_TEMPLATE = "hasi_new_message"; // {{1}} job reference; quick reply: Read it
 
@@ -28,11 +29,13 @@ async function targetsFor(participant: { participantType: string; userId: string
     const [req] = await db.select({ whatsapp: customerRequestsTable.whatsapp }).from(customerRequestsTable)
       .where(eq(customerRequestsTable.id, participant.userId)).limit(1);
     if (!req?.whatsapp) return [];
-    const r = await pool.query("SELECT wa_id, language, last_inbound_at, last_outbound_at FROM wa_contacts WHERE wa_id = $1", [normalizeWaId(req.whatsapp)]);
+    const owners = await waIdsForRequest(participant.userId);
+    if (!owners.length) return [];
+    const r = await pool.query("SELECT wa_id, language, last_inbound_at, last_outbound_at FROM wa_contacts WHERE wa_id = ANY($1)", [owners]);
     return r.rows.map((x: Record<string, string | null>) => toTarget(x, "customer"));
   }
   if (participant.participantType === "provider") {
-    const r = await pool.query("SELECT wa_id, language, last_inbound_at, last_outbound_at FROM wa_contacts WHERE provider_id = $1", [participant.userId]);
+    const r = await pool.query("SELECT wa_id, language, last_inbound_at, last_outbound_at FROM wa_contacts WHERE provider_id = $1 AND EXISTS (SELECT 1 FROM provider_profiles p WHERE p.id = wa_contacts.provider_id AND regexp_replace(coalesce(p.whatsapp, ''), '\\D', '', 'g') IN (wa_contacts.wa_id, substr(wa_contacts.wa_id, 4)))", [participant.userId]);
     return r.rows.map((x: Record<string, string | null>) => toTarget(x, "provider"));
   }
   return [];
