@@ -1,0 +1,139 @@
+/** Phase 5: booking and completion on WhatsApp. Runs inside whatsapp.test.ts. */
+import { describe, it, expect, beforeAll, afterAll, beforeEach } from "vitest";
+import request from "supertest";
+import { and, eq } from "drizzle-orm";
+import {
+  db, pool, customerRequestsTable, jobsTable, providerProfilesTable, providerAccountsTable, providerServicesTable,
+  providerAreasTable, providerAgreementsTable, requestProviderInvitesTable,
+} from "@workspace/db";
+import app from "../../app.js";
+import { AGREEMENT_VERSION } from "../../lib/agreement.js";
+import { providerBearer } from "../../lib/whatsapp/internalApi.js";
+import { buttonIds, configure, h, person, textOf, uid, waitFor } from "./harness.js";
+
+const ROSA = "2975550501";   // customer
+const TOM = "2975550502";    // provider
+const CATEGORY = "cat-003";
+const AREA = "area-005";
+const accountId = `acct-wj-${uid()}`;
+const providerId = `prov-wj-${uid()}`;
+const providerEmail = `wa-jobs-${uid()}@example.invalid`;
+const rosa = person(ROSA, "Rosa Cliente");
+const tom = person(TOM, "Tom Tecnico");
+let requestId = "";
+let jobId = "";
+
+const lastFor = (wa: string, pred: (b: Record<string, unknown>) => boolean) =>
+  [...h.sent].reverse().find((s) => s.to === wa && pred(s.body));
+
+describe("WhatsApp phase 5: booking and completion", () => {
+  beforeAll(async () => {
+    configure(false);
+    for (const wa of [ROSA, TOM]) {
+      await pool.query("DELETE FROM wa_contacts WHERE wa_id = $1", [wa]);
+      await pool.query("DELETE FROM wa_router_assignments WHERE wa_id = $1", [wa]);
+    }
+    await pool.query("UPDATE customer_requests SET status = 'cancelled' WHERE regexp_replace(whatsapp, '\\D', '', 'g') = $1", [ROSA]);
+    await pool.query("UPDATE provider_profiles SET whatsapp = NULL WHERE regexp_replace(whatsapp, '\\D', '', 'g') = $1", [TOM]);
+    await db.insert(providerAccountsTable).values({ id: accountId, email: providerEmail });
+    await db.insert(providerProfilesTable).values({ id: providerId, accountId, displayName: "Tom Tecnico", status: "active", whatsapp: `+${TOM}` });
+    await db.insert(providerServicesTable).values({ id: `ps-${providerId}`, providerId, categoryId: CATEGORY });
+    await db.insert(providerAreasTable).values({ id: `pa-${providerId}`, providerId, areaId: AREA });
+    await db.insert(providerAgreementsTable).values({ id: `pag-${providerId}`, providerId, agreementVersion: AGREEMENT_VERSION });
+    await rosa.say("Hello");
+    await tom.say("Hi");
+    await tom.tap("prov:alerts_on");
+
+    const res = await request(app).post("/api/requests").send({
+      fullName: "Rosa Cliente", whatsapp: `+${ROSA}`, email: `wa-jobs-cust-${uid()}@example.invalid`,
+      categoryId: CATEGORY, areaId: AREA, title: "Kitchen AC broken", description: "Kitchen AC will not start",
+      agreeToTerms: true, timingType: "standard", inspectionAccepted: true, numAcUnits: 1, preferredLanguage: "en",
+    });
+    requestId = res.body.requestId;
+    const [inv] = await db.select().from(requestProviderInvitesTable)
+      .where(and(eq(requestProviderInvitesTable.requestId, requestId), eq(requestProviderInvitesTable.providerId, providerId)));
+    await request(app).post(`/api/provider/invites/${inv.inviteToken}/respond`).set("authorization", `Bearer ${providerBearer({ accountId, email: providerEmail, providerId })}`).send({
+      responseType: "quote", quoteTitle: "AC", earliestAvailability: "Tomorrow",
+      lineItemsJson: [{ type: "labour", description: "Labour", qty: 1, unitPrice: 250 }],
+    });
+  });
+
+  beforeEach(() => { configure(false); });
+
+  afterAll(async () => {
+    for (const wa of [ROSA, TOM]) {
+      await pool.query("DELETE FROM wa_contacts WHERE wa_id = $1", [wa]);
+      await pool.query("DELETE FROM wa_messages WHERE wa_id = $1", [wa]);
+      await pool.query("DELETE FROM wa_router_assignments WHERE wa_id = $1", [wa]);
+    }
+    await pool.query("UPDATE customer_requests SET status = 'cancelled' WHERE id = $1 AND status <> 'completed'", [requestId]);
+    await pool.query("UPDATE provider_profiles SET whatsapp = NULL, status = 'application_incomplete' WHERE id = $1", [providerId]);
+  });
+
+  it("tells the chosen provider, who proposes a time the customer confirms", async () => {
+    h.sent = [];
+    const [req] = await db.select().from(customerRequestsTable).where(eq(customerRequestsTable.id, requestId));
+    const cmp = await request(app).get(`/api/requests/comparison/${req.comparisonToken}`);
+    await request(app).post(`/api/requests/comparison/${req.comparisonToken}/select`).send({ responseId: cmp.body.options[0].responseId });
+    const [job] = await db.select().from(jobsTable).where(eq(jobsTable.requestId, requestId));
+    jobId = job.id;
+
+    const card = await waitFor(() => lastFor(TOM, (b) => buttonIds(b).includes(`pj:propose:${jobId}`)));
+    expect(textOf(card.body)).toMatch(/You were chosen/);
+
+    await tom.tap(`pj:propose:${jobId}`);
+    const dayButtons = buttonIds(tom.last());
+    expect(dayButtons).toHaveLength(3);
+    await tom.tap(dayButtons[1]); // tomorrow
+    expect(buttonIds(tom.last())).toContain("pt:time:14:00");
+    await tom.pick("pt:time:14:00");
+    expect(textOf(tom.last())).toMatch(/Proposed/);
+
+    const [after] = await db.select().from(jobsTable).where(eq(jobsTable.id, jobId));
+    expect(after.proposedAppointmentAt).not.toBeNull();
+    // 14:00 in Aruba is 18:00 UTC.
+    expect(after.proposedAppointmentAt!.getUTCHours()).toBe(18);
+
+    const appt = await waitFor(() => lastFor(ROSA, (b) => buttonIds(b).includes(`ap:ok:${jobId}`)));
+    expect(textOf(appt.body)).toContain("Tom Tecnico");
+    await rosa.tap(`ap:ok:${jobId}`);
+    expect(textOf(rosa.last())).toMatch(/Visit confirmed/);
+    const [confirmed] = await db.select().from(jobsTable).where(eq(jobsTable.id, jobId));
+    expect(confirmed.appointmentConfirmedAt).not.toBeNull();
+  });
+
+  it("lets the provider mark the job done and the customer confirm the amount paid", async () => {
+    h.sent = [];
+    await tom.tap(`pj:done:${jobId}`);
+    expect(textOf(tom.last())).toMatch(/Final price/);
+    await tom.say("250");
+    expect(buttonIds(tom.last())).toEqual(["jn:skip"]);
+    await tom.say("Replaced the capacitor, 6 months warranty");
+    expect(textOf(tom.last())).toMatch(/Marked as done: AWG 250/);
+
+    const done = await waitFor(() => lastFor(ROSA, (b) => buttonIds(b).includes(`cd:ok:${jobId}`)));
+    expect(textOf(done.body)).toContain("AWG 250");
+    await rosa.tap(`cd:amt:${jobId}`);
+    expect(textOf(rosa.last())).toMatch(/How much/);
+    await rosa.say("AWG 240");
+    expect(textOf(lastFor(ROSA, (b) => b["type"] === "text")!.body)).toMatch(/Thank you/);
+
+    const doc = await waitFor(() => lastFor(ROSA, (b) => b["type"] === "document"));
+    expect((doc.body["document"] as { filename: string }).filename).toMatch(/summary\.pdf$/);
+
+    const [req] = await db.select().from(customerRequestsTable).where(eq(customerRequestsTable.id, requestId));
+    expect(req.status).toBe("completed");
+    const [job] = await db.select().from(jobsTable).where(eq(jobsTable.id, jobId));
+    expect(job.status).toBe("completed");
+  });
+
+  it("does not let another number act on the job", async () => {
+    h.sent = [];
+    const stranger = person("2975550503", "Stranger");
+    await stranger.say("Hello");
+    await stranger.tap(`cd:ok:${jobId}`);
+    expect(textOf(stranger.last())).toMatch(/isn't available/);
+    await pool.query("DELETE FROM wa_contacts WHERE wa_id = '2975550503'");
+    await pool.query("DELETE FROM wa_messages WHERE wa_id = '2975550503'");
+  });
+});

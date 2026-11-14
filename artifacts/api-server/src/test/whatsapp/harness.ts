@@ -28,6 +28,7 @@ export type Sent = { to: string; body: Record<string, unknown> };
 export const h = {
   sent: [] as Sent[],
   atDeliveries: [] as Array<{ body: string; signature: string | null }>,
+  uploads: [] as string[],
   base: "",
   server: null as Server | null,
   seq: 0,
@@ -45,6 +46,10 @@ export function fakeFetch(input: string | URL | Request, init: RequestInit = {})
     if (body["status"] === "read") return Promise.resolve(new Response("{}", { status: 200 }));
     h.sent.push({ to: String(body["to"]), body });
     return Promise.resolve(new Response(JSON.stringify({ messages: [{ id: `wamid.out.${++h.seq}` }] }), { status: 200 }));
+  }
+  if (url.includes("graph.facebook.com") && url.endsWith("/media")) {
+    h.uploads.push(url);
+    return Promise.resolve(new Response(JSON.stringify({ id: `media-up-${++h.seq}` }), { status: 200 }));
   }
   if (url.startsWith("https://at.test/claim")) {
     const wa = new URL(url).searchParams.get("wa_id");

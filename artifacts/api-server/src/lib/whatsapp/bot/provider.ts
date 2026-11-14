@@ -43,7 +43,7 @@ export async function loadInvite(inviteId: string, providerId: string, lang: Lan
   };
 }
 
-async function providerSession(providerId: string): Promise<{ bearer: string; name: string } | null> {
+export async function providerSession(providerId: string): Promise<{ bearer: string; name: string } | null> {
   const [p] = await db.select({ id: providerProfilesTable.id, accountId: providerProfilesTable.accountId, displayName: providerProfilesTable.displayName })
     .from(providerProfilesTable).where(eq(providerProfilesTable.id, providerId)).limit(1);
   if (!p?.accountId) return null;
@@ -103,10 +103,16 @@ async function sendOpenInvites(c: Contact) {
       gt(requestProviderInvitesTable.expiresAt, new Date())))
     .orderBy(desc(requestProviderInvitesTable.sentAt)).limit(15);
   const views = (await Promise.all(invites.map((i) => loadInvite(i.id, c.providerId!, c.language)))).filter((v): v is InviteView => !!v && OPEN_INVITE(v));
-  if (views.length === 0) return void sendText(c.waId, t(c.language, "prov.no_invites"));
-  await sendList(c.waId, t(c.language, "prov.invites_list"), t(c.language, "intake.list_button"), [{
-    rows: views.slice(0, 10).map((v) => ({ id: `pv:${v.inviteId}`, title: `${v.requestNumber} ${v.categoryName}`, description: `${v.areaName} · ${v.title}` })),
-  }], { header: "Hasi Aruba" });
+  // Jobs they were chosen for and that are still running.
+  const jobs = await pool.query(
+    `SELECT j.id, r.request_number, r.title FROM jobs j JOIN customer_requests r ON r.id = j.request_id
+     WHERE j.provider_id = $1 AND j.status IN ('selected', 'inspection_scheduled', 'inspection_completed', 'work_in_progress')
+     ORDER BY j.created_at DESC LIMIT 5`, [c.providerId]);
+  if (views.length === 0 && jobs.rows.length === 0) return void sendText(c.waId, t(c.language, "prov.no_invites"));
+  const sections = [];
+  if (jobs.rows.length) sections.push({ title: c.language === "es" ? "Tus trabajos" : "Your jobs", rows: jobs.rows.map((j: { id: string; request_number: string; title: string }) => ({ id: `pj:view:${j.id}`, title: j.request_number, description: j.title })) });
+  if (views.length) sections.push({ title: c.language === "es" ? "Para cotizar" : "To quote", rows: views.slice(0, 10).map((v) => ({ id: `pv:${v.inviteId}`, title: `${v.requestNumber} ${v.categoryName}`, description: `${v.areaName} · ${v.title}` })) });
+  await sendList(c.waId, t(c.language, "prov.invites_list"), t(c.language, "intake.list_button"), sections, { header: "Hasi Aruba" });
 }
 
 async function respond(c: Contact, inv: InviteView, body: Record<string, unknown>): Promise<{ ok: boolean; reason?: string }> {

@@ -14,6 +14,8 @@ import { sendTemplate, sendText, windowOpen } from "./cloudApi";
 import { claimForHasi } from "./service";
 import { pool } from "@workspace/db";
 import { loadInvite, sendJobCard } from "./bot/provider";
+import { sendProviderJobCard } from "./bot/jobs";
+import { jobsTable } from "@workspace/db";
 import { t, type Lang } from "./bot/messages";
 import { publicUrl } from "./bot/util";
 
@@ -58,6 +60,23 @@ export async function mirrorProviderNotification(opts: NotifyOptions): Promise<v
         else await sendTemplate(c.waId, TEMPLATES.jobAlert, c.language, [inv.categoryName, inv.areaName, inv.requestNumber],
           { quickReplyPayloads: [`pv:${inv.inviteId}`, `pd:${inv.inviteId}`] });
         continue;
+      }
+      // Chosen for a job, or the customer wants another time: job card with "Propose a time" / "Mark job done".
+      const chosen = /^response:([^:]+):selected$/.exec(opts.eventKey);
+      const change = /^appointment:change-requested:([^:]+):/.exec(opts.eventKey);
+      if (chosen || change) {
+        const [job] = chosen
+          ? await db.select({ id: jobsTable.id }).from(jobsTable).where(eq(jobsTable.responseId, chosen[1])).limit(1)
+          : [{ id: change![1] }];
+        if (job) {
+          if (open) {
+            if (change) await sendText(c.waId, t(c.language, "prov.update", { title: opts.title, body: opts.body, link: "" }));
+            await sendProviderJobCard(c.waId, c.language, job.id, !!chosen);
+          } else {
+            await sendTemplate(c.waId, TEMPLATES.update, c.language, [opts.title], { quickReplyPayloads: [`pj:view:${job.id}`] });
+          }
+          continue;
+        }
       }
       const link = opts.linkPath ? `\n${await publicUrl()}${opts.linkPath}` : "";
       if (open) await sendText(c.waId, t(c.language, "prov.update", { title: opts.title, body: opts.body, link }));

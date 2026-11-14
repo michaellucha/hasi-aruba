@@ -13,6 +13,9 @@ import { sendTemplate, sendText, windowOpen } from "./cloudApi";
 import { claimForHasi } from "./service";
 import { getContact } from "./bot/contacts";
 import { sendQuotes } from "./bot/quotes";
+import { sendAppointmentCard, sendCompletionCard } from "./bot/jobs";
+import { jobsTable } from "@workspace/db";
+import { and, ne } from "drizzle-orm";
 import { t } from "./bot/messages";
 import { publicUrl } from "./bot/util";
 
@@ -33,6 +36,23 @@ export async function mirrorCustomerNotification(requestId: string, opts: Custom
   try {
     await claimForHasi(contact.waId);
     const open = windowOpen(contact.lastInboundAt);
+    // Visit proposed: confirm or ask for another time.
+    const appt = /^appointment:proposed:([^:]+):/.exec(opts.eventKey);
+    if (appt) {
+      if (open) await sendAppointmentCard(contact.waId, contact.language, appt[1]);
+      else await sendTemplate(contact.waId, CUSTOMER_TEMPLATES.update, contact.language, [req.requestNumber, opts.title], { quickReplyPayloads: [`ap:card:${appt[1]}`] });
+      return;
+    }
+    // Provider marked the job done: confirm the amount paid, or report a problem.
+    if (opts.eventKey.endsWith(":completion_pending")) {
+      const [job] = await db.select({ id: jobsTable.id }).from(jobsTable)
+        .where(and(eq(jobsTable.requestId, requestId), ne(jobsTable.status, "cancelled"))).limit(1);
+      if (job) {
+        if (open) await sendCompletionCard(contact.waId, contact.language, job.id);
+        else await sendTemplate(contact.waId, CUSTOMER_TEMPLATES.update, contact.language, [req.requestNumber, opts.title], { quickReplyPayloads: [`cd:card:${job.id}`] });
+        return;
+      }
+    }
     const isQuote = opts.type === "quote" || QUOTE_EVENT.test(opts.eventKey);
     if (isQuote) {
       if (open) await sendQuotes(contact, requestId);
