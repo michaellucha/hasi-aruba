@@ -7,6 +7,7 @@ import { eq, and, isNull, inArray, sql, count } from "drizzle-orm";
 import { createHash, randomBytes, randomUUID } from "crypto";
 import { logger } from "./lib/logger";
 import { encryptCredential } from "./lib/credential-crypto";
+import { ensureWhatsappTables } from "./lib/whatsapp/migrate";
 
 // ── Idempotent schema migrations ─────────────────────────────────────────────
 // These run on every boot and are safe to re-run (IF NOT EXISTS / IF column
@@ -2080,4 +2081,7 @@ export async function runSeed(): Promise<void> {
         SELECT 1 FROM direct_assignments WHERE lucha_property_id = lucha_properties.id
       )
   `);
+
+  // WhatsApp channel: new tables only (see lib/whatsapp/migrate.ts for why they exist).
+  await ensureWhatsappTables();
 }

@@ -25,6 +25,7 @@ import proofRouter from "./proof";
 import statementShareRouter from "./statement-share";
 import adminHostfullyRouter from "./admin-hostfully";
 import hostfullyWebhookRouter from "./hostfully-webhook";
+import whatsappRouter from "./whatsapp";
 import { requireAuth } from "../lib/auth";
 
 const router: IRouter = Router();
@@ -56,6 +57,8 @@ router.use("/admin/org/users", adminOrgUsersRouter);
 router.use("/admin/hostfully", adminHostfullyRouter);
 router.use("/org", orgPortalRouter);
 router.use("/hostfully/webhook", hostfullyWebhookRouter);
+// WhatsApp (shared Sync Technologies number): Meta webhook, front door, Hasi bot
+router.use("/whatsapp", whatsappRouter);
 // Public video proof page — no auth required
 router.use("/proof", proofRouter);
 router.use("/statements", statementShareRouter);

@@ -6,6 +6,7 @@ import { startBackgroundJobs } from "./lib/backgroundJobs";
 import { startDirectRemindersJob } from "./lib/directReminders";
 import { startAppointmentReminderJob } from "./lib/appointmentReminder";
 import { startHostfullySyncJob } from "./lib/hostfully";
+import { startWhatsappJob } from "./lib/whatsapp/service";
 
 const rawPort = process.env["PORT"];
 
@@ -38,6 +39,7 @@ app.listen(port, async (err) => {
     startDirectRemindersJob();
     startAppointmentReminderJob();
     startHostfullySyncJob();
+    startWhatsappJob();
   } catch (seedErr) {
     logger.warn({ err: seedErr }, "Seed/migration failed — auto-release job not started. Restart to retry.");
   }

@@ -1,0 +1,214 @@
+/**
+ * Meta WhatsApp Cloud API client for Hasi. Every outbound message is logged in wa_messages.
+ * When WhatsApp is not configured, sends are logged with status 'skipped' and nothing leaves.
+ */
+import { db, pool, waMessagesTable } from "@workspace/db";
+import { logger } from "../logger";
+import { whatsappConfig, whatsappEnabled } from "./config";
+
+type Fetch = typeof fetch;
+let fetchImpl: Fetch = (...args) => fetch(...args);
+
+/** Tests replace the network with a fake. */
+export function setWhatsappFetch(f: Fetch | null): void {
+  fetchImpl = f ?? ((...args) => fetch(...args));
+}
+export function whatsappFetch(): Fetch { return fetchImpl; }
+
+export type Button = { id: string; title: string };
+export type ListRow = { id: string; title: string; description?: string };
+export type ListSection = { title?: string; rows: ListRow[] };
+export type SendResult = { ok: boolean; wamid?: string; error?: string; skipped?: boolean };
+
+const LIMITS = { button: 20, row: 24, rowDescription: 72, body: 1024, listButton: 20, section: 24 };
+
+export function clip(s: string, n: number): string {
+  const t = String(s ?? "").trim();
+  return t.length <= n ? t : t.slice(0, n - 1).trimEnd() + "…";
+}
+
+async function logOut(waId: string, msgType: string, body: string, res: SendResult, extra: { conversationId?: string; jobMessageId?: string } = {}) {
+  try {
+    await db.insert(waMessagesTable).values({
+      wamid: res.wamid ?? null,
+      waId,
+      direction: "out",
+      msgType,
+      body: body.slice(0, 2000),
+      status: res.skipped ? "skipped" : res.ok ? "sent" : "failed",
+      error: res.error ?? null,
+      conversationId: extra.conversationId ?? null,
+      jobMessageId: extra.jobMessageId ?? null,
+    });
+    if (res.ok) {
+      await pool.query("UPDATE wa_contacts SET last_outbound_at = now(), updated_at = now() WHERE wa_id = $1", [waId]);
+    }
+  } catch (err) {
+    logger.warn({ err }, "WhatsApp: could not log outbound message");
+  }
+}
+
+async function graphPost(path: string, payload: unknown): Promise<{ ok: boolean; status: number; json: Record<string, unknown> }> {
+  const c = whatsappConfig();
+  const r = await fetchImpl(`https://graph.facebook.com/${c.graphVersion}/${path}`, {
+    method: "POST",
+    headers: { authorization: `Bearer ${c.accessToken}`, "content-type": "application/json" },
+    body: JSON.stringify(payload),
+    signal: AbortSignal.timeout(15e3),
+  });
+  const json = (await r.json().catch(() => ({}))) as Record<string, unknown>;
+  return { ok: r.ok, status: r.status, json };
+}
+
+async function send(waId: string, msgType: string, logBody: string, message: Record<string, unknown>, extra: { conversationId?: string; jobMessageId?: string } = {}): Promise<SendResult> {
+  if (!whatsappEnabled()) {
+    const res = { ok: false, skipped: true, error: "WhatsApp not configured" };
+    await logOut(waId, msgType, logBody, res, extra);
+    return res;
+  }
+  const c = whatsappConfig();
+  let res: SendResult;
+  try {
+    const r = await graphPost(`${c.phoneNumberId}/messages`, { messaging_product: "whatsapp", recipient_type: "individual", to: waId, ...message });
+    if (!r.ok) {
+      const err = (r.json["error"] as { message?: string; code?: number } | undefined);
+      res = { ok: false, error: `Graph ${r.status}${err?.code ? ` (${err.code})` : ""}: ${err?.message ?? "error"}`.slice(0, 400) };
+    } else {
+      const msgs = r.json["messages"] as Array<{ id?: string }> | undefined;
+      res = { ok: true, wamid: msgs?.[0]?.id };
+    }
+  } catch (err) {
+    res = { ok: false, error: String((err as Error)?.message ?? err).slice(0, 400) };
+  }
+  if (!res.ok) logger.warn({ waId: "…" + waId.slice(-4), msgType, error: res.error }, "WhatsApp: send failed");
+  await logOut(waId, msgType, logBody, res, extra);
+  return res;
+}
+
+export function sendText(waId: string, body: string, extra: { replyTo?: string; conversationId?: string; jobMessageId?: string; previewUrl?: boolean } = {}) {
+  const text = clip(body, 4096);
+  return send(waId, "text", text, {
+    type: "text",
+    text: { body: text, preview_url: extra.previewUrl ?? false },
+    ...(extra.replyTo ? { context: { message_id: extra.replyTo } } : {}),
+  }, extra);
+}
+
+/** Up to 3 reply buttons. */
+export function sendButtons(waId: string, body: string, buttons: Button[], opts: { header?: string; footer?: string } = {}) {
+  const b = buttons.slice(0, 3).map((x) => ({ type: "reply", reply: { id: x.id, title: clip(x.title, LIMITS.button) } }));
+  const text = clip(body, LIMITS.body);
+  return send(waId, "interactive", `${text}\n[${b.map((x) => x.reply.title).join("] [")}]`, {
+    type: "interactive",
+    interactive: {
+      type: "button",
+      ...(opts.header ? { header: { type: "text", text: clip(opts.header, 60) } } : {}),
+      body: { text },
+      ...(opts.footer ? { footer: { text: clip(opts.footer, 60) } } : {}),
+      action: { buttons: b },
+    },
+  });
+}
+
+/** A list with up to 10 rows in total. */
+export function sendList(waId: string, body: string, buttonLabel: string, sections: ListSection[], opts: { header?: string; footer?: string } = {}) {
+  let left = 10;
+  const secs = sections.map((s) => {
+    const rows = s.rows.slice(0, Math.max(0, left)).map((r) => ({
+      id: r.id, title: clip(r.title, LIMITS.row), ...(r.description ? { description: clip(r.description, LIMITS.rowDescription) } : {}),
+    }));
+    left -= rows.length;
+    return { ...(s.title ? { title: clip(s.title, LIMITS.section) } : {}), rows };
+  }).filter((s) => s.rows.length > 0);
+  const text = clip(body, LIMITS.body);
+  return send(waId, "interactive", `${text}\n{${secs.flatMap((s) => s.rows.map((r) => r.title)).join(" | ")}}`, {
+    type: "interactive",
+    interactive: {
+      type: "list",
+      ...(opts.header ? { header: { type: "text", text: clip(opts.header, 60) } } : {}),
+      body: { text },
+      ...(opts.footer ? { footer: { text: clip(opts.footer, 60) } } : {}),
+      action: { button: clip(buttonLabel, LIMITS.listButton), sections: secs },
+    },
+  });
+}
+
+/** An approved template; needed when the person has not written in the last 24 hours. */
+export function sendTemplate(waId: string, name: string, language: string, bodyParams: string[], opts: { buttonUrlSuffix?: string; extra?: { conversationId?: string } } = {}) {
+  const components: unknown[] = [];
+  if (bodyParams.length) components.push({ type: "body", parameters: bodyParams.map((t) => ({ type: "text", text: clip(t, 900) })) });
+  if (opts.buttonUrlSuffix) components.push({ type: "button", sub_type: "url", index: "0", parameters: [{ type: "text", text: opts.buttonUrlSuffix }] });
+  return send(waId, "template", `template:${name} ${bodyParams.join(" | ")}`, {
+    type: "template",
+    template: { name, language: { code: language }, ...(components.length ? { components } : {}) },
+  }, opts.extra ?? {});
+}
+
+export function sendDocument(waId: string, doc: { link?: string; mediaId?: string; filename: string; caption?: string }) {
+  return send(waId, "document", `document:${doc.filename} ${doc.caption ?? ""}`, {
+    type: "document",
+    document: { ...(doc.mediaId ? { id: doc.mediaId } : { link: doc.link }), filename: doc.filename, ...(doc.caption ? { caption: clip(doc.caption, 1024) } : {}) },
+  });
+}
+
+export function sendImage(waId: string, img: { link?: string; mediaId?: string; caption?: string }, extra: { conversationId?: string; jobMessageId?: string } = {}) {
+  return send(waId, "image", `image ${img.caption ?? ""}`, {
+    type: "image",
+    image: { ...(img.mediaId ? { id: img.mediaId } : { link: img.link }), ...(img.caption ? { caption: clip(img.caption, 1024) } : {}) },
+  }, extra);
+}
+
+/** Upload bytes to Meta so they can be sent as a document or image. */
+export async function uploadMedia(bytes: Buffer, mimeType: string, filename: string): Promise<string | null> {
+  if (!whatsappEnabled()) return null;
+  const c = whatsappConfig();
+  const form = new FormData();
+  form.append("messaging_product", "whatsapp");
+  form.append("type", mimeType);
+  form.append("file", new Blob([new Uint8Array(bytes)], { type: mimeType }), filename);
+  try {
+    const r = await fetchImpl(`https://graph.facebook.com/${c.graphVersion}/${c.phoneNumberId}/media`, {
+      method: "POST", headers: { authorization: `Bearer ${c.accessToken}` }, body: form, signal: AbortSignal.timeout(30e3),
+    });
+    const j = (await r.json().catch(() => ({}))) as { id?: string };
+    return r.ok && j.id ? j.id : null;
+  } catch (err) {
+    logger.warn({ err: String(err) }, "WhatsApp: media upload failed");
+    return null;
+  }
+}
+
+/** Download a media file the person sent (Meta keeps it only for a limited time). */
+export async function downloadMedia(mediaId: string): Promise<{ bytes: Buffer; mimeType: string } | null> {
+  if (!whatsappEnabled()) return null;
+  const c = whatsappConfig();
+  try {
+    const meta = await fetchImpl(`https://graph.facebook.com/${c.graphVersion}/${encodeURIComponent(mediaId)}`, {
+      headers: { authorization: `Bearer ${c.accessToken}` }, signal: AbortSignal.timeout(15e3),
+    });
+    const info = (await meta.json().catch(() => ({}))) as { url?: string; mime_type?: string; file_size?: number };
+    if (!meta.ok || !info.url) return null;
+    if ((info.file_size ?? 0) > 100 * 1024 * 1024) return null;
+    const file = await fetchImpl(info.url, { headers: { authorization: `Bearer ${c.accessToken}` }, signal: AbortSignal.timeout(60e3) });
+    if (!file.ok) return null;
+    return { bytes: Buffer.from(await file.arrayBuffer()), mimeType: info.mime_type ?? file.headers.get("content-type") ?? "application/octet-stream" };
+  } catch (err) {
+    logger.warn({ err: String(err) }, "WhatsApp: media download failed");
+    return null;
+  }
+}
+
+/** Blue ticks: tell the person their message was read. */
+export async function markRead(wamid: string): Promise<void> {
+  if (!whatsappEnabled() || !wamid) return;
+  const c = whatsappConfig();
+  try {
+    await graphPost(`${c.phoneNumberId}/messages`, { messaging_product: "whatsapp", status: "read", message_id: wamid });
+  } catch { /* best effort */ }
+}
+
+/** True when the person wrote to us in the last 24 hours, so free-form messages are allowed. */
+export function windowOpen(lastInboundAt: Date | string | null | undefined, now = new Date()): boolean {
+  if (!lastInboundAt) return false;
+  return +now - +new Date(lastInboundAt) < 24 * 3600e3 - 60e3;
+}
