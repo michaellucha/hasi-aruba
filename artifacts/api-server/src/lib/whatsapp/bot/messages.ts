@@ -459,12 +459,7 @@ export const CATEGORY_LIST_NAMES: Record<string, { en: string; es: string; pap?:
 
 /** A notification title in the person's language, without a trailing full stop (template-safe). */
 /** Papiamento notification titles, same keys as TITLES_ES (Hasi Design, messages.pap.ts). */
-export const TITLES_PAP: Record<string, string> = {
-  ...TITLES_PAP_COPY,
-  // Drafts by API for the WhatsApp link messages (Hasi Design / Michael to check).
-  "A question about your job": "Un pregunta tocante bo trabao",
-  "How did it go?": "Con e trabao a bai?",
-};
+export const TITLES_PAP: Record<string, string> = TITLES_PAP_COPY;
 
 export function titleFor(lang: Lang, title: string): string {
   let s = title;

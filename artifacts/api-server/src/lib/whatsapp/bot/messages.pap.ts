@@ -87,6 +87,28 @@ export const NEW_MESSAGES: Record<string, { en: string; es: string; pap: string 
   "intake.btn_change_area": { en: "The place", es: "El lugar", pap: "E luga" },
   "intake.btn_change_type": { en: "Type of work", es: "Tipo de trabajo", pap: "Tipo di trabao" },
 
+  // Links for WhatsApp customers without email (118015c). One instruction each: tap the link.
+  "cust.link_antibypass": {
+    en: "Hasi Aruba · {requestNumber}\nHow did it go with your provider? Please tap the link and answer one short question:\n{link}",
+    es: "Hasi Aruba · {requestNumber}\n¿Cómo te fue con el proveedor? Toca el enlace y responde una pregunta corta:\n{link}",
+    pap: "Hasi Aruba · {requestNumber}\nCon e tabata cu bo proveedor? Por fabor primi e link y contesta un pregunta cortico:\n{link}",
+  },
+  "cust.link_review": {
+    en: "Hasi Aruba · {requestNumber}\nThank you! How did {provider} do? Tap the link to leave a short review:\n{link}",
+    es: "Hasi Aruba · {requestNumber}\n¡Gracias! ¿Qué tal lo hizo {provider}? Toca el enlace para dejar una reseña corta:\n{link}",
+    pap: "Hasi Aruba · {requestNumber}\nDanki! Con {provider} a haci e trabao? Primi e link pa duna un opinion cortico:\n{link}",
+  },
+  "cust.link_confirm_reminder": {
+    en: "Hasi Aruba · {requestNumber}\nIs the job done? Please tap the link to confirm:\n{link}",
+    es: "Hasi Aruba · {requestNumber}\n¿Ya está hecho el trabajo? Toca el enlace para confirmarlo:\n{link}",
+    pap: "Hasi Aruba · {requestNumber}\nE trabao ta cla? Por fabor primi e link pa confirma:\n{link}",
+  },
+  "cust.link_open": {
+    en: "Here is your link. Tap it to open:\n{link}",
+    es: "Aquí está tu enlace. Tócalo para abrirlo:\n{link}",
+    pap: "Aki ta bo link. Primi e pa habri:\n{link}",
+  },
+
   // Name when the WhatsApp profile has none (providers see it)
   "intake.customer_fallback_name": { en: "WhatsApp customer", es: "Cliente de WhatsApp", pap: "Cliente di WhatsApp" },
 
@@ -138,6 +160,10 @@ export const MESSAGES_PAP: Record<string, string> = {
   "intake.btn_change_area": NEW_MESSAGES["intake.btn_change_area"].pap,
   "intake.btn_change_type": NEW_MESSAGES["intake.btn_change_type"].pap,
   "intake.customer_fallback_name": NEW_MESSAGES["intake.customer_fallback_name"].pap,
+  "cust.link_antibypass": NEW_MESSAGES["cust.link_antibypass"].pap,
+  "cust.link_review": NEW_MESSAGES["cust.link_review"].pap,
+  "cust.link_confirm_reminder": NEW_MESSAGES["cust.link_confirm_reminder"].pap,
+  "cust.link_open": NEW_MESSAGES["cust.link_open"].pap,
   "intake.btn_cancel": "Cancela",
   "intake.sent": "✅ Nos a ricibi bo trabao {requestNumber}!\nAwor nos ta busca tecniconan pa bo. Nan prijs ta yega aki mes, y bo ta scoge.\n\nMira con e ta bayendo: {statusUrl}",
   "intake.failed": NEW_MESSAGES["intake.failed"].pap,
@@ -335,6 +361,9 @@ export const TITLES_PAP: Record<string, string> = {
   "New provider response": "Contesta nobo di un proveedor",
   "New quote available": "Oferta nobo disponibel",
   "Inspection offer available": "Oferta nobo di inspeccion",
+  // Customer link titles (118015c)
+  "A question about your job": "Un pregunta tocante bo trabao",
+  "How did it go?": "Con e trabao a bay?",
 };
 
 /** Same keys as STATUS_LABELS in bot/index.ts ("My requests" list). Lower case, like en/es. */
