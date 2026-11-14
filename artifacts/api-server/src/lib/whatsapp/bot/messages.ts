@@ -17,8 +17,8 @@ export const MESSAGES = {
   "lang.btn_en": { en: "English", es: "English" },
   "lang.btn_es": { en: "Español", es: "Español" },
   "menu.body": {
-    en: "Hasi Aruba 🔧\nWe find trusted local providers for any repair, compare their prices for you and keep everything in this chat. Your number stays private.\n\nWhat would you like to do?",
-    es: "Hasi Aruba 🔧\nEncontramos proveedores locales de confianza para cualquier reparación, comparamos sus precios y todo queda en este chat. Tu número se mantiene privado.\n\n¿Qué te gustaría hacer?",
+    en: "Hasi Aruba 🔧\nWe find trusted local providers for any repair, compare their prices for you and keep everything in this chat.\n\nWhat would you like to do?",
+    es: "Hasi Aruba 🔧\nEncontramos proveedores locales de confianza para cualquier reparación, comparamos sus precios y todo queda en este chat.\n\n¿Qué te gustaría hacer?",
   },
   "menu.btn_new": { en: "New request", es: "Nueva solicitud" },
   "menu.btn_mine": { en: "My requests", es: "Mis solicitudes" },
@@ -202,8 +202,8 @@ export const MESSAGES = {
   "chat.sender_provider": { en: "Your provider", es: "Tu proveedor" },
   "chat.attachment": { en: "📎 sent a file", es: "📎 envió un archivo" },
   "chat.reply_hint": {
-    en: "Reply here to answer. Your number stays private; the message goes through Hasi.",
-    es: "Responde aquí para contestar. Tu número sigue privado; el mensaje pasa por Hasi.",
+    en: "Reply here to answer; the message goes through Hasi.",
+    es: "Responde aquí para contestar; el mensaje pasa por Hasi.",
   },
   "chat.which_job": { en: "Which job is this message for?", es: "¿Para qué trabajo es este mensaje?" },
   "chat.not_for_job": { en: "Not for a job", es: "No es para un trabajo" },

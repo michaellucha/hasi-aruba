@@ -444,7 +444,7 @@ export default function StatusPage() {
   const statusLabel = lang === 'es' && status.statusLabelEs ? status.statusLabelEs : status.statusLabel;
   const hasiWhatsapp = status.hasiWhatsapp ?? '+2975000000';
   // Not in the generated client type yet; the API adds it on branch openbot/whatsapp-bot.
-  const whatsappLink = (status as { whatsappLink?: string | null }).whatsappLink || null;
+  const whatsappLink = status.whatsappLink || null;
 
   // Last update from history
   const lastEntry = status.statusHistory?.[status.statusHistory.length - 1];

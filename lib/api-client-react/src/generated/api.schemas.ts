@@ -318,6 +318,8 @@ export interface StatusHistoryEntry {
 
 export interface CustomerRequestStatus {
   requestNumber: string;
+  /** wa.me link that links this request to the WhatsApp number that sends it (text: Hasi link HA-1234 CODE) */
+  whatsappLink?: string;
   status: string;
   statusLabel: string;
   statusLabelEs?: string;

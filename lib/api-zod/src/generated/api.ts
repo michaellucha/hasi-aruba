@@ -1584,6 +1584,7 @@ export const GetRequestStatusParams = zod.object({
 
 export const GetRequestStatusResponse = zod.object({
   "requestNumber": zod.string(),
+  "whatsappLink": zod.string().optional().describe('wa.me link that links this request to the WhatsApp number that sends it (text: Hasi link HA-1234 CODE)'),
   "status": zod.string(),
   "statusLabel": zod.string(),
   "statusLabelEs": zod.string().optional(),

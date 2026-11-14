@@ -2334,6 +2334,9 @@ components:
       properties:
         requestNumber:
           type: string
+        whatsappLink:
+          type: string
+          description: "wa.me link that links this request to the WhatsApp number that sends it (text: Hasi link HA-1234 CODE)"
         status:
           type: string
         statusLabel:
