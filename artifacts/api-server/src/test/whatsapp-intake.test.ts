@@ -119,6 +119,12 @@ async function cleanup() {
   await pool.query("DELETE FROM wa_router_outbox WHERE delivered_at IS NULL");
   await db.delete(waMessagesTable).where(inArray(waMessagesTable.waId, ALL));
   await db.delete(waContactsTable).where(inArray(waContactsTable.waId, ALL));
+  // Requests from earlier runs can't always be deleted (other rows point to them); closing them
+  // stops Hasi from "knowing" the test numbers, so every run starts as a stranger.
+  await pool.query(
+    "UPDATE customer_requests SET status = 'cancelled' WHERE regexp_replace(whatsapp, '\\D', '', 'g') = ANY($1) AND status <> 'cancelled'",
+    [ALL],
+  );
 }
 
 beforeAll(async () => {
