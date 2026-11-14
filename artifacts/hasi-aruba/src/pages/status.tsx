@@ -94,6 +94,28 @@ function StatusBadge({ label, statusCode }: { label: string; statusCode: string 
   );
 }
 
+// ── "Get updates on WhatsApp" card ──────────────────────────────────────────
+// Opens Hasi's WhatsApp with a prefilled link code; sending it links this request to
+// that WhatsApp number. Same card shape as CustomerPushCard's offer card.
+function WhatsAppUpdatesCard({ href, t }: { href: string; t: (key: string) => string }) {
+  return (
+    <div className="rounded-xl border bg-card p-5 mb-6 shadow-sm">
+      <div className="flex items-start gap-3 mb-4">
+        <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-secondary/10 text-secondary">
+          <MessageCircle className="h-4 w-4" />
+        </div>
+        <p className="flex-1 min-w-0 text-sm text-muted-foreground pt-2">{t('status.whatsapp.message')}</p>
+      </div>
+      <Button asChild className="gap-2 min-h-11 sm:min-h-9 w-full sm:w-auto">
+        <a href={href} target="_blank" rel="noopener noreferrer">
+          <MessageCircle className="h-4 w-4" />
+          {t('status.whatsapp.button')}
+        </a>
+      </Button>
+    </div>
+  );
+}
+
 // ── Visual step timeline ────────────────────────────────────────────────────
 function JourneyTimeline({
   activeIndex,
@@ -421,6 +443,8 @@ export default function StatusPage() {
   const activeStepIndex = getJourneyStepIndex(statusCode);
   const statusLabel = lang === 'es' && status.statusLabelEs ? status.statusLabelEs : status.statusLabel;
   const hasiWhatsapp = status.hasiWhatsapp ?? '+2975000000';
+  // Not in the generated client type yet; the API adds it on branch openbot/whatsapp-bot.
+  const whatsappLink = (status as { whatsappLink?: string | null }).whatsappLink || null;
 
   // Last update from history
   const lastEntry = status.statusHistory?.[status.statusHistory.length - 1];
@@ -580,6 +604,11 @@ export default function StatusPage() {
               appointment={(status as any).appointment}
               lang={lang}
             />
+          )}
+
+          {/* ── WhatsApp updates (links this request to the sender's WhatsApp) ── */}
+          {whatsappLink && !isCancelled && statusCode !== 'completed' && (
+            <WhatsAppUpdatesCard href={whatsappLink} t={t} />
           )}
 
           {/* ── Push notification onboarding card ── */}
