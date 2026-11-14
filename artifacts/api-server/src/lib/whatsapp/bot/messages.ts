@@ -43,6 +43,7 @@ export const MESSAGES = {
   },
   "intake.photo_saved": { en: "Got it ({count}). Send more or tap Done.", es: "Recibido ({count}). Envía más o toca Listo." },
   "intake.photo_failed": { en: "Sorry, I couldn't save that file. Try another photo, or tap Done.", es: "Lo siento, no pude guardar ese archivo. Prueba otra foto o toca Listo." },
+  "intake.added_to_description": { en: "Added to your description. Send photos or tap Done.", es: "Agregado a tu descripción. Envía fotos o toca Listo." },
   "intake.btn_done": { en: "Done", es: "Listo" },
   "intake.btn_skip": { en: "No photos", es: "Sin fotos" },
   "intake.ask_timing": { en: "How soon do you need someone?", es: "¿Qué tan pronto necesitas a alguien?" },
@@ -261,16 +262,21 @@ export const MESSAGES = {
   "mine.none": { en: "You have no open requests with this number yet.", es: "Aún no tienes solicitudes abiertas con este número." },
   "mine.list": { en: "Your requests:\n{lines}", es: "Tus solicitudes:\n{lines}" },
   "help.body": {
-    en: "A person from Hasi will reply here as soon as possible (usually within the hour, 8am–8pm). You can also email support@hasiaruba.com.",
-    es: "Una persona de Hasi te responderá aquí lo antes posible (normalmente en una hora, 8am–8pm). También puedes escribir a support@hasiaruba.com.",
+    en: "For a question without a request, please email support@hasiaruba.com and the Hasi team will help you. To get a repair done, tap New request: you can chat with Hasi there.",
+    es: "Para una pregunta sin solicitud, escribe a support@hasiaruba.com y el equipo de Hasi te ayudará. Para una reparación, toca Nueva solicitud: ahí puedes chatear con Hasi.",
   },
+  "help.ask_message": {
+    en: "Type your question and send it. It goes to the Hasi team in your request's chat, and their answer comes back here.",
+    es: "Escribe tu pregunta y envíala. Llega al equipo de Hasi en el chat de tu solicitud y su respuesta llegará aquí.",
+  },
+  "fallback.thanks": { en: "You're welcome! 🙂", es: "¡Con gusto! 🙂" },
   "fallback.not_understood": {
     en: "Sorry, I didn't catch that. Please use the buttons, or type \"menu\" to start over.",
     es: "Perdón, no entendí. Usa los botones o escribe \"menú\" para empezar de nuevo.",
   },
   "fallback.unsupported": {
-    en: "I can read text, photos, videos and voice notes. Please try one of those.",
-    es: "Puedo leer texto, fotos, videos y notas de voz. Prueba con uno de esos.",
+    en: "Sorry, I can only read text, photos and videos here. Please type your message.",
+    es: "Lo siento, aquí solo puedo leer texto, fotos y videos. Escribe tu mensaje, por favor.",
   },
 } satisfies Record<string, Entry>;
 

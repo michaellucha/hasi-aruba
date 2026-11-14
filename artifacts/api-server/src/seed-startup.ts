@@ -1185,6 +1185,9 @@ const DIRECT_CATEGORIES = [
 ];
 
 export async function runSeed(): Promise<void> {
+  // WhatsApp channel tables first and on their own, so a failure in a later seed step can't leave
+  // the webhook live without its tables (see lib/whatsapp/migrate.ts for why they exist).
+  await ensureWhatsappTables().catch((err) => logger.error({ err }, "WhatsApp tables could not be created"));
   // Run schema migrations first (idempotent)
   await runSchemaMigrations();
 
@@ -2081,7 +2084,4 @@ export async function runSeed(): Promise<void> {
         SELECT 1 FROM direct_assignments WHERE lucha_property_id = lucha_properties.id
       )
   `);
-
-  // WhatsApp channel: new tables only (see lib/whatsapp/migrate.ts for why they exist).
-  await ensureWhatsappTables();
 }

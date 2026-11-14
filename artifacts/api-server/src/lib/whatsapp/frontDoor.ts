@@ -47,7 +47,7 @@ export type InternalHandler = (payload: WaPayload) => Promise<void>;
 /** In-process claim: does this bot already know the number? */
 export type InternalClaim = (waId: string) => Promise<boolean>;
 
-const MENU_RESEND_MS = 10 * 60 * 1000;
+const MENU_RESEND_MS = 60 * 1000;
 const CLAIM_TIMEOUT_MS = 2500;
 const RETRY_DELAYS_MS = [10e3, 30e3, 120e3, 600e3, 1800e3, 3600e3, 7200e3, 21600e3, 43200e3];
 
@@ -237,11 +237,7 @@ export class FrontDoor {
     const rid = replyId(m);
     if (rid.startsWith("route:")) {
       const svc = this.service(rid.slice(6));
-      if (svc) {
-        // Nothing was waiting (e.g. after "menu"): pass the tap on so the bot greets them.
-        if ((await this.choose(waId, svc, "menu tap")) === 0) await this.forward(svc, single);
-        return;
-      }
+      if (svc) return this.chooseFromMenu(waId, svc, m, single, "menu tap");
     }
 
     if (lower && this.cfg.menuCommands.includes(lower)) {
@@ -263,11 +259,10 @@ export class FrontDoor {
     const menuAt = await store.getMenuSentAt(waId);
     if (menuAt) {
       const n = /^\d{1,2}$/.test(lower) ? Number(lower) : 0;
-      const svc = n >= 1 ? this.cfg.services[n - 1] : undefined;
-      if (svc) {
-        if ((await this.choose(waId, svc, "menu number")) === 0) await this.forward(svc, single);
-        return;
-      }
+      // A number, or words like "home repairs" typed instead of tapping.
+      const svc = (n >= 1 ? this.cfg.services[n - 1] : undefined)
+        ?? this.cfg.services.find((s) => [s.label, ...(s.keywords ?? [])].some((k) => k && lower.replace(/[?!.¡¿]/g, "").trim() === k.toLowerCase()));
+      if (svc) return this.chooseFromMenu(waId, svc, m, single, "menu typed");
       await store.hold(waId, m.id, single, now);
       if (+now - +menuAt > MENU_RESEND_MS) await this.sendMenu(waId);
       return;
@@ -296,6 +291,24 @@ export class FrontDoor {
 
     await store.hold(waId, m.id, single, now);
     await this.sendMenu(waId);
+  }
+
+  /**
+   * A choice made in the menu. In-process bots (Hasi) first get the choice itself as a menu tap,
+   * so they start fresh, then anything that waited. Other bots get what waited, or the tap if nothing did.
+   */
+  async chooseFromMenu(waId: string, svc: FrontDoorService, m: WaInboundMessage, single: string, why: string) {
+    const internal = svc.webhookUrl.startsWith("internal:");
+    const tapOnly: WaInboundMessage = {
+      from: m.from, id: m.id, timestamp: m.timestamp, type: "interactive",
+      interactive: { type: "button_reply", button_reply: { id: `route:${svc.id}`, title: svc.label } },
+    };
+    const parsed = JSON.parse(single) as WaPayload;
+    const value = parsed.entry?.[0]?.changes?.[0]?.value ?? {};
+    const tapBody = this.wrap(parsed.object ?? "whatsapp_business_account", parsed.entry?.[0]?.id ?? "", "messages", { ...value, messages: [tapOnly] });
+    if (internal) await this.forward(svc, tapBody);
+    const released = await this.choose(waId, svc, why);
+    if (!internal && released === 0) await this.forward(svc, tapBody);
   }
 
   /** Remember the choice and release what waited; returns how many messages were released. */

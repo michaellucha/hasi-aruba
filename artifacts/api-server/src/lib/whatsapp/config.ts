@@ -23,6 +23,8 @@ export type FrontDoorService = {
   webhookUrl: string;
   prefixes?: string[];
   contains?: string[];
+  /** Words that pick this service when someone types instead of tapping the menu. */
+  keywords?: string[];
   claimUrl?: string;
   claimSecret?: string;
 };
@@ -63,7 +65,10 @@ export function parseServices(raw: string | undefined): FrontDoorService[] {
 
 /** The Hasi entry in the front door. Other bots come first in the menu. */
 export function hasiService(): FrontDoorService {
-  return { id: HASI_SERVICE_ID, label: "Home repairs", webhookUrl: HASI_INTERNAL_URL, prefixes: ["Hasi:", "Hasi Aruba"] };
+  return {
+    id: HASI_SERVICE_ID, label: "Home repairs", webhookUrl: HASI_INTERNAL_URL, prefixes: ["Hasi:", "Hasi Aruba"],
+    keywords: ["home repairs", "home repair", "repair", "repairs", "reparación", "reparacion", "reparaciones", "casa", "hasi"],
+  };
 }
 
 let cached: WhatsappConfig | null = null;

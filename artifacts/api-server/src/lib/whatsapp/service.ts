@@ -51,6 +51,14 @@ export async function claimForHasi(rawWaId: string): Promise<void> {
     logger.warn({ err: String(err) }, "WhatsApp: could not claim contact for Hasi"));
 }
 
+/** Retention: delivered queue rows after 7 days, held messages after 2 days, log text after 180 days. */
+export async function cleanupOldWhatsappData(): Promise<void> {
+  const { pool } = await import("@workspace/db");
+  await pool.query("DELETE FROM wa_router_outbox WHERE delivered_at < now() - interval '7 days' OR (next_attempt_at IS NULL AND created_at < now() - interval '7 days')");
+  await pool.query("DELETE FROM wa_router_held WHERE created_at < now() - interval '2 days'");
+  await pool.query("UPDATE wa_messages SET body = NULL WHERE body IS NOT NULL AND created_at < now() - interval '180 days'");
+}
+
 let timer: NodeJS.Timeout | null = null;
 
 export function startWhatsappJob(): void {
@@ -62,5 +70,7 @@ export function startWhatsappJob(): void {
   timer = setInterval(() => {
     deliverNow().catch((err) => logger.error({ err }, "WhatsApp delivery loop failed"));
   }, 5000);
+  // Keep message text only as long as it is useful (the job chat keeps the real history).
+  setInterval(() => { cleanupOldWhatsappData().catch((err) => logger.warn({ err }, "WhatsApp cleanup failed")); }, 3600e3);
   logger.info({ services: whatsappConfig().services.map((s) => s.id) }, "WhatsApp channel started");
 }

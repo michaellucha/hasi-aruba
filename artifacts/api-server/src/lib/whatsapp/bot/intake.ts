@@ -5,6 +5,7 @@
 import { db, serviceCategoriesTable, arubaAreasTable, platformSettingsTable } from "@workspace/db";
 import { and, asc, eq } from "drizzle-orm";
 import { logger } from "../../logger";
+import { logAudit } from "../../audit";
 import { sendButtons, sendList, sendText, downloadMedia, type ListRow } from "../cloudApi";
 import { callApi, uploadRequestMedia } from "../internalApi";
 import type { WaInboundMessage } from "../frontDoor";
@@ -140,7 +141,7 @@ function titleFrom(d: IntakeData): string {
 }
 
 async function submit(c: Contact, d: IntakeData): Promise<void> {
-  const res = await callApi<{ requestNumber?: string; statusUrl?: string; error?: string }>("POST", "/requests", {
+  const res = await callApi<{ requestNumber?: string; requestId?: string; statusUrl?: string; error?: string }>("POST", "/requests", {
     body: {
       fullName: d.fullName,
       whatsapp: `+${c.waId}`,
@@ -157,7 +158,7 @@ async function submit(c: Contact, d: IntakeData): Promise<void> {
       uploadTokenIds: d.uploadTokenIds ?? [],
       ...(d.categoryId === AC_CATEGORY_ID ? { numAcUnits: d.numAcUnits ?? 1 } : {}),
     },
-  }).catch((err) => ({ ok: false, status: 0, data: { error: String(err) } as { requestNumber?: string; statusUrl?: string; error?: string } }));
+  }).catch((err) => ({ ok: false, status: 0, data: { error: String(err) } as { requestNumber?: string; requestId?: string; statusUrl?: string; error?: string } }));
   if (!res.ok || !res.data.requestNumber) {
     logger.error({ status: res.status, error: res.data.error }, "WhatsApp intake: request submission failed");
     await setStep(c, "confirm", d);
@@ -167,6 +168,11 @@ async function submit(c: Contact, d: IntakeData): Promise<void> {
     ]);
     return;
   }
+  // Mark where the request came from (the website and WhatsApp share POST /api/requests).
+  await logAudit({
+    actor: "whatsapp", actorRole: "system", action: "submit_request_whatsapp", entityType: "request",
+    entityId: res.data.requestId ?? res.data.requestNumber, description: `Request ${res.data.requestNumber} submitted through WhatsApp`,
+  }).catch(() => {});
   const state: BotState = { langSet: c.state.langSet };
   c.state = state;
   await saveState(c.waId, state);
@@ -174,8 +180,34 @@ async function submit(c: Contact, d: IntakeData): Promise<void> {
 }
 
 /** Handle one message while the person is in the intake flow. */
+/** Typed answers people use instead of tapping, mapped to the button ids. */
+function typedChoice(step: string, text: string): string {
+  const s = text.trim().toLowerCase().replace(/[.!¡¿?]+/g, "");
+  if (!s) return "";
+  const any = (...w: string[]) => w.includes(s);
+  if (step === "photos") {
+    if (any("done", "ready", "finished", "listo", "lista", "terminé", "termine", "ya")) return "photos:done";
+    if (any("no", "skip", "none", "no photos", "sin fotos", "ninguna", "no tengo")) return "photos:skip";
+  }
+  if (step === "timing") {
+    if (any("urgent", "today", "now", "asap", "urgente", "hoy", "ahora", "awe")) return "timing:urgent";
+    if (any("this week", "week", "esta semana", "semana")) return "timing:week";
+    if (any("flexible", "flex", "anytime", "whenever", "cuando sea", "flexibel")) return "timing:flex";
+  }
+  if (step === "inspection") {
+    if (any("yes", "y", "ok", "okay", "si", "sí", "claro", "sure", "bon")) return "insp:yes";
+    if (any("no", "nope", "quotes only", "solo precios")) return "insp:no";
+  }
+  if (step === "confirm") {
+    if (any("send", "yes", "ok", "si", "sí", "enviar", "confirm", "confirmar", "manda")) return "confirm:send";
+  }
+  if (step === "ac_units" && /^\d{1,2}$/.test(s)) return "";
+  return "";
+}
+
 export async function handleIntake(ctx: Ctx): Promise<void> {
-  const { contact: c, lang, rid, text } = ctx;
+  const { contact: c, lang, text } = ctx;
+  const rid = ctx.rid || typedChoice(c.state.step ?? "", text);
   const d: IntakeData = { ...((c.state.data ?? {}) as IntakeData) };
   const step = c.state.step ?? "category";
 
@@ -271,6 +303,15 @@ export async function handleIntake(ctx: Ctx): Promise<void> {
         await setStep(c, "timing", d);
         return askTiming(c);
       }
+      // Extra words at the photo step add to the description instead of being lost.
+      if (!rid && text.length >= 3) {
+        d.description = `${d.description ?? ""}\n${text}`.trim().slice(0, 2000);
+        await setStep(c, "photos", d);
+        return void sendButtons(c.waId, t(lang, "intake.added_to_description"), [
+          { id: "photos:done", title: t(lang, "intake.btn_done") },
+          { id: "photos:skip", title: t(lang, "intake.btn_skip") },
+        ]);
+      }
       return askPhotos(c);
     }
     case "timing": {
@@ -313,11 +354,16 @@ export async function handleIntake(ctx: Ctx): Promise<void> {
       }
       return void sendText(c.waId, t(lang, "intake.email_invalid"));
     }
-    case "submitting":
-      return; // a second tap while the request is being sent: ignore
+    case "submitting": {
+      // A second tap while sending is ignored; a send interrupted (e.g. by a restart) is offered again.
+      const since = Number((c.state.data as Record<string, unknown> | undefined)?.["submittingAt"] ?? 0);
+      if (Date.now() - since < 2 * 60_000) return;
+      await setStep(c, "confirm", d);
+      return sendSummary(c, d);
+    }
     case "confirm": {
       if (rid === "confirm:send") {
-        await setStep(c, "submitting", d);
+        await setStep(c, "submitting", { ...d, submittingAt: Date.now() } as IntakeData);
         return submit(c, d);
       }
       if (rid === "confirm:restart") return startIntake(c);

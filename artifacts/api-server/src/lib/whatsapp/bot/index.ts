@@ -87,6 +87,21 @@ async function handleMessage(m: WaInboundMessage, profileName: string | null): P
   }
 }
 
+async function hasOpenConversation(c: Contact): Promise<boolean> {
+  const local = c.waId.startsWith("297") ? c.waId.slice(3) : c.waId;
+  const r = await pool.query(
+    `SELECT 1 FROM job_conversations jc JOIN customer_requests cr ON cr.id = jc.request_id
+     WHERE jc.conversation_side = 'customer' AND jc.conversation_status = 'active'
+       AND regexp_replace(cr.whatsapp, '\\D', '', 'g') IN ($1, $2) AND cr.status <> 'cancelled' LIMIT 1`, [c.waId, local]);
+  if (r.rowCount) return true;
+  if (!c.providerId) return false;
+  const p = await pool.query(
+    `SELECT 1 FROM job_conversation_participants p JOIN job_conversations jc ON jc.id = p.conversation_id
+     WHERE p.participant_type = 'provider' AND p.user_id = $1 AND p.removed_at IS NULL
+       AND jc.conversation_side = 'provider' AND jc.conversation_status = 'active' LIMIT 1`, [c.providerId]);
+  return (p.rowCount ?? 0) > 0;
+}
+
 async function resetState(c: Contact, extra: BotState = {}): Promise<void> {
   const state: BotState = { langSet: c.state.langSet, ...extra };
   c.state = state;
@@ -94,7 +109,8 @@ async function resetState(c: Contact, extra: BotState = {}): Promise<void> {
 }
 
 async function askLanguage(c: Contact): Promise<void> {
-  await saveState(c.waId, { ...c.state, flow: "lang" });
+  c.state = { ...c.state, flow: "lang" };
+  await saveState(c.waId, c.state);
   await sendButtons(c.waId, `${t("en", "lang.ask")}\n${t("es", "lang.ask").split("\n")[1]}`, [
     { id: "lang:en", title: t("en", "lang.btn_en") },
     { id: "lang:es", title: t("es", "lang.btn_es") },
@@ -102,7 +118,10 @@ async function askLanguage(c: Contact): Promise<void> {
 }
 
 export async function sendMainMenu(c: Contact): Promise<void> {
-  await resetState(c, { flow: "menu" });
+  // Several messages in a row (e.g. released by the front door) get one menu, not one each.
+  const last = Number(c.state.data?.["menuAt"] ?? 0);
+  if (c.state.flow === "menu" && Date.now() - last < 20_000) return;
+  await resetState(c, { flow: "menu", data: { menuAt: Date.now() } });
   await sendButtons(c.waId, t(c.language, "menu.body"), [
     { id: "menu:new", title: t(c.language, "menu.btn_new") },
     { id: "menu:mine", title: t(c.language, "menu.btn_mine") },
@@ -131,6 +150,12 @@ async function sendMyRequests(c: Contact): Promise<void> {
 }
 
 async function askForPerson(c: Contact, text: string): Promise<void> {
+  // With an open request or job, their next message goes into that job's chat, which Hasi staff
+  // read and answer in the admin messaging hub (the answer comes back here on WhatsApp).
+  if (await hasOpenConversation(c)) {
+    await resetState(c, { flow: "help_msg" });
+    return void sendText(c.waId, t(c.language, "help.ask_message"));
+  }
   await sendText(c.waId, t(c.language, "help.body"));
   await notifyAdmin({
     eventKey: `whatsapp:help:${c.waId}:${new Date().toISOString().slice(0, 13)}`,
@@ -140,15 +165,19 @@ async function askForPerson(c: Contact, text: string): Promise<void> {
   }).catch(() => {});
 }
 
-const HELP_WORDS = new Set(["help", "ayuda", "agent", "person", "persona", "human"]);
-const START_WORDS = new Set(["hasi", "start", "inicio", "hi", "hello", "hola", "bon dia", "bon tardi", "bon nochi"]);
-const CANCEL_WORDS = new Set(["cancel", "cancelar", "stop"]);
+const HELP_WORDS = new Set(["help", "ayuda", "agent", "person", "persona", "human", "yudami"]);
+const START_WORDS = new Set(["hasi", "start", "inicio", "hi", "hello", "hola", "bon dia", "bon tardi", "bon nochi", "hello?", "hola?", "hi?"]);
+const CANCEL_RE = /^(cancel|cancelar|stop|para|kanselá)\b/i;
+const THANKS_RE = /^(gracias|thanks|thank you|thx|danki|ok|okay|oki|perfect|perfecto|great|👍|🙏|🙂|😊)[.! ]*$/i;
 
 async function dispatch(c: Contact, m: WaInboundMessage): Promise<void> {
   const text = messageText(m).trim();
   const lower = text.toLowerCase();
   const rid = replyId(m);
   const flow = c.state.flow;
+
+  // A 👍 or other reaction on one of our messages needs no answer.
+  if (m.type === "reaction") return;
 
   // The person picked "Home repairs" in the front door's menu.
   if (rid.startsWith("route:")) {
@@ -170,7 +199,8 @@ async function dispatch(c: Contact, m: WaInboundMessage): Promise<void> {
   // A button tap (e.g. on a job alert) keeps the stored language and carries on.
   if (!c.state.langSet) {
     const guess = guessLang(text);
-    if (!guess && !rid) return askLanguage(c);
+    // Ask once; if they keep typing instead of tapping (e.g. in Papiamento), carry on in English.
+    if (!guess && !rid && flow !== "lang") return askLanguage(c);
     if (guess) {
       await setLanguage(c.waId, guess);
       c.language = guess;
@@ -181,11 +211,18 @@ async function dispatch(c: Contact, m: WaInboundMessage): Promise<void> {
   }
 
   if (!rid && HELP_WORDS.has(lower)) return askForPerson(c, text);
-  if (!rid && CANCEL_WORDS.has(lower) && flow === "intake") {
+  if (!rid && CANCEL_RE.test(lower) && flow && !["menu", "provider_menu", "lang"].includes(flow)) {
     await resetState(c);
     return void sendText(c.waId, t(c.language, "intake.cancelled"));
   }
   if (!rid && START_WORDS.has(lower) && flow !== "intake") return c.providerId ? sendProviderMenu(c) : sendMainMenu(c);
+  if (!rid && THANKS_RE.test(text) && flow !== "intake" && flow !== "help_msg") return void sendText(c.waId, t(c.language, "fallback.thanks"));
+
+  // "Talk to a person": the next message goes to the Hasi team in the job chat.
+  if (flow === "help_msg" && !rid) {
+    await resetState(c);
+    if (await handleChat(c, m, text, "")) return;
+  }
 
   // Providers: alerts, open jobs, quotes, inspections, declines.
   if (c.providerId && flow !== "intake" && (await handleProvider({ contact: c, lang: c.language, text, rid }))) return;
@@ -211,9 +248,14 @@ async function dispatch(c: Contact, m: WaInboundMessage): Promise<void> {
   // Free text, photos and voice notes from people with an open job go into that job's chat.
   if (!rid && (await handleChat(c, m, text, ""))) return;
 
-  if (m.type === "unsupported" || m.type === "sticker" || m.type === "contacts") {
+  // Things the bot can't read (voice notes outside a job chat, locations, stickers, contacts):
+  // say so at most every 10 minutes instead of resending the menu.
+  if (!["text", "interactive", "button", "image", "video"].includes(m.type)) {
+    const lastAt = Number(c.state.data?.["unsupportedAt"] ?? 0);
+    if (Date.now() - lastAt < 10 * 60_000) return;
+    c.state = { ...c.state, data: { ...(c.state.data ?? {}), unsupportedAt: Date.now() } };
+    await saveState(c.waId, c.state);
     return void sendText(c.waId, t(c.language, "fallback.unsupported"));
   }
-  // Later phases (quotes to customers, chat relay) hook in here.
   return c.providerId ? sendProviderMenu(c) : sendMainMenu(c);
 }
