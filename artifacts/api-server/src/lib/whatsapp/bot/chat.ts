@@ -159,6 +159,7 @@ export async function handleChat(c: Contact, m: WaInboundMessage, text: string, 
     const pending = (c.state.data?.["pendingChat"] ?? null) as { text?: string; msg?: WaInboundMessage; hasiOnly?: boolean } | null;
     await saveState(c.waId, { langSet: c.state.langSet });
     c.state = { langSet: c.state.langSet };
+    if (mm[1] === "none") { await sendText(c.waId, t(c.language, "chat.not_sent")); return true; }
     if (!conv) { await sendText(c.waId, t(c.language, "chat.closed")); return true; }
     if (pending?.msg) return post(c, conv, pending.msg, pending.text ?? "", !!pending.hasiOnly);
     await pool.query("UPDATE wa_contacts SET active_conversation_id = $2 WHERE wa_id = $1", [c.waId, conv.id]);
@@ -174,16 +175,30 @@ export async function handleChat(c: Contact, m: WaInboundMessage, text: string, 
     const r = await pool.query("SELECT conversation_id FROM wa_messages WHERE wamid = $1 AND wa_id = $2", [m.context.id, c.waId]);
     conv = open.find((x) => x.id === r.rows[0]?.conversation_id);
   }
-  // 2. The conversation they last heard from or wrote in. 3. Their only open conversation.
-  conv ??= open.find((x) => x.id === c.activeConversationId);
-  if (!conv && open.length === 1) conv = open[0];
+  // Right after a bot step (a quote, an inspection, a visit time…), stray text is not sent to a job
+  // chat on its own: the person confirms which job it is for (or that it isn't for one).
+  const justEnded = Date.now() - Number(c.state.data?.["flowEndedAt"] ?? 0) < 3 * 60_000;
+  if (!conv && !justEnded && !opts.hasiOnly) {
+    // 2. The conversation they were talking in during the last 30 minutes.
+    const active = open.find((x) => x.id === c.activeConversationId);
+    if (active) {
+      const recent = await pool.query(
+        "SELECT 1 FROM wa_messages WHERE wa_id = $1 AND conversation_id = $2 AND created_at > now() - interval '30 minutes' LIMIT 1",
+        [c.waId, active.id]);
+      if (recent.rowCount) conv = active;
+    }
+    // 3. Their only open conversation.
+    if (!conv && open.length === 1) conv = open[0];
+  }
+  if (!conv && opts.hasiOnly && open.length === 1) conv = open[0];
   if (conv) return post(c, conv, m, text, opts.hasiOnly);
 
-  // 4. Ask which job.
-  const rows = await Promise.all(open.slice(0, 10).map(async (x) => ({
+  // 4. Ask which job (or none).
+  const rows = await Promise.all(open.slice(0, 9).map(async (x) => ({
     id: `chat:pick:${x.id}`, title: await refOf(x),
     description: x.conversationSide === "provider" ? t(c.language, "chat.who_customer") : t(c.language, "chat.who_provider"),
   })));
+  rows.push({ id: "chat:pick:none", title: t(c.language, "chat.not_for_job"), description: "" });
   const state = { ...c.state, data: { ...(c.state.data ?? {}), pendingChat: { text, msg: m, hasiOnly: !!opts.hasiOnly } } };
   c.state = state;
   await saveState(c.waId, state);

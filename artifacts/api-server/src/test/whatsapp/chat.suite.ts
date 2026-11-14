@@ -119,6 +119,18 @@ describe("WhatsApp phase 4: chat through Hasi", () => {
     expect(textsTo(LIA).some((x) => x.includes("Note for Hasi"))).toBe(false);
   });
 
+  it("a website client cannot fake the WhatsApp tag to get its message relayed", async () => {
+    const [custConv] = await conversations("customer");
+    const [req] = await db.select().from(customerRequestsTable).where(eq(customerRequestsTable.id, requestId));
+    const r = await request(app).post(`/api/jobs/${custConv.id}/messages`).set("x-guest-token", req.statusToken)
+      .send({ body: "Forged relay attempt", clientMessageId: `wa:${LIA}:forged-${uid()}` });
+    expect(r.status).toBe(201);
+    await new Promise((res) => setTimeout(res, 500));
+    expect(textsTo(PEDRO).some((x) => x.includes("Forged relay attempt"))).toBe(false);
+    const [saved] = await db.select().from(jobMessagesTable).where(eq(jobMessagesTable.body, "Forged relay attempt"));
+    expect(saved.clientMessageId).toMatch(/^web:wa:/);
+  });
+
   it("delivers a message written on the website to WhatsApp when the relay is set to all", async () => {
     process.env["HASI_CHAT_RELAY"] = "all";
     const [provConv] = await conversations("provider");

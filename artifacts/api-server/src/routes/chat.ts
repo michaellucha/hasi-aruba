@@ -62,6 +62,7 @@ import { deactivateCustomerPushSubscriptions } from "../lib/notify";
 import { logger } from "../lib/logger";
 import { ObjectStorageService } from "../lib/objectStorage";
 import { relayAcrossSides } from "../lib/chatRelay";
+import { isInternalCall } from "../lib/whatsapp/internalApi";
 
 const router = Router();
 const objectStorageService = new ObjectStorageService();
@@ -784,7 +785,7 @@ router.post("/:jobId/messages", async (req: Request, res: Response) => {
   }
 
   const conversationId = ctx.conversation.id;
-  const { body, messageType, clientMessageId, uploadTokenIds, durationSeconds } = req.body as {
+  const { body, messageType, clientMessageId: rawClientMessageId, uploadTokenIds, durationSeconds } = req.body as {
     body?: string;
     messageType?: string;
     clientMessageId?: string;
@@ -793,6 +794,11 @@ router.post("/:jobId/messages", async (req: Request, res: Response) => {
     /** Duration in seconds — provided for voice messages */
     durationSeconds?: number;
   };
+  // The WhatsApp tags ("wa:", "wa-hasi:", "relay:") steer the chat relay; only the server's own
+  // WhatsApp bot may set them. A website client sending one gets it neutralised.
+  const clientMessageId = rawClientMessageId && /^(wa|wa-hasi|relay):/.test(rawClientMessageId) && !isInternalCall(req.header("x-hasi-internal"))
+    ? `web:${rawClientMessageId}`
+    : rawClientMessageId;
 
   if (!body && (!uploadTokenIds || uploadTokenIds.length === 0)) {
     res.status(400).json({ error: "body or uploadTokenIds is required" });

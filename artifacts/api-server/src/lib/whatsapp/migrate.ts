@@ -62,5 +62,7 @@ export async function ensureWhatsappTables(): Promise<void> {
   await db.execute(sql`
     CREATE INDEX IF NOT EXISTS wa_router_outbox_due ON wa_router_outbox (next_attempt_at) WHERE delivered_at IS NULL
   `);
+  // Index on an existing table (no data change): WhatsApp request ownership reads audit_logs by (action, entity_id).
+  await db.execute(sql`CREATE INDEX IF NOT EXISTS audit_logs_action_entity_idx ON audit_logs (action, entity_id)`);
   logger.info("Schema migration applied: WhatsApp channel tables (wa_contacts, wa_messages, wa_router_*)");
 }

@@ -1,4 +1,4 @@
-import { pgTable, text, boolean, timestamp, real, integer } from "drizzle-orm/pg-core";
+import { pgTable, text, boolean, timestamp, real, integer, index } from "drizzle-orm/pg-core";
     import { createInsertSchema } from "drizzle-zod";
     import { z } from "zod/v4";
 
@@ -63,7 +63,10 @@ import { pgTable, text, boolean, timestamp, real, integer } from "drizzle-orm/pg
     description: text("description").notNull(),
     metadata: text("metadata"), // JSON string
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
-    });
+    }, (t) => [
+    // WhatsApp request ownership looks up (action, entity_id); see lib/whatsapp/bot/contacts.ts.
+    index("audit_logs_action_entity_idx").on(t.action, t.entityId),
+    ]);
 
     export const insertPricingTierSchema = createInsertSchema(pricingTiersTable).omit({ createdAt: true });
     export type InsertPricingTier = z.infer<typeof insertPricingTierSchema>;

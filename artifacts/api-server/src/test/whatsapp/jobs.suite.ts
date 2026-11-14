@@ -103,6 +103,18 @@ describe("WhatsApp phase 5: booking and completion", () => {
     expect(confirmed.appointmentConfirmedAt).not.toBeNull();
   });
 
+  it("a stray text right after a bot step is not sent to a job chat on its own", async () => {
+    h.sent = [];
+    await tom.say("fifty");
+    const pick = buttonIds(tom.last());
+    expect(pick).toContain("chat:pick:none");
+    expect(pick.some((id) => id.startsWith("chat:pick:") && id !== "chat:pick:none")).toBe(true);
+    await tom.tap("chat:pick:none");
+    expect(textOf(tom.last())).toMatch(/not sent/);
+    await new Promise((r) => setTimeout(r, 300));
+    expect(h.sent.some((s) => s.to === ROSA && JSON.stringify(s.body).includes("fifty"))).toBe(false);
+  });
+
   it("lets the provider mark the job done and the customer confirm the amount paid", async () => {
     h.sent = [];
     await tom.tap(`pj:done:${jobId}`);

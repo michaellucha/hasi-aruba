@@ -56,7 +56,7 @@ const ownsAsProvider = (c: Contact, v: JobView) => !!c.providerId && v.job.provi
 const ownsAsCustomer = (c: Contact, v: JobView) => ownsRequest(c.waId, v.req.id);
 
 async function setFlow(c: Contact, flow?: string, step?: string, data?: Record<string, unknown>) {
-  c.state = { langSet: c.state.langSet, ...(flow ? { flow, step, data } : {}) };
+  c.state = { langSet: c.state.langSet, ...(flow ? { flow, step, data } : { data: { flowEndedAt: Date.now() } }) };
   await saveState(c.waId, c.state);
 }
 

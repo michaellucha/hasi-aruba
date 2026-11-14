@@ -130,6 +130,8 @@ describe("WhatsApp phase 2: providers", () => {
     await juan.say("free please");
     expect(textOf(juan.last())).toMatch(/check on site/);
     await juan.say("Need to see the outdoor unit");
+    expect(ids(juan.last())).toEqual(["ip:send", "pq:cancel"]); // summary first, like quotes
+    await juan.tap("ip:send");
     expect(textOf(juan.last())).toMatch(/Inspection request sent/);
   });
 

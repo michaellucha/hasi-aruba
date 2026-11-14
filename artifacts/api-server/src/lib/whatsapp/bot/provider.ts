@@ -54,7 +54,8 @@ export async function providerSession(providerId: string): Promise<{ bearer: str
 }
 
 async function setFlow(c: Contact, flow: string | undefined, step?: string, data?: Record<string, unknown>) {
-  const state: BotState = { langSet: c.state.langSet, ...(flow ? { flow, step, data } : {}) };
+  // When a step ends, remember when: stray texts right after it are not sent to a job chat on their own.
+  const state: BotState = { langSet: c.state.langSet, ...(flow ? { flow, step, data } : { data: { flowEndedAt: Date.now() } }) };
   c.state = state;
   await saveState(c.waId, state);
 }
@@ -275,15 +276,31 @@ export async function handleProvider(ctx: Ctx): Promise<boolean> {
       await sendText(c.waId, t(lang, "prov.ask_insp_note"));
       return true;
     }
+    const inspSummary = () => sendButtons(c.waId, t(lang, "prov.insp_summary", {
+      requestNumber: inv.requestNumber,
+      fee: d["type"] === "free" ? t(lang, "quotes.free") : `AWG ${money(Number(d["fee"] ?? 0))}${d["type"] === "deducted" ? (lang === "es" ? " (se descuenta)" : " (deducted)") : ""}`,
+      note: String(d["note"] ?? "").slice(0, 300),
+    }), [
+      { id: "ip:send", title: t(lang, "prov.btn_send_inspection") },
+      { id: "pq:cancel", title: t(lang, "intake.btn_cancel") },
+    ]);
     if (step === "note") {
       if (rid || text.length < 3) { await sendText(c.waId, t(lang, "prov.ask_insp_note")); return true; }
+      d["note"] = text.slice(0, 1000);
+      await setFlow(c, "inspect", "confirm", d);
+      await inspSummary();
+      return true;
+    }
+    if (step === "confirm") {
+      if (rid === "pq:cancel") { await setFlow(c, undefined); await sendText(c.waId, t(lang, "intake.cancelled")); return true; }
+      if (rid !== "ip:send") { await inspSummary(); return true; }
       await setFlow(c, "inspect", "sending", d);
       const r = await respond(c, inv, {
-        responseType: "inspection", clarificationMessage: text.slice(0, 1000), inspectionType: d["type"],
+        responseType: "inspection", clarificationMessage: String(d["note"]), inspectionType: d["type"],
         ...(d["type"] !== "free" ? { inspectionFee: d["fee"] } : {}),
       });
       if (!r.ok) {
-        await setFlow(c, "inspect", "note", d);
+        await setFlow(c, "inspect", "confirm", d);
         await sendText(c.waId, t(lang, "prov.quote_failed", { reason: r.reason ?? "", link: portal }));
         return true;
       }

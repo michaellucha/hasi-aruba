@@ -3,8 +3,20 @@
  * loopback interface. That way every validation, fee rule, email, notification and audit entry
  * stays exactly as it is for the website: WhatsApp is only another way in.
  */
+import crypto from "node:crypto";
 import { signToken } from "../auth";
 import { whatsappFetch } from "./cloudApi";
+
+/**
+ * A random key made at start-up and sent only on the bot's own loopback calls, so an endpoint
+ * can tell a WhatsApp-originated call from a website one (e.g. the chat relay's "wa:" tag).
+ */
+export const INTERNAL_KEY = crypto.randomBytes(24).toString("hex");
+
+export function isInternalCall(header: string | undefined): boolean {
+  if (!header || header.length !== INTERNAL_KEY.length) return false;
+  return crypto.timingSafeEqual(Buffer.from(header), Buffer.from(INTERNAL_KEY));
+}
 
 let baseOverride: string | null = null;
 
@@ -25,7 +37,7 @@ export async function callApi<T = Record<string, unknown>>(
   path: string,
   opts: { body?: unknown; bearer?: string; guestToken?: string } = {},
 ): Promise<ApiResult<T>> {
-  const headers: Record<string, string> = { "x-hasi-channel": "whatsapp" };
+  const headers: Record<string, string> = { "x-hasi-channel": "whatsapp", "x-hasi-internal": INTERNAL_KEY };
   if (opts.body !== undefined) headers["content-type"] = "application/json";
   if (opts.bearer) headers["authorization"] = `Bearer ${opts.bearer}`;
   if (opts.guestToken) headers["x-guest-token"] = opts.guestToken;
