@@ -3,7 +3,7 @@ import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
 import { useI18n } from '@/contexts/i18n-context';
-import { useListCategories, useListAreas, useSubmitRequest } from '@workspace/api-client-react';
+import { useListCategories, useListAreas, useSubmitRequest, useGetRequestStatus, getGetRequestStatusQueryKey } from '@workspace/api-client-react';
 import { PageHead } from '@/components/PageHead';
 import { Header } from '@/components/header';
 import { Footer } from '@/components/footer';
@@ -407,13 +407,16 @@ export default function RequestPage() {
     );
   };
 
-  const hasiWhatsapp = '+2975000000';
+  // The WhatsApp button uses the status API's link: the real Hasi number with the request's
+  // link code. The API leaves it out while WhatsApp is not connected, and then no button shows.
+  const submittedToken = submittedRequest?.statusToken ?? '';
+  const { data: submittedStatus } = useGetRequestStatus(submittedToken, {
+    query: { queryKey: getGetRequestStatusQueryKey(submittedToken), enabled: !!submittedToken },
+  });
+  const whatsappLink = submittedStatus?.whatsappLink || null;
 
   // ── Success screen ─────────────────────────────────────────────────────
   if (submittedRequest) {
-    const whatsappMsg = encodeURIComponent(
-      `Hi Hasi Aruba, I have a question about my request ${submittedRequest.requestNumber}`
-    );
     return (
       <div className="min-h-screen flex flex-col bg-background">
         <PageHead noIndex title="Request Submitted | Hasi Aruba" />
@@ -445,16 +448,14 @@ export default function RequestPage() {
                     <ArrowRight className="h-4 w-4" />
                   </Button>
                 </Link>
-                <a
-                  href={`https://wa.me/${hasiWhatsapp.replace(/\D/g, '')}?text=${whatsappMsg}`}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                >
-                  <Button variant="outline" size="lg" className="w-full sm:w-auto gap-2">
-                    <MessageCircle className="h-4 w-4" />
-                    {t('request.success.whatsapp')}
-                  </Button>
-                </a>
+                {whatsappLink && (
+                  <a href={whatsappLink} target="_blank" rel="noopener noreferrer">
+                    <Button variant="outline" size="lg" className="w-full sm:w-auto gap-2">
+                      <MessageCircle className="h-4 w-4" />
+                      {t('request.success.whatsapp')}
+                    </Button>
+                  </a>
+                )}
               </div>
 
               <p className="mt-6 text-xs text-muted-foreground">
