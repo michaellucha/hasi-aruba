@@ -61,6 +61,7 @@ import { logAudit } from "../lib/audit";
 import { deactivateCustomerPushSubscriptions } from "../lib/notify";
 import { logger } from "../lib/logger";
 import { ObjectStorageService } from "../lib/objectStorage";
+import { relayAcrossSides } from "../lib/chatRelay";
 
 const router = Router();
 const objectStorageService = new ObjectStorageService();
@@ -1020,6 +1021,10 @@ router.post("/:jobId/messages", async (req: Request, res: Response) => {
     notifyChatMessage(conversationId, ctx.participant.id, savedMsg.id).catch(
       (err) => logger.warn({ err, conversationId }, "notifyChatMessage fire-and-forget failed"),
     );
+    // Customer ↔ provider relay once a provider is chosen (see lib/chatRelay.ts).
+    if (senderType === "customer" || senderType === "provider") {
+      relayAcrossSides(conversationId, savedMsg.id).catch(() => {});
+    }
   }
 
   res.status(201).json(serialized);

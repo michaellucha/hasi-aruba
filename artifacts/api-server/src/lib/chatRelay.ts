@@ -1,0 +1,101 @@
+/**
+ * Customer ↔ provider relay for marketplace jobs.
+ *
+ * Hasi keeps two conversations per job: customer ↔ Hasi and provider ↔ Hasi. Once the customer
+ * has chosen a provider (the same moment contact details are already shared today), a message
+ * the customer or the provider writes is copied into the other side's conversation, so they can
+ * talk to each other through Hasi on the website or WhatsApp. Hasi admins still see both sides.
+ *
+ * Copies carry client_message_id "relay:<original id>" so they are never relayed back.
+ * Switch off with HASI_CHAT_RELAY=off.
+ */
+import {
+  db, jobConversationsTable, jobConversationParticipantsTable, jobMessagesTable, jobMessageAttachmentsTable, jobsTable,
+} from "@workspace/db";
+import { and, eq, sql } from "drizzle-orm";
+import { generateId } from "./tokens";
+import { logger } from "./logger";
+import { fanOutSse, serializeMessage } from "./chatService";
+import { notifyChatMessage } from "./notify";
+
+const ACTIVE_JOB = sql`${jobsTable.status} NOT IN ('cancelled')`;
+
+export function relayEnabled(): boolean {
+  return (process.env["HASI_CHAT_RELAY"] ?? "on").toLowerCase() !== "off";
+}
+
+export async function relayAcrossSides(conversationId: string, messageId: string): Promise<void> {
+  if (!relayEnabled()) return;
+  try {
+    const [msg] = await db.select().from(jobMessagesTable).where(eq(jobMessagesTable.id, messageId)).limit(1);
+    if (!msg || msg.removedAt) return;
+    if (msg.senderType !== "customer" && msg.senderType !== "provider") return;
+    if (msg.messageType === "internal_note" || msg.clientMessageId?.startsWith("relay:")) return;
+
+    const [conv] = await db.select().from(jobConversationsTable).where(eq(jobConversationsTable.id, conversationId)).limit(1);
+    if (!conv?.requestId || conv.conversationType !== "marketplace" || conv.conversationStatus !== "active") return;
+
+    // Only after a provider is chosen for this request.
+    const [job] = await db.select().from(jobsTable).where(and(eq(jobsTable.requestId, conv.requestId), ACTIVE_JOB)).limit(1);
+    if (!job) return;
+
+    const targetSide = conv.conversationSide === "customer" ? "provider" : "customer";
+    // From the provider side, only the chosen provider's messages are relayed.
+    if (conv.conversationSide === "provider" && conv.providerId && conv.providerId !== job.providerId) return;
+
+    const candidates = await db.select().from(jobConversationsTable).where(and(
+      eq(jobConversationsTable.requestId, conv.requestId),
+      eq(jobConversationsTable.conversationSide, targetSide),
+      eq(jobConversationsTable.conversationStatus, "active"),
+    ));
+    let target: typeof candidates[number] | undefined = candidates[0];
+    if (targetSide === "provider") {
+      target = candidates.find((c) => c.providerId === job.providerId) ?? (await (async () => {
+        for (const c of candidates) {
+          const [p] = await db.select({ id: jobConversationParticipantsTable.id }).from(jobConversationParticipantsTable).where(and(
+            eq(jobConversationParticipantsTable.conversationId, c.id),
+            eq(jobConversationParticipantsTable.participantType, "provider"),
+            eq(jobConversationParticipantsTable.userId, job.providerId),
+            sql`${jobConversationParticipantsTable.removedAt} IS NULL`,
+          )).limit(1);
+          if (p) return c;
+        }
+        return undefined;
+      })());
+    }
+    if (!target) return;
+
+    const copyId = generateId();
+    const inserted = await db.insert(jobMessagesTable).values({
+      id: copyId,
+      conversationId: target.id,
+      senderType: msg.senderType,
+      senderUserId: msg.senderUserId,
+      senderGuestAccessId: null,
+      clientMessageId: `relay:${msg.id}`,
+      messageType: msg.messageType,
+      body: msg.body,
+    }).onConflictDoNothing().returning({ id: jobMessagesTable.id });
+    if (inserted.length === 0) return; // already relayed
+
+    const atts = await db.select().from(jobMessageAttachmentsTable).where(eq(jobMessageAttachmentsTable.messageId, msg.id));
+    const copies = atts.map((a) => ({ ...a, id: generateId(), messageId: copyId, createdAt: new Date() }));
+    if (copies.length) await db.insert(jobMessageAttachmentsTable).values(copies);
+
+    await db.execute(sql`
+      UPDATE job_conversation_participants
+      SET unread_count = unread_count + 1, unread_since = COALESCE(unread_since, NOW())
+      WHERE conversation_id = ${target.id} AND removed_at IS NULL
+    `);
+    const [saved] = await db.select().from(jobMessagesTable).where(eq(jobMessagesTable.id, copyId)).limit(1);
+    if (saved) {
+      fanOutSse(target.id, "message", serializeMessage(saved, copies.map((a) => ({
+        id: a.id, storageKey: a.storageKey, mediaType: a.mediaType, originalFileName: a.originalFileName, fileSize: a.fileSize,
+      }))));
+    }
+    // Everyone in the target conversation is notified (the sender is not a participant there).
+    await notifyChatMessage(target.id, "", copyId);
+  } catch (err) {
+    logger.warn({ err, conversationId, messageId }, "chat relay failed");
+  }
+}

@@ -13,6 +13,7 @@ import { customerRequestsFor, saveState, setLanguage, touchInbound, type Contact
 import { handleIntake, startIntake } from "./intake";
 import { handleProvider, sendProviderMenu } from "./provider";
 import { handleQuoteTap } from "./quotes";
+import { handleChat } from "./chat";
 import { guessLang, t, type Lang } from "./messages";
 
 const STATUS_LABELS: Record<string, { en: string; es: string }> = {
@@ -190,11 +191,17 @@ async function dispatch(c: Contact, m: WaInboundMessage): Promise<void> {
   // Customers: compare and choose quotes (cq:/cs:/cy: buttons and list rows).
   if (/^(cq|cs|cy):/.test(rid) && (await handleQuoteTap(c, rid))) return;
 
+  // Job chat: "Read it" / "Which job?" taps.
+  if (rid.startsWith("chat:") && (await handleChat(c, m, text, rid))) return;
+
   if (rid === "menu:new") return startIntake(c);
   if (rid === "menu:mine") return sendMyRequests(c);
   if (rid === "menu:help") return askForPerson(c, "");
 
   if (flow === "intake") return handleIntake({ contact: c, lang: c.language, text, rid, msg: m });
+
+  // Free text, photos and voice notes from people with an open job go into that job's chat.
+  if (!rid && (await handleChat(c, m, text, ""))) return;
 
   if (m.type === "unsupported" || m.type === "sticker" || m.type === "contacts") {
     return void sendText(c.waId, t(c.language, "fallback.unsupported"));

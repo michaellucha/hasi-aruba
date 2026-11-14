@@ -286,6 +286,10 @@ export async function notifyChatMessage(
   senderParticipantId: string,
   messageId: string,
 ): Promise<void> {
+  // Copy the message to WhatsApp for customers/providers who use it (no-op when not configured).
+  import("./whatsapp/chatMirror")
+    .then((m) => m.mirrorJobMessage(conversationId, senderParticipantId, messageId))
+    .catch((err) => logger.warn({ err, conversationId }, "WhatsApp chat mirror failed"));
   try {
     // Load conversation for job reference info
     const [conversation] = await db

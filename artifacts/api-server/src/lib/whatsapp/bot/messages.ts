@@ -189,6 +189,24 @@ export const MESSAGES = {
   "quotes.failed": { en: "Sorry, that didn't work ({reason}). You can also choose on the website: {link}", es: "Lo siento, no funcionó ({reason}). También puedes elegir en la web: {link}" },
   "update.generic": { en: "Hasi Aruba · {requestNumber}\n{title}\n{body}\n{link}", es: "Hasi Aruba · {requestNumber}\n{title}\n{body}\n{link}" },
 
+  // ── Chat through Hasi ───────────────────────────────────────────────────────
+  "chat.relay": { en: "Hasi Aruba · {ref}\n{sender}: {body}", es: "Hasi Aruba · {ref}\n{sender}: {body}" },
+  "chat.sender_hasi": { en: "Hasi", es: "Hasi" },
+  "chat.sender_customer": { en: "Customer", es: "Cliente" },
+  "chat.sender_provider": { en: "Your provider", es: "Tu proveedor" },
+  "chat.attachment": { en: "📎 sent a file", es: "📎 envió un archivo" },
+  "chat.reply_hint": {
+    en: "Reply here to answer. Your number stays private; the message goes through Hasi.",
+    es: "Responde aquí para contestar. Tu número sigue privado; el mensaje pasa por Hasi.",
+  },
+  "chat.which_job": { en: "Which job is this message for?", es: "¿Para qué trabajo es este mensaje?" },
+  "chat.sent": { en: "✓ Sent to {who} ({ref}).", es: "✓ Enviado a {who} ({ref})." },
+  "chat.who_hasi": { en: "Hasi", es: "Hasi" },
+  "chat.who_provider": { en: "your provider", es: "tu proveedor" },
+  "chat.who_customer": { en: "the customer", es: "el cliente" },
+  "chat.failed": { en: "Sorry, that message could not be delivered ({reason}). Please try again, or use the website chat: {link}", es: "Lo siento, no se pudo entregar el mensaje ({reason}). Intenta de nuevo o usa el chat web: {link}" },
+  "chat.closed": { en: "That job's chat is closed. Type \"menu\" for options.", es: "El chat de ese trabajo está cerrado. Escribe \"menú\" para ver opciones." },
+
   // ── My requests / help / fallbacks ──────────────────────────────────────────
   "mine.none": { en: "You have no open requests with this number yet.", es: "Aún no tienes solicitudes abiertas con este número." },
   "mine.list": { en: "Your requests:\n{lines}", es: "Tus solicitudes:\n{lines}" },

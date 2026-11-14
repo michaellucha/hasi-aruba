@@ -39,6 +39,8 @@ async function optedInContacts(providerId: string): Promise<ProviderContact[]> {
 
 export async function mirrorProviderNotification(opts: NotifyOptions): Promise<void> {
   if (!whatsappEnabled() || opts.recipientType !== "provider" || !opts.recipientId) return;
+  // Chat messages reach WhatsApp with their real text through chatMirror.ts.
+  if (opts.eventKey.startsWith("chat_msg:")) return;
   const contacts = await optedInContacts(opts.recipientId);
   if (contacts.length === 0) return;
 

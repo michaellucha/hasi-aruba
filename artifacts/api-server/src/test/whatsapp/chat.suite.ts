@@ -1,0 +1,140 @@
+/** Phase 4: customer ↔ provider chat through Hasi on WhatsApp. Runs inside whatsapp.test.ts. */
+import { describe, it, expect, beforeAll, afterAll, beforeEach } from "vitest";
+import request from "supertest";
+import { and, eq } from "drizzle-orm";
+import {
+  db, pool, customerRequestsTable, jobConversationsTable, jobMessagesTable, providerProfilesTable, providerAccountsTable,
+  providerServicesTable, providerAreasTable, providerAgreementsTable, requestProviderInvitesTable,
+} from "@workspace/db";
+import app from "../../app.js";
+import { AGREEMENT_VERSION } from "../../lib/agreement.js";
+import { providerBearer } from "../../lib/whatsapp/internalApi.js";
+import { configure, h, person, textOf, uid, waitFor, waitForAsync } from "./harness.js";
+
+const LIA = "2975550401";      // customer
+const PEDRO = "2975550402";    // provider
+const CATEGORY = "cat-003";
+const AREA = "area-004";
+const accountId = `acct-wc-${uid()}`;
+const providerId = `prov-wc-${uid()}`;
+const providerEmail = `wa-chat-${uid()}@example.invalid`;
+const lia = person(LIA, "Lia Cliente");
+const pedro = person(PEDRO, "Pedro Frio");
+let requestId = "";
+let requestNumber = "";
+
+const textsTo = (wa: string) => h.sent.filter((s) => s.to === wa && s.body["type"] === "text").map((s) => textOf(s.body));
+const conversations = (side: string) => db.select().from(jobConversationsTable)
+  .where(and(eq(jobConversationsTable.requestId, requestId), eq(jobConversationsTable.conversationSide, side)));
+
+describe("WhatsApp phase 4: chat through Hasi", () => {
+  beforeAll(async () => {
+    configure(false);
+    for (const wa of [LIA, PEDRO]) {
+      await pool.query("DELETE FROM wa_contacts WHERE wa_id = $1", [wa]);
+      await pool.query("DELETE FROM wa_router_assignments WHERE wa_id = $1", [wa]);
+    }
+    await pool.query("UPDATE customer_requests SET status = 'cancelled' WHERE regexp_replace(whatsapp, '\\D', '', 'g') = $1", [LIA]);
+    await pool.query("UPDATE provider_profiles SET whatsapp = NULL WHERE regexp_replace(whatsapp, '\\D', '', 'g') = $1", [PEDRO]);
+    await db.insert(providerAccountsTable).values({ id: accountId, email: providerEmail });
+    await db.insert(providerProfilesTable).values({ id: providerId, accountId, displayName: "Pedro Frio", status: "active", whatsapp: `+${PEDRO}` });
+    await db.insert(providerServicesTable).values({ id: `ps-${providerId}`, providerId, categoryId: CATEGORY });
+    await db.insert(providerAreasTable).values({ id: `pa-${providerId}`, providerId, areaId: AREA });
+    await db.insert(providerAgreementsTable).values({ id: `pag-${providerId}`, providerId, agreementVersion: AGREEMENT_VERSION });
+
+    // Both have written to the number; Pedro turns alerts on.
+    await lia.say("Hello");
+    await pedro.say("Hi");
+    await pedro.tap("prov:alerts_on");
+
+    // Lia's request, Pedro's quote, Lia chooses (all through the website's endpoints).
+    const res = await request(app).post("/api/requests").send({
+      fullName: "Lia Cliente", whatsapp: `+${LIA}`, email: `wa-chat-cust-${uid()}@example.invalid`,
+      categoryId: CATEGORY, areaId: AREA, title: "Office AC not cooling", description: "Office AC blows warm air",
+      agreeToTerms: true, timingType: "standard", inspectionAccepted: true, numAcUnits: 1, preferredLanguage: "en",
+    });
+    requestId = res.body.requestId; requestNumber = res.body.requestNumber;
+    const [inv] = await db.select().from(requestProviderInvitesTable)
+      .where(and(eq(requestProviderInvitesTable.requestId, requestId), eq(requestProviderInvitesTable.providerId, providerId)));
+    const bearer = providerBearer({ accountId, email: providerEmail, providerId });
+    await request(app).post(`/api/provider/invites/${inv.inviteToken}/respond`).set("authorization", `Bearer ${bearer}`).send({
+      responseType: "quote", quoteTitle: "AC", earliestAvailability: "Today",
+      lineItemsJson: [{ type: "labour", description: "Labour", qty: 1, unitPrice: 100 }],
+    });
+    const [req] = await db.select().from(customerRequestsTable).where(eq(customerRequestsTable.id, requestId));
+    const cmp = await request(app).get(`/api/requests/comparison/${req.comparisonToken}`);
+    const sel = await request(app).post(`/api/requests/comparison/${req.comparisonToken}/select`).send({ responseId: cmp.body.options[0].responseId });
+    expect(sel.status).toBe(200);
+    await waitForAsync(async () => (await conversations("provider")).length > 0 && (await conversations("customer")).length > 0);
+  });
+
+  beforeEach(() => { h.sent = []; configure(false); });
+
+  afterAll(async () => {
+    for (const wa of [LIA, PEDRO]) {
+      await pool.query("DELETE FROM wa_contacts WHERE wa_id = $1", [wa]);
+      await pool.query("DELETE FROM wa_messages WHERE wa_id = $1", [wa]);
+      await pool.query("DELETE FROM wa_router_assignments WHERE wa_id = $1", [wa]);
+    }
+    await pool.query("UPDATE customer_requests SET status = 'cancelled' WHERE id = $1", [requestId]);
+    await pool.query("UPDATE provider_profiles SET whatsapp = NULL, status = 'application_incomplete' WHERE id = $1", [providerId]);
+  });
+
+  it("passes the customer's WhatsApp message to the provider and the reply back", async () => {
+    await lia.say("Can you come at 2pm today?");
+    const toPedro = await waitFor(() => textsTo(PEDRO).find((x) => x.includes("Can you come at 2pm today?")));
+    expect(toPedro).toContain(requestNumber);
+    expect(toPedro).toContain("Customer:");
+    expect(toPedro).not.toContain(LIA);
+    expect(textsTo(LIA).join("\n")).toMatch(/Sent to your provider/);
+
+    // Pedro answers by replying to that message.
+    const mirrored = h.sent.find((s) => s.to === PEDRO && textOf(s.body).includes("2pm"))!;
+    const wamid = await pool.query("SELECT wamid FROM wa_messages WHERE wa_id = $1 AND direction = 'out' AND body LIKE '%2pm%' ORDER BY id DESC LIMIT 1", [PEDRO]);
+    expect(mirrored).toBeTruthy();
+    await pedro.send({ type: "text", text: { body: "Yes, 2pm works. See you!" }, context: { id: wamid.rows[0].wamid } });
+    const toLia = await waitFor(() => textsTo(LIA).find((x) => x.includes("Yes, 2pm works")));
+    expect(toLia).toContain("Pedro Frio:");
+
+    // Both sides keep the full history in Hasi's job chat; copies are marked as relayed.
+    const [custConv] = await conversations("customer");
+    const [provConv] = await conversations("provider");
+    const custMsgs = await db.select().from(jobMessagesTable).where(eq(jobMessagesTable.conversationId, custConv.id));
+    const provMsgs = await db.select().from(jobMessagesTable).where(eq(jobMessagesTable.conversationId, provConv.id));
+    expect(custMsgs.some((m) => m.body === "Can you come at 2pm today?" && m.senderType === "customer" && !m.clientMessageId?.startsWith("relay:"))).toBe(true);
+    expect(provMsgs.some((m) => m.body === "Can you come at 2pm today?" && m.clientMessageId?.startsWith("relay:"))).toBe(true);
+    expect(custMsgs.some((m) => m.body === "Yes, 2pm works. See you!" && m.clientMessageId?.startsWith("relay:"))).toBe(true);
+    // Nothing is relayed or delivered twice.
+    expect(textsTo(LIA).filter((x) => x.includes("Yes, 2pm works"))).toHaveLength(1);
+    expect(textsTo(PEDRO).filter((x) => x.includes("Can you come at 2pm today?"))).toHaveLength(1);
+    expect(provMsgs.filter((m) => m.body === "Can you come at 2pm today?")).toHaveLength(1);
+  });
+
+  it("delivers a message written on the website to WhatsApp", async () => {
+    const [provConv] = await conversations("provider");
+    const bearer = providerBearer({ accountId, email: providerEmail, providerId });
+    const r = await request(app).post(`/api/jobs/${provConv.id}/messages`).set("authorization", `Bearer ${bearer}`).send({ body: "I'm on my way" });
+    expect(r.status).toBe(201);
+    await waitFor(() => textsTo(LIA).find((x) => x.includes("I'm on my way")));
+  });
+
+  it("uses one template when the person has not written for a day, then sends what they missed", async () => {
+    await pool.query("UPDATE wa_contacts SET last_inbound_at = now() - interval '2 days' WHERE wa_id = $1", [LIA]);
+    const [provConv] = await conversations("provider");
+    const bearer = providerBearer({ accountId, email: providerEmail, providerId });
+    await request(app).post(`/api/jobs/${provConv.id}/messages`).set("authorization", `Bearer ${bearer}`).send({ body: "Running 10 minutes late" });
+    await request(app).post(`/api/jobs/${provConv.id}/messages`).set("authorization", `Bearer ${bearer}`).send({ body: "Parking now" });
+    await waitFor(() => h.sent.filter((s) => s.to === LIA && s.body["type"] === "template").length >= 1 || null);
+    await new Promise((r) => setTimeout(r, 400));
+    const templates = h.sent.filter((s) => s.to === LIA && s.body["type"] === "template");
+    expect(templates).toHaveLength(1);
+    expect((templates[0].body["template"] as { name: string }).name).toBe("hasi_new_message");
+    expect(textsTo(LIA).some((x) => x.includes("Running 10 minutes late"))).toBe(false);
+
+    const [custConv] = await conversations("customer");
+    await lia.send({ type: "button", button: { text: "Read it", payload: `chat:open:${custConv.id}` } });
+    const missed = textsTo(LIA).join("\n");
+    expect(missed).toContain("Running 10 minutes late");
+    expect(missed).toContain("Parking now");
+  });
+});

@@ -16,3 +16,4 @@ afterAll(async () => {
 import "./whatsapp/intake.suite.js";
 import "./whatsapp/provider.suite.js";
 import "./whatsapp/quotes.suite.js";
+import "./whatsapp/chat.suite.js";

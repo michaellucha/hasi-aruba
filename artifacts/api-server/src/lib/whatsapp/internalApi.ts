@@ -23,11 +23,12 @@ export type ApiResult<T = Record<string, unknown>> = { ok: boolean; status: numb
 export async function callApi<T = Record<string, unknown>>(
   method: "GET" | "POST" | "PUT" | "PATCH",
   path: string,
-  opts: { body?: unknown; bearer?: string } = {},
+  opts: { body?: unknown; bearer?: string; guestToken?: string } = {},
 ): Promise<ApiResult<T>> {
   const headers: Record<string, string> = { "x-hasi-channel": "whatsapp" };
   if (opts.body !== undefined) headers["content-type"] = "application/json";
   if (opts.bearer) headers["authorization"] = `Bearer ${opts.bearer}`;
+  if (opts.guestToken) headers["x-guest-token"] = opts.guestToken;
   const r = await whatsappFetch()(`${base()}/api${path}`, {
     method,
     headers,

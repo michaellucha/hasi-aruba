@@ -148,3 +148,13 @@ export async function waitFor<T>(fn: () => T | undefined | null | false, ms = 50
 }
 
 export const uid = () => crypto.randomUUID().slice(0, 8);
+
+export async function waitForAsync<T>(fn: () => Promise<T | undefined | null | false>, ms = 5000): Promise<T> {
+  const end = Date.now() + ms;
+  for (;;) {
+    const v = await fn();
+    if (v) return v;
+    if (Date.now() > end) throw new Error("timed out waiting");
+    await new Promise((r) => setTimeout(r, 50));
+  }
+}
