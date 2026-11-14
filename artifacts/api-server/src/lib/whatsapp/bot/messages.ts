@@ -233,6 +233,10 @@ export const MESSAGES = {
   "job.ask_final_price": { en: "Final price for {ref}, in AWG? The total the customer pays.", es: "¿Precio final de {ref} en AWG? El total que paga el cliente." },
   "job.ask_completion_note": { en: "Anything to note? Work done, warranty. Or tap *Skip*.", es: "¿Algo que anotar? Trabajo hecho, garantía. O toca *Omitir*." },
   "job.marked_done": { en: "✅ Marked as done: AWG {price}. We've asked the customer to confirm. The Hasi fee goes on your monthly statement.", es: "✅ Marcado como terminado: AWG {price}. Le pedimos al cliente que confirme. La tarifa de Hasi va en tu estado de cuenta mensual." },
+  "job.invoice_hint": {
+    en: "Need to give the customer an invoice? Make it in the provider portal: {link}",
+    es: "¿Necesitas darle una factura al cliente? Créala en el portal de proveedores: {link}",
+  },
   "job.failed": { en: "Sorry, that didn't work ({reason}). You can also do it in the provider portal: {link}", es: "Lo siento, no funcionó ({reason}). También puedes hacerlo en el portal de proveedores: {link}" },
   "job.not_yours": { en: "That job isn't available here anymore.", es: "Ese trabajo ya no está disponible aquí." },
   "appt.proposed": {

@@ -184,7 +184,7 @@ export async function handleJobs(c: Contact, text: string, rid: string): Promise
         : { ok: false, status: 0, data: { error: "no provider account" } };
       await setFlow(c);
       await sendText(c.waId, res.ok
-        ? t(lang, "job.marked_done", { price: money(Number(d["price"])) })
+        ? `${t(lang, "job.marked_done", { price: money(Number(d["price"])) })}\n\n${t(lang, "job.invoice_hint", { link: `${await publicUrl()}/provider/invoices` })}`
         : t(lang, "job.failed", { reason: res.data.error ?? `HTTP ${res.status}`, link: portal }));
       return true;
     }

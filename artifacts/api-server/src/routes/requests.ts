@@ -41,15 +41,15 @@ const STATUS_LABELS: Record<string, { en: string; es: string }> = {
   cancelled: { en: "Cancelled", es: "Cancelado" },
 };
 
+// One atomic statement, so two requests submitted at the same moment can never get the same
+// number (the old read-then-write let both read the same value; the second insert then failed).
+// Same numbering as before: 1001 for the first request, then +1.
 async function nextRequestNumber(): Promise<number> {
-  const [seq] = await db.select().from(requestSequenceTable).where(eq(requestSequenceTable.id, "singleton")).limit(1);
-  if (!seq) {
-    await db.insert(requestSequenceTable).values({ id: "singleton", lastNumber: 1001 });
-    return 1001;
-  }
-  const next = seq.lastNumber + 1;
-  await db.update(requestSequenceTable).set({ lastNumber: next }).where(eq(requestSequenceTable.id, "singleton"));
-  return next;
+  const [row] = await db.insert(requestSequenceTable)
+    .values({ id: "singleton", lastNumber: 1001 })
+    .onConflictDoUpdate({ target: requestSequenceTable.id, set: { lastNumber: sql`${requestSequenceTable.lastNumber} + 1` } })
+    .returning({ lastNumber: requestSequenceTable.lastNumber });
+  return row.lastNumber;
 }
 
 async function getSettings() {
