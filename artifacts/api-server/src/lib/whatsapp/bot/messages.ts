@@ -133,6 +133,24 @@ export const MESSAGES = {
   "intake.btn_change_problem": { en: "The problem", es: "El problema" },
   "intake.btn_change_area": { en: "The place", es: "El lugar" },
   "intake.btn_change_type": { en: "Type of work", es: "Tipo de trabajo" },
+  // Links that go by email to website customers; WhatsApp customers (no email) get them here.
+  "cust.link_antibypass": {
+    en: "Hasi Aruba · {requestNumber}\nWe would like to know how it went with your provider. Please answer one short question here:\n{link}",
+    es: "Hasi Aruba · {requestNumber}\nNos gustaría saber cómo te fue con el proveedor. Responde una pregunta corta aquí:\n{link}",
+    pap: "Hasi Aruba · {requestNumber}\nNos ta gusta sa con e tabata cu bo tecnico. Por fabor contesta un pregunta cortico aki:\n{link}",
+  },
+  "cust.link_review": {
+    en: "Hasi Aruba · {requestNumber}\nThank you! How did {provider} do? Leave a short review here:\n{link}",
+    es: "Hasi Aruba · {requestNumber}\n¡Gracias! ¿Qué tal lo hizo {provider}? Deja una reseña corta aquí:\n{link}",
+    pap: "Hasi Aruba · {requestNumber}\nDanki! Con {provider} a traha? Laga un opinion cortico aki:\n{link}",
+  },
+  "cust.link_confirm_reminder": {
+    en: "Hasi Aruba · {requestNumber}\nReminder: is the job done? Please confirm it here:\n{link}",
+    es: "Hasi Aruba · {requestNumber}\nRecordatorio: ¿el trabajo está hecho? Confírmalo aquí:\n{link}",
+    pap: "Hasi Aruba · {requestNumber}\nRecordatorio: e trabao ta cla? Confirm'e aki:\n{link}",
+  },
+  "cust.link_open": { en: "Here is your link:\n{link}", es: "Aquí está tu enlace:\n{link}", pap: "Aki ta bo link:\n{link}" },
+
   // Short words that used to be inline in the code (moved here so they get Papiamento too).
   "word.provider": { en: "provider", es: "proveedor" },
   "word.deducted": { en: " (deducted)", es: " (se descuenta)" },
@@ -408,6 +426,9 @@ export const TITLES_ES: Record<string, string> = {
   "New provider response": "Nueva respuesta de un proveedor",
   "New quote available": "Nueva cotización disponible",
   "Inspection offer available": "Nueva oferta de inspección",
+  // WhatsApp link messages (customers without email)
+  "A question about your job": "Una pregunta sobre tu trabajo",
+  "How did it go?": "¿Qué tal salió?",
 };
 
 /**
@@ -438,7 +459,12 @@ export const CATEGORY_LIST_NAMES: Record<string, { en: string; es: string; pap?:
 
 /** A notification title in the person's language, without a trailing full stop (template-safe). */
 /** Papiamento notification titles, same keys as TITLES_ES (Hasi Design, messages.pap.ts). */
-export const TITLES_PAP: Record<string, string> = TITLES_PAP_COPY;
+export const TITLES_PAP: Record<string, string> = {
+  ...TITLES_PAP_COPY,
+  // Drafts by API for the WhatsApp link messages (Hasi Design / Michael to check).
+  "A question about your job": "Un pregunta tocante bo trabao",
+  "How did it go?": "Con e trabao a bai?",
+};
 
 export function titleFor(lang: Lang, title: string): string {
   let s = title;

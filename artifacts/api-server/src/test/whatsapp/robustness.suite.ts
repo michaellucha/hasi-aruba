@@ -124,7 +124,8 @@ describe("WhatsApp robustness (Hasi Check break scenarios)", () => {
     await p.say("Bon dia, mi tin un problema");
     const r = await pool.query("SELECT language FROM wa_contacts WHERE wa_id = $1", [N[6]]);
     expect(r.rows[0].language).toBe("pap");
-    expect(textOf(p.last())).toBe(t("pap", "intake.ask_problem"));
+    expect(textOf(p.last())).toContain(t("pap", "intake.ask_problem").split("\n")[0]);
+    expect(buttonIds(p.last())).toEqual(["menu:help"]); // "Talk to a person" on the first question
     await p.say("Mi aircon no ta traha");
     expect(buttonIds(p.last())).toContain("area:area-001");
   });
@@ -185,7 +186,8 @@ describe("WhatsApp wording helpers", () => {
       "intake.description_short", "intake.ask_photos", "intake.added_to_description", "intake.btn_done", "intake.btn_skip",
       "intake.ask_timing", "intake.timing_flexible", "intake.ask_inspection", "intake.btn_yes", "intake.btn_no", "intake.ask_name",
       "intake.btn_use_name", "intake.ask_email", "intake.email_invalid", "intake.summary", "intake.btn_restart"]);
-    const missing = Object.keys(MESSAGES).filter((k) => !retired.has(k) && !MESSAGES_PAP[k] && !NEW_MESSAGES[k]?.pap);
+    const missing = Object.keys(MESSAGES).filter((k) => !retired.has(k) && !MESSAGES_PAP[k] && !NEW_MESSAGES[k]?.pap
+      && !(MESSAGES as Record<string, { pap?: string }>)[k].pap);
     expect(missing).toEqual([]);
   });
 });

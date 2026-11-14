@@ -11,7 +11,7 @@ import { markRead, sendButtons, sendText } from "../cloudApi";
 import { normalizeWaId } from "../config";
 import { messageText, replyId, type WaInboundMessage, type WaPayload } from "../frontDoor";
 import { customerRequestsFor, ownedRequestIds, requestLinkCode, saveState, setLanguage, touchInbound, type Contact, type BotState } from "./contacts";
-import { handleIntake, problemWords, startIntake, startIntakeWith } from "./intake";
+import { describesRepair, handleIntake, problemWords, startIntake, startIntakeWith } from "./intake";
 import { handleProvider, sendProviderMenu } from "./provider";
 import { handleQuoteTap } from "./quotes";
 import { handleChat } from "./chat";
@@ -112,9 +112,9 @@ function isJobMedia(m: WaInboundMessage): boolean {
 
 /** Words that describe a problem (not "hi" or "ok"): a new job can start from them. */
 function looksLikeProblem(text: string): boolean {
-  // At least one real word once greetings and fillers are left out: "Hola, necesito ayuda con mi aire"
-  // → "aire"; "airco kapot" → both. "Hello?", "anyone there?" and "ok thanks" have none.
-  return problemWords(text).some((w) => w.length >= 3);
+  // Only a message that names something to repair starts a job by itself ("mi airco ta kore awa",
+  // "Hola, necesito ayuda con mi aire"). "Hello how are you", "Who is this?" or "any news?" do not.
+  return describesRepair(text) && problemWords(text).length > 0;
 }
 
 async function linkRequest(c: Contact, requestNumber: string, code: string): Promise<void> {
@@ -241,6 +241,10 @@ async function dispatch(c: Contact, m: WaInboundMessage): Promise<void> {
   if (link) return linkRequest(c, link[1].toUpperCase(), link[2].toUpperCase());
 
   menuMsgTs = Number(m.timestamp ?? 0) * 1000;
+
+  // "Show me" on a link template (review, the anti-bypass question, completion reminder): the link.
+  const go = /^go:(\/(?:confirm|review|anti-bypass|status)\/[A-Za-z0-9_-]{8,128})$/.exec(rid);
+  if (go) return void sendText(c.waId, t(c.language, "cust.link_open", { link: `${await publicUrl()}${go[1]}` }));
 
   // The person picked "Home repairs" in the front door's menu.
   if (rid.startsWith("route:")) {

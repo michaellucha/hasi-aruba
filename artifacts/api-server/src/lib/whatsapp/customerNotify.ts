@@ -24,6 +24,39 @@ export const CUSTOMER_TEMPLATES = {
   update: "hasi_request_update",    // {{1}} request number, {{2}} short title; quick reply: Show me
 };
 
+/**
+ * For WhatsApp customers without an email: a message with its own link (anti-bypass question,
+ * review, completion reminder) that website customers get by email. Inside 24 hours a text with
+ * the link; outside, the update template whose "Show me" button (go:<path>) sends the link.
+ * Returns true when it went to at least one of the request's WhatsApp numbers.
+ */
+export async function sendCustomerLink(
+  requestId: string,
+  o: { key: "cust.link_antibypass" | "cust.link_review" | "cust.link_confirm_reminder"; title: string; path: string; vars?: Record<string, string> },
+): Promise<boolean> {
+  if (!whatsappEnabled()) return false;
+  const [req] = await db.select().from(customerRequestsTable).where(eq(customerRequestsTable.id, requestId)).limit(1);
+  if (!req) return false;
+  let sent = 0;
+  for (const waId of await waIdsForRequest(requestId)) {
+    const contact = await getContact(waId);
+    if (!contact) continue;
+    try {
+      await claimForHasi(contact.waId);
+      if (windowOpen(contact.lastInboundAt)) {
+        await sendText(contact.waId, t(contact.language, o.key, { requestNumber: req.requestNumber, link: `${await publicUrl()}${o.path}`, ...(o.vars ?? {}) }));
+      } else {
+        const tl = templateLang(contact.language);
+        await sendTemplate(contact.waId, CUSTOMER_TEMPLATES.update, tl, [req.requestNumber, titleFor(tl, o.title)], { quickReplyPayloads: [`go:${o.path}`] });
+      }
+      sent++;
+    } catch (err) {
+      logger.warn({ err: String(err), key: o.key }, "WhatsApp: customer link failed");
+    }
+  }
+  return sent > 0;
+}
+
 const QUOTE_EVENT = /:(first_quote|first_inspection|more_options)(:|$)|:grouped_options/;
 
 export async function mirrorCustomerNotification(requestId: string, opts: CustomerNotifyOptions): Promise<void> {

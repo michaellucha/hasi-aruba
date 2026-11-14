@@ -8,7 +8,7 @@
  * comes from the WhatsApp profile, an inspection visit is allowed, AC jobs start at 1 unit, and no
  * email is asked: updates come on WhatsApp. Submitted through POST /api/requests like the website.
  */
-import { db, serviceCategoriesTable, arubaAreasTable, platformSettingsTable } from "@workspace/db";
+import { db, pool, serviceCategoriesTable, arubaAreasTable, platformSettingsTable } from "@workspace/db";
 import { and, asc, eq } from "drizzle-orm";
 import { logger } from "../../logger";
 import { logAudit } from "../../audit";
@@ -18,11 +18,13 @@ import type { WaInboundMessage } from "../frontDoor";
 import { saveState, type Contact, type BotState } from "./contacts";
 import { categoryShortName, dbName, siteLang, t, type Lang } from "./messages";
 import { guessCategory, MAX_VOICE_BYTES, transcribeVoice } from "./assist";
+import { normalizeWaId as normalizeFrom } from "../config";
 
 const AC_CATEGORY_ID = "cat-003"; // same rule as POST /api/requests: AC jobs need a unit count
 const GENERAL_CATEGORY_ID = "cat-000"; // when Hasi Assist can't tell
 const PAGE = 9; // 9 choices + "More…" fits WhatsApp's 10-row list
 const MAX_MEDIA = 10;
+const MAX_VOICE_PER_DAY = 15;
 
 export type IntakeData = {
   categoryId?: string; categoryName?: string;
@@ -35,6 +37,8 @@ export type IntakeData = {
   /** A photo arrived without words: we asked for the words once. */
   askedAfterPhoto?: boolean;
   submittingAt?: number;
+  /** The customer picked the type of work themselves: keep it. */
+  categoryManual?: boolean;
   /** When "What's the problem?" was last asked (no repeat within 2 minutes). */
   askedAt?: number;
 };
@@ -75,6 +79,20 @@ async function areaRows(lang: Lang): Promise<ListRow[]> {
   return rows.map((r) => ({ id: `area:${r.id}`, title: dbName(lang, r.name, r.nameEs) }));
 }
 
+function plain(s: string): string {
+  return s.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+}
+
+/** The active area whose name matches what they typed, or null. */
+async function areaByName(text: string): Promise<string | null> {
+  const typed = plain(text);
+  if (!typed || typed.split(" ").length > 4) return null;
+  const rows = await db.select().from(arubaAreasTable).where(eq(arubaAreasTable.isActive, true));
+  const hit = rows.find((r) => [r.name, r.nameEs].some((n) => n && plain(n) === typed))
+    ?? rows.find((r) => [r.name, r.nameEs].some((n) => n && typed.length >= 4 && plain(n).split(" ").includes(typed)));
+  return hit?.id ?? null;
+}
+
 async function sendPagedList(waId: string, lang: Lang, body: string, all: ListRow[], page: number, morePrefix: string) {
   const start = page * PAGE;
   const rows = [...all.slice(start, start + PAGE)];
@@ -87,17 +105,32 @@ async function sendPagedList(waId: string, lang: Lang, body: string, all: ListRo
 const FILLER = new Set([
   "hi", "hello", "hey", "good", "morning", "afternoon", "evening", "i", "need", "help", "please", "thanks", "thank", "you",
   "anyone", "there", "someone", "is", "a", "an", "the", "with", "my", "me", "problem", "ok", "okay", "yes", "no",
+  "how", "are", "doing", "what", "who", "this", "that", "night", "day", "fine", "kon", "bai", "ki", "nan", "esaki", "ken", "como", "estas", "quien", "es",
   "hola", "buenos", "buenas", "dias", "días", "tardes", "noches", "necesito", "ayuda", "por", "favor", "gracias", "alguien",
   "hay", "con", "un", "una", "tengo", "problema", "si", "sí",
   "sir", "madam", "señor", "señora", "shon", "bon", "dia", "tardi", "nochi", "danki", "yudami", "mi", "tin", "mester", "yuda", "ku", "bo", "por", "fabor", "ta", "e",
 ]);
+
+/** Repair words in Papiamento, English, Spanish and Dutch: a message with one of them describes a job. */
+const REPAIR_RE = /(?:^|[^\p{L}])(airco|aircon|aire|a\/c|ac|frig|nevera|koelkast|refri|leak|lek|gotea|awa|water|agua|kore|drip|tap|kraan|toilet|wc|baño|bano|ducha|shower|sink|fregadero|lababo|pipe|tubo|plumb|plomer|luz|light|electric|stroom|corriente|power|socket|enchufe|breaker|roof|dak|techo|paint|pinta|wall|muraya|pared|door|porta|puerta|window|bentana|ventana|lock|slot|cerradura|tile|tegel|floor|vloer|piso|garden|hardin|jardin|pool|piscina|clean|limpi|termite|plaga|pest|cucaracha|broken|kibra|kapot|daña|roto|stuck|fix|repair|drecha|reparar|install|instala|washing|laba|lavadora|stove|fogon|estufa|oven|heater|boiler|solar|gate|porton|fence|cerca|mold|humedad|moho)/iu;
+
+/** Questions about an existing request ("any news?"), not a new problem. */
+const STATUS_RE = /(?:^|[^\p{L}])(news|update|status|my request|solicitud|pedido|noticia|website|web)(?:[^\p{L}]|$)/iu;
+
+/** True when the words name something to repair (used to start a job from a message on its own). */
+export function describesRepair(text: string): boolean {
+  return REPAIR_RE.test(text);
+}
 
 /** The words that say something about the problem (greetings and fillers removed). */
 export function problemWords(text: string): string[] {
   return text.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter((w) => w && !FILLER.has(w));
 }
 
-const askProblem = async (c: Contact): Promise<void> => { await sendText(c.waId, t(c.language, "intake.ask_problem")); };
+const askProblem = async (c: Contact): Promise<void> => {
+  // One button for people who would rather talk to someone; typing the problem works as well.
+  await sendButtons(c.waId, t(c.language, "intake.ask_problem"), [{ id: "menu:help", title: t(c.language, "menu.btn_help") }]);
+};
 const askArea = async (c: Contact) => sendPagedList(c.waId, c.language, t(c.language, "intake.ask_area"), await areaRows(c.language), 0, "areapage");
 const askCategory = async (c: Contact) => sendPagedList(c.waId, c.language, t(c.language, "intake.ask_category"), await categoryRows(c.language), 0, "catpage");
 const askUrgency = (c: Contact) => sendButtons(c.waId, t(c.language, "intake.ask_urgency"), [
@@ -140,6 +173,12 @@ async function takeVoice(msg: WaInboundMessage): Promise<string | "too_long" | "
   const file = await downloadMedia(msg.audio.id);
   if (!file) return "failed";
   if (file.bytes.length > MAX_VOICE_BYTES) return "too_long";
+  // A daily cap per number keeps the transcription cost bounded.
+  const today = await pool.query(
+    "SELECT count(*)::int AS n FROM wa_messages WHERE wa_id = $1 AND direction = 'in' AND msg_type = 'audio' AND created_at > now() - interval '24 hours'",
+    [normalizeFrom(msg.from)],
+  ).catch(() => ({ rows: [{ n: 0 }] }));
+  if (Number(today.rows[0]?.n ?? 0) > MAX_VOICE_PER_DAY) return "failed";
   return (await transcribeVoice(file.bytes, file.mimeType)) ?? "failed";
 }
 
@@ -171,7 +210,7 @@ async function sendSummary(c: Contact, d: IntakeData) {
 /** After a step: back to the summary when they were changing one thing, otherwise the next step. */
 async function afterProblem(c: Contact, d: IntakeData) {
   if (d.changing) {
-    await chooseCategory(c, d); // new words can mean another type of work
+    if (!d.categoryManual) await chooseCategory(c, d); // new words can mean another type of work
     d.changing = false;
     await setStep(c, "confirm", d);
     return sendSummary(c, d);
@@ -186,7 +225,35 @@ function titleFrom(d: IntakeData): string {
   return base.length > 80 ? base.slice(0, 79).trimEnd() + "…" : base;
 }
 
+/** The same job from this number in the last 15 minutes (a Send that went through despite an error). */
+async function recentSameRequest(c: Contact, d: IntakeData): Promise<{ id: string; requestNumber: string; statusToken: string } | null> {
+  const r = await pool.query(
+    `SELECT id, request_number, status_token FROM customer_requests
+     WHERE whatsapp = $1 AND description = $2 AND status <> 'cancelled' AND created_at > now() - interval '15 minutes'
+     ORDER BY created_at DESC LIMIT 1`,
+    [`+${c.waId}`, d.description ?? ""],
+  ).catch(() => ({ rows: [] as Record<string, string>[] }));
+  const x = r.rows[0] as { id: string; request_number: string; status_token: string } | undefined;
+  return x ? { id: x.id, requestNumber: x.request_number, statusToken: x.status_token } : null;
+}
+
+/** Mark the request as this number's (WhatsApp ownership), clear the flow and confirm. */
+async function finishSubmit(c: Contact, requestId: string, requestNumber: string, statusUrl: string): Promise<void> {
+  await logAudit({
+    actor: "whatsapp", actorRole: "system", action: "submit_request_whatsapp", entityType: "request",
+    entityId: requestId, description: `Request ${requestNumber} submitted through WhatsApp`,
+  }).catch(() => {});
+  const state: BotState = { langSet: c.state.langSet };
+  c.state = state;
+  await saveState(c.waId, state);
+  await sendText(c.waId, t(c.language, "intake.sent", { requestNumber, statusUrl }));
+}
+
 async function submit(c: Contact, d: IntakeData): Promise<void> {
+  // A Send after an error: the first one may have gone through. Never make the same job twice.
+  const already = await recentSameRequest(c, d);
+  if (already) return finishSubmit(c, already.id, already.requestNumber, `${await publicUrl()}/status/${already.statusToken}`);
+
   const profile = (c.profileName ?? "").trim();
   const fullName = profile.length >= 2 && profile.length <= 80 ? profile : t(c.language, "intake.customer_fallback_name");
   const res = await callApi<{ requestNumber?: string; requestId?: string; statusUrl?: string; error?: string }>("POST", "/requests", {
@@ -209,6 +276,8 @@ async function submit(c: Contact, d: IntakeData): Promise<void> {
   }).catch((err) => ({ ok: false, status: 0, data: { error: String(err) } as { requestNumber?: string; requestId?: string; statusUrl?: string; error?: string } }));
   if (!res.ok || !res.data.requestNumber) {
     logger.error({ status: res.status, error: res.data.error }, "WhatsApp intake: request submission failed");
+    const made = await recentSameRequest(c, d);
+    if (made) return finishSubmit(c, made.id, made.requestNumber, `${await publicUrl()}/status/${made.statusToken}`);
     await setStep(c, "confirm", d);
     await sendButtons(c.waId, t(c.language, "intake.failed"), [
       { id: "confirm:send", title: t(c.language, "intake.btn_send") },
@@ -217,14 +286,7 @@ async function submit(c: Contact, d: IntakeData): Promise<void> {
     return;
   }
   // Mark where the request came from (the website and WhatsApp share POST /api/requests).
-  await logAudit({
-    actor: "whatsapp", actorRole: "system", action: "submit_request_whatsapp", entityType: "request",
-    entityId: res.data.requestId ?? res.data.requestNumber, description: `Request ${res.data.requestNumber} submitted through WhatsApp`,
-  }).catch(() => {});
-  const state: BotState = { langSet: c.state.langSet };
-  c.state = state;
-  await saveState(c.waId, state);
-  await sendText(c.waId, t(c.language, "intake.sent", { requestNumber: res.data.requestNumber, statusUrl: res.data.statusUrl ?? "" }));
+  await finishSubmit(c, res.data.requestId ?? res.data.requestNumber, res.data.requestNumber, res.data.statusUrl ?? "");
 }
 
 /** Typed answers people use instead of tapping, mapped to the button ids. */
@@ -270,6 +332,10 @@ export async function handleIntake(ctx: Ctx): Promise<void> {
       if (voice === "too_long") return void sendText(c.waId, t(lang, "intake.voice_too_long"));
       if (voice === "failed") return void sendText(c.waId, t(lang, "intake.voice_failed"));
       const words = voice !== "none" ? `🎤 ${voice}` : caption.length >= 3 ? caption : rid ? "" : text.trim();
+      // "Any news about my request?" is not a new problem.
+      if (voice === "none" && !describesRepair(words) && STATUS_RE.test(words)) {
+        return void sendText(c.waId, t(lang, "mine.none"));
+      }
       if (words.length < 3 || (voice === "none" && problemWords(words).length === 0)) {
         // "hello?" or "thanks" while we wait: ask again, but not twice in a row within 2 minutes.
         if (Date.now() - Number(d.askedAt ?? 0) < 2 * 60_000) return;
@@ -299,6 +365,11 @@ export async function handleIntake(ctx: Ctx): Promise<void> {
           return void askUrgency(c);
         }
       }
+      // A typed place name ("Noord", "san nicolas") picks that area.
+      if (!rid && text.trim()) {
+        const typed = await areaByName(text);
+        if (typed) return handleIntake({ ...ctx, rid: `area:${typed}`, text: "" });
+      }
       // More words about the problem while we wait for the area: keep them.
       if (!rid && text.trim().length >= 3) d.description = `${d.description ?? ""}\n${text.trim()}`.trim().slice(0, 2000);
       await setStep(c, "area", d);
@@ -324,6 +395,7 @@ export async function handleIntake(ctx: Ctx): Promise<void> {
         if (cat) {
           d.categoryId = cat.id;
           d.categoryName = categoryShortName(lang, cat.id, cat.name, cat.nameEs);
+          d.categoryManual = true;
           d.changing = false;
           await setStep(c, "confirm", d);
           return sendSummary(c, d);

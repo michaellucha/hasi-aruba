@@ -31,6 +31,7 @@ import {
 import type { SendEmailResult } from "./email";
 import { logger } from "./logger";
 import { notify } from "./notify";
+import { emailOrWhatsapp } from "./customerContact";
 
 async function getPublicUrl(): Promise<string> {
   const [settings] = await db.select().from(platformSettingsTable)
@@ -60,7 +61,8 @@ export async function sendCompletionReminders(): Promise<void> {
     try {
       const [request] = await db.select().from(customerRequestsTable)
         .where(eq(customerRequestsTable.id, job.requestId)).limit(1);
-      if (!request?.confirmationToken || !request?.email) continue;
+      // Website customers by email; WhatsApp customers (no email) on WhatsApp.
+      if (!request?.confirmationToken) continue;
 
       // Re-check: skip if a concurrent run already claimed this slot
       const [freshCheck] = await db.select({ id: jobsTable.id })
@@ -77,13 +79,13 @@ export async function sendCompletionReminders(): Promise<void> {
       const html = completionReminderEmail(lang, request.requestNumber, provider?.displayName ?? "Provider", confirmUrl);
 
       // Send FIRST — sendEmail always resolves (durable outbox fallback)
-      await sendEmail({
-        to: request.email,
+      const delivered = await emailOrWhatsapp(request, {
         subject: lang === "es"
           ? `Recordatorio: Confirma el trabajo — ${request.requestNumber}`
           : `Reminder: Confirm job completion — ${request.requestNumber}`,
         html,
-      });
+      }, { key: "cust.link_confirm_reminder", title: "Please confirm work completion", path: `/confirm/${request.confirmationToken}` });
+      if (!delivered) continue;
 
       // Record delivery AFTER the email is durably accepted
       await db.update(jobsTable)
@@ -314,7 +316,7 @@ export async function retryPendingAntiBypassInitialSends(): Promise<void> {
       if (!job.antiBypassToken) continue;
       const [request] = await db.select().from(customerRequestsTable)
         .where(eq(customerRequestsTable.id, job.requestId)).limit(1);
-      if (!request?.email) continue;
+      if (!request) continue;
 
       // Re-check: skip if claimed concurrently
       const [freshCheck] = await db.select({ id: jobsTable.id })
@@ -328,13 +330,13 @@ export async function retryPendingAntiBypassInitialSends(): Promise<void> {
       const antiBypassUrl = `${publicUrl}/anti-bypass/${job.antiBypassToken}`;
       const html = antiBypassQuestionEmail(lang, request.requestNumber, antiBypassUrl);
 
-      await sendEmail({
-        to: request.email,
+      const delivered = await emailOrWhatsapp(request, {
         subject: lang === "es"
           ? `Pregunta sobre su experiencia — ${request.requestNumber}`
           : `A question about your experience — ${request.requestNumber}`,
         html,
-      });
+      }, { key: "cust.link_antibypass", title: "A question about your job", path: `/anti-bypass/${job.antiBypassToken}` });
+      if (!delivered) continue;
 
       // Atomically record delivery state + response row AFTER durable acceptance
       const sentAt = new Date();
@@ -384,7 +386,7 @@ export async function sendAntiBypassReminders(): Promise<void> {
 
       const [request] = await db.select().from(customerRequestsTable)
         .where(eq(customerRequestsTable.id, job.requestId)).limit(1);
-      if (!request?.email) continue;
+      if (!request) continue;
 
       // Re-check: skip if claimed concurrently
       const [freshCheck] = await db.select({ id: jobsTable.id })
@@ -399,13 +401,13 @@ export async function sendAntiBypassReminders(): Promise<void> {
       const html = antiBypassQuestionEmail(lang, request.requestNumber, antiBypassUrl);
 
       // Send FIRST — sendEmail always resolves (durable outbox fallback)
-      await sendEmail({
-        to: request.email,
+      const delivered = await emailOrWhatsapp(request, {
         subject: lang === "es"
           ? `Pregunta sobre su experiencia — ${request.requestNumber}`
           : `A question about your experience — ${request.requestNumber}`,
         html,
-      });
+      }, { key: "cust.link_antibypass", title: "A question about your job", path: `/anti-bypass/${job.antiBypassToken}` });
+      if (!delivered) continue;
 
       // Record delivery AFTER the email is durably accepted
       await db.update(jobsTable)

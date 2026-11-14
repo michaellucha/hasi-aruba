@@ -367,7 +367,7 @@ export function providerSelectedEmail(lang: "en" | "es", requestNumber: string, 
     <ul>
       <li>Name: <strong>${customerName}</strong></li>
       <li>WhatsApp: <strong>${customerWhatsapp}</strong></li>
-      <li>Email: <strong>${customerEmail}</strong></li>
+      ${customerEmail ? `<li>Email: <strong>${customerEmail}</strong></li>` : ""}
     </ul>
     <p>Please contact the customer to confirm the appointment. Good luck!</p>`;
   const es = `
@@ -376,7 +376,7 @@ export function providerSelectedEmail(lang: "en" | "es", requestNumber: string, 
     <ul>
       <li>Nombre: <strong>${customerName}</strong></li>
       <li>WhatsApp: <strong>${customerWhatsapp}</strong></li>
-      <li>Email: <strong>${customerEmail}</strong></li>
+      ${customerEmail ? `<li>Email: <strong>${customerEmail}</strong></li>` : ""}
     </ul>`;
 
   const content = lang === "es" ? es : en;

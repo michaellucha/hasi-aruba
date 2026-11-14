@@ -3,7 +3,9 @@ import { describe, it, expect, beforeAll, afterAll, beforeEach } from "vitest";
 import crypto from "node:crypto";
 import request from "supertest";
 import { desc, eq, inArray, like } from "drizzle-orm";
-import { db, pool, customerRequestsTable, waContactsTable, waMessagesTable, mediaUploadTokensTable } from "@workspace/db";
+import { db, pool, arubaAreasTable, customerRequestsTable, waContactsTable, waMessagesTable, mediaUploadTokensTable } from "@workspace/db";
+import { sendCustomerLink } from "../../lib/whatsapp/customerNotify.js";
+import { t } from "../../lib/whatsapp/bot/messages.js";
 import app from "../../app.js";
 import { resetWhatsappConfigCache } from "../../lib/whatsapp/config.js";
 import { setAssistForTests } from "../../lib/whatsapp/bot/assist.js";
@@ -13,7 +15,8 @@ const CUSTOMER = "2975550101";
 const DUP = "2975550103";
 const PHOTO = "2975550104";
 const VOICE = "2975550105";
-const ALL = [CUSTOMER, AT_LEARNER, DUP, PHOTO, VOICE];
+const GREET = "2975550106";
+const ALL = [CUSTOMER, AT_LEARNER, DUP, PHOTO, VOICE, GREET];
 
 async function cleanup() {
   await pool.query("DELETE FROM wa_router_assignments WHERE wa_id = ANY($1)", [ALL]);
@@ -175,6 +178,63 @@ describe("WhatsApp phases 0-1", () => {
       } finally {
         h.extra = null;
       }
+    });
+
+    it("greetings and 'any news?' are not a job; a typed place name is understood", async () => {
+      configure(false);
+      const p = person(GREET);
+      await p.say("hello how are you");
+      expect(textOf(p.last())).toMatch(/What (is|'s) the problem/);
+      await p.say("Hi, I sent a request on your website yesterday, any news?");
+      expect(textOf(p.last())).toBe(t("en", "mine.none"));
+      await p.say("The front door lock is broken");
+      expect(buttonIds(p.last())).toContain("area:area-001");
+      const [area] = await db.select().from(arubaAreasTable).where(eq(arubaAreasTable.id, "area-001"));
+      await p.say(area.name.toUpperCase());
+      expect(buttonIds(p.last())).toEqual(["urg:yes", "urg:no"]);
+    });
+
+    it("a second Send never makes a second job", async () => {
+      configure(false);
+      const p = person(GREET);
+      await p.tap("urg:no");
+      await p.tap("confirm:send");
+      const first = await latestRequest(GREET);
+      expect(first.description).toContain("front door lock");
+      // As if the confirmation got lost: the same summary is sent again.
+      await pool.query(
+        "UPDATE wa_contacts SET state = jsonb_set(jsonb_set(state, '{flow}', '\"intake\"'), '{step}', '\"confirm\"') WHERE wa_id = $1", [GREET]);
+      const r = await pool.query("SELECT state FROM wa_contacts WHERE wa_id = $1", [GREET]);
+      await pool.query("UPDATE wa_contacts SET state = jsonb_set(state, '{data}', $2::jsonb) WHERE wa_id = $1",
+        [GREET, JSON.stringify({ description: first.description, areaId: first.areaId, categoryId: first.categoryId, timing: "week" })]);
+      expect(r.rowCount).toBe(1);
+      await p.tap("confirm:send");
+      const all = await db.select().from(customerRequestsTable).where(eq(customerRequestsTable.whatsapp, `+${GREET}`));
+      expect(all.filter((x) => x.status !== "cancelled" && x.description === first.description)).toHaveLength(1);
+      expect(textOf(p.last())).toContain(first.requestNumber);
+    });
+
+    it("a WhatsApp customer gets the links website customers get by email", async () => {
+      configure(false);
+      const req = await latestRequest(GREET);
+      h.sent = [];
+      const ok = await sendCustomerLink(req.id, { key: "cust.link_antibypass", title: "A question about your job", path: "/anti-bypass/tok-12345678" });
+      expect(ok).toBe(true);
+      expect(textOf(lastTo(GREET))).toContain("/anti-bypass/tok-12345678");
+      // Outside 24 hours: the template's button brings the link.
+      await pool.query("UPDATE wa_contacts SET last_inbound_at = now() - interval '2 days' WHERE wa_id = $1", [GREET]);
+      h.sent = [];
+      await sendCustomerLink(req.id, { key: "cust.link_review", title: "How did it go?", path: "/review/rev-12345678", vars: { provider: "Tom" } });
+      const tpl = lastTo(GREET);
+      expect(tpl["type"]).toBe("template");
+      await person(GREET).send({ type: "button", button: { text: "Show me", payload: "go:/review/rev-12345678" } });
+      expect(textOf(lastTo(GREET))).toContain("/review/rev-12345678");
+      // The website still needs a real email address.
+      const bad = await request(app).post("/api/requests").send({
+        fullName: "Web", whatsapp: "+2975550999", email: " ", categoryId: "cat-001", areaId: "area-001",
+        title: "Tap", description: "Tap drips", inspectionAccepted: true, timingType: "standard",
+      });
+      expect(bad.status).toBe(400);
     });
 
     it("keeps photos for the request using the website's upload tokens", async () => {

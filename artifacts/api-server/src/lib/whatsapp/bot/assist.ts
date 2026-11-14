@@ -21,10 +21,12 @@ export function setAssistForTests(o: { transcribe?: Transcriber | null; classify
   if (o.classify !== undefined) classifierOverride = o.classify;
 }
 
-async function assistOn(): Promise<boolean> {
+/** The admin switches: "Enable Hasi Assist" for everything, plus "Job Draft" for the category guess. */
+async function assistOn(feature: "voice" | "category"): Promise<boolean> {
   if (!process.env["OPENAI_API_KEY"]) return false;
   const s = await getAssistSettings().catch(() => null);
-  return s?.assistEnabled !== false;
+  if (!s || s.assistEnabled === false) return false;
+  return feature === "voice" || s.assistJobEnabled !== false;
 }
 
 /** Voice messages above this size (about 2+ minutes of WhatsApp audio) are refused. */
@@ -33,7 +35,7 @@ export const MAX_VOICE_BYTES = 1_500_000;
 /** A WhatsApp voice message as text, or null. */
 export async function transcribeVoice(bytes: Buffer, mimeType: string): Promise<string | null> {
   if (transcriberOverride) return transcriberOverride(bytes, mimeType);
-  if (!(await assistOn())) return null;
+  if (!(await assistOn("voice"))) return null;
   try {
     const type = mimeType.split(";")[0].trim() || "audio/ogg";
     const ext = type.includes("mpeg") ? "mp3" : type.includes("mp4") || type.includes("m4a") || type.includes("aac") ? "m4a" : "ogg";
@@ -54,7 +56,7 @@ export async function transcribeVoice(bytes: Buffer, mimeType: string): Promise<
 export async function guessCategory(description: string, categories: { id: string; name: string }[]): Promise<string | null> {
   if (!categories.length || !description.trim()) return null;
   if (classifierOverride) return classifierOverride(description, categories);
-  if (!(await assistOn())) return null;
+  if (!(await assistOn("category"))) return null;
   try {
     const res = await openaiClient.chat.completions.create({
       model: OPENAI_MODEL,

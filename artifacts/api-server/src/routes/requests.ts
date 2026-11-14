@@ -1,5 +1,6 @@
 import { Router } from "express";
 import { isInternalCall } from "../lib/whatsapp/internalApi";
+import { emailOrWhatsapp } from "../lib/customerContact";
 import { db, customerRequestsTable, requestStatusHistoryTable, requestSequenceTable, requestProviderInvitesTable, providerResponsesTable, providerProfilesTable, jobsTable, jobOriginRecordsTable, completionConfirmationsTable, reviewsTable, platformSettingsTable, requestMediaTable, mediaUploadTokensTable, providerFeeEntriesTable, requestOpportunityEventsTable, providerServicesTable, providerAreasTable, providerAccountsTable, serviceCategoriesTable, arubaAreasTable, providerAgreementsTable, antiBypassResponsesTable, circumventionFlagsTable, customerPushSubscriptionsTable, jobConversationParticipantsTable, jobConversationsTable, onCallResponsesTable } from "@workspace/db";
 import { eq, and, sql, avg, count, or, isNull } from "drizzle-orm";
 import { ObjectStorageService, ObjectNotFoundError } from "../lib/objectStorage";
@@ -87,6 +88,11 @@ router.post("/", async (req, res) => {
   // are not asked for an email; the website still requires one.
   const fromWhatsappBot = isInternalCall(req.header("x-hasi-internal"));
   if (!body.email && fromWhatsappBot) body.email = "";
+  // The website must give a real email address (blank or "x" is refused).
+  if (!fromWhatsappBot && !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(String(body.email ?? "").trim())) {
+    res.status(400).json({ error: "A valid email address is required" });
+    return;
+  }
   if (!body.fullName || (!body.email && !fromWhatsappBot) || !body.whatsapp || !body.categoryId || !body.areaId || !body.title || !body.description) {
     res.status(400).json({ error: "Missing required fields" });
     return;
@@ -177,7 +183,10 @@ router.post("/", async (req, res) => {
         actualSize = meta.size;
       } catch (err) {
         if (err instanceof ObjectNotFoundError) continue; // not yet uploaded — skip
-        throw err;
+        // The request is already saved: skip this photo rather than fail half-way (the customer
+        // would see an error and send the same request again).
+        logger.warn({ err: String(err), requestId }, "Request photo could not be checked; skipped");
+        continue;
       }
       if (!ALLOWED_IMAGE_CONTENT_TYPES.has(actualContentType)) continue;
       if (actualSize > MAX_FILE_SIZE_BYTES) continue;
@@ -324,7 +333,7 @@ router.post("/find", async (req, res) => {
             : `Your tracking link — ${request.requestNumber}`;
         await sendEmail({ to: request.email, subject, html });
         await logAudit({
-          actor: request.email,
+          actor: request.email || request.whatsapp,
           action: "request_link_recovery",
           entityType: "request",
           entityId: request.id,
@@ -944,7 +953,7 @@ router.post("/comparison/:token/select", async (req, res) => {
       } catch { /* non-fatal */ }
     }
     notify({ recipientType: "provider", recipientId: onCallResp.providerId, eventKey: `on_call:${onCallResp.id}:selected`, title: "You've been selected! 🎉", body: `A customer has chosen you for on-call request ${request.requestNumber}.`, linkPath: "/provider/jobs", type: "quote" }).catch(() => {});
-    await logAudit({ actor: request.email, action: "select_provider_on_call", entityType: "request", entityId: request.id, description: `Selected on-call provider ${provider?.displayName}` });
+    await logAudit({ actor: request.email || request.whatsapp, action: "select_provider_on_call", entityType: "request", entityId: request.id, description: `Selected on-call provider ${provider?.displayName}` });
     let conversationId: string | null = null;
     try {
       conversationId = await openJobConversation({ jobType: "marketplace", requestId: request.id, providerId: onCallResp.providerId, conversationType: "marketplace", customerRequestId: request.id, providerUserId: onCallResp.providerId });
@@ -1103,7 +1112,7 @@ router.post("/comparison/:token/select", async (req, res) => {
     }).catch(() => {});
   }
 
-  await logAudit({ actor: request.email, action: "select_provider", entityType: "request", entityId: request.id, description: `Selected provider ${provider?.displayName}` });
+  await logAudit({ actor: request.email || request.whatsapp, action: "select_provider", entityType: "request", entityId: request.id, description: `Selected provider ${provider?.displayName}` });
 
   // Open (or reactivate) the chat conversation for this job — awaited so conversationId
   // is returned in the response. Non-fatal: failure is logged but does not block selection.
@@ -1260,7 +1269,7 @@ router.post("/comparison/:token/select", async (req, res) => {
       }).catch(() => {});
     }
 
-    await logAudit({ actor: request.email, action: "accept_inspection", entityType: "request", entityId: request.id, description: `Customer accepted inspection from ${provider?.displayName}` });
+    await logAudit({ actor: request.email || request.whatsapp, action: "accept_inspection", entityType: "request", entityId: request.id, description: `Customer accepted inspection from ${provider?.displayName}` });
 
     // Open inspection chat conversation — awaited so conversationId is returned in the response
     let inspectionConversationId: string | null = null;
@@ -1377,7 +1386,7 @@ router.post("/comparison/:token/decline-inspection-provider", async (req, res) =
     }
   }
 
-  await logAudit({ actor: request.email ?? "customer", action: "decline_inspection_provider", entityType: "request", entityId: request.id, description: `Customer declined inspection from ${provider?.displayName}` });
+  await logAudit({ actor: request.email || "customer", action: "decline_inspection_provider", entityType: "request", entityId: request.id, description: `Customer declined inspection from ${provider?.displayName}` });
   res.json({ message: "Inspection provider declined", nextStatus });
 });
 
@@ -1404,7 +1413,7 @@ router.post("/comparison/:token/request-more-providers", async (req, res) => {
   // Invite additional matching providers (non-blocking)
   const invited = await inviteMoreProviders(request.id).catch(() => 0);
 
-  await logAudit({ actor: request.email ?? "customer", action: "request_more_providers", entityType: "request", entityId: request.id, description: `Customer requested more providers; ${invited} new invites sent` });
+  await logAudit({ actor: request.email || "customer", action: "request_more_providers", entityType: "request", entityId: request.id, description: `Customer requested more providers; ${invited} new invites sent` });
   res.json({ message: "More providers are being invited", invited });
 });
 
@@ -1558,7 +1567,8 @@ router.post("/confirm/:token", async (req, res) => {
       const lang = (request.preferredLanguage as "en" | "es") ?? "en";
       const reviewUrl = `${publicUrl}/review/${reviewToken}`;
       const html = reviewInvitationEmail(lang, request.requestNumber, provider?.displayName ?? "Provider", reviewUrl);
-      await sendEmail({ to: request.email, subject: lang === "es" ? "Deja tu reseña" : "Leave your review", html });
+      await emailOrWhatsapp(request, { subject: lang === "es" ? "Deja tu reseña" : "Leave your review", html },
+        { key: "cust.link_review", title: "How did it go?", path: `/review/${reviewToken}`, vars: { provider: provider?.displayName ?? "Provider" } });
     } catch { /* non-fatal */ }
   }
 
@@ -1576,14 +1586,15 @@ router.post("/confirm/:token", async (req, res) => {
         const lang = (request.preferredLanguage as "en" | "es") ?? "en";
         const antiBypassUrl = `${publicUrl}/anti-bypass/${antiBypassToken}`;
         const html = antiBypassQuestionEmail(lang, request.requestNumber, antiBypassUrl);
-        // sendEmail always resolves — Resend failures go to the outbox for admin retry
-        await sendEmail({
-          to: request.email,
+        // sendEmail always resolves — Resend failures go to the outbox for admin retry.
+        // WhatsApp customers (no email) get the question on WhatsApp; if that fails the retry job tries again.
+        const delivered = await emailOrWhatsapp(request, {
           subject: lang === "es"
             ? `Pregunta sobre su experiencia — ${request.requestNumber}`
             : `A question about your experience — ${request.requestNumber}`,
           html,
-        });
+        }, { key: "cust.link_antibypass", title: "A question about your job", path: `/anti-bypass/${antiBypassToken}` });
+        if (!delivered) throw new Error("anti-bypass question not delivered (will be retried)");
         // Atomically record delivery state + response row AFTER durable acceptance
         const sentAt = new Date();
         await db.transaction(async (tx) => {

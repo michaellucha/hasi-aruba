@@ -63,6 +63,7 @@ import { logger } from "../lib/logger";
 import { ObjectStorageService } from "../lib/objectStorage";
 import { relayAcrossSides } from "../lib/chatRelay";
 import { isInternalCall } from "../lib/whatsapp/internalApi";
+import { emailOrWhatsapp } from "../lib/customerContact";
 
 const router = Router();
 const objectStorageService = new ObjectStorageService();
@@ -2124,7 +2125,7 @@ router.post("/:jobId/actions/approval", async (req: Request, res: Response) => {
     deactivateCustomerPushSubscriptions(request.id).catch(() => {});
 
     // Send review invitation (non-fatal)
-    if (reviewToken && request.email) {
+    if (reviewToken) {
       try {
         const [settings] = await db.select().from(platformSettingsTable).where(eq(platformSettingsTable.id, "singleton")).limit(1);
         const publicUrl = (settings as any)?.hasiPublicUrl ?? "https://hasiaruba.com";
@@ -2134,7 +2135,8 @@ router.post("/:jobId/actions/approval", async (req: Request, res: Response) => {
           ? await db.select({ displayName: providerProfilesTable.displayName }).from(providerProfilesTable).where(eq(providerProfilesTable.id, job.providerId)).limit(1)
           : [{ displayName: "Provider" }];
         const html = reviewInvitationEmail(lang, request.requestNumber, providerProfile?.displayName ?? "Provider", reviewUrl);
-        await sendEmail({ to: request.email, subject: lang === "es" ? "Deja tu reseña" : "Leave your review", html });
+        await emailOrWhatsapp(request, { subject: lang === "es" ? "Deja tu reseña" : "Leave your review", html },
+          { key: "cust.link_review", title: "How did it go?", path: `/review/${reviewToken}`, vars: { provider: providerProfile?.displayName ?? "Provider" } });
       } catch { /* non-fatal */ }
     }
 
