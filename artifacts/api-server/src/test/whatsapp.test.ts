@@ -18,3 +18,4 @@ import "./whatsapp/provider.suite.js";
 import "./whatsapp/quotes.suite.js";
 import "./whatsapp/chat.suite.js";
 import "./whatsapp/jobs.suite.js";
+import "./whatsapp/statements.suite.js";

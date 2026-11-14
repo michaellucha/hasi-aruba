@@ -15,6 +15,7 @@ import { handleProvider, sendProviderMenu } from "./provider";
 import { handleQuoteTap } from "./quotes";
 import { handleChat } from "./chat";
 import { handleJobs } from "./jobs";
+import { handleStatementTap } from "../statements";
 import { guessLang, t, type Lang } from "./messages";
 
 const STATUS_LABELS: Record<string, { en: string; es: string }> = {
@@ -191,6 +192,9 @@ async function dispatch(c: Contact, m: WaInboundMessage): Promise<void> {
 
   // Customers: compare and choose quotes (cq:/cs:/cy: buttons and list rows).
   if (/^(cq|cs|cy):/.test(rid) && (await handleQuoteTap(c, rid))) return;
+
+  // Monthly statement: show it again, or "I've paid".
+  if (rid.startsWith("st:") && (await handleStatementTap(c, rid))) return;
 
   // Booking and completion (provider: propose time / mark done; customer: confirm visit / job).
   if (flow !== "intake" && (await handleJobs(c, text, rid))) return;

@@ -959,6 +959,8 @@ router.post("/statements/:id/issue", async (req, res) => {
     await db.update(monthlyStatementsTable).set({ paymentSentAt: new Date() }).where(eq(monthlyStatementsTable.id, req.params.id));
   }
   await logAudit({ actor: actorEmail(req), actorRole: "admin", action: "issue_provider_settlement", entityType: "statement", entityId: req.params.id, description: `Released ${detail.statement.statementNumber} for payment` });
+  // Also on WhatsApp for providers who opted in (no-op when WhatsApp is not configured).
+  import("../lib/whatsapp/statements").then((m) => m.sendStatementOnWhatsapp(req.params.id)).catch(() => {});
   res.json({ status: "pending_payment", shareUrl, emailStatus: emailResult?.status ?? "failed" });
 });
 

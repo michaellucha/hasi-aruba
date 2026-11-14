@@ -248,6 +248,15 @@ export const MESSAGES = {
   "done.thanks": { en: "✅ Thank you! Job {ref} is complete. We'd love a quick review: {link}", es: "✅ ¡Gracias! El trabajo {ref} está completo. Nos encantaría tu opinión: {link}" },
   "done.issue_sent": { en: "Thanks, Hasi has the details and will contact you soon.", es: "Gracias, Hasi tiene los detalles y te contactará pronto." },
 
+  // ── Monthly statement (providers) ───────────────────────────────────────────
+  "st.ready": {
+    en: "Hasi Aruba · Fee statement {number}\nPeriod {period} · Total due AWG {total}\nPay here: {payUrl}\nTap \"I've paid\" once it's done and we'll confirm.",
+    es: "Hasi Aruba · Estado de cuenta {number}\nPeríodo {period} · Total a pagar AWG {total}\nPaga aquí: {payUrl}\nToca \"Ya pagué\" cuando lo hayas hecho y lo confirmaremos.",
+  },
+  "st.btn_paid": { en: "I've paid", es: "Ya pagué" },
+  "st.paid_thanks": { en: "Thanks! Hasi will check the payment and confirm here.", es: "¡Gracias! Hasi revisará el pago y lo confirmará aquí." },
+  "st.already_paid": { en: "Statement {number} is already marked as paid. Thank you!", es: "El estado {number} ya está pagado. ¡Gracias!" },
+
   // ── My requests / help / fallbacks ──────────────────────────────────────────
   "mine.none": { en: "You have no open requests with this number yet.", es: "Aún no tienes solicitudes abiertas con este número." },
   "mine.list": { en: "Your requests:\n{lines}", es: "Tus solicitudes:\n{lines}" },
