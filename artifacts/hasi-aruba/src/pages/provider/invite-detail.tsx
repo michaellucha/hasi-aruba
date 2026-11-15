@@ -18,6 +18,7 @@ import { HasiAssistPanel } from '@/components/hasi-assist/HasiAssistPanel';
 import { useMarketplaceConversation } from '@/lib/chat-hooks';
 import { FeeBreakdown, fetchFeePreview } from '@/components/fee-breakdown';
 import type { FeePreviewData } from '@/components/fee-breakdown';
+import { AnswerChooser, QuickQuote, draftToQuote, type QuickQuoteDraft } from '@/components/provider/quick-answer';
 
 // ─── Live fee breakdown strip (debounced, used inside QuoteForm) ───────────────
 
@@ -650,7 +651,7 @@ function InspectionForm({ onSubmit, loading, relatedRecordId }: { onSubmit: (dat
       responseType: 'inspection',
       clarificationMessage: explanation.trim(),
       inspectionType,
-      inspectionFee: fee ? Number(fee) : null,
+      inspectionFee: inspectionType !== 'free' && fee ? Number(fee) : null,
       earliestAvailability: availability.trim() || null,
     });
   };
@@ -701,18 +702,20 @@ function InspectionForm({ onSubmit, loading, relatedRecordId }: { onSubmit: (dat
         </div>
       </div>
 
-      <div>
-        <Label htmlFor="fee">{t('invite.field.inspectionFee')}</Label>
-        <Input
-          id="fee"
-          className="mt-1"
-          type="number"
-          min="0"
-          placeholder="0"
-          value={fee}
-          onChange={e => setFee(e.target.value)}
-        />
-      </div>
+      {inspectionType !== 'free' && (
+        <div>
+          <Label htmlFor="fee">{t('invite.field.inspectionFee')}</Label>
+          <Input
+            id="fee"
+            className="mt-1"
+            type="number"
+            min="0"
+            placeholder="0"
+            value={fee}
+            onChange={e => setFee(e.target.value)}
+          />
+        </div>
+      )}
 
       <div>
         <Label htmlFor="inspAvail">{t('invite.field.inspectionAvailability')}</Label>
@@ -1058,9 +1061,11 @@ function OnCallResponseForm({ onSubmit, loading }: { onSubmit: (data: Record<str
 export default function ProviderInviteDetailPage() {
   const { token } = useParams<{ token: string }>();
   const { token: authToken } = useAuth();
-  const { t } = useI18n();
+  const { t, lang } = useI18n();
   const { toast } = useToast();
   const [, navigate] = useLocation();
+  // The simple price form is shown first; "More details" opens the full form with its values.
+  const [fullQuote, setFullQuote] = useState<QuickQuoteDraft | null>(null);
 
   // Parse ?mode and ?jobId from URL
   const urlParams = new URLSearchParams(typeof window !== 'undefined' ? window.location.search : '');
@@ -1198,13 +1203,13 @@ export default function ProviderInviteDetailPage() {
   const expired = invite.expiresAt ? new Date(invite.expiresAt) < new Date() : false;
   const responded = invite.status === 'responded' || submitted;
 
-  const TABS: { key: ResponseType; label: string }[] = [
-    { key: 'quote', label: t('invite.response.quote') },
-    { key: 'inspection', label: t('invite.response.inspection') },
-    { key: 'interested', label: t('invite.response.interested') },
-    { key: 'clarification', label: t('invite.response.clarification') },
-    { key: 'decline', label: t('invite.response.decline') },
-  ];
+  // Title sent with a simple price (the full form lets the provider write their own).
+  const quoteTitle = req?.title?.trim() || [invite.categoryName, req?.requestNumber].filter(Boolean).join(' – ') || 'Quote';
+  const backToSimple = (
+    <button type="button" onClick={() => setFullQuote(null)} className="mb-4 inline-flex min-h-11 items-center gap-1.5 text-sm font-semibold text-hasi-aqua-ink hover:underline">
+      <ArrowLeft className="h-4 w-4" aria-hidden="true" /> {t('pw.q.simple')}
+    </button>
+  );
 
   return (
     <ProviderLayout>
@@ -1258,63 +1263,27 @@ export default function ProviderInviteDetailPage() {
           </div>
         </div>
 
-        {/* Job overview */}
-        <Card>
-          <CardHeader className="pb-3">
-            <CardTitle className="text-base">{t('invite.jobDetails')}</CardTitle>
-          </CardHeader>
-          <CardContent className="space-y-4">
-            {req?.description && (
-              <p className="text-sm text-muted-foreground leading-relaxed">{req.description}</p>
+        {/* Job overview: what the customer wrote, then only the facts that are known */}
+        <section aria-label={t('invite.jobDetails')} className="rounded-[22px_22px_22px_6px] bg-white p-4 shadow-[0_1px_0_var(--hasi-line),0_6px_18px_rgba(6,43,79,0.07)] sm:p-6">
+          {req?.description && (
+            <p className="whitespace-pre-line text-base leading-relaxed text-hasi-navy">{req.description}</p>
+          )}
+          <ul className="mt-3 flex flex-wrap gap-x-4 gap-y-2 text-sm text-[#3E546A]">
+            {(invite.categoryName || invite.areaName) && (
+              <li className="flex items-center gap-1.5"><MapPin className="h-4 w-4 shrink-0" aria-hidden="true" />{[invite.categoryName, invite.areaName].filter(Boolean).join(' · ')}</li>
             )}
-
-            <div className="grid grid-cols-2 gap-3 text-sm">
-              {(invite.categoryName || invite.areaName) && (
-                <div className="flex items-start gap-2">
-                  <MapPin className="h-4 w-4 text-muted-foreground mt-0.5 shrink-0" />
-                  <span>{[invite.categoryName, invite.areaName].filter(Boolean).join(' · ')}</span>
-                </div>
-              )}
-              {req?.preferredDate && (
-                <div className="flex items-start gap-2">
-                  <Calendar className="h-4 w-4 text-muted-foreground mt-0.5 shrink-0" />
-                  <span>{req.preferredDate}{req.isFlexibleDate ? ' (flexible)' : ''}</span>
-                </div>
-              )}
-              <div className="flex items-start gap-2">
-                <DollarSign className="h-4 w-4 text-muted-foreground mt-0.5 shrink-0" />
-                <span>
-                  {req?.budgetAwg
-                    ? `AWG ${req.budgetAwg} ${t('invite.budget').toLowerCase()}`
-                    : t('invite.budgetNone')}
-                </span>
-              </div>
-              <div className="flex items-start gap-2">
-                <CheckCircle2 className="h-4 w-4 text-muted-foreground mt-0.5 shrink-0" />
-                <span>
-                  {t('invite.inspection')}: {req?.inspectionAccepted ? '✓' : '✗'}
-                </span>
-              </div>
-              {req?.hasAccess !== undefined && (
-                <div className="flex items-start gap-2">
-                  <CheckCircle2 className="h-4 w-4 text-muted-foreground mt-0.5 shrink-0" />
-                  <span>{t('invite.access')}: {req.hasAccess ? '✓' : '✗'}</span>
-                </div>
-              )}
-              {invite.expiresAt && !expired && (
-                <div className="flex items-start gap-2">
-                  <Clock className="h-4 w-4 text-muted-foreground mt-0.5 shrink-0" />
-                  <span>{t('invite.deadline')} {new Date(invite.expiresAt).toLocaleDateString()}</span>
-                </div>
-              )}
-            </div>
-
-            {/* Customer contact notice */}
-            <div className="pt-2 border-t text-sm text-muted-foreground italic">
-              {t('invite.noContact')}
-            </div>
-          </CardContent>
-        </Card>
+            {req?.preferredDate && (
+              <li className="flex items-center gap-1.5"><Calendar className="h-4 w-4 shrink-0" aria-hidden="true" />{req.preferredDate}{req.isFlexibleDate ? ` (${t('pw.ans.flexible')})` : ''}</li>
+            )}
+            {!!req?.budgetAwg && (
+              <li className="flex items-center gap-1.5"><DollarSign className="h-4 w-4 shrink-0" aria-hidden="true" />{t('invite.budget')}: AWG {req.budgetAwg}</li>
+            )}
+            {invite.expiresAt && !expired && !responded && (
+              <li className="flex items-center gap-1.5 font-semibold text-hasi-amber-ink"><Clock className="h-4 w-4 shrink-0" aria-hidden="true" />{t('invite.deadline')} {new Date(invite.expiresAt).toLocaleDateString(lang === 'es' ? 'es' : 'en-GB', { weekday: 'short', day: 'numeric', month: 'short' })}</li>
+            )}
+          </ul>
+          <p className="mt-3 border-t border-hasi-line pt-3 text-[13px] text-muted-foreground">{t('invite.noContact')}</p>
+        </section>
 
         {/* On-call context card */}
         {req?.timingType === 'on_call' && (
@@ -1423,13 +1392,21 @@ export default function ProviderInviteDetailPage() {
               <p className="text-xs text-muted-foreground">{t('invite.finalQuotePendingBanner')}</p>
             </CardHeader>
             <CardContent>
-              <QuoteForm
-                inspectionAccepted={req?.inspectionAccepted}
-                onSubmit={handleSubmit}
-                loading={submitting}
-                submitLabel={t('invite.submit.submitFinalQuote')}
-                relatedRecordId={jobId || undefined}
-              />
+              {fullQuote ? (
+                <>
+                  {backToSimple}
+                  <QuoteForm
+                    inspectionAccepted={req?.inspectionAccepted}
+                    onSubmit={handleSubmit}
+                    loading={submitting}
+                    initialValues={draftToQuote(fullQuote, quoteTitle, lang)}
+                    submitLabel={t('invite.submit.submitFinalQuote')}
+                    relatedRecordId={jobId || undefined}
+                  />
+                </>
+              ) : (
+                <QuickQuote title={quoteTitle} onSubmit={handleSubmit} loading={submitting} submitLabel={t('pw.q.sendFinal')} onMore={setFullQuote} />
+              )}
             </CardContent>
           </Card>
         ) : expired && !responded ? (
@@ -1459,56 +1436,47 @@ export default function ProviderInviteDetailPage() {
           /* 7a. On-call pending invite — on-call response form */
           <OnCallResponseForm onSubmit={handleOnCallSubmit} loading={submitting} />
         ) : (
-          /* 7. Normal pending invite — full response tabs */
-          <Card>
-            <CardHeader className="pb-3">
-              <CardTitle className="text-base">{t('invite.responseType')}</CardTitle>
-            </CardHeader>
-            <CardContent className="space-y-5">
-              <div className="flex flex-wrap gap-2">
-                {TABS.map(tab => (
-                  <button
-                    key={tab.key}
-                    onClick={() => setResponseType(tab.key)}
-                    className={`px-3 py-1.5 rounded-full text-sm font-medium border transition-all ${
-                      responseType === tab.key
-                        ? tab.key === 'decline'
-                          ? 'bg-destructive text-white border-destructive'
-                          : 'bg-primary text-white border-primary'
-                        : tab.key === 'decline'
-                          ? 'text-destructive border-destructive/40 hover:bg-destructive/10'
-                          : 'hover:border-primary/40 hover:text-primary'
-                    }`}
-                  >
-                    {tab.label}
-                  </button>
-                ))}
-              </div>
+          /* 7. Normal pending invite: three clear choices, then the simple form for that choice */
+          <section aria-labelledby="answer-h" className="rounded-[22px_22px_22px_6px] bg-white p-4 shadow-[0_1px_0_var(--hasi-line),0_6px_18px_rgba(6,43,79,0.07)] sm:p-6">
+            <h2 id="answer-h" className="mb-3 font-display text-xl font-bold text-hasi-navy">{t('pw.ans.title')}</h2>
+            <AnswerChooser value={responseType as 'quote' | 'inspection' | 'decline' | 'interested' | 'clarification'} onChange={k => { setResponseType(k); setFullQuote(null); }} />
 
-              <div className="border-t pt-5">
-                {responseType === 'quote' && (
+            <div className="mt-5 border-t border-hasi-line pt-5">
+              {responseType === 'quote' && (fullQuote ? (
+                <>
+                  {backToSimple}
                   <QuoteForm
                     inspectionAccepted={req?.inspectionAccepted}
                     onSubmit={handleSubmit}
                     loading={submitting}
+                    initialValues={draftToQuote(fullQuote, quoteTitle, lang)}
                     relatedRecordId={jobId || undefined}
                   />
-                )}
-                {responseType === 'inspection' && (
-                  <InspectionForm onSubmit={handleSubmit} loading={submitting} relatedRecordId={jobId || undefined} />
-                )}
-                {responseType === 'clarification' && (
-                  <ClarificationForm onSubmit={handleSubmit} loading={submitting} relatedRecordId={jobId || undefined} />
-                )}
-                {responseType === 'interested' && (
-                  <InterestedForm onSubmit={handleSubmit} loading={submitting} />
-                )}
-                {responseType === 'decline' && (
-                  <DeclineForm onSubmit={handleSubmit} loading={submitting} />
-                )}
-              </div>
-            </CardContent>
-          </Card>
+                </>
+              ) : (
+                <>
+                  {req?.inspectionAccepted === false && (
+                    <p className="mb-5 flex items-start gap-2 rounded-2xl bg-hasi-amber-wash px-4 py-3 text-sm text-hasi-amber-ink">
+                      <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />{t('invite.inspectionNo')}
+                    </p>
+                  )}
+                  <QuickQuote title={quoteTitle} onSubmit={handleSubmit} loading={submitting} onMore={setFullQuote} />
+                </>
+              ))}
+              {responseType === 'inspection' && (
+                <InspectionForm onSubmit={handleSubmit} loading={submitting} relatedRecordId={jobId || undefined} />
+              )}
+              {responseType === 'clarification' && (
+                <ClarificationForm onSubmit={handleSubmit} loading={submitting} relatedRecordId={jobId || undefined} />
+              )}
+              {responseType === 'interested' && (
+                <InterestedForm onSubmit={handleSubmit} loading={submitting} />
+              )}
+              {responseType === 'decline' && (
+                <DeclineForm onSubmit={handleSubmit} loading={submitting} />
+              )}
+            </div>
+          </section>
         )}
       </div>
     </ProviderLayout>
