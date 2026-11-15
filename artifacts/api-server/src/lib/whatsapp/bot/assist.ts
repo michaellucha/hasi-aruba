@@ -10,13 +10,16 @@ import { getAssistSettings } from "../../assist-limits";
 import { logger } from "../../logger";
 
 type Transcriber = (bytes: Buffer, mimeType: string) => Promise<string | null>;
+type Tidier = (raw: string, lang: string) => Promise<string | null>;
 type Classifier = (description: string, categories: { id: string; name: string }[]) => Promise<string | null>;
 
 let transcriberOverride: Transcriber | null = null;
 let classifierOverride: Classifier | null = null;
+let tidierOverride: Tidier | null = null;
 
 /** Tests: replace the OpenAI calls (pass null to restore). */
-export function setAssistForTests(o: { transcribe?: Transcriber | null; classify?: Classifier | null }): void {
+export function setAssistForTests(o: { transcribe?: Transcriber | null; classify?: Classifier | null; tidy?: Tidier | null }): void {
+  if (o.tidy !== undefined) tidierOverride = o.tidy;
   if (o.transcribe !== undefined) transcriberOverride = o.transcribe;
   if (o.classify !== undefined) classifierOverride = o.classify;
 }
@@ -35,7 +38,7 @@ export const MAX_VOICE_BYTES = 1_500_000;
 /** A WhatsApp voice message as text, or null. */
 /** Example sentences in the person's language: they steer the spelling and keep Papiamento Papiamento. */
 const VOICE_PROMPTS: Record<string, string> = {
-  pap: "Bon dia. Mi airco ta kore awa. E tubo di baño ta lek. E luz no ta traha. Mi mester un tecnico pa drecha e porta.",
+  pap: "Bon dia. Mi airco ta core awa. E tubo di baño ta lek. E luz no ta traha. Mi mester un tecnico pa drecha e porta.",
   es: "Buenos días. Mi aire acondicionado gotea agua. La tubería del baño tiene una fuga. No hay luz en la casa.",
   en: "Hello. My AC is leaking water. The bathroom pipe is leaking. The lights in the house don't work.",
 };
@@ -61,6 +64,56 @@ export async function transcribeVoice(bytes: Buffer, mimeType: string, lang = "e
   }
 }
 
+/** How each language should look after the clean-up (Papiamento: Aruban spelling, Michael's choices). */
+const TIDY_STYLE: Record<string, string> = {
+  pap: "Papiamento as written on Aruba (etymological spelling). Use: core (not kore), kico (not kiko), trabou (not trabao), mensahe di vos, airco, awa, cas, tecnico, drecha.",
+  es: "Spanish.",
+  en: "English.",
+};
+
+/**
+ * Tidy a transcribed voice message: spelling, capitals and punctuation only. Never translate,
+ * add, remove or reword. Falls back to the original when the result looks changed (length or
+ * numbers differ), so the customer's meaning is never lost; they also see and confirm the text.
+ */
+export async function tidyVoiceText(raw: string, lang: string): Promise<string> {
+  const original = raw.trim();
+  if (!original) return original;
+  let out: string | null = null;
+  if (tidierOverride) out = await tidierOverride(original, lang);
+  else if (await assistOn("voice")) {
+    try {
+      const res = await openaiClient.chat.completions.create({
+        model: OPENAI_MODEL,
+        temperature: 0,
+        max_tokens: 700,
+        messages: [
+          {
+            role: "system",
+            content: `You correct the spelling, capital letters and punctuation of a transcribed WhatsApp voice message from a customer in Aruba. Language: ${TIDY_STYLE[lang] ?? TIDY_STYLE["en"]} Rules: keep the same language (never translate), keep every word's meaning, do not add, remove or reorder information, keep all numbers exactly, do not answer the customer. Reply with the corrected text only.`,
+          },
+          { role: "user", content: original },
+        ],
+      }, { timeout: 15_000 });
+      out = (res.choices[0]?.message?.content ?? "").trim();
+    } catch (err) {
+      logger.warn({ err: String(err) }, "WhatsApp intake: voice clean-up failed");
+    }
+  }
+  return safeTidy(original, out);
+}
+
+/** Use the cleaned text only when it is clearly the same message (similar length, same numbers). */
+export function safeTidy(original: string, cleaned: string | null | undefined): string {
+  const c = (cleaned ?? "").trim().replace(/^["“]|["”]$/g, "");
+  if (!c) return original;
+  const ratio = c.length / Math.max(1, original.length);
+  if (ratio < 0.7 || ratio > 1.4) return original;
+  const digits = (s: string) => (s.match(/\d+/g) ?? []).join(",");
+  if (digits(c) !== digits(original)) return original;
+  return c;
+}
+
 /** The best-matching category id for the customer's description, or null. */
 export async function guessCategory(description: string, categories: { id: string; name: string }[]): Promise<string | null> {
   if (!categories.length || !description.trim()) return null;
@@ -74,7 +127,7 @@ export async function guessCategory(description: string, categories: { id: strin
       messages: [
         {
           role: "system",
-          content: "You sort home-repair requests in Aruba into one service category. The text may be in Papiamento, English, Spanish or Dutch (for example 'airco' is air conditioning, 'awa ta kore' is a water leak). Answer with the category id only.",
+          content: "You sort home-repair requests in Aruba into one service category. The text may be in Papiamento, English, Spanish or Dutch (for example 'airco' is air conditioning, 'awa ta core' is a water leak). Answer with the category id only.",
         },
         {
           role: "user",

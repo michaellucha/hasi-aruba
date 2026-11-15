@@ -90,9 +90,11 @@ describe("WhatsApp phases 0-1", () => {
       setAssistForTests({
         classify: async (d) => (/aire|airco|\bac\b/i.test(d) ? "cat-003" : /sink|tap|leak|ducha|awa/i.test(d) ? "cat-001" : null),
         transcribe: async () => "Mi airco ta kore awa den kamber",
+        // The clean-up: Aruban spelling only (kore → core) and a full stop.
+        tidy: async (raw) => `${raw.replace("kore", "core")}.`,
       });
     });
-    afterAll(() => setAssistForTests({ classify: null, transcribe: null }));
+    afterAll(() => setAssistForTests({ classify: null, transcribe: null, tidy: null }));
 
     async function latestRequest(wa: string) {
       const [req] = await db.select().from(customerRequestsTable)
@@ -167,12 +169,15 @@ describe("WhatsApp phases 0-1", () => {
         await p.pick("area:area-001");
         await p.say("si");
         const summary = textOf(p.last());
-        expect(summary).toContain("🎤 Mi airco ta kore awa");
+        expect(summary).toContain("🎤 Mi airco ta core awa den kamber."); // cleaned spelling
         await p.say("manda");
         const req = await latestRequest(VOICE);
         expect(req.isUrgent).toBe(true);
         expect(req.preferredLanguage).toBe("en"); // the website has no Papiamento
         expect(req.fullName).toBe("Shon Pedro");
+        // The words as first transcribed stay available to the Hasi team.
+        const orig = await pool.query("SELECT description FROM audit_logs WHERE action = 'whatsapp_voice_original' AND entity_id = $1", [req.id]);
+        expect(orig.rows[0]?.description).toContain("Mi airco ta kore awa den kamber");
         const [contact] = await db.select().from(waContactsTable).where(eq(waContactsTable.waId, VOICE));
         expect(contact.language).toBe("pap");
       } finally {

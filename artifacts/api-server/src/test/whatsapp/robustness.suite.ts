@@ -187,11 +187,17 @@ describe("WhatsApp wording helpers", () => {
     expect(fmtDate("pap", new Date("2026-11-14T14:30:00Z"), { timeZone: "America/Aruba", day: "numeric", month: "long", hour: "numeric", minute: "2-digit" })).toBe("14 november, 10:30");
     expect(guessLang("Bon dia, mi airco ta kore awa")).toBe("pap");
     expect(guessLang("Hola, necesito ayuda")).toBe("es");
+    const { safeTidy } = await import("../../lib/whatsapp/bot/assist.js");
+    // The clean-up is used only when it is clearly the same message.
+    expect(safeTidy("mi airco ta kore awa", "Mi airco ta core awa.")).toBe("Mi airco ta core awa.");
+    expect(safeTidy("mi airco ta kore awa", "")).toBe("mi airco ta kore awa");
+    expect(safeTidy("e luz no ta traha", "The light is not working and I also need my roof painted urgently today")).toBe("e luz no ta traha");
+    expect(safeTidy("mi tin 2 airco", "Mi tin 3 airco.")).toBe("mi tin 2 airco"); // numbers must not change
     const { describesRepair } = await import("../../lib/whatsapp/bot/intake.js");
     for (const no of ["Hola, ¿hay alguien cerca?", "Actually, who is this?", "Awaiting your answer", "Is the portal working?", "Ven acá", "hello how are you"]) {
       expect(describesRepair(no), no).toBe(false);
     }
-    for (const yes of ["Mi airco ta kore awa", "The AC is leaking", "Kitchen sink is dripping", "la puerta no cierra", "dak ta lek", "Tengo una gotera en el techo"]) {
+    for (const yes of ["Mi airco ta core awa", "Mi airco ta kore awa", "The AC is leaking", "Kitchen sink is dripping", "la puerta no cierra", "dak ta lek", "Tengo una gotera en el techo"]) {
       expect(describesRepair(yes), yes).toBe(true);
     }
   });

@@ -134,9 +134,12 @@ async function post(c: Contact, conv: Conv, m: WaInboundMessage, text: string, h
   if (auth.side === "customer" && !hasiOnly && media?.id) {
     // A photo or voice message from a customer: always confirm, and offer "New problem" in case
     // they meant a new job (older customers often just send a voice message about something new).
-    c.state = { ...c.state, data: { ...(c.state.data ?? {}), lastChatMsg: m } };
+    // Keep the last few, so an older "New problem" button starts from its own photo or voice message.
+    const kept = { ...((c.state.data?.["chatMsgs"] as Record<string, WaInboundMessage> | undefined) ?? {}), [m.id]: m };
+    const chatMsgs = Object.fromEntries(Object.entries(kept).slice(-5));
+    c.state = { ...c.state, data: { ...(c.state.data ?? {}), chatMsgs } };
     await saveState(c.waId, c.state);
-    await sendButtons(c.waId, await sentText(), [{ id: "chat:newjob", title: t(c.language, "chat.btn_newjob") }]);
+    await sendButtons(c.waId, await sentText(), [{ id: `chat:newjob:${m.id}`, title: t(c.language, "chat.btn_newjob") }]);
   } else if (!prior.rowCount || hasiOnly) {
     await sendText(c.waId, await sentText());
   }

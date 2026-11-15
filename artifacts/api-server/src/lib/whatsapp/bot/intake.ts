@@ -17,7 +17,7 @@ import { callApi, uploadRequestMedia } from "../internalApi";
 import type { WaInboundMessage } from "../frontDoor";
 import { saveState, type Contact, type BotState } from "./contacts";
 import { categoryShortName, dbName, siteLang, t, type Lang } from "./messages";
-import { guessCategory, MAX_VOICE_BYTES, transcribeVoice } from "./assist";
+import { guessCategory, MAX_VOICE_BYTES, tidyVoiceText, transcribeVoice } from "./assist";
 import { normalizeWaId as normalizeFrom } from "../config";
 
 const AC_CATEGORY_ID = "cat-003"; // same rule as POST /api/requests: AC jobs need a unit count
@@ -37,6 +37,8 @@ export type IntakeData = {
   /** A photo arrived without words: we asked for the words once. */
   askedAfterPhoto?: boolean;
   submittingAt?: number;
+  /** The voice message as first transcribed, before the spelling clean-up (kept for the Hasi team). */
+  voiceRaw?: string;
   /** The customer picked the type of work themselves: keep it. */
   categoryManual?: boolean;
   /** When "What's the problem?" was last asked (no repeat within 2 minutes). */
@@ -113,7 +115,7 @@ const FILLER = new Set([
 
 /** Repair words in Papiamento, English, Spanish and Dutch: a message with one of them describes a job. */
 // Whole words (so "acá", "portal", "awaiting" or "cerca" do not count) and word stems (any ending).
-const REPAIR_WORDS = ["ac", "a/c", "aire", "agua", "water", "awa", "kore", "drip", "tap", "lek", "wc", "luz", "light", "power",
+const REPAIR_WORDS = ["ac", "a/c", "aire", "agua", "water", "awa", "core", "kore", "drip", "tap", "lek", "wc", "luz", "light", "power",
   "roof", "dak", "wall", "door", "porta", "window", "lock", "slot", "tile", "floor", "piso", "pool", "fix", "laba", "oven", "solar",
   "gate", "sink", "pipe", "tubo", "paint", "mold", "moho", "daña", "roto", "kibra", "kapot", "stuck", "fence"];
 const REPAIR_STEMS = ["airco", "aircon", "frig", "nevera", "koelkast", "refri", "leak", "gotea", "toilet", "baño", "bano", "ducha",
@@ -249,11 +251,18 @@ async function recentSameRequest(c: Contact, d: IntakeData): Promise<{ id: strin
 }
 
 /** Mark the request as this number's (WhatsApp ownership), clear the flow and confirm. */
-async function finishSubmit(c: Contact, requestId: string, requestNumber: string, statusUrl: string): Promise<void> {
+async function finishSubmit(c: Contact, requestId: string, requestNumber: string, statusUrl: string, voiceRaw?: string): Promise<void> {
   await logAudit({
     actor: "whatsapp", actorRole: "system", action: "submit_request_whatsapp", entityType: "request",
     entityId: requestId, description: `Request ${requestNumber} submitted through WhatsApp`,
   }).catch(() => {});
+  // The voice message word for word, before the spelling clean-up, for the Hasi team (audit log).
+  if (voiceRaw) {
+    await logAudit({
+      actor: "whatsapp", actorRole: "system", action: "whatsapp_voice_original", entityType: "request",
+      entityId: requestId, description: `Voice message as transcribed: ${voiceRaw.slice(0, 1500)}`,
+    }).catch(() => {});
+  }
   const state: BotState = { langSet: c.state.langSet };
   c.state = state;
   await saveState(c.waId, state);
@@ -263,7 +272,7 @@ async function finishSubmit(c: Contact, requestId: string, requestNumber: string
 async function submit(c: Contact, d: IntakeData): Promise<void> {
   // A Send after an error: the first one may have gone through. Never make the same job twice.
   const already = await recentSameRequest(c, d);
-  if (already) return finishSubmit(c, already.id, already.requestNumber, `${await publicUrl()}/status/${already.statusToken}`);
+  if (already) return finishSubmit(c, already.id, already.requestNumber, `${await publicUrl()}/status/${already.statusToken}`, d.voiceRaw);
 
   const profile = (c.profileName ?? "").trim();
   const fullName = profile.length >= 2 && profile.length <= 80 ? profile : t(c.language, "intake.customer_fallback_name");
@@ -288,7 +297,7 @@ async function submit(c: Contact, d: IntakeData): Promise<void> {
   if (!res.ok || !res.data.requestNumber) {
     logger.error({ status: res.status, error: res.data.error }, "WhatsApp intake: request submission failed");
     const made = await recentSameRequest(c, d);
-    if (made) return finishSubmit(c, made.id, made.requestNumber, `${await publicUrl()}/status/${made.statusToken}`);
+    if (made) return finishSubmit(c, made.id, made.requestNumber, `${await publicUrl()}/status/${made.statusToken}`, d.voiceRaw);
     await setStep(c, "confirm", d);
     await sendButtons(c.waId, t(c.language, "intake.failed"), [
       { id: "confirm:send", title: t(c.language, "intake.btn_send") },
@@ -297,7 +306,7 @@ async function submit(c: Contact, d: IntakeData): Promise<void> {
     return;
   }
   // Mark where the request came from (the website and WhatsApp share POST /api/requests).
-  await finishSubmit(c, res.data.requestId ?? res.data.requestNumber, res.data.requestNumber, res.data.statusUrl ?? "");
+  await finishSubmit(c, res.data.requestId ?? res.data.requestNumber, res.data.requestNumber, res.data.statusUrl ?? "", d.voiceRaw);
 }
 
 /** Typed answers people use instead of tapping, mapped to the button ids. */
@@ -343,7 +352,12 @@ export async function handleIntake(ctx: Ctx): Promise<void> {
       if (voice === "too_long") return void sendText(c.waId, t(lang, "intake.voice_too_long"));
       if (voice === "limit") return void sendText(c.waId, t(lang, "intake.voice_limit"));
       if (voice === "failed") return void sendText(c.waId, t(lang, "intake.voice_failed"));
-      const words = voice !== "none" ? `🎤 ${voice}` : caption.length >= 3 ? caption : rid ? "" : text.trim();
+      let words = voice !== "none" ? voice : caption.length >= 3 ? caption : rid ? "" : text.trim();
+      if (voice !== "none") {
+        const cleaned = await tidyVoiceText(voice, lang);
+        d.voiceRaw = voice;
+        words = `🎤 ${cleaned}`;
+      }
       // "Any news about my request?" is not a new problem.
       if (voice === "none" && !describesRepair(words) && STATUS_RE.test(words)) {
         return void sendText(c.waId, t(lang, "mine.none"));

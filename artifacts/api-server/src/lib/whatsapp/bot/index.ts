@@ -112,7 +112,7 @@ function isJobMedia(m: WaInboundMessage): boolean {
 
 /** Words that describe a problem (not "hi" or "ok"): a new job can start from them. */
 function looksLikeProblem(text: string): boolean {
-  // Only a message that names something to repair starts a job by itself ("mi airco ta kore awa",
+  // Only a message that names something to repair starts a job by itself ("mi airco ta core awa",
   // "Hola, necesito ayuda con mi aire"). "Hello how are you", "Who is this?" or "any news?" do not.
   return describesRepair(text) && problemWords(text).length > 0;
 }
@@ -248,7 +248,8 @@ async function dispatch(c: Contact, m: WaInboundMessage): Promise<void> {
 
   // Typing a language name switches to it (e.g. someone who started in English but speaks Papiamento).
   const langWord = LANG_WORDS[lower.replace(/[.!¡?¿]+/g, "").trim()];
-  if (!rid && langWord) {
+  // Not in the middle of a job step (proposing a time, a price, a chat reply): there the word is an answer.
+  if (!rid && langWord && (!flow || ["menu", "intake", "lang", "provider_menu"].includes(flow))) {
     await setLanguage(c.waId, langWord);
     c.language = langWord;
     // Ask the current question again, now in the new language.
@@ -259,8 +260,11 @@ async function dispatch(c: Contact, m: WaInboundMessage): Promise<void> {
   }
 
   // "New problem" under a chat confirmation: the photo or voice message they sent starts a new job.
-  if (rid === "chat:newjob") {
-    const last = c.state.data?.["lastChatMsg"] as WaInboundMessage | undefined;
+  if (rid === "chat:newjob" || rid.startsWith("chat:newjob:")) {
+    // Only customers start jobs; a provider keeps their own menu and flow.
+    if (c.providerId) return sendProviderMenu(c);
+    const kept = (c.state.data?.["chatMsgs"] as Record<string, WaInboundMessage> | undefined) ?? {};
+    const last = kept[rid.slice("chat:newjob:".length)] ?? Object.values(kept).pop();
     c.state = { ...c.state, data: {} };
     if (last && !c.providerId) return startIntakeWith(c, last, messageText(last).trim());
     return startIntake(c);

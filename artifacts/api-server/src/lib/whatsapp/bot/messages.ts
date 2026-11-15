@@ -533,7 +533,7 @@ export function t(lang: Lang, key: MessageKey, vars: Record<string, string | num
 /** The language of the words in a first message, when it is clear. Papiamento is checked first. */
 export function guessLang(text: string): Lang | null {
   const s = text.toLowerCase();
-  if (/\b(bon dia|bon tardi|bon nochi|danki|kico|kiko|awa|mi tin|mi ta|mi ke|mi mester|kiko|unda|kon ta|por fabor|yuda|ta kore|kibra|kapot|bo por|no ta|ta traha|mi tin un)\b/.test(s)) return "pap";
+  if (/\b(bon dia|bon tardi|bon nochi|danki|kico|kiko|awa|mi tin|mi ta|mi ke|mi mester|kiko|unda|kon ta|por fabor|yuda|ta core|ta kore|kibra|kapot|bo por|no ta|ta traha|mi tin un)\b/.test(s)) return "pap";
   if (/\b(hola|buenos|buenas|necesito|ayuda|gracias|quiero|por favor|aire|plomero|electricista)\b/.test(s)) return "es";
   if (/\b(hi|hello|hey|need|help|please|thanks|good (morning|afternoon|evening))\b/.test(s)) return "en";
   return null;

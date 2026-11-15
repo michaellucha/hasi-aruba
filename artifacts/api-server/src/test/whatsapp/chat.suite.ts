@@ -160,8 +160,9 @@ describe("WhatsApp phase 4: chat through Hasi", () => {
     try {
       await lia.send({ type: "image", image: { id: "media-chat-1", mime_type: "image/jpeg", caption: "The kitchen tap is leaking too" } });
       expect(textOf(lia.last())).toMatch(/Sent to/);
-      expect(ids(lia.last())).toEqual(["chat:newjob"]);
-      await lia.tap("chat:newjob");
+      const [newJob] = ids(lia.last());
+      expect(newJob).toMatch(/^chat:newjob:wamid\./); // the button belongs to this photo
+      await lia.tap(newJob);
       expect(ids(lia.last())).toContain("area:area-001"); // a new job, starting from that photo
     } finally {
       h.extra = null;
