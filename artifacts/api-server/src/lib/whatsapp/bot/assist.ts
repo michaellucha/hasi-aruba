@@ -38,7 +38,8 @@ export const MAX_VOICE_BYTES = 1_500_000;
 /** A WhatsApp voice message as text, or null. */
 /** Example sentences in the person's language: they steer the spelling and keep Papiamento Papiamento. */
 const VOICE_PROMPTS: Record<string, string> = {
-  pap: "Bon dia. Mi airco ta core awa. E tubo di baño ta lek. E luz no ta traha. Mi mester un tecnico pa drecha e porta.",
+  // Hasi Design, copy/voice-pap.md (Aruban spelling, checked against the 2009 PAw vocabulary).
+  pap: "Bon dia. Mi airco ta core awa y e no ta fria. E tubo den baño ta lek y tin awa riba vloer. E toilet no ta laba bon. No tin coriente den cas, e luz no ta cende. Ora ta yobe, e dak ta lek den cuarto. E porta di cushina no ta cera; mi mester un tecnico pa drecha esaki.",
   es: "Buenos días. Mi aire acondicionado gotea agua. La tubería del baño tiene una fuga. No hay luz en la casa.",
   en: "Hello. My AC is leaking water. The bathroom pipe is leaking. The lights in the house don't work.",
 };
@@ -64,12 +65,25 @@ export async function transcribeVoice(bytes: Buffer, mimeType: string, lang = "e
   }
 }
 
-/** How each language should look after the clean-up (Papiamento: Aruban spelling, Michael's choices). */
-const TIDY_STYLE: Record<string, string> = {
-  pap: "Papiamento as written on Aruba (etymological spelling). Use: core (not kore), kico (not kiko), trabou (not trabao), mensahe di vos, airco, awa, cas, tecnico, drecha.",
-  es: "Spanish.",
-  en: "English.",
-};
+/**
+ * Papiamento clean-up instruction from Hasi Design (copy/voice-pap.md): Aruban spelling with
+ * Michael's choices, the variant table, and before/after examples.
+ */
+const PAP_TIDY = `You correct the spelling of a transcribed Papiamento voice message to Aruban Papiamento.
+Fix only spelling, accents and punctuation. Never translate, never add, remove or reorder information, keep names, places, numbers and prices exactly. Use Spanish "c" in loanwords (cu, con, cas, cuanto, coriente), "y" for "and", no stress accents on verbs, a capital at the start and a full stop or question mark at the end (no ¿), and these forms:
+kore→core, kiko→kico, pakiko→pakico, trabao→trabou, bos→vos, ku→cu, i (and)→y, kon→con, kua→cua, kla→cla, kas→cas, kosa/kos→cos, kasi→casi, kaminda→caminda, kuantu→cuanto, kuarto→cuarto, kushina→cushina, kranchi→cranchi, koriente→coriente, kada→cada, sera→cera, bai→bay, tambien→tambe, semana→siman, funshona→funciona, djaluna/djamars/djárason/djaweps/djabierne/djasabra/djadumingu→dialuna/diamars/diaranson/diahuebs/diabierna/diasabra/diadomingo.
+Native words keep k (kico, kier, kibra, skirbi, hopi). Leave English and Dutch words as spoken (airco, toilet, stopcontact, stroom, boiler, lek). If unsure, keep the word. Return only the corrected text.
+Examples:
+"bon dia mi airco ta kore awa i e no ta fria mas desde ayera" → "Bon dia. Mi airco ta core awa y e no ta fria mas desde ayera."
+"e kranchi di kushina ta lek, kiko mi mester hasi, kon lihe bo por bin" → "E cranchi di cushina ta lek. Kico mi mester haci? Con lihe bo por bin?"
+"no tin koriente den kas, e trabao ta urgente, kasi tur luz a bai" → "No tin coriente den cas. E trabou ta urgente, casi tur luz a bay."`;
+
+/** The clean-up instruction per language (English and Spanish: spelling and punctuation only). */
+function tidyInstruction(lang: string): string {
+  if (lang === "pap") return PAP_TIDY;
+  const name = lang === "es" ? "Spanish" : "English";
+  return `You correct the spelling, capital letters and punctuation of a transcribed WhatsApp voice message from a customer in Aruba, written in ${name}. Keep the same language (never translate), keep every word's meaning, do not add, remove or reorder information, keep names, places and numbers exactly, do not answer the customer. If unsure, keep the word. Return only the corrected text.`;
+}
 
 /**
  * Tidy a transcribed voice message: spelling, capitals and punctuation only. Never translate,
@@ -90,7 +104,7 @@ export async function tidyVoiceText(raw: string, lang: string): Promise<string> 
         messages: [
           {
             role: "system",
-            content: `You correct the spelling, capital letters and punctuation of a transcribed WhatsApp voice message from a customer in Aruba. Language: ${TIDY_STYLE[lang] ?? TIDY_STYLE["en"]} Rules: keep the same language (never translate), keep every word's meaning, do not add, remove or reorder information, keep all numbers exactly, do not answer the customer. Reply with the corrected text only.`,
+            content: tidyInstruction(lang),
           },
           { role: "user", content: original },
         ],
