@@ -12,7 +12,7 @@ import { buttonIds, configure, h, person, textOf } from "./harness.js";
 import { t } from "../../lib/whatsapp/bot/messages.js";
 
 const N = ["2975550701", "2975550702", "2975550703", "2975550704", "2975550705", "2975550706", "2975550707", "2975550708",
-  "2975550709", "2975550710", "2975550711", "2975550712", "2975550713", "2975550714"];
+  "2975550709", "2975550710", "2975550711", "2975550712", "2975550713", "2975550714", "2975550715"];
 /** Button or list row titles of a sent menu. */
 function titles(b: Record<string, unknown>): string[] {
   const i = b["interactive"] as { action: { buttons?: Array<{ reply: { title: string } }>; sections?: Array<{ rows: Array<{ title: string }> }> } } | undefined;
@@ -366,6 +366,25 @@ describe("WhatsApp robustness (Hasi Check break scenarios)", () => {
     expect((await request(app).post("/api/auth/customer/whatsapp-link").send({ token: second })).status).toBe(200);
     // Still one account for the number.
     expect((await pool.query("SELECT count(*)::int AS n FROM customer_accounts WHERE whatsapp_id = $1", [N[12]])).rows[0].n).toBe(1);
+  });
+
+  it("'Hasi: mi cuenta' from a number Hasi has never seen opens an empty account, in Spanish", async () => {
+    // The website's "Continuar con WhatsApp" button sends exactly this as a first message.
+    const p = person(N[14]);
+    h.sent = [];
+    await p.say("Hasi: mi cuenta");
+    expect(texts(N[14])).toHaveLength(1); // the link, with no language question in front of it
+    expect(texts(N[14])[0]).toContain(t("es", "account.link", { link: "" }).split("\n")[0]);
+    expect(texts(N[14])[0]).toMatch(/\/account\/wa\/[a-f0-9]{48}\?lang=es/);
+    const acct = await pool.query("SELECT id, email FROM customer_accounts WHERE whatsapp_id = $1", [N[14]]);
+    expect(acct.rows).toHaveLength(1);
+    expect(acct.rows[0].email).toBeNull();
+    const login = await request(app).post("/api/auth/customer/whatsapp-link").send({ token: linkToken(N[14])! });
+    expect(login.status).toBe(200);
+    const mine = await request(app).get("/api/customer/requests").set("authorization", `Bearer ${login.body.token}`);
+    expect(mine.status).toBe(200);
+    expect(mine.body).toEqual([]);
+    await pool.query("DELETE FROM customer_accounts WHERE whatsapp_id = $1", [N[14]]);
   });
 
   it("a number typed on the website gets no account; an expired link does not open one", async () => {

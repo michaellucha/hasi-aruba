@@ -7,8 +7,8 @@
 import { logger } from "../../logger";
 import { sendText } from "../cloudApi";
 import { attachOwnedRequests, connectWhatsapp, createLoginToken, findOrCreateAccountForWa } from "../../customerPhone";
-import type { Contact } from "./contacts";
-import { siteLang, t } from "./messages";
+import { saveState, setLanguage, type Contact } from "./contacts";
+import { siteLang, t, type Lang } from "./messages";
 import { langParam, publicUrl } from "./util";
 
 const strip = (s: string) => s.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase().replace(/[^\p{L}\p{N}: ]+/gu, " ").replace(/\s+/g, " ").trim();
@@ -16,6 +16,23 @@ const strip = (s: string) => s.normalize("NFD").replace(/\p{M}/gu, "").toLowerCa
 /** "account", "mi cuenta", "Hasi: my account" (the website's "Continue with WhatsApp" button sends the last form). */
 const ACCOUNT_RE = /^(hasi:? ?)?(account|my account|login|log in|sign in|my profile|cuenta|mi cuenta|iniciar sesion|entrar|acceder|mi perfil|bo cuenta|drenta|mi login|mi account)$/;
 const CONNECT_RE = /^(?:hasi:? ?)?connect ([a-z0-9]{10})$/;
+
+const ES_WORDS = /\b(cuenta|iniciar sesion|entrar|acceder|perfil)\b/;
+const PAP_WORDS = /^(hasi:? ?)?(bo cuenta|drenta|mi login|mi account)$/;
+
+/**
+ * Someone whose first message is "mi cuenta" (the Spanish website's "Continuar con WhatsApp")
+ * has not chosen a language yet: the words they sent choose it. English words change nothing.
+ */
+async function languageFromWords(c: Contact, s: string): Promise<void> {
+  if (c.state.langSet) return;
+  const lang: Lang | null = PAP_WORDS.test(s) ? "pap" : ES_WORDS.test(s) ? "es" : null;
+  if (!lang) return;
+  await setLanguage(c.waId, lang);
+  c.language = lang;
+  c.state = { ...c.state, langSet: true };
+  await saveState(c.waId, c.state);
+}
 
 export function asksForAccount(text: string): boolean {
   return ACCOUNT_RE.test(strip(text));
@@ -53,6 +70,9 @@ export async function handleAccount(c: Contact, text: string): Promise<boolean> 
       result === "connected" || result === "already" ? "account.connected" : result === "number_in_use" ? "account.connect_in_use" : "account.connect_bad"));
     return true;
   }
-  if (ACCOUNT_RE.test(s) && !c.providerId) return sendAccountLink(c);
+  if (ACCOUNT_RE.test(s) && !c.providerId) {
+    await languageFromWords(c, s);
+    return sendAccountLink(c);
+  }
   return false;
 }

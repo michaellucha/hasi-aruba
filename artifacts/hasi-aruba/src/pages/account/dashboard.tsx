@@ -1,21 +1,25 @@
 import { useState, useEffect } from 'react';
 import { Link, useLocation } from 'wouter';
 import { useAuth } from '@/contexts/auth-context';
-import { PageHead } from '@/components/PageHead';
-import { Header } from '@/components/header';
-import { Footer } from '@/components/footer';
-import { Button } from '@/components/ui/button';
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
-import { Badge } from '@/components/ui/badge';
-import { Input } from '@/components/ui/input';
+import { useI18n } from '@/contexts/i18n-context';
 import {
-  Building2, Clock, ExternalLink, Home, Plus, Loader2, User, LogOut,
-  CheckCircle2, AlertCircle, ClipboardList, Link2, MessageSquare,
+  AlertCircle, ArrowRight, Building2, CheckCircle2, ChevronDown, ChevronRight, Home, Link2, Loader2, LogOut,
+  MessageCircle, Plus, UserRound,
 } from 'lucide-react';
 import { format } from 'date-fns';
+import { es as esLocale } from 'date-fns/locale';
+import {
+  BandLink, BODY, BTN_PRIMARY, BTN_QUIET, CARD, CustomerBand, CustomerShell, FIELD, MiniTrack, STEP_KEYS, STEP_OF, fill,
+} from '@/components/customer/coast';
+
+/**
+ * The customer's account home (Coastline): their requests first, each with a plain headline and the
+ * four-step line, then past requests, their addresses, and the way to add a request made earlier.
+ * A WhatsApp customer lands here from the one-time link the Hasi bot sends.
+ */
 
 interface CustomerAccount {
-  id: string; email: string; name: string; phone?: string; preferredLanguage: string;
+  id: string; email: string | null; name: string; phone?: string; preferredLanguage: string; whatsapp?: string | null;
 }
 interface CustomerProperty {
   id: string; customerId: string; label: string; addressLine?: string; areaId?: string; type: string; notes?: string; createdAt: string;
@@ -24,56 +28,52 @@ interface CustomerRequest {
   id: string; requestNumber: string; title: string; status: string; categoryId: string; propertyId?: string; statusToken: string; createdAt: string;
 }
 
-const STATUS_COLORS: Record<string, string> = {
-  received: 'bg-blue-50 text-blue-700 border-blue-200',
-  under_review: 'bg-yellow-50 text-yellow-700 border-yellow-200',
-  options_available: 'bg-teal-50 text-teal-700 border-teal-200',
-  provider_selected: 'bg-purple-50 text-purple-700 border-purple-200',
-  in_progress: 'bg-orange-50 text-orange-700 border-orange-200',
-  completed: 'bg-green-50 text-green-700 border-green-200',
-  cancelled: 'bg-gray-50 text-gray-500 border-gray-200',
-};
-
 const PROPERTY_TYPE_ICONS: Record<string, typeof Home> = {
   home: Home, apartment: Building2, vacation_rental: Building2, commercial: Building2,
 };
-
-const PROPERTY_TYPE_LABELS: Record<string, string> = {
-  home: 'Home', apartment: 'Apartment', vacation_rental: 'Vacation Rental', commercial: 'Commercial',
+const CLOSED = ['completed', 'cancelled'];
+/** Statuses where the next step is the customer's: what the card asks them to do. */
+const YOUR_TURN: Record<string, string> = {
+  options_available: 'cs.home.turn.choose',
+  completion_pending: 'cs.home.turn.confirm',
+  completion_awaiting_confirmation: 'cs.home.turn.confirm',
 };
-
-function statusLabel(s: string) {
-  return s.replace(/_/g, ' ').replace(/\b\w/g, c => c.toUpperCase());
-}
+const PAST_SHOWN = 5;
+const FOCUS = 'focus-visible:outline-[3px] focus-visible:outline-offset-2 focus-visible:outline-hasi-turquoise';
 
 export default function AccountDashboardPage() {
   const { token, logout } = useAuth();
+  const { t, lang } = useI18n();
   const [, setLocation] = useLocation();
   const [account, setAccount] = useState<CustomerAccount | null>(null);
   const [properties, setProperties] = useState<CustomerProperty[]>([]);
   const [requests, setRequests] = useState<CustomerRequest[]>([]);
   const [loading, setLoading] = useState(true);
+  const [failed, setFailed] = useState(false);
   const [claimToken, setClaimToken] = useState('');
   const [claimLoading, setClaimLoading] = useState(false);
   const [claimError, setClaimError] = useState<string | null>(null);
   const [claimSuccess, setClaimSuccess] = useState(false);
   const [unreadMessages, setUnreadMessages] = useState(0);
+  const [showAllPast, setShowAllPast] = useState(false);
 
   const authHeaders = { Authorization: `Bearer ${token}` };
+  const dateLocale = lang === 'es' ? esLocale : undefined;
 
   useEffect(() => {
     if (!token) return;
+    const json = (r: Response) => { if (!r.ok) throw new Error(String(r.status)); return r.json(); };
     Promise.all([
-      fetch('/api/customer/me', { headers: authHeaders }).then(r => r.json()),
-      fetch('/api/customer/properties', { headers: authHeaders }).then(r => r.json()),
-      fetch('/api/customer/requests', { headers: authHeaders }).then(r => r.json()),
+      fetch('/api/customer/me', { headers: authHeaders }).then(json),
+      fetch('/api/customer/properties', { headers: authHeaders }).then(json),
+      fetch('/api/customer/requests', { headers: authHeaders }).then(json),
       fetch('/api/customer/conversations/unread-count', { headers: authHeaders }).then(r => r.json()).catch(() => ({ unreadCount: 0 })),
     ]).then(([me, props, reqs, unread]) => {
       setAccount(me as CustomerAccount);
       setProperties(Array.isArray(props) ? props : []);
       setRequests(Array.isArray(reqs) ? reqs : []);
       setUnreadMessages((unread as { unreadCount?: number })?.unreadCount ?? 0);
-    }).finally(() => setLoading(false));
+    }).catch(() => setFailed(true)).finally(() => setLoading(false));
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [token]);
 
@@ -89,243 +89,246 @@ export default function AccountDashboardPage() {
         body: JSON.stringify({ statusToken: claimToken.trim() }),
       });
       const json = await res.json() as { ok?: boolean; error?: string };
-      if (!res.ok) { setClaimError(json.error ?? 'Could not link this request'); return; }
+      // The server explains in English; other languages get the plain version.
+      if (!res.ok) { setClaimError(lang === 'en' && json.error ? json.error : t('cs.home.claim.error')); return; }
       setClaimSuccess(true);
       setClaimToken('');
-      // Refresh requests
       const reqs = await fetch('/api/customer/requests', { headers: authHeaders }).then(r => r.json());
       setRequests(Array.isArray(reqs) ? reqs : []);
     } catch {
-      setClaimError('Connection error');
+      setClaimError(t('cs.acct.connection'));
     } finally {
       setClaimLoading(false);
     }
   };
 
-  const activeRequests = requests.filter(r => !['completed', 'cancelled'].includes(r.status));
-  const pastRequests = requests.filter(r => ['completed', 'cancelled'].includes(r.status));
+  const has = (k: string) => t(k) !== k;
+  /** What is happening with a request, in plain words (no provider name in this list). */
+  const headline = (status: string) => {
+    const key = `cs.h.${status}`;
+    if (has(`${key}.none`)) return t(`${key}.none`);
+    if (has(key) && !t(key).includes('{provider}')) return t(key);
+    return has(`status.${status}`) ? t(`status.${status}`) : t('cs.h.other');
+  };
+  const day = (iso: string) => format(new Date(iso), 'd MMM yyyy', { locale: dateLocale });
+
+  const activeRequests = requests.filter(r => !CLOSED.includes(r.status));
+  const pastRequests = requests.filter(r => CLOSED.includes(r.status));
+  const yourTurn = activeRequests.filter(r => YOUR_TURN[r.status]).length;
+  const firstName = account?.name?.trim().split(/\s+/)[0];
+  const summary = yourTurn > 0
+    ? fill(t(yourTurn === 1 ? 'cs.home.sum.turn1' : 'cs.home.sum.turnN'), { n: yourTurn })
+    : activeRequests.length > 0
+      ? fill(t(activeRequests.length === 1 ? 'cs.home.sum.open1' : 'cs.home.sum.openN'), { n: activeRequests.length })
+      : t('cs.home.sum.none');
 
   if (loading) {
     return (
-      <div className="min-h-screen flex flex-col">
-        <PageHead noIndex title="My Account | Hasi Aruba" />
-        <Header />
-        <main className="flex-1 flex items-center justify-center">
-          <Loader2 className="h-7 w-7 animate-spin" style={{ color: '#10A6A6' }} />
+      <CustomerShell title={t('cs.home.pageTitle')}>
+        <main className="flex flex-1 items-center justify-center" aria-busy="true">
+          <div className="flex items-center gap-3 text-[#3E546A]">
+            <Loader2 className="h-5 w-5 animate-spin motion-reduce:animate-none" aria-hidden="true" />
+            <span>{t('common.loading')}</span>
+          </div>
         </main>
-        <Footer />
-      </div>
+      </CustomerShell>
+    );
+  }
+
+  if (failed) {
+    return (
+      <CustomerShell title={t('cs.home.pageTitle')}>
+        <main className="flex flex-1 items-center justify-center px-4 py-16">
+          <div role="alert" className={`${CARD} w-full max-w-sm p-6 text-center`}>
+            <AlertCircle className="mx-auto mb-3 h-10 w-10 text-hasi-amber-ink" aria-hidden="true" />
+            <p className="font-display text-lg font-semibold text-hasi-navy">{t('cs.home.loadError')}</p>
+            <button type="button" onClick={() => window.location.reload()} className={`${BTN_PRIMARY} mt-5`}>{t('cs.home.reload')}</button>
+          </div>
+        </main>
+      </CustomerShell>
     );
   }
 
   return (
-    <div className="min-h-screen flex flex-col bg-background">
-      <PageHead noIndex title="My Account | Hasi Aruba" />
-      <Header />
-      <main className="flex-1 py-8 sm:py-12">
-        <div className="container mx-auto px-4 sm:px-6 lg:px-8 max-w-3xl">
-
-          {/* Header */}
-          <div className="flex items-center justify-between mb-8">
-            <div>
-              <h1 className="font-display text-2xl sm:text-3xl font-bold" style={{ color: '#062B4F' }}>
-                {account?.name ? `Hi, ${account.name.split(' ')[0]}` : 'My Account'}
-              </h1>
-              <p className="text-sm text-muted-foreground mt-1">{account?.email}</p>
-            </div>
-            <div className="flex items-center gap-2">
-              <Link href="/account/messages">
-                <Button variant="outline" size="sm" className="gap-1.5 relative">
-                  <MessageSquare className="h-4 w-4" /> Messages
-                  {unreadMessages > 0 && (
-                    <span className="absolute -top-1.5 -right-1.5 flex h-4 min-w-[1rem] items-center justify-center rounded-full bg-secondary text-[10px] font-bold text-white px-1">
-                      {unreadMessages > 99 ? '99+' : unreadMessages}
-                    </span>
-                  )}
-                </Button>
-              </Link>
-              <Link href="/account/profile">
-                <Button variant="outline" size="sm" className="gap-1.5">
-                  <User className="h-4 w-4" /> Profile
-                </Button>
-              </Link>
-              <Button variant="ghost" size="sm" className="gap-1.5 text-muted-foreground" onClick={handleLogout}>
-                <LogOut className="h-4 w-4" /> Sign out
-              </Button>
-            </div>
+    <CustomerShell title={t('cs.home.pageTitle')}>
+      <main className="flex-1">
+        <CustomerBand
+          eyebrow={account?.whatsapp ?? account?.email ?? undefined}
+          title={firstName ? fill(t('cs.home.hi'), { name: firstName }) : t('cs.home.title')}
+        >
+          <p className="mt-2 text-[15px] text-white/75">{summary}</p>
+          <div className="mt-4 flex flex-wrap gap-2">
+            <BandLink href="/account/messages">
+              <MessageCircle className="h-[18px] w-[18px]" aria-hidden="true" />{t('cs.home.messages')}
+              {unreadMessages > 0 && (
+                <span className="flex h-5 min-w-5 items-center justify-center rounded-full bg-hasi-warm-yellow px-1.5 text-xs font-bold text-hasi-navy">
+                  <span className="sr-only">{t('cs.home.unread')} </span>{unreadMessages > 99 ? '99+' : unreadMessages}
+                </span>
+              )}
+            </BandLink>
+            <BandLink href="/account/profile">
+              <UserRound className="h-[18px] w-[18px]" aria-hidden="true" />{t('cs.home.profile')}
+            </BandLink>
           </div>
+        </CustomerBand>
 
-          <div className="space-y-8">
-            {/* Properties */}
-            <section>
-              <div className="flex items-center justify-between mb-3">
-                <h2 className="font-semibold text-lg" style={{ color: '#062B4F' }}>My Properties</h2>
-                <Link href="/account/properties">
-                  <Button size="sm" className="gap-1.5" style={{ background: '#10A6A6' }}>
-                    <Plus className="h-4 w-4" /> Add property
-                  </Button>
+        <div className="relative mx-auto -mt-8 max-w-2xl space-y-4 px-4 pb-14 sm:px-6">
+          {/* ── Open requests ── */}
+          <section aria-labelledby="open-h" className="space-y-3">
+            <h2 id="open-h" className="sr-only">{t('cs.home.open')}</h2>
+            {activeRequests.length === 0 ? (
+              <div className={`${CARD} p-6 text-center`}>
+                <p className="font-display text-lg font-semibold text-hasi-navy">{t('cs.home.empty')}</p>
+                <p className={`mt-1 ${BODY}`}>{t('cs.home.emptyHint')}</p>
+                <Link href="/request" className={`${BTN_PRIMARY} mt-5`}>
+                  <Plus className="h-5 w-5" aria-hidden="true" />{t('cs.home.new')}
                 </Link>
               </div>
-              {properties.length === 0 ? (
-                <Card className="border-dashed">
-                  <CardContent className="py-8 text-center">
-                    <Building2 className="h-8 w-8 mx-auto text-muted-foreground mb-3" />
-                    <p className="text-sm text-muted-foreground">No properties yet</p>
-                    <p className="text-xs text-muted-foreground mt-1">Add a property to track all maintenance by address</p>
-                    <Link href="/account/properties">
-                      <Button size="sm" variant="outline" className="mt-4">Add your first property</Button>
-                    </Link>
-                  </CardContent>
-                </Card>
-              ) : (
-                <div className="grid gap-3 sm:grid-cols-2">
-                  {properties.slice(0, 4).map(prop => {
-                    const Icon = PROPERTY_TYPE_ICONS[prop.type] ?? Home;
-                    const propRequests = requests.filter(r => r.propertyId === prop.id);
+            ) : (
+              <>
+                <ul className="space-y-3">
+                  {activeRequests.map(req => {
+                    const step = STEP_OF[req.status];
+                    const turnKey = YOUR_TURN[req.status];
                     return (
-                      <Link key={prop.id} href={`/account/properties/${prop.id}`}>
-                        <Card className="hover:shadow-sm transition-shadow cursor-pointer h-full">
-                          <CardContent className="p-4 flex items-start gap-3">
-                            <div className="flex-shrink-0 h-9 w-9 rounded-lg flex items-center justify-center" style={{ background: '#EAF9F7' }}>
-                              <Icon className="h-5 w-5" style={{ color: '#10A6A6' }} />
-                            </div>
+                      <li key={req.id}>
+                        <Link href={`/status/${req.statusToken}`} className={`${CARD} group block p-5 transition-[box-shadow] duration-150 hover:shadow-[0_1px_0_var(--hasi-line),0_10px_24px_rgba(6,43,79,0.12)] ${FOCUS}`}>
+                          <div className="flex items-start gap-3">
                             <div className="min-w-0 flex-1">
-                              <div className="font-semibold text-sm truncate">{prop.label}</div>
-                              <div className="text-xs text-muted-foreground">{PROPERTY_TYPE_LABELS[prop.type] ?? prop.type}</div>
-                              {prop.addressLine && <div className="text-xs text-muted-foreground truncate mt-0.5">{prop.addressLine}</div>}
-                              <div className="text-xs text-muted-foreground mt-1">{propRequests.length} request{propRequests.length !== 1 ? 's' : ''}</div>
+                              {turnKey && (
+                                <p className="mb-1.5 inline-flex items-center rounded-full bg-hasi-amber-wash px-2.5 py-0.5 text-[13px] font-bold text-hasi-amber-ink">{t('cs.home.turn')}</p>
+                              )}
+                              <p className="font-display text-lg font-semibold leading-snug text-hasi-navy">{headline(req.status)}</p>
+                              <p className={`mt-0.5 line-clamp-2 break-words ${BODY}`}>{req.title}</p>
                             </div>
-                          </CardContent>
-                        </Card>
-                      </Link>
+                            <ChevronRight className="mt-1 h-5 w-5 shrink-0 text-[#7A8B9B] transition-transform duration-150 group-hover:translate-x-0.5 motion-reduce:transition-none" aria-hidden="true" />
+                          </div>
+                          {step && (
+                            <div className="mt-3">
+                              <MiniTrack at={step.at} done={!!step.done} label={fill(t('cs.home.step'), { n: Math.min(step.at + 1, 4), step: t(STEP_KEYS[step.at]) })} />
+                            </div>
+                          )}
+                          <p className="mt-3 flex flex-wrap items-center justify-between gap-x-4 gap-y-1 text-sm text-[#3E546A]">
+                            <span className="tabular-nums">{req.requestNumber} · {day(req.createdAt)}</span>
+                            {turnKey && <span className="inline-flex items-center gap-1 font-semibold text-hasi-navy">{t(turnKey)}<ArrowRight className="h-4 w-4" aria-hidden="true" /></span>}
+                          </p>
+                        </Link>
+                      </li>
                     );
                   })}
-                  {properties.length > 4 && (
-                    <Link href="/account/properties">
-                      <Card className="hover:shadow-sm transition-shadow cursor-pointer border-dashed h-full flex items-center justify-center">
-                        <CardContent className="py-4 text-center">
-                          <p className="text-sm text-muted-foreground">+{properties.length - 4} more</p>
-                        </CardContent>
-                      </Card>
-                    </Link>
-                  )}
-                </div>
-              )}
-            </section>
-
-            {/* Active requests */}
-            <section>
-              <div className="flex items-center justify-between mb-3">
-                <h2 className="font-semibold text-lg" style={{ color: '#062B4F' }}>Active Requests</h2>
-                <Link href="/request">
-                  <Button size="sm" style={{ background: '#10A6A6' }}>New request</Button>
+                </ul>
+                <Link href="/request" className={`${BTN_QUIET} w-full min-h-[52px] bg-white shadow-[0_1px_0_var(--hasi-line)] hover:bg-hasi-off-white`}>
+                  <Plus className="h-5 w-5" aria-hidden="true" />{t('cs.home.new')}
                 </Link>
-              </div>
-              {activeRequests.length === 0 ? (
-                <Card className="border-dashed">
-                  <CardContent className="py-6 text-center">
-                    <ClipboardList className="h-7 w-7 mx-auto text-muted-foreground mb-2" />
-                    <p className="text-sm text-muted-foreground">No active requests</p>
-                  </CardContent>
-                </Card>
-              ) : (
-                <div className="space-y-2">
-                  {activeRequests.map(req => (
-                    <Card key={req.id} className="hover:shadow-sm transition-shadow">
-                      <CardContent className="p-4 flex items-center justify-between gap-4 flex-wrap">
-                        <div className="min-w-0">
-                          <div className="font-mono text-sm font-bold">{req.requestNumber}</div>
-                          <div className="text-sm text-muted-foreground truncate max-w-[240px] mt-0.5">{req.title}</div>
-                          <div className="flex items-center gap-1.5 text-xs text-muted-foreground mt-1">
-                            <Clock className="h-3 w-3" />
-                            {format(new Date(req.createdAt), 'MMM d, yyyy')}
-                          </div>
-                        </div>
-                        <div className="flex items-center gap-2 flex-shrink-0">
-                          <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium border ${STATUS_COLORS[req.status] ?? 'bg-gray-50 text-gray-600 border-gray-200'}`}>
-                            {statusLabel(req.status)}
-                          </span>
-                          <Link href={`/status/${req.statusToken}`}>
-                            <Button size="sm" variant="outline" className="gap-1.5">
-                              <ExternalLink className="h-3.5 w-3.5" /> Track
-                            </Button>
-                          </Link>
-                        </div>
-                      </CardContent>
-                    </Card>
-                  ))}
-                </div>
-              )}
-            </section>
-
-            {/* Past requests */}
-            {pastRequests.length > 0 && (
-              <section>
-                <h2 className="font-semibold text-lg mb-3" style={{ color: '#062B4F' }}>Past Requests</h2>
-                <div className="space-y-2">
-                  {pastRequests.slice(0, 5).map(req => (
-                    <Card key={req.id}>
-                      <CardContent className="p-4 flex items-center justify-between gap-4 flex-wrap">
-                        <div className="min-w-0">
-                          <div className="font-mono text-sm font-bold">{req.requestNumber}</div>
-                          <div className="text-sm text-muted-foreground truncate max-w-[240px] mt-0.5">{req.title}</div>
-                        </div>
-                        <div className="flex items-center gap-2 flex-shrink-0">
-                          <Badge variant="secondary" className="text-xs">{statusLabel(req.status)}</Badge>
-                          <Link href={`/status/${req.statusToken}`}>
-                            <Button size="sm" variant="ghost" className="gap-1.5 text-xs h-8">
-                              <ExternalLink className="h-3 w-3" /> View
-                            </Button>
-                          </Link>
-                        </div>
-                      </CardContent>
-                    </Card>
-                  ))}
-                </div>
-              </section>
+              </>
             )}
+          </section>
 
-            {/* Claim a request */}
-            <section>
-              <Card>
-                <CardHeader className="pb-3">
-                  <CardTitle className="text-base flex items-center gap-2">
-                    <Link2 className="h-4 w-4" style={{ color: '#10A6A6' }} />
-                    Link an existing request
-                  </CardTitle>
-                </CardHeader>
-                <CardContent className="space-y-3">
-                  <p className="text-sm text-muted-foreground">
-                    Submitted a request before creating your account? Paste the tracking link or lookup token below.
-                  </p>
-                  <div className="flex gap-2">
-                    <Input
-                      value={claimToken}
-                      onChange={e => { setClaimToken(e.target.value); setClaimError(null); setClaimSuccess(false); }}
-                      placeholder="Paste your status link or token…"
-                      className="h-10 text-sm"
-                    />
-                    <Button onClick={handleClaim} disabled={claimLoading || !claimToken.trim()} className="shrink-0 h-10" style={{ background: '#10A6A6' }}>
-                      {claimLoading ? <Loader2 className="h-4 w-4 animate-spin" /> : 'Link'}
-                    </Button>
-                  </div>
-                  {claimError && (
-                    <div className="flex items-center gap-2 text-sm text-destructive">
-                      <AlertCircle className="h-4 w-4 shrink-0" /> {claimError}
-                    </div>
-                  )}
-                  {claimSuccess && (
-                    <div className="flex items-center gap-2 text-sm text-green-700">
-                      <CheckCircle2 className="h-4 w-4 shrink-0" /> Request linked to your account
-                    </div>
-                  )}
-                </CardContent>
-              </Card>
+          {/* ── Finished and cancelled ── */}
+          {pastRequests.length > 0 && (
+            <section aria-labelledby="past-h" className={CARD}>
+              <h2 id="past-h" className="px-5 pt-4 text-[13px] font-bold uppercase tracking-[0.08em] text-[#3E546A]">{t('cs.home.past')}</h2>
+              <ul className="mt-1 divide-y divide-hasi-line">
+                {(showAllPast ? pastRequests : pastRequests.slice(0, PAST_SHOWN)).map(req => (
+                  <li key={req.id}>
+                    <Link href={`/status/${req.statusToken}`} className={`flex min-h-[60px] items-center gap-3 px-5 py-2.5 hover:bg-hasi-off-white ${FOCUS} focus-visible:-outline-offset-[3px]`}>
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate font-semibold text-hasi-navy">{req.title}</span>
+                        <span className="block text-sm tabular-nums text-[#3E546A]">{req.requestNumber} · {t(req.status === 'cancelled' ? 'cs.home.cancelled' : 'cs.home.done')} · {day(req.createdAt)}</span>
+                      </span>
+                      <ChevronRight className="h-5 w-5 shrink-0 text-[#7A8B9B]" aria-hidden="true" />
+                    </Link>
+                  </li>
+                ))}
+              </ul>
+              {pastRequests.length > PAST_SHOWN && !showAllPast && (
+                <button type="button" onClick={() => setShowAllPast(true)} className={`min-h-11 w-full rounded-b-[22px] rounded-bl-[6px] border-t border-hasi-line px-5 text-left text-[15px] font-semibold text-hasi-aqua-ink hover:bg-hasi-off-white ${FOCUS} focus-visible:-outline-offset-[3px]`}>
+                  {fill(t('cs.home.showAll'), { n: pastRequests.length })}
+                </button>
+              )}
+              {(pastRequests.length <= PAST_SHOWN || showAllPast) && <div className="h-2" />}
             </section>
+          )}
+
+          {/* ── Addresses (optional; mostly for people with more than one place) ── */}
+          <section aria-labelledby="props-h" className={CARD}>
+            <h2 id="props-h" className="px-5 pt-4 text-[13px] font-bold uppercase tracking-[0.08em] text-[#3E546A]">{t('cs.home.props')}</h2>
+            <ul className="mt-1 divide-y divide-hasi-line">
+              {properties.slice(0, 4).map(prop => {
+                const Icon = PROPERTY_TYPE_ICONS[prop.type] ?? Home;
+                const n = requests.filter(r => r.propertyId === prop.id).length;
+                return (
+                  <li key={prop.id}>
+                    <Link href={`/account/properties/${prop.id}`} className={`flex min-h-[60px] items-center gap-3 px-5 py-2.5 hover:bg-hasi-off-white ${FOCUS} focus-visible:-outline-offset-[3px]`}>
+                      <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-hasi-light-aqua text-hasi-aqua-ink"><Icon className="h-5 w-5" aria-hidden="true" /></span>
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate font-semibold text-hasi-navy">{prop.label}</span>
+                        <span className="block truncate text-sm text-[#3E546A]">
+                          {[prop.addressLine, fill(t(n === 1 ? 'cs.home.reqs1' : 'cs.home.reqsN'), { n })].filter(Boolean).join(' · ')}
+                        </span>
+                      </span>
+                      <ChevronRight className="h-5 w-5 shrink-0 text-[#7A8B9B]" aria-hidden="true" />
+                    </Link>
+                  </li>
+                );
+              })}
+              <li>
+                <Link href="/account/properties" className={`flex min-h-[60px] items-center gap-3 rounded-b-[22px] rounded-bl-[6px] px-5 py-2.5 hover:bg-hasi-off-white ${FOCUS} focus-visible:-outline-offset-[3px]`}>
+                  <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-hasi-sand text-hasi-navy">
+                    {properties.length > 4 ? <Building2 className="h-5 w-5" aria-hidden="true" /> : <Plus className="h-5 w-5" aria-hidden="true" />}
+                  </span>
+                  <span className="min-w-0 flex-1">
+                    <span className="block font-semibold text-hasi-navy">
+                      {properties.length > 4 ? fill(t('cs.home.propsAll'), { n: properties.length }) : t('cs.home.propAdd')}
+                    </span>
+                    {properties.length === 0 && <span className="block text-sm text-[#3E546A]">{t('cs.home.propHint')}</span>}
+                  </span>
+                  <ChevronRight className="h-5 w-5 shrink-0 text-[#7A8B9B]" aria-hidden="true" />
+                </Link>
+              </li>
+            </ul>
+          </section>
+
+          {/* ── A request made before the account existed ── */}
+          <details className={`${CARD} group`}>
+            <summary className="flex min-h-[56px] cursor-pointer list-none items-center gap-3 px-5 py-3 focus-visible:outline-[3px] focus-visible:-outline-offset-[3px] focus-visible:outline-hasi-turquoise [&::-webkit-details-marker]:hidden">
+              <Link2 className="h-5 w-5 shrink-0 text-[#3E546A]" aria-hidden="true" />
+              <span className="flex-1 font-semibold text-hasi-navy">{t('cs.home.claim')}</span>
+              <ChevronDown className="h-5 w-5 shrink-0 text-[#3E546A] transition-transform duration-200 group-open:rotate-180 motion-reduce:transition-none" aria-hidden="true" />
+            </summary>
+            <div className="space-y-3 border-t border-hasi-line px-5 py-4">
+              <label htmlFor="claim" className={BODY}>{t('cs.home.claim.hint')}</label>
+              <div className="flex flex-col gap-2 sm:flex-row">
+                <input
+                  id="claim"
+                  value={claimToken}
+                  onChange={e => { setClaimToken(e.target.value); setClaimError(null); setClaimSuccess(false); }}
+                  placeholder="https://hasiaruba.com/status/…"
+                  className={FIELD}
+                  autoComplete="off"
+                />
+                <button type="button" onClick={handleClaim} disabled={claimLoading || !claimToken.trim()} className={`${BTN_PRIMARY} min-h-12 sm:w-auto sm:shrink-0`}>
+                  {claimLoading ? <Loader2 className="h-5 w-5 animate-spin motion-reduce:animate-none" aria-hidden="true" /> : t('cs.home.claim.add')}
+                </button>
+              </div>
+              <div aria-live="polite">
+                {claimError && (
+                  <p className="flex items-start gap-2 text-[15px] text-[#A32D1E]"><AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />{claimError}</p>
+                )}
+                {claimSuccess && (
+                  <p className="flex items-start gap-2 text-[15px] text-hasi-aqua-ink"><CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />{t('cs.home.claim.ok')}</p>
+                )}
+              </div>
+            </div>
+          </details>
+
+          <div className="pt-1">
+            <button type="button" onClick={handleLogout} className={`inline-flex min-h-11 items-center gap-2 rounded-md px-1 text-[15px] font-semibold text-[#3E546A] hover:text-hasi-navy ${FOCUS}`}>
+              <LogOut className="h-4 w-4" aria-hidden="true" />{t('cs.acct.signOut')}
+            </button>
           </div>
         </div>
       </main>
-      <Footer />
-    </div>
+    </CustomerShell>
   );
 }

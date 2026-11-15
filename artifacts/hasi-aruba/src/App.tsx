@@ -120,6 +120,7 @@ import NotFound from '@/pages/not-found';
 import AccountLoginPage from '@/pages/account/login';
 import AccountRegisterPage from '@/pages/account/register';
 import AccountGoogleCallbackPage from '@/pages/account/google-callback';
+import AccountWhatsappLinkPage from '@/pages/account/wa-link';
 import AccountDashboardPage from '@/pages/account/dashboard';
 import AccountProfilePage from '@/pages/account/profile';
 import AccountPropertiesPage from '@/pages/account/properties';
@@ -576,6 +577,8 @@ function Router() {
       <Route path="/account/login" component={AccountLoginPage} />
       <Route path="/account/register" component={AccountRegisterPage} />
       <Route path="/account/google-callback" component={AccountGoogleCallbackPage} />
+      {/* One-time sign-in link sent by the Hasi bot in the customer's WhatsApp chat */}
+      <Route path="/account/wa/:token" component={AccountWhatsappLinkPage} />
       <Route path="/account/properties/:id">
         <ProtectedRoute requiredRole="customer" redirectTo="/account/login">
           <PropertyDetailPage />

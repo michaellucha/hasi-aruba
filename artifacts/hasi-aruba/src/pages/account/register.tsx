@@ -1,145 +1,147 @@
-import { useState } from 'react';
+import { useEffect, useId, useState } from 'react';
 import { Link, useLocation } from 'wouter';
-import { useForm } from 'react-hook-form';
-import { zodResolver } from '@hookform/resolvers/zod';
-import { z } from 'zod';
+import { Eye, EyeOff, Loader2, MessageCircle } from 'lucide-react';
 import { useAuth } from '@/contexts/auth-context';
-import { PageHead } from '@/components/PageHead';
-import { Header } from '@/components/header';
-import { Footer } from '@/components/footer';
-import { Button } from '@/components/ui/button';
-import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
-import { Form, FormControl, FormField, FormItem, FormLabel, FormMessage } from '@/components/ui/form';
-import { Input } from '@/components/ui/input';
-import { Loader2, Eye, EyeOff } from 'lucide-react';
+import { useI18n } from '@/contexts/i18n-context';
+import { BODY, BTN_PRIMARY, BTN_QUIET, CARD, CustomerShell, FIELD, GoogleMark, LABEL } from '@/components/customer/coast';
 
-const registerSchema = z.object({
-  name: z.string().min(2, 'Please enter your name'),
-  email: z.string().email('Please enter a valid email address'),
-  password: z.string().min(8, 'Password must be at least 8 characters'),
-});
-type RegisterForm = z.infer<typeof registerSchema>;
+type Field = 'name' | 'email' | 'password';
 
+/**
+ * Create a customer account (Coastline). A WhatsApp customer needs no form: their account is made
+ * from their number, so WhatsApp is offered first. Google and email with a password stay.
+ */
 export default function AccountRegisterPage() {
   const { login } = useAuth();
+  const { t, lang } = useI18n();
   const [, setLocation] = useLocation();
+  const id = useId();
+
+  const [config, setConfig] = useState<{ googleEnabled?: boolean; whatsappNumber?: string | null } | null>(null);
+  useEffect(() => {
+    fetch('/api/auth/config').then(r => r.json()).then(setConfig).catch(() => setConfig({}));
+  }, []);
+  const waHref = config?.whatsappNumber
+    ? `https://wa.me/${config.whatsappNumber}?text=${encodeURIComponent(lang === 'es' ? 'Hasi: mi cuenta' : 'Hasi: my account')}`
+    : null;
+  const showGoogle = !!config && config.googleEnabled !== false;
+
+  const [values, setValues] = useState<Record<Field, string>>({ name: '', email: '', password: '' });
+  const [errors, setErrors] = useState<Partial<Record<Field, string>>>({});
   const [showPw, setShowPw] = useState(false);
   const [serverError, setServerError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
 
-  const form = useForm<RegisterForm>({ resolver: zodResolver(registerSchema) });
+  const set = (f: Field) => (e: React.ChangeEvent<HTMLInputElement>) => {
+    setValues(v => ({ ...v, [f]: e.target.value }));
+    setErrors(x => ({ ...x, [f]: undefined }));
+  };
 
-  const onSubmit = async (data: RegisterForm) => {
+  const onSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
     setServerError(null);
+    const next: typeof errors = {};
+    if (values.name.trim().length < 2) next.name = t('cs.reg.nameBad');
+    if (!/^\S+@\S+\.\S+$/.test(values.email.trim())) next.email = t('cs.login.emailBad');
+    if (values.password.length < 8) next.password = t('cs.reg.pwShort');
+    setErrors(next);
+    const first = (['name', 'email', 'password'] as Field[]).find(f => next[f]);
+    if (first) { document.getElementById(`${id}-${first}`)?.focus(); return; }
     setLoading(true);
     try {
       const res = await fetch('/api/auth/customer/register', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(data),
+        body: JSON.stringify({ name: values.name.trim(), email: values.email.trim(), password: values.password }),
       });
-      const json = await res.json() as { token?: string; name?: string; email?: string; error?: string };
-      if (!res.ok) { setServerError(json.error ?? 'Registration failed'); return; }
-      login(json.token!, 'customer');
+      const json = await res.json().catch(() => ({})) as { token?: string; error?: string };
+      if (!res.ok || !json.token) {
+        setServerError(res.status === 409 ? t('cs.reg.exists') : t('cs.acct.connection'));
+        return;
+      }
+      login(json.token, 'customer');
       setLocation('/account');
     } catch {
-      setServerError('Connection error — please try again');
+      setServerError(t('cs.acct.connection'));
     } finally {
       setLoading(false);
     }
   };
 
+  const field = (f: Field, label: string, props: React.InputHTMLAttributes<HTMLInputElement>, hint?: string) => (
+    <div>
+      <label htmlFor={`${id}-${f}`} className={LABEL}>{label}</label>
+      <div className="relative mt-1.5">
+        <input
+          id={`${id}-${f}`} value={values[f]} onChange={set(f)} aria-invalid={!!errors[f]}
+          aria-describedby={errors[f] ? `${id}-${f}-err` : hint ? `${id}-${f}-hint` : undefined}
+          className={`${FIELD} ${f === 'password' ? 'pr-12' : ''} ${errors[f] ? 'border-[#A32D1E]' : ''}`}
+          {...props}
+        />
+        {f === 'password' && (
+          <button
+            type="button" onClick={() => setShowPw(p => !p)} aria-pressed={showPw} aria-label={t('cs.login.showPw')}
+            className="absolute right-0.5 top-1/2 flex h-11 w-11 -translate-y-1/2 items-center justify-center rounded-[10px] text-[#3E546A] hover:text-hasi-navy focus-visible:outline-2 focus-visible:outline-hasi-turquoise"
+          >
+            {showPw ? <EyeOff className="h-5 w-5" aria-hidden="true" /> : <Eye className="h-5 w-5" aria-hidden="true" />}
+          </button>
+        )}
+      </div>
+      {errors[f]
+        ? <p id={`${id}-${f}-err`} className="mt-1.5 text-sm text-[#A32D1E]">{errors[f]}</p>
+        : hint && <p id={`${id}-${f}-hint`} className="mt-1.5 text-sm text-[#3E546A]">{hint}</p>}
+    </div>
+  );
+
   return (
-    <div className="min-h-screen flex flex-col bg-background">
-      <PageHead noIndex title="Create Account | Hasi Aruba" />
-      <Header />
-      <main className="flex-1 flex items-center justify-center py-12 px-4">
+    <CustomerShell title={`${t('cs.reg.title')} | Hasi Aruba`}>
+      <main className="flex flex-1 items-start justify-center px-4 py-10 sm:py-14">
         <div className="w-full max-w-sm">
-          <div className="text-center mb-8">
-            <h1 className="font-display text-3xl font-bold" style={{ color: '#062B4F' }}>Create account</h1>
-            <p className="text-muted-foreground mt-2 text-sm">Track requests and manage your properties</p>
+          <h1 className="font-display text-[28px] font-bold leading-tight text-hasi-navy sm:text-3xl">{t('cs.reg.title')}</h1>
+          <p className={`mt-1 ${BODY}`}>{t('cs.reg.sub')}</p>
+
+          <div className={`${CARD} mt-6 p-5`}>
+            {waHref && (
+              <>
+                <a href={waHref} className={BTN_PRIMARY}>
+                  <MessageCircle className="h-5 w-5" aria-hidden="true" />{t('cs.acct.continueWhatsapp')}
+                </a>
+                <p className={`mt-2 text-center ${BODY}`}>{t('cs.reg.waHint')}</p>
+              </>
+            )}
+            {showGoogle && (
+              <button type="button" onClick={() => { window.location.href = '/api/auth/customer/google'; }} className={`${BTN_QUIET} min-h-[52px] w-full ${waHref ? 'mt-4' : ''}`}>
+                <GoogleMark />{t('cs.login.google')}
+              </button>
+            )}
+            {(waHref || showGoogle) && (
+              <p className="my-5 flex items-center gap-3 text-sm text-[#3E546A]">
+                <span className="h-px flex-1 bg-hasi-line" />{t('cs.login.orEmail')}<span className="h-px flex-1 bg-hasi-line" />
+              </p>
+            )}
+
+            <form onSubmit={onSubmit} noValidate className="space-y-4">
+              {field('name', t('cs.reg.name'), { autoComplete: 'name' })}
+              {field('email', t('cs.login.email'), { type: 'email', autoComplete: 'email', inputMode: 'email' })}
+              {field('password', t('cs.login.password'), { type: showPw ? 'text' : 'password', autoComplete: 'new-password' }, t('cs.reg.pwHint'))}
+              {serverError && <p role="alert" className="text-[15px] text-[#A32D1E]">{serverError}</p>}
+              <button type="submit" disabled={loading} className={waHref ? `${BTN_QUIET} min-h-[52px] w-full` : BTN_PRIMARY}>
+                {loading ? <Loader2 className="h-5 w-5 animate-spin motion-reduce:animate-none" aria-hidden="true" /> : t('cs.reg.submit')}
+              </button>
+              <p className="text-center text-sm text-[#3E546A]">
+                {t('cs.reg.agree')}{' '}
+                <Link href="/terms" className="inline-block py-2 underline underline-offset-2">{t('cs.reg.terms')}</Link> {t('cs.reg.and')}{' '}
+                <Link href="/privacy" className="inline-block py-2 underline underline-offset-2">{t('cs.reg.privacy')}</Link>.
+              </p>
+            </form>
           </div>
 
-          <Card>
-            <CardHeader className="pb-4">
-              <CardTitle className="text-lg">Get started</CardTitle>
-              <CardDescription className="text-sm">Free — no credit card required</CardDescription>
-            </CardHeader>
-            <CardContent className="space-y-4">
-              <Button type="button" variant="outline" className="w-full h-11 gap-2" onClick={() => { window.location.href = '/api/auth/customer/google'; }}>
-                <svg className="h-4 w-4" viewBox="0 0 24 24">
-                  <path d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z" fill="#4285F4"/>
-                  <path d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z" fill="#34A853"/>
-                  <path d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.07H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.93l2.85-2.22.81-.62z" fill="#FBBC05"/>
-                  <path d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.07l3.66 2.84c.87-2.6 3.3-4.53 6.16-4.53z" fill="#EA4335"/>
-                </svg>
-                Continue with Google
-              </Button>
-
-              <div className="relative">
-                <div className="absolute inset-0 flex items-center"><span className="w-full border-t" /></div>
-                <div className="relative flex justify-center text-xs uppercase">
-                  <span className="bg-background px-2 text-muted-foreground">or</span>
-                </div>
-              </div>
-
-              <Form {...form}>
-                <form onSubmit={form.handleSubmit(onSubmit)} className="space-y-4">
-                  <FormField control={form.control} name="name" render={({ field }) => (
-                    <FormItem>
-                      <FormLabel>Your name</FormLabel>
-                      <FormControl>
-                        <Input {...field} autoComplete="name" className="h-11" placeholder="Juan" />
-                      </FormControl>
-                      <FormMessage />
-                    </FormItem>
-                  )} />
-                  <FormField control={form.control} name="email" render={({ field }) => (
-                    <FormItem>
-                      <FormLabel>Email</FormLabel>
-                      <FormControl>
-                        <Input {...field} type="email" autoComplete="email" className="h-11" placeholder="you@example.com" />
-                      </FormControl>
-                      <FormMessage />
-                    </FormItem>
-                  )} />
-                  <FormField control={form.control} name="password" render={({ field }) => (
-                    <FormItem>
-                      <FormLabel>Password</FormLabel>
-                      <FormControl>
-                        <div className="relative">
-                          <Input {...field} type={showPw ? 'text' : 'password'} autoComplete="new-password" className="h-11 pr-10" placeholder="min. 8 characters" />
-                          <button type="button" onClick={() => setShowPw(p => !p)} className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground">
-                            {showPw ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
-                          </button>
-                        </div>
-                      </FormControl>
-                      <FormMessage />
-                    </FormItem>
-                  )} />
-                  {serverError && <p className="text-sm text-destructive">{serverError}</p>}
-                  <Button type="submit" disabled={loading} className="w-full h-11 font-semibold" style={{ background: '#10A6A6' }}>
-                    {loading ? <Loader2 className="h-4 w-4 animate-spin" /> : 'Create account'}
-                  </Button>
-                  <p className="text-xs text-center text-muted-foreground">
-                    By creating an account you agree to our{' '}
-                    <Link href="/terms" className="underline">Terms</Link> and{' '}
-                    <Link href="/privacy" className="underline">Privacy Policy</Link>.
-                  </p>
-                </form>
-              </Form>
-            </CardContent>
-          </Card>
-
-          <p className="text-center text-sm text-muted-foreground mt-4">
-            Already have an account?{' '}
-            <Link href="/account/login" className="font-medium underline" style={{ color: '#10A6A6' }}>
-              Sign in
-            </Link>
+          <p className={`mt-5 text-center ${BODY}`}>
+            {t('cs.reg.haveAccount')}{' '}
+            <Link href="/account/login" className="inline-flex min-h-11 items-center font-semibold text-hasi-aqua-ink underline underline-offset-4">{t('cs.login.submit')}</Link>
           </p>
         </div>
       </main>
-      <Footer />
-    </div>
+    </CustomerShell>
   );
 }

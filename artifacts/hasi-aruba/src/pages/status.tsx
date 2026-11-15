@@ -15,29 +15,13 @@ import { es as esLocale } from 'date-fns/locale';
 import { useMarketplaceConversation } from '@/lib/chat-hooks';
 import { ChatHeader, ChatView } from '@/components/chat';
 import type { Conversation } from '@/components/chat/types';
+import { BTN_PRIMARY, BTN_QUIET, CARD, STEP_KEYS, STEP_OF, fill } from '@/components/customer/coast';
 
 /**
  * The customer's link (Coastline): one headline that says where the request stands, a four-step
  * progress line, the one next step, then the provider, updates and history.
  * Data and actions are the existing ones (status, appointment confirm/change, chat, comparison).
  */
-
-// ── Status → the four steps a customer cares about ──────────────────────────
-// 0 Sent · 1 Prices · 2 Work · 3 Done. `done` = that step is finished too.
-const STEP_OF: Record<string, { at: number; done?: boolean }> = {
-  received: { at: 1 }, request_received: { at: 1 }, under_review: { at: 1 }, providers_contacted: { at: 1 },
-  responses_received: { at: 1 }, looking_for_more_providers: { at: 1 }, options_available: { at: 1 },
-  provider_selected: { at: 2 }, inspection_scheduled: { at: 2 }, inspection_completed: { at: 2 }, work_in_progress: { at: 2 },
-  completion_pending: { at: 3 }, completion_awaiting_confirmation: { at: 3 },
-  completed: { at: 3, done: true },
-};
-const STEP_KEYS = ['cs.track.sent', 'cs.track.prices', 'cs.track.work', 'cs.track.done'];
-
-const fill = (s: string, vars: Record<string, string | number>) => s.replace(/\{(\w+)\}/g, (m, k) => (k in vars ? String(vars[k]) : m));
-
-const CARD = 'rounded-[22px_22px_22px_6px] bg-white shadow-[0_1px_0_var(--hasi-line),0_6px_18px_rgba(6,43,79,0.07)]';
-const BTN_PRIMARY = 'inline-flex min-h-[52px] w-full items-center justify-center gap-2 rounded-[14px] bg-hasi-navy px-5 font-display text-base font-semibold text-white transition-[background-color] duration-150 hover:bg-hasi-deep-blue focus-visible:outline-[3px] focus-visible:outline-offset-2 focus-visible:outline-hasi-turquoise disabled:opacity-60';
-const BTN_QUIET = 'inline-flex min-h-11 items-center justify-center gap-2 rounded-[14px] bg-hasi-sand px-4 text-[15px] font-semibold text-hasi-navy transition-[background-color] duration-150 hover:bg-[#EDE5D6] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-hasi-turquoise disabled:opacity-60';
 
 /** Progress on the navy band: finished steps turquoise with a check, the current one ringed in yellow. */
 function ProgressTrack({ at, done, t }: { at: number; done: boolean; t: (k: string) => string }) {
