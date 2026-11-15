@@ -27,7 +27,7 @@ import type { Conversation } from '@/components/chat/types';
 const STEP_OF: Record<string, { at: number; done?: boolean }> = {
   received: { at: 1 }, request_received: { at: 1 }, under_review: { at: 1 }, providers_contacted: { at: 1 },
   responses_received: { at: 1 }, looking_for_more_providers: { at: 1 }, options_available: { at: 1 },
-  provider_selected: { at: 2 }, inspection_scheduled: { at: 2 }, work_in_progress: { at: 2 },
+  provider_selected: { at: 2 }, inspection_scheduled: { at: 2 }, inspection_completed: { at: 2 }, work_in_progress: { at: 2 },
   completion_pending: { at: 3 }, completion_awaiting_confirmation: { at: 3 },
   completed: { at: 3, done: true },
 };
@@ -125,7 +125,7 @@ function AppointmentCard({ token, appointment, lang, t }: { token: string; appoi
         </span>
         <div className="min-w-0">
           <p className={`text-[13px] font-bold uppercase tracking-[0.08em] ${isConfirmed ? 'text-hasi-aqua-ink' : 'text-hasi-amber-ink'}`}>{t(isConfirmed ? 'cs.visit.confirmed' : 'cs.visit.proposed')}</p>
-          <p className="font-display text-xl font-bold capitalize leading-tight text-hasi-navy first-letter:uppercase">{dateStr}</p>
+          <p className="font-display text-xl font-bold leading-tight text-hasi-navy first-letter:uppercase">{dateStr}</p>
           <p className="text-base tabular-nums text-[#3E546A]">{timeStr}</p>
           {appointment.notes && <p className="mt-1.5 text-sm text-[#3E546A]">{appointment.notes}</p>}
         </div>
@@ -270,12 +270,14 @@ export default function StatusPage() {
 
   // Next-step hint (existing wording per status)
   const hintKey = `status.hint.${statusCode}`;
-  const nextHint = t(hintKey) !== hintKey ? t(hintKey) : null;
+  const nextHint = has(hintKey) ? t(hintKey) : has(`cs.hint.${statusCode}`) ? t(`cs.hint.${statusCode}`) : null;
 
   const reviewing = extra.reviewingCount ?? 0;
   const options = extra.optionsCount ?? 0;
   const canCompare = !!status.comparisonAvailable && !!status.comparisonToken;
-  const mustChoose = canCompare && !provider;
+  // Choosing is the next step only before a provider is chosen (not on a reported problem, where
+  // the server sends the comparison link but no provider name).
+  const mustChoose = canCompare && !provider && ['options_available', 'looking_for_more_providers'].includes(statusCode);
   const mustConfirmDone = (statusCode === 'completion_pending' || statusCode === 'completion_awaiting_confirmation') && !!extra.confirmationToken;
   // A visit that waits for the customer's answer is the next step; the general hint would only repeat it.
   const visitIsNext = !!extra.appointment && ['provider_selected', 'inspection_scheduled'].includes(statusCode);
@@ -350,7 +352,7 @@ export default function StatusPage() {
             <section className={`${CARD} p-5`}>
               {!isCancelled && <p className="text-[13px] font-bold uppercase tracking-[0.08em] text-hasi-amber-ink">{t('cs.next')}</p>}
               <p className="mt-1 text-base text-hasi-navy">{nextHint ?? statusLabel}</p>
-              {reviewing > 0 && options === 0 && !canCompare && (
+              {open && !isIssue && reviewing > 0 && options === 0 && !canCompare && (
                 <p className="mt-2 flex items-center gap-2 text-[15px] text-hasi-aqua-ink">
                   <span className="h-2 w-2 shrink-0 rounded-full bg-hasi-turquoise" aria-hidden="true" />
                   {reviewing === 1 ? t('cs.reviewing1') : fill(t('cs.reviewingN'), { n: reviewing })}
@@ -363,12 +365,14 @@ export default function StatusPage() {
           {extra.appointment && <AppointmentCard token={token!} appointment={extra.appointment} lang={lang} t={t} />}
 
           {/* ── Provider and messages ── */}
-          {(provider || conversation) && (
+          {(provider || conversation || (canCompare && !mustChoose)) && (
             <section className={`${CARD} flex flex-wrap items-center gap-3 p-5`}>
-              <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-hasi-light-aqua text-hasi-aqua-ink"><UserRound className="h-5 w-5" aria-hidden="true" /></span>
+              <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-hasi-light-aqua text-hasi-aqua-ink">
+                {provider ? <UserRound className="h-5 w-5" aria-hidden="true" /> : <MessageCircle className="h-5 w-5" aria-hidden="true" />}
+              </span>
               <div className="min-w-0 flex-1">
-                <p className="text-sm text-[#3E546A]">{t('cs.provider')}</p>
-                <p className="font-display text-lg font-semibold leading-tight text-hasi-navy break-words">{provider || t('status.contactHasi')}</p>
+                <p className="text-sm text-[#3E546A]">{t(provider ? 'cs.provider' : 'cs.hasiChat')}</p>
+                <p className="font-display text-lg font-semibold leading-tight text-hasi-navy break-words">{provider || t('cs.hasiTeam')}</p>
                 {provider && !extra.appointment && statusCode === 'provider_selected' && <p className="mt-0.5 text-sm text-[#3E546A]">{t('status.providerContact')}</p>}
               </div>
               {conversation && (
@@ -377,9 +381,9 @@ export default function StatusPage() {
                   {unread > 0 && <span className="rounded-full bg-hasi-warm-yellow px-2 py-0.5 text-xs font-bold text-hasi-navy">{fill(t('cs.unread'), { n: unread })}</span>}
                 </button>
               )}
-              {(canCompare && provider) || (conversation && authToken) ? (
+              {(canCompare && !mustChoose) || (conversation && authToken) ? (
                 <p className="flex w-full flex-wrap gap-x-5 gap-y-1 border-t border-hasi-line pt-3 text-sm">
-                  {canCompare && provider && <Link href={`/comparison/${status.comparisonToken}`} className="inline-flex min-h-11 items-center font-semibold text-hasi-aqua-ink hover:underline">{t('cs.act.allPrices')}</Link>}
+                  {canCompare && !mustChoose && <Link href={`/comparison/${status.comparisonToken}`} className="inline-flex min-h-11 items-center font-semibold text-hasi-aqua-ink hover:underline">{t('cs.act.allPrices')}</Link>}
                   {conversation && authToken && <Link href={`/account/messages/${conversation.id}`} className="inline-flex min-h-11 items-center font-semibold text-hasi-aqua-ink hover:underline">{t('cs.inbox')}</Link>}
                 </p>
               ) : null}
