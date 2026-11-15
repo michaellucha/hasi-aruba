@@ -345,7 +345,7 @@ export const MESSAGES = {
   "dj.l_price": { en: "💰 Price: {price}", es: "💰 Precio: {price}", pap: "💰 Prijs: {price}" },
   "dj.s_invited": { en: "New Hasi Direct job for you. Can you do it?", es: "Nuevo trabajo de Hasi Direct para ti. Puedes hacerlo?", pap: "Trabou nobo di Hasi Direct pa bo. Bo por haci e?" },
   "dj.s_accepted": { en: "You accepted this job. Tap *Start job* when you begin.", es: "Aceptaste este trabajo. Toca *Empezar trabajo* cuando comiences.", pap: "Bo a acepta e trabou aki. Primi *Cuminsa trabou* ora bo cuminsa." },
-  "dj.s_in_progress": { en: "You are working on this job. When it is done, tap *Mark job done*.", es: "Estás trabajando en esto. Cuando termines, toca *Trabajo terminado*.", pap: "Bo ta trahando riba e trabou aki. Ora bo caba, primi *Trabou ta cla*." },
+  "dj.s_in_progress": { en: "You are working on this job. When it is done, tap *Mark job done*.", es: "Estás trabajando en esto. Cuando termines, toca *Trabajo terminado*.", pap: "Bo ta traha riba e trabou aki. Ora bo caba, primi *Trabou ta cla*." },
   "dj.s_changes": { en: "{org} asks for a change before approving:\n“{notes}”\n\nFix it and send it again.", es: "{org} pide un cambio antes de aprobar:\n“{notes}”\n\nCorrígelo y envíalo otra vez.", pap: "{org} ta pidi un cambio prome cu nan aproba:\n“{notes}”\n\nDrecha esaki y manda e atrobe." },
   "dj.s_rejected": { en: "The finished job was not approved:\n“{notes}”\n\nFix it and send it again.", es: "El trabajo terminado no fue aprobado:\n“{notes}”\n\nCorrígelo y envíalo otra vez.", pap: "E trabou no a wordo aproba:\n“{notes}”\n\nDrecha esaki y manda e atrobe." },
   "dj.s_review": { en: "Sent for review. Nothing to do right now.", es: "Enviado para revisión. No tienes que hacer nada ahora.", pap: "Nos a manda e pa revision. Awor bo no mester haci nada." },
@@ -465,12 +465,12 @@ export const MESSAGES = {
   "where.final_price": {
     en: "{ref}: {provider} has seen the job and is preparing the final price.",
     es: "{ref}: {provider} ya vio el trabajo y está preparando el precio final.",
-    pap: "{ref}: {provider} a mira e trabou caba y ta preparando e prijs final.",
+    pap: "{ref}: {provider} a mira e trabou caba y ta prepara e prijs final.",
   },
   "where.working": {
     en: "{ref}: {provider} is working on it. Write here if you need anything.",
     es: "{ref}: {provider} está trabajando en ello. Escribe aquí si necesitas algo.",
-    pap: "{ref}: {provider} ta trahando riba e trabou. Skirbi aki si bo mester algo.",
+    pap: "{ref}: {provider} ta traha riba e trabou. Skirbi aki si bo mester algo.",
   },
   "where.confirm": {
     en: "{ref}: {provider} says the job is done. Tap *Confirm* to tell us how it went.",
@@ -485,7 +485,7 @@ export const MESSAGES = {
   "where.issue": {
     en: "{ref}: the Hasi team is looking into the problem and will contact you here.",
     es: "{ref}: el equipo de Hasi está revisando el problema y te contactará por aquí.",
-    pap: "{ref}: e ekipo di Hasi ta mirando e problema y lo contacta bo aki.",
+    pap: "{ref}: e ekipo di Hasi ta mira e problema y lo contacta bo aki.",
   },
   "where.your_provider": {
     en: "your provider",
