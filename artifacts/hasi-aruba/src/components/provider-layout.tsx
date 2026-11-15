@@ -1,216 +1,169 @@
-import { ReactNode, useEffect, useState } from 'react';
+import { ReactNode } from 'react';
 import { Link, useLocation } from 'wouter';
 import { useI18n } from '@/contexts/i18n-context';
 import { useAuth } from '@/contexts/auth-context';
-import { Button } from '@/components/ui/button';
-import {
-  LayoutDashboard,
-  Mail,
-  FileText,
-  Briefcase,
-  FileSpreadsheet,
-  DollarSign,
-  Receipt,
-  Star,
-  User,
-  LogOut,
-  Menu,
-  X,
-  Handshake,
-  MessageSquare,
-  TrendingUp,
-} from 'lucide-react';
-import { useGetMyProviderProfile, useGetProviderDashboardOverview, getGetProviderDashboardOverviewQueryOptions } from '@workspace/api-client-react';
+import { Sun, Briefcase, MessageCircle, Wallet, CircleUser, LogOut, type LucideIcon } from 'lucide-react';
+import { useGetProviderDashboardOverview, getGetProviderDashboardOverviewQueryOptions } from '@workspace/api-client-react';
 import { PageHead } from '@/components/PageHead';
 import { NotificationBell } from '@/components/notification-bell';
 import { PushOnboardingBanner } from '@/components/push-onboarding-banner';
 import { usePushNotifications } from '@/hooks/use-push-notifications';
-import { Sheet, SheetContent, SheetTrigger } from '@/components/ui/sheet';
+import { useProviderWork } from '@/lib/provider-work';
 
 interface ProviderLayoutProps {
   children: ReactNode;
 }
 
+type TabId = 'today' | 'jobs' | 'chat' | 'money' | 'me';
+
+/** Which of the five tabs an (old or new) provider page belongs to. Every existing route stays reachable. */
+export function tabForPath(path: string): TabId {
+  if (path.startsWith('/provider/messages')) return 'chat';
+  if (['/provider/money', '/provider/earnings', '/provider/balance', '/provider/statements', '/provider/invoices', '/provider/direct/invoices'].some(p => path === p || path.startsWith(p + '/'))) return 'money';
+  if (['/provider/me', '/provider/profile', '/provider/reviews', '/provider/responses'].some(p => path === p || path.startsWith(p + '/'))) return 'me';
+  if (['/provider/jobs', '/provider/invites', '/provider/direct'].some(p => path === p || path.startsWith(p + '/'))) return 'jobs';
+  return 'today';
+}
+
+function Badge({ n, onDark }: { n?: number; onDark?: boolean }) {
+  if (!n) return null;
+  return (
+    <span className={[
+      'flex h-5 min-w-5 items-center justify-center rounded-full px-1 text-[11px] font-bold leading-none',
+      onDark ? 'bg-hasi-warm-yellow text-hasi-navy' : 'bg-hasi-warm-yellow text-hasi-navy ring-2 ring-white',
+    ].join(' ')}>
+      {n > 99 ? '99+' : n}
+    </span>
+  );
+}
+
 export function ProviderLayout({ children }: ProviderLayoutProps) {
   const [location] = useLocation();
   const { t } = useI18n();
-  const { logout, token } = useAuth();
-  const [mobileOpen, setMobileOpen] = useState(false);
-  const [directPendingCount, setDirectPendingCount] = useState(0);
+  const { logout } = useAuth();
 
   // Single shared push state — all bells and the banner stay in sync
   const push = usePushNotifications();
 
-  // Hasi Direct access flag — fetched silently; layout renders regardless
-  const { data: profile } = useGetMyProviderProfile();
-  const hasDirectApproved = !!(profile as any)?.hasDirectApproved;
+  // Jobs badge: the same "needs you" list the Today and Jobs pages show (Public invites, jobs
+  // waiting on the provider, Direct invitations). Shared query cache, so no extra requests.
+  const work = useProviderWork();
+  const newJobs = work.items.filter(i => i.needsMe).length;
 
-  // Direct invitations have their own source of truth and poll independently
-  // from marketplace invite counts. This keeps the badge useful on every
-  // provider page, including while a provider is working in another section.
-  useEffect(() => {
-    if (!hasDirectApproved || !token) {
-      setDirectPendingCount(0);
-      return;
-    }
-
-    let active = true;
-    const loadDirectSummary = async () => {
-      try {
-        const response = await fetch('/api/provider/direct/summary', {
-          headers: { Authorization: `Bearer ${token}` },
-        });
-        if (!response.ok) throw new Error('Unable to load Direct summary');
-        const summary = await response.json() as { pendingCount?: number };
-        if (active) setDirectPendingCount(Math.max(0, Number(summary.pendingCount ?? 0)));
-      } catch {
-        // A temporary summary failure must not hide the Direct destination.
-      }
-    };
-
-    void loadDirectSummary();
-    const interval = window.setInterval(loadDirectSummary, 30_000);
-    return () => {
-      active = false;
-      window.clearInterval(interval);
-    };
-  }, [hasDirectApproved, token]);
-
-  // Unread chat count — polled every 30 s so the badge stays fresh while the provider is active
+  // Unread chat — polled every 30 s so the badge stays fresh
   const { data: overview } = useGetProviderDashboardOverview({
     query: { ...getGetProviderDashboardOverviewQueryOptions(), refetchInterval: 30_000 },
   });
   const unreadChat = overview?.unreadChatMessages ?? 0;
 
-  const navigation = [
-    { name: t('provider.dashboard'), href: '/provider/dashboard', icon: LayoutDashboard },
-    ...(hasDirectApproved ? [
-      { name: t('provider.direct'), href: '/provider/direct', icon: Handshake, badge: directPendingCount > 0 ? directPendingCount : undefined },
-    ] : []),
-    { name: t('provider.invites'), href: '/provider/invites', icon: Mail },
-    { name: t('provider.responses'), href: '/provider/responses', icon: FileText },
-    { name: t('provider.jobs'), href: '/provider/jobs', icon: Briefcase },
-    { name: t('provider.messages'), href: '/provider/messages', icon: MessageSquare, badge: unreadChat > 0 ? unreadChat : undefined },
-    { name: t('provider.invoices'), href: '/provider/invoices', icon: FileSpreadsheet },
-    { name: t('provider.earnings'), href: '/provider/earnings', icon: TrendingUp },
-    { name: t('provider.balance'), href: '/provider/balance', icon: DollarSign },
-    { name: t('provider.statements'), href: '/provider/statements', icon: Receipt },
-    { name: t('provider.reviews'), href: '/provider/reviews', icon: Star },
-    { name: t('provider.profile'), href: '/provider/profile', icon: User },
-    ...(hasDirectApproved ? [
-      { name: t('provider.directInvoices'), href: '/provider/direct/invoices', icon: Receipt },
-    ] : []),
+  const tabs: { id: TabId; name: string; href: string; icon: LucideIcon; badge?: number }[] = [
+    { id: 'today', name: t('pw.tab.today'), href: '/provider/dashboard', icon: Sun },
+    { id: 'jobs', name: t('pw.tab.jobs'), href: '/provider/jobs', icon: Briefcase, badge: newJobs },
+    { id: 'chat', name: t('pw.tab.chat'), href: '/provider/messages', icon: MessageCircle, badge: unreadChat },
+    { id: 'money', name: t('pw.tab.money'), href: '/provider/money', icon: Wallet },
+    { id: 'me', name: t('pw.tab.me'), href: '/provider/me', icon: CircleUser },
   ];
-
-  const NavContent = ({ onNavigate }: { onNavigate?: () => void }) => (
-    <>
-      {/* Logo area */}
-      <div className="flex items-center gap-3 px-5 py-5 border-b border-sidebar-border">
-        <Link href="/" className="flex items-center gap-3 min-w-0 flex-1" onClick={onNavigate}>
-          <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-secondary text-white font-display font-bold text-lg shadow-sm">
-            H
-          </div>
-          <div className="min-w-0">
-            <div className="font-display text-base font-bold text-sidebar-foreground leading-tight">Hasi Aruba</div>
-            <div className="text-[11px] text-sidebar-foreground/50 font-medium tracking-wide uppercase leading-tight mt-0.5">
-              {t('provider.portalLabel')}
-            </div>
-          </div>
-        </Link>
-        <div className="shrink-0">
-          <NotificationBell recipientType="provider" push={push} />
-        </div>
-      </div>
-
-      {/* Navigation */}
-      <nav className="flex-1 overflow-y-auto px-3 py-4 space-y-0.5">
-        {navigation.map((item) => {
-          const Icon = item.icon;
-          const isActive = location === item.href || location.startsWith(item.href + '/');
-          return (
-            <Link key={item.href} href={item.href} onClick={onNavigate}>
-              <div
-                className={[
-                  'flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-medium transition-all cursor-pointer',
-                  isActive
-                    ? 'bg-sidebar-accent text-secondary shadow-sm'
-                    : 'text-sidebar-foreground/70 hover:bg-sidebar-accent/60 hover:text-sidebar-foreground',
-                ].join(' ')}
-              >
-                <Icon className={['h-4 w-4 shrink-0', isActive ? 'text-secondary' : ''].join(' ')} />
-                <span className="truncate">{item.name}</span>
-                <div className="ml-auto flex items-center shrink-0">
-                  {(item as any).badge ? (
-                    <span className="flex h-4 min-w-[1rem] items-center justify-center rounded-full bg-secondary text-[10px] font-bold text-secondary-foreground px-0.5">
-                      {(item as any).badge > 99 ? '99+' : (item as any).badge}
-                    </span>
-                  ) : isActive ? (
-                    <div className="h-1.5 w-1.5 rounded-full bg-secondary" />
-                  ) : null}
-                </div>
-              </div>
-            </Link>
-          );
-        })}
-      </nav>
-
-      {/* Logout */}
-      <div className="px-3 pb-4 border-t border-sidebar-border pt-3">
-        <button
-          onClick={() => { logout(); window.location.href = '/'; }}
-          className="w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-medium text-sidebar-foreground/60 hover:bg-sidebar-accent/60 hover:text-sidebar-foreground transition-all"
-        >
-          <LogOut className="h-4 w-4 shrink-0" />
-          <span>{t('nav.logout')}</span>
-        </button>
-      </div>
-    </>
-  );
+  const active = tabForPath(location);
+  const signOut = () => { logout(); window.location.href = '/'; };
 
   return (
-    <div className="min-h-screen bg-background">
+    <div className="min-h-screen bg-hasi-sand">
       <PageHead noIndex title="Provider Portal | Hasi Aruba" />
-      {/* Mobile Header */}
-      <div className="lg:hidden sticky top-0 z-40 flex h-14 items-center justify-between border-b bg-sidebar px-4 shadow-sm [padding-top:env(safe-area-inset-top)] [min-height:calc(3.5rem+env(safe-area-inset-top))]">
-        <div className="flex items-center gap-2.5">
-          <div className="flex h-7 w-7 items-center justify-center rounded-lg bg-secondary text-white font-display font-bold text-sm">
-            H
-          </div>
-          <div>
-            <span className="font-display text-sm font-bold text-sidebar-foreground">Hasi Aruba</span>
-            <span className="text-sidebar-foreground/50 text-xs ml-1.5 hidden sm:inline">
-              {t('provider.portalLabel')}
-            </span>
-          </div>
-        </div>
-        <div className="flex items-center gap-1.5">
+
+      {/* Phone: slim top bar */}
+      <header className="lg:hidden sticky top-0 z-40 flex items-center justify-between bg-hasi-navy px-4 text-white [padding-top:env(safe-area-inset-top)] [min-height:calc(3.5rem+env(safe-area-inset-top))]">
+        <Link href="/provider/dashboard" className="flex items-center gap-2.5 rounded-lg focus-visible:outline-2 focus-visible:outline-hasi-warm-yellow">
+          <span className="flex h-8 w-8 items-center justify-center rounded-[10px_10px_10px_3px] bg-hasi-turquoise font-display text-base font-bold">H</span>
+          <span className="font-display text-[15px] font-bold">Hasi <span className="font-medium text-white/60">Work</span></span>
+        </Link>
+        <div className="[&_button]:text-white [&_button:hover]:bg-white/10">
           <NotificationBell recipientType="provider" push={push} />
-          <Sheet open={mobileOpen} onOpenChange={setMobileOpen}>
-            <SheetTrigger asChild>
-              <Button variant="ghost" size="icon" className="text-sidebar-foreground hover:bg-sidebar-accent/60 h-8 w-8">
-                {mobileOpen ? <X className="h-5 w-5" /> : <Menu className="h-5 w-5" />}
-              </Button>
-            </SheetTrigger>
-            <SheetContent side="left" className="w-72 p-0 bg-sidebar border-sidebar-border">
-              <div className="flex h-full flex-col">
-                <NavContent onNavigate={() => setMobileOpen(false)} />
-              </div>
-            </SheetContent>
-          </Sheet>
         </div>
-      </div>
+      </header>
 
-      {/* Desktop Sidebar */}
-      <div className="hidden lg:fixed lg:inset-y-0 lg:flex lg:w-72 lg:flex-col bg-sidebar border-r border-sidebar-border shadow-sm">
-        <NavContent />
-      </div>
+      {/* Desktop: navy rail with the same five places */}
+      <aside className="hidden lg:fixed lg:inset-y-0 lg:flex lg:w-60 lg:flex-col bg-hasi-navy text-white">
+        <div className="flex items-center gap-3 px-5 pt-6 pb-5">
+          <Link href="/provider/dashboard" className="flex min-w-0 flex-1 items-center gap-3 rounded-lg focus-visible:outline-2 focus-visible:outline-hasi-warm-yellow">
+            <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-[12px_12px_12px_4px] bg-hasi-turquoise font-display text-lg font-bold">H</span>
+            <span className="min-w-0">
+              <span className="block font-display text-base font-bold leading-tight">Hasi Aruba</span>
+              <span className="block text-[11px] font-medium uppercase tracking-wide text-white/50">{t('provider.portalLabel')}</span>
+            </span>
+          </Link>
+          <div className="[&_button]:text-white [&_button:hover]:bg-white/10"><NotificationBell recipientType="provider" push={push} /></div>
+        </div>
+        <nav aria-label={t('pw.nav.label')} className="flex-1 space-y-1 px-3 py-2">
+          {tabs.map(tab => {
+            const on = tab.id === active;
+            const Icon = tab.icon;
+            return (
+              <Link
+                key={tab.id}
+                href={tab.href}
+                aria-current={on ? 'page' : undefined}
+                className={[
+                  'flex min-h-12 items-center gap-3 rounded-[14px] px-3.5 text-[15px] font-semibold transition-colors duration-150',
+                  'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-hasi-warm-yellow',
+                  on ? 'bg-white text-hasi-navy' : 'text-white/75 hover:bg-white/10 hover:text-white',
+                ].join(' ')}
+              >
+                <Icon className={`h-5 w-5 shrink-0 ${on ? 'text-hasi-turquoise' : ''}`} aria-hidden="true" />
+                <span className="flex-1">{tab.name}</span>
+                <Badge n={tab.badge} onDark />
+              </Link>
+            );
+          })}
+        </nav>
+        {/* Wave foot, echoing the Today band */}
+        <svg aria-hidden="true" className="h-10 w-full text-hasi-deep-blue/60" viewBox="0 0 240 40" preserveAspectRatio="none">
+          <path d="M0 40 L0 22 C40 6 90 4 130 18 C170 32 210 30 240 14 L240 40 Z" fill="currentColor" />
+        </svg>
+        <div className="bg-hasi-deep-blue/60 px-3 pb-5">
+          <button onClick={signOut} className="flex min-h-11 w-full items-center gap-3 rounded-[14px] px-3.5 text-sm font-medium text-white/70 transition-colors hover:bg-white/10 hover:text-white focus-visible:outline-2 focus-visible:outline-hasi-warm-yellow">
+            <LogOut className="h-4 w-4" aria-hidden="true" />{t('pw.logout')}
+          </button>
+        </div>
+      </aside>
 
-      {/* Main Content */}
-      <div className="lg:pl-72">
-        {/* Push onboarding banner — shown until subscribed or dismissed */}
+      <div className="lg:pl-60">
         <PushOnboardingBanner recipientType="provider" push={push} />
-        <main className="p-4 sm:p-6 lg:p-8 max-w-[1400px] [padding-bottom:max(2rem,env(safe-area-inset-bottom))]">{children}</main>
+        <main className="mx-auto max-w-6xl px-4 pt-4 sm:px-6 sm:pt-6 lg:px-10 lg:pt-8 pb-[calc(6rem+env(safe-area-inset-bottom))] lg:pb-12">
+          {children}
+        </main>
       </div>
+
+      {/* Phone: bottom tab bar */}
+      <nav
+        aria-label={t('pw.nav.label')}
+        className="lg:hidden fixed inset-x-0 bottom-0 z-40 border-t border-hasi-line bg-white/95 backdrop-blur [padding-bottom:env(safe-area-inset-bottom)]"
+      >
+        <ul className="mx-auto flex max-w-lg">
+          {tabs.map(tab => {
+            const on = tab.id === active;
+            const Icon = tab.icon;
+            return (
+              <li key={tab.id} className="flex-1">
+                <Link
+                  href={tab.href}
+                  aria-current={on ? 'page' : undefined}
+                  className={[
+                    'relative flex h-16 flex-col items-center justify-center gap-1 text-[12px] font-semibold transition-colors duration-150',
+                    'focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-hasi-turquoise',
+                    on ? 'text-hasi-navy' : 'text-muted-foreground',
+                  ].join(' ')}
+                >
+                  <span className={`relative flex h-8 w-12 items-center justify-center rounded-full transition-colors duration-150 ${on ? 'bg-hasi-light-aqua text-hasi-aqua-ink' : ''}`}>
+                    <Icon className="h-[22px] w-[22px]" aria-hidden="true" strokeWidth={on ? 2.4 : 2} />
+                    {!!tab.badge && <span className="absolute -right-0.5 -top-1"><Badge n={tab.badge} /></span>}
+                  </span>
+                  {tab.name}
+                </Link>
+              </li>
+            );
+          })}
+        </ul>
+      </nav>
     </div>
   );
 }

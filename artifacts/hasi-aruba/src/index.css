@@ -61,6 +61,19 @@
   --font-serif: var(--app-font-serif);
   --font-mono: var(--app-font-mono);
 
+  /* Hasi named palette as Tailwind colours (bg-hasi-sand, text-hasi-aqua-ink, …) */
+  --color-hasi-navy: var(--hasi-navy);
+  --color-hasi-deep-blue: var(--hasi-deep-blue);
+  --color-hasi-turquoise: var(--hasi-turquoise);
+  --color-hasi-light-aqua: var(--hasi-light-aqua);
+  --color-hasi-warm-yellow: var(--hasi-warm-yellow);
+  --color-hasi-sand: var(--hasi-sand);
+  --color-hasi-off-white: var(--hasi-off-white);
+  --color-hasi-aqua-ink: var(--hasi-aqua-ink);
+  --color-hasi-amber-ink: var(--hasi-amber-ink);
+  --color-hasi-amber-wash: var(--hasi-amber-wash);
+  --color-hasi-line: var(--hasi-line);
+
   --radius-sm: calc(var(--radius) - 4px);
   --radius-md: calc(var(--radius) - 2px);
   --radius-lg: var(--radius);
@@ -82,6 +95,11 @@
   --hasi-off-white:   #FCFBF8;
   --hasi-main-text:   #102A43;
   --hasi-muted-text:  #60758A;
+  /* Coastline (provider app): readable ink tones for small text on light washes */
+  --hasi-aqua-ink:    #08787A; /* turquoise text, 4.9:1 on white */
+  --hasi-amber-ink:   #8A5A00; /* yellow-family text, 5.9:1 on white */
+  --hasi-amber-wash:  #FFF1D1;
+  --hasi-line:        #E6E0D4; /* warm hairline on sand */
 }
 
 /* LIGHT MODE */

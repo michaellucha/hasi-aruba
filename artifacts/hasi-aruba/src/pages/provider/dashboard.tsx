@@ -1,472 +1,148 @@
-import React, { useState, useEffect } from 'react';
+import { useEffect, useState } from 'react';
+import { Link } from 'wouter';
 import { ProviderLayout } from '@/components/provider-layout';
 import { InstallBanner } from '@/components/install-banner';
+import { AgreementModal } from '@/components/provider/agreement-modal';
+import { BandPill, CoastBand, CoastEmpty, LinkList, LinkRow, SectionLabel, WorkCard, WorkCardSkeleton, useFmt } from '@/components/provider/coast';
 import { useGetProviderDashboardOverview, useGetMyProviderProfile } from '@workspace/api-client-react';
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
-import { Button } from '@/components/ui/button';
-import { Link } from 'wouter';
 import { useI18n } from '@/contexts/i18n-context';
 import { useAuth } from '@/contexts/auth-context';
-import { AGREEMENT_TEXT, AGREEMENT_VERSION } from '@/lib/agreement';
-import {
-  Mail,
-  TrendingUp,
-  Briefcase,
-  CheckCircle2,
-  Star,
-  DollarSign,
-  Calendar,
-  Inbox,
-  ChevronRight,
-  AlertCircle,
-  Clock,
-  User,
-} from 'lucide-react';
+import { useProviderWork } from '@/lib/provider-work';
+import { Inbox, Receipt, Star, UserRound, AlertCircle, RefreshCw } from 'lucide-react';
 
-// ─── Agreement gate modal ─────────────────────────────────────────────────────
-// Renders as a fixed overlay; cannot be dismissed — provider must accept before proceeding.
-
-function AgreementModal({
-  onAccept,
-  lang,
-  token,
-}: {
-  onAccept: () => void;
-  lang: 'en' | 'es';
-  token: string | null;
-}) {
-  const [accepting, setAccepting] = useState(false);
-  const [agreed, setAgreed] = useState(false);
-  const [acceptError, setAcceptError] = useState<string | null>(null);
-
-  const handleAccept = async () => {
-    if (!agreed) return;
-    setAccepting(true);
-    setAcceptError(null);
-    try {
-      const response = await fetch('/api/provider/accept-agreement', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          ...(token ? { Authorization: `Bearer ${token}` } : {}),
-        },
-        body: JSON.stringify({ language: lang }),
-      });
-      if (response.ok) {
-        onAccept();
-      } else {
-        setAcceptError(lang === 'es'
-          ? 'No se pudo registrar la aceptación. Inténtalo de nuevo.'
-          : 'Could not record your acceptance. Please try again.');
-      }
-    } catch {
-      setAcceptError(lang === 'es'
-        ? 'Error de red. Comprueba tu conexión e inténtalo de nuevo.'
-        : 'Network error. Check your connection and try again.');
-    } finally {
-      setAccepting(false);
-    }
-  };
-
-  const billingPoints = lang === 'es'
-    ? [
-        { icon: '💰', label: 'Tarifa de plataforma', value: '10% sobre la mano de obra de cada trabajo completado' },
-        { icon: '📅', label: 'Fecha de facturación', value: 'El día 27 de cada mes se emite el estado de cuenta' },
-        { icon: '🏦', label: 'Método de pago', value: 'Transferencia bancaria dentro del plazo indicado' },
-      ]
-    : [
-        { icon: '💰', label: 'Platform fee', value: '10% on the labour portion of each completed job' },
-        { icon: '📅', label: 'Billing date', value: 'Statement issued on the 27th of each calendar month' },
-        { icon: '🏦', label: 'Payment method', value: 'Bank transfer within the period stated on the invoice' },
-      ];
-
-  return (
-    <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4">
-      <div className="w-full max-w-lg bg-card border border-border rounded-2xl shadow-2xl flex flex-col max-h-[90vh]">
-        {/* Header */}
-        <div className="p-6 border-b border-border shrink-0">
-          <h2 className="font-display text-xl font-bold mb-1">
-            {lang === 'es' ? 'Acuerdo de Proveedor Actualizado' : 'Updated Provider Agreement'}
-          </h2>
-          <p className="text-sm text-muted-foreground">
-            {lang === 'es'
-              ? 'Hemos actualizado los términos para incluir información clara sobre tarifas y facturación. Debes aceptar antes de continuar.'
-              : 'We\'ve updated our terms to include clear fee and billing information. You must accept before continuing.'}
-          </p>
-        </div>
-
-        <div className="flex-1 overflow-y-auto">
-          {/* Fee summary banner */}
-          <div className="p-5 shrink-0">
-            <div className="rounded-xl bg-amber-50 border border-amber-200 p-4">
-              <p className="text-xs font-semibold text-amber-800 uppercase tracking-wide mb-3">
-                {lang === 'es' ? '📋 Resumen de tarifas y facturación' : '📋 Fee & Billing Summary'}
-              </p>
-              <div className="space-y-3">
-                {billingPoints.map(point => (
-                  <div key={point.label} className="flex items-start gap-3">
-                    <span className="text-base leading-none mt-0.5 shrink-0">{point.icon}</span>
-                    <div>
-                      <p className="text-xs font-semibold text-amber-900">{point.label}</p>
-                      <p className="text-xs text-amber-800 leading-relaxed">{point.value}</p>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </div>
-          </div>
-
-          {/* Full agreement text */}
-          <div className="px-5 pb-5">
-            <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wide mb-2">
-              {lang === 'es' ? 'Acuerdo completo' : 'Full agreement'}
-            </p>
-            <div className="border rounded-lg bg-muted/30 p-4 max-h-44 overflow-y-auto">
-              <pre className="text-xs text-muted-foreground whitespace-pre-wrap leading-relaxed font-sans">
-                {AGREEMENT_TEXT[lang]}
-              </pre>
-            </div>
-          </div>
-        </div>
-
-        {/* Footer */}
-        <div className="p-5 border-t border-border shrink-0 space-y-4">
-          <label className="flex items-start gap-3 cursor-pointer group rounded-lg p-3 hover:bg-muted/40 transition-colors border border-transparent hover:border-border/60">
-            <input
-              type="checkbox"
-              className="mt-0.5 shrink-0 h-4 w-4 rounded border border-input accent-primary"
-              checked={agreed}
-              onChange={e => setAgreed(e.target.checked)}
-            />
-            <span className="text-sm leading-relaxed font-medium">
-              {lang === 'es'
-                ? `He leído, entiendo y acepto el Acuerdo de Proveedor de Hasi Aruba (v${AGREEMENT_VERSION}), incluyendo las tarifas y condiciones de facturación.`
-                : `I have read, understand, and accept the Hasi Aruba Provider Agreement (v${AGREEMENT_VERSION}), including the fee and billing terms.`}
-            </span>
-          </label>
-          {acceptError && (
-            <p className="text-xs text-destructive">{acceptError}</p>
-          )}
-          <Button
-            onClick={handleAccept}
-            disabled={!agreed || accepting}
-            className="w-full h-11 text-sm font-semibold"
-          >
-            {accepting
-              ? (lang === 'es' ? 'Aceptando...' : 'Accepting...')
-              : (lang === 'es' ? 'Acepto y continúo' : 'I Agree & Continue')}
-          </Button>
-        </div>
-      </div>
-    </div>
-  );
-}
-
-// ─── Skeleton helpers ─────────────────────────────────────────────────────────
-
-function SkeletonCard() {
-  return (
-    <Card className="animate-pulse">
-      <CardContent className="p-5">
-        <div className="h-3 bg-muted rounded w-1/2 mb-3" />
-        <div className="h-7 bg-muted rounded w-3/4" />
-      </CardContent>
-    </Card>
-  );
-}
-
-// ─── Stat card ────────────────────────────────────────────────────────────────
-
-function StatCard({
-  label,
-  value,
-  icon: Icon,
-  accent,
-}: {
-  label: string;
-  value: string | number;
-  icon: React.ElementType;
-  accent?: string;
-}) {
-  return (
-    <Card>
-      <CardContent className="p-5">
-        <div className="flex items-start justify-between mb-3">
-          <p className="text-xs font-medium text-muted-foreground">{label}</p>
-          <div className={`h-8 w-8 rounded-lg flex items-center justify-center shrink-0 ${accent ?? 'bg-muted'}`}>
-            <Icon className="h-4 w-4" />
-          </div>
-        </div>
-        <div className="font-display text-2xl font-bold">{value}</div>
-      </CardContent>
-    </Card>
-  );
-}
-
-// ─── Profile completion ────────────────────────────────────────────────────────
-
-function ProfileCompletionBar({ profile }: { profile: { displayName?: string; bio?: string | null; whatsapp?: string | null; logoUrl?: string | null } }) {
-  const { t } = useI18n();
-  const checks = [
-    !!profile.displayName,
-    !!profile.bio,
-    !!profile.whatsapp,
-    !!profile.logoUrl,
-  ];
-  const completed = checks.filter(Boolean).length;
-  const pct = Math.round((completed / checks.length) * 100);
-
-  if (pct === 100) return null;
-
-  return (
-    <Card className="border-secondary/20 bg-[#EAF9F7]">
-      <CardContent className="p-5">
-        <div className="flex items-center justify-between mb-3">
-          <div className="flex items-center gap-2">
-            <div className="h-7 w-7 rounded-lg bg-secondary/20 flex items-center justify-center">
-              <User className="h-3.5 w-3.5 text-secondary" />
-            </div>
-            <p className="text-sm font-semibold text-secondary">{t('dashboard.profileCompletion')}</p>
-          </div>
-          <span className="text-sm font-bold text-secondary">{pct}%</span>
-        </div>
-        <div className="h-2 rounded-full bg-secondary/20 overflow-hidden mb-3">
-          <div
-            className="h-full rounded-full bg-secondary transition-all"
-            style={{ width: `${pct}%` }}
-          />
-        </div>
-        <p className="text-xs text-muted-foreground mb-3">{t('dashboard.profileCompletionHint')}</p>
-        <Link href="/provider/profile">
-          <Button size="sm" variant="outline" className="border-secondary/30 text-secondary hover:bg-secondary/10 h-8 text-xs">
-            {t('dashboard.completeProfile')} <ChevronRight className="h-3 w-3 ml-1" />
-          </Button>
-        </Link>
-      </CardContent>
-    </Card>
-  );
-}
-
-// ─── Important Actions ────────────────────────────────────────────────────────
-
-function ImportantActions({ newInvites }: { newInvites: number }) {
-  const { t } = useI18n();
-  if (newInvites === 0) return null;
-
-  return (
-    <Card className="border-secondary/30 bg-[#EAF9F7]">
-      <CardContent className="p-5">
-        <div className="flex items-start gap-3">
-          <div className="h-9 w-9 rounded-xl bg-secondary/20 flex items-center justify-center shrink-0 mt-0.5">
-            <AlertCircle className="h-4.5 w-4.5 text-secondary" />
-          </div>
-          <div className="flex-1 min-w-0">
-            <p className="font-semibold text-sm text-secondary mb-0.5">{t('dashboard.importantActions')}</p>
-            <p className="text-sm text-muted-foreground">
-              {newInvites === 1
-                ? t('dashboard.pendingInvite')
-                : t('dashboard.pendingInvites').replace('{count}', String(newInvites))}
-            </p>
-          </div>
-          <Link href="/provider/invites">
-            <Button size="sm" className="bg-secondary hover:bg-secondary/90 text-white shrink-0 h-8 text-xs gap-1">
-              {t('dashboard.viewInvites')} <ChevronRight className="h-3 w-3" />
-            </Button>
-          </Link>
-        </div>
-      </CardContent>
-    </Card>
-  );
-}
-
-// ─── Main page ────────────────────────────────────────────────────────────────
-
+/** Today: what needs the provider now, what is going, and a glance at money. */
 export default function ProviderDashboardPage() {
-  const { data: overview, isLoading } = useGetProviderDashboardOverview();
+  const { data: overview } = useGetProviderDashboardOverview();
   const { data: profile, isLoading: profileLoading } = useGetMyProviderProfile();
-  const { t, lang } = useI18n();
+  const { lang } = useI18n();
+  const { tf, t, awg, date } = useFmt();
   const { token } = useAuth();
+  const work = useProviderWork();
   const [agreementStatus, setAgreementStatus] = useState<{ accepted: boolean; needsUpdate: boolean } | null>(null);
 
   useEffect(() => {
     if (!token) return;
-    fetch('/api/provider/me/agreement-status', {
-      headers: { Authorization: `Bearer ${token}` },
-    })
+    fetch('/api/provider/me/agreement-status', { headers: { Authorization: `Bearer ${token}` } })
       .then(r => r.json())
       .then((data: { accepted: boolean; needsUpdate: boolean }) => setAgreementStatus(data))
       .catch(() => setAgreementStatus({ accepted: true, needsUpdate: false })); // fail-open: don't block on network error
   }, [token]);
 
-  const providerName = profile?.displayName ?? '';
+  const name = profile?.displayName?.split(' ')[0] ?? '';
+  const needs = work.items.filter(i => i.needsMe);
+  const going = work.items.filter(i => !i.needsMe && (i.stage === 'booked' || i.stage === 'doing'));
+  const unread = overview?.unreadChatMessages ?? 0;
 
-  const stats = overview
-    ? [
-        {
-          label: t('dashboard.stat.newInvites'),
-          value: overview.newInvites,
-          icon: Inbox,
-          accent: 'bg-secondary/15 text-secondary',
-        },
-        {
-          label: t('dashboard.stat.requestsReceived'),
-          value: overview.requestsReceived,
-          icon: Mail,
-          accent: 'bg-primary/10 text-primary',
-        },
-        {
-          label: t('dashboard.stat.responseRate'),
-          value: `${overview.responseRate.toFixed(0)}%`,
-          icon: TrendingUp,
-          accent: 'bg-primary/10 text-primary',
-        },
-        {
-          label: t('dashboard.stat.jobsSelected'),
-          value: overview.jobsSelected,
-          icon: Briefcase,
-          accent: 'bg-amber-100 text-amber-700',
-        },
-        {
-          label: t('dashboard.stat.completedJobs'),
-          value: overview.completedJobs,
-          icon: CheckCircle2,
-          accent: 'bg-green-100 text-green-700',
-        },
-        {
-          label: t('dashboard.stat.averageRating'),
-          value: overview.averageRating?.toFixed(1) ?? '—',
-          icon: Star,
-          accent: 'bg-amber-100 text-amber-700',
-        },
-        {
-          label: t('dashboard.stat.pendingBalance'),
-          value: `AWG ${overview.pendingBalanceAwg.toFixed(2)}`,
-          icon: DollarSign,
-          accent: 'bg-red-50 text-red-600',
-        },
-        {
-          label: t('dashboard.stat.nextStatement'),
-          value: overview.nextStatementDate ?? '—',
-          icon: Calendar,
-          accent: 'bg-muted text-muted-foreground',
-        },
-      ]
-    : [];
+  const title = work.isLoading
+    ? ' '
+    : needs.length === 1 ? t('pw.today.titleNeeds1')
+    : needs.length > 1 ? tf('pw.today.titleNeedsN', { n: needs.length })
+    : going.length === 1 ? t('pw.today.titleBusy1')
+    : going.length > 1 ? tf('pw.today.titleBusy', { n: going.length })
+    : t('pw.today.titleQuiet');
+
+  const profileChecks = profile ? [!!profile.displayName, !!profile.bio, !!profile.whatsapp, !!profile.logoUrl] : [];
+  const profilePct = profileChecks.length ? Math.round((profileChecks.filter(Boolean).length / profileChecks.length) * 100) : 100;
 
   return (
     <ProviderLayout>
-      <>
-        {/* Agreement gate — blocks access until provider accepts the current version */}
-        {agreementStatus?.needsUpdate && (
-          <AgreementModal
-            onAccept={() => setAgreementStatus({ accepted: true, needsUpdate: false })}
-            lang={lang as 'en' | 'es'}
-            token={token}
-          />
-        )}
-        <div className="space-y-6">
-        {/* PWA install prompt */}
-        <InstallBanner variant="provider" />
-        {/* Welcome banner */}
-        <div>
-          {(isLoading || profileLoading) ? (
-            <div className="animate-pulse">
-              <div className="h-8 bg-muted rounded w-64 mb-2" />
-              <div className="h-4 bg-muted rounded w-48" />
+      {agreementStatus?.needsUpdate && (
+        <AgreementModal
+          onAccept={() => { setAgreementStatus({ accepted: true, needsUpdate: false }); work.refetch(); }}
+          lang={lang as 'en' | 'es'}
+          token={token}
+        />
+      )}
+
+      <CoastBand eyebrow={name ? tf('pw.today.hello', { name }) : t('pw.today.helloNoName')} title={title}>
+        {!work.isLoading && needs.length > 0 && <BandPill href="/provider/jobs"><b className="text-hasi-warm-yellow">{needs.length}</b>{t('pw.today.pillNew')}</BandPill>}
+        {!work.isLoading && going.length > 0 && <BandPill href="/provider/jobs?show=booked"><b className="text-hasi-warm-yellow">{going.length}</b>{t('pw.today.pillGoing')}</BandPill>}
+        {unread > 0 && <BandPill href="/provider/messages"><b className="text-hasi-warm-yellow">{unread}</b>{t('pw.today.pillUnread')}</BandPill>}
+      </CoastBand>
+
+      <div className="relative -mt-6 grid gap-6 lg:grid-cols-[minmax(0,1fr)_320px] lg:items-start">
+        <div className="min-w-0">
+          {work.agreementNeeded && !agreementStatus?.needsUpdate && (
+            <p className="mb-4 flex items-start gap-2 rounded-2xl bg-hasi-amber-wash px-4 py-3 text-sm text-hasi-amber-ink">
+              <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />{t('pw.jobs.agreement')}
+            </p>
+          )}
+          {work.isError && (
+            <div role="alert" className="mb-4 flex flex-wrap items-center gap-3 rounded-2xl bg-white px-4 py-3 text-sm shadow-[0_1px_0_var(--hasi-line)]">
+              <AlertCircle className="h-4 w-4 shrink-0 text-red-700" aria-hidden="true" />
+              <span className="flex-1">{t('pw.jobs.loadError')}</span>
+              <button onClick={work.refetch} className="inline-flex min-h-11 items-center gap-1.5 rounded-xl px-3 font-semibold text-hasi-navy hover:bg-hasi-sand focus-visible:outline-2 focus-visible:outline-hasi-turquoise">
+                <RefreshCw className="h-4 w-4" aria-hidden="true" />{t('pw.jobs.retry')}
+              </button>
             </div>
+          )}
+
+          {work.isLoading ? (
+            <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-1 xl:grid-cols-2"><WorkCardSkeleton /><WorkCardSkeleton /></div>
+          ) : needs.length === 0 && going.length === 0 ? (
+            <CoastEmpty icon={Inbox} title={t('pw.today.quietTitle')} body={t('pw.today.quietBody')}
+              action={<Link href="/provider/jobs" className="inline-flex min-h-11 items-center rounded-[14px] bg-hasi-navy px-5 font-display font-semibold text-white hover:bg-hasi-deep-blue focus-visible:outline-[3px] focus-visible:outline-offset-2 focus-visible:outline-hasi-turquoise">{t('pw.today.seeAll')}</Link>} />
           ) : (
             <>
-              <h1 className="font-display text-2xl sm:text-3xl font-bold mb-1">
-                {providerName
-                  ? t('dashboard.welcomeName').replace('{name}', providerName)
-                  : t('dashboard.welcome')}
-              </h1>
-              <p className="text-muted-foreground text-sm">{t('dashboard.subtitle')}</p>
+              {needs.length > 0 && (
+                <section aria-labelledby="needs-h">
+                  <h2 id="needs-h" className="sr-only">{t('pw.today.needsYou')}</h2>
+                  <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-1 xl:grid-cols-2">
+                    {needs.slice(0, 6).map(item => <WorkCard key={item.key} item={item} />)}
+                  </div>
+                </section>
+              )}
+              {going.length > 0 && (
+                <section aria-labelledby="going-h">
+                  <SectionLabel count={going.length}><span id="going-h">{t('pw.today.going')}</span></SectionLabel>
+                  <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-1 xl:grid-cols-2">
+                    {going.slice(0, 4).map(item => <WorkCard key={item.key} item={item} />)}
+                  </div>
+                </section>
+              )}
+              {(needs.length > 6 || going.length > 4) && (
+                <Link href="/provider/jobs" className="mt-5 inline-flex min-h-11 items-center font-semibold text-hasi-aqua-ink underline-offset-4 hover:underline">{t('pw.today.seeAll')} →</Link>
+              )}
             </>
           )}
+
+          <div className="mt-6"><InstallBanner variant="provider" /></div>
         </div>
 
-        {/* Important actions */}
-        {!isLoading && overview && overview.newInvites > 0 && (
-          <ImportantActions newInvites={overview.newInvites} />
-        )}
+        <aside className="space-y-4 lg:pt-0">
+          <LinkList>
+            <LinkRow
+              href="/provider/money"
+              icon={Receipt}
+              title={t('pw.today.owe')}
+              hint={overview?.nextStatementDate ? tf('pw.today.nextBill', { date: date(overview.nextStatementDate) }) : undefined}
+              value={overview ? awg(overview.pendingBalanceAwg) : undefined}
+            />
+            <LinkRow
+              href="/provider/reviews"
+              icon={Star}
+              title={t('pw.today.rating')}
+              hint={overview?.averageRating == null ? t('pw.today.noRating') : undefined}
+              value={overview?.averageRating != null ? `${overview.averageRating.toFixed(1)} ★` : undefined}
+            />
+          </LinkList>
 
-        {/* Profile completion */}
-        {!profileLoading && profile && (
-          <ProfileCompletionBar profile={profile} />
-        )}
-
-        {/* Quick stats */}
-        <div>
-          <h2 className="text-sm font-semibold text-muted-foreground mb-3 uppercase tracking-wide">{t('dashboard.quickStats')}</h2>
-          {isLoading ? (
-            <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-3">
-              {Array.from({ length: 8 }).map((_, i) => <SkeletonCard key={i} />)}
-            </div>
-          ) : (
-            <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-3">
-              {stats.map((stat) => (
-                <StatCard
-                  key={stat.label}
-                  label={stat.label}
-                  value={stat.value}
-                  icon={stat.icon}
-                  accent={stat.accent}
-                />
-              ))}
+          {!profileLoading && profile && profilePct < 100 && (
+            <div className="rounded-[22px_22px_22px_6px] bg-hasi-light-aqua p-5">
+              <div className="flex items-center gap-3">
+                <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-white text-hasi-aqua-ink"><UserRound className="h-5 w-5" aria-hidden="true" /></span>
+                <p className="flex-1 font-display font-semibold text-hasi-navy">{t('pw.today.profileTitle')}</p>
+                <span className="font-display font-bold text-hasi-aqua-ink">{profilePct}%</span>
+              </div>
+              <div className="mt-3 h-2 overflow-hidden rounded-full bg-white" role="progressbar" aria-valuenow={profilePct} aria-valuemin={0} aria-valuemax={100} aria-label={t('pw.today.profileTitle')}>
+                <div className="h-full rounded-full bg-hasi-turquoise" style={{ width: `${profilePct}%` }} />
+              </div>
+              <p className="mt-3 text-sm text-hasi-navy/80">{t('pw.today.profileBody')}</p>
+              <Link href="/provider/profile" className="mt-3 inline-flex min-h-11 items-center rounded-[14px] bg-white px-4 font-semibold text-hasi-navy hover:bg-hasi-off-white focus-visible:outline-2 focus-visible:outline-hasi-turquoise">{t('pw.today.profileCta')}</Link>
             </div>
           )}
-        </div>
-
-        {/* Quick links */}
-        {!isLoading && (
-          <div className="grid sm:grid-cols-3 gap-3">
-            <Link href="/provider/invites">
-              <Card className="cursor-pointer hover:border-secondary/40 hover:shadow-sm transition-all group">
-                <CardContent className="p-4 flex items-center gap-3">
-                  <div className="h-9 w-9 rounded-xl bg-secondary/10 flex items-center justify-center shrink-0 group-hover:bg-secondary/20 transition-colors">
-                    <Mail className="h-4 w-4 text-secondary" />
-                  </div>
-                  <div className="min-w-0 flex-1">
-                    <p className="text-sm font-semibold">{t('provider.invites')}</p>
-                    <p className="text-xs text-muted-foreground">{t('dashboard.link.invites')}</p>
-                  </div>
-                  <ChevronRight className="h-4 w-4 text-muted-foreground shrink-0" />
-                </CardContent>
-              </Card>
-            </Link>
-            <Link href="/provider/jobs">
-              <Card className="cursor-pointer hover:border-secondary/40 hover:shadow-sm transition-all group">
-                <CardContent className="p-4 flex items-center gap-3">
-                  <div className="h-9 w-9 rounded-xl bg-primary/10 flex items-center justify-center shrink-0 group-hover:bg-primary/15 transition-colors">
-                    <Briefcase className="h-4 w-4 text-primary" />
-                  </div>
-                  <div className="min-w-0 flex-1">
-                    <p className="text-sm font-semibold">{t('provider.jobs')}</p>
-                    <p className="text-xs text-muted-foreground">{t('dashboard.link.jobs')}</p>
-                  </div>
-                  <ChevronRight className="h-4 w-4 text-muted-foreground shrink-0" />
-                </CardContent>
-              </Card>
-            </Link>
-            <Link href="/provider/balance">
-              <Card className="cursor-pointer hover:border-secondary/40 hover:shadow-sm transition-all group">
-                <CardContent className="p-4 flex items-center gap-3">
-                  <div className="h-9 w-9 rounded-xl bg-green-50 flex items-center justify-center shrink-0 group-hover:bg-green-100 transition-colors">
-                    <DollarSign className="h-4 w-4 text-green-600" />
-                  </div>
-                  <div className="min-w-0 flex-1">
-                    <p className="text-sm font-semibold">{t('provider.balance')}</p>
-                    <p className="text-xs text-muted-foreground">{t('dashboard.link.balance')}</p>
-                  </div>
-                  <ChevronRight className="h-4 w-4 text-muted-foreground shrink-0" />
-                </CardContent>
-              </Card>
-            </Link>
-          </div>
-        )}
-        </div>
-      </>
+        </aside>
+      </div>
     </ProviderLayout>
   );
 }

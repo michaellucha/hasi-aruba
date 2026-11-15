@@ -1,309 +1,126 @@
-import React from 'react';
-import { useLocation } from 'wouter';
+import { useState } from 'react';
+import { Link, useLocation, useSearch } from 'wouter';
 import { ProviderLayout } from '@/components/provider-layout';
-import { useListMyJobs, useMarkInspectionComplete } from '@workspace/api-client-react';
-import { Card, CardContent } from '@/components/ui/card';
-import { Button } from '@/components/ui/button';
-import { EmptyState } from '@/components/empty-state';
-import { useI18n } from '@/contexts/i18n-context';
-import {
-  Briefcase, MapPin, DollarSign, Clock, CheckCircle2, AlertTriangle,
-  X, Search, FileText, Calendar, ChevronRight, Edit2, Eye, Loader2,
-} from 'lucide-react';
-import { format, formatDistanceToNow } from 'date-fns';
+import { CoastEmpty, PageTitle, SectionLabel, WorkCard, WorkCardSkeleton, useFmt } from '@/components/provider/coast';
+import { useProviderWork, type WorkItem } from '@/lib/provider-work';
+import { Briefcase, Plus, AlertCircle, RefreshCw } from 'lucide-react';
 
-// ─── Types ────────────────────────────────────────────────────────────────────
+type Filter = 'needs' | 'booked' | 'doing' | 'done' | 'all';
+const FILTERS: Filter[] = ['needs', 'booked', 'doing', 'done', 'all'];
 
-interface EnrichedJob {
-  id: string;
-  jobNumber: string;
-  status: string;
-  categoryName?: string | null;
-  areaName?: string | null;
-  requestNumber?: string | null;
-  finalPrice?: number | null;
-  scheduledDate?: string | null;
-  inspectionCompletedAt?: string | null;
-  createdAt?: string;
-  updatedAt?: string;
-  inviteToken?: string | null;
-  finalQuoteStatus?: string | null;
-  finalQuoteTotalClientPrice?: number | null;
-  finalQuoteEditable?: boolean;
-}
+const EMPTY: Record<Filter, string> = {
+  needs: 'pw.jobs.emptyNeeds', booked: 'pw.jobs.emptyBooked', doing: 'pw.jobs.emptyDoing', done: 'pw.jobs.emptyDone', all: 'pw.jobs.emptyAll',
+};
 
-// ─── Display-status derivation ────────────────────────────────────────────────
-
-function derivedStatus(job: EnrichedJob): string {
-  if (job.status === 'inspection_completed') {
-    return job.finalQuoteStatus ? 'final_quote_available' : 'final_quote_pending';
+function matches(item: WorkItem, f: Filter): boolean {
+  if (item.stage === 'closed') return false;
+  switch (f) {
+    case 'needs': return item.needsMe || (item.stage === 'new');
+    case 'booked': return item.stage === 'booked' && !item.needsMe;
+    case 'doing': return item.stage === 'doing' && !item.needsMe;
+    case 'done': return item.stage === 'done';
+    default: return true;
   }
-  return job.status;
 }
 
-// ─── Status config ────────────────────────────────────────────────────────────
-
-interface StatusConfig {
-  label: string;
-  badgeClass: string;
-  icon: React.ElementType;
-}
-
-function useStatusConfig(t: (k: string) => string): Record<string, StatusConfig> {
-  return {
-    selected:               { label: t('jobs.status.selected'),              badgeClass: 'bg-[#EAF9F7] text-secondary border-secondary/30',           icon: Briefcase },
-    scheduled:              { label: t('jobs.status.scheduled'),             badgeClass: 'bg-blue-50 text-blue-700 border-blue-200',                   icon: Calendar },
-    in_progress:            { label: t('jobs.status.inProgress'),            badgeClass: 'bg-secondary/15 text-secondary border-secondary/30',         icon: Briefcase },
-    awaiting_confirmation:  { label: t('jobs.status.awaitingConfirmation'),  badgeClass: 'bg-amber-50 text-amber-700 border-amber-200',                icon: Clock },
-    completion_pending:     { label: t('jobs.status.awaitingConfirmation'),  badgeClass: 'bg-amber-50 text-amber-700 border-amber-200',                icon: Clock },
-    completed:              { label: t('jobs.status.completed'),             badgeClass: 'bg-green-50 text-green-700 border-green-200',                icon: CheckCircle2 },
-    issue:                  { label: t('jobs.status.issue'),                 badgeClass: 'bg-red-50 text-red-700 border-red-200',                      icon: AlertTriangle },
-    issue_reported:         { label: t('jobs.status.issue'),                 badgeClass: 'bg-red-50 text-red-700 border-red-200',                      icon: AlertTriangle },
-    cancelled:              { label: t('jobs.status.cancelled'),             badgeClass: 'bg-muted text-muted-foreground/70 border-border',            icon: X },
-    inspection_scheduled:   { label: t('jobs.status.inspectionScheduled'),   badgeClass: 'bg-amber-50 text-amber-700 border-amber-200',                icon: Search },
-    inspection_in_progress: { label: t('jobs.status.inspectionInProgress'),  badgeClass: 'bg-orange-50 text-orange-700 border-orange-200',             icon: Search },
-    inspection_completed:   { label: t('jobs.status.inspectionCompleted'),   badgeClass: 'bg-blue-50 text-blue-700 border-blue-200',                   icon: CheckCircle2 },
-    final_quote_pending:    { label: t('jobs.status.finalQuotePending'),     badgeClass: 'bg-violet-50 text-violet-700 border-violet-200',             icon: FileText },
-    final_quote_available:  { label: t('jobs.status.finalQuoteAvailable'),   badgeClass: 'bg-green-50 text-green-700 border-green-200',                icon: FileText },
-    provider_declined_by_customer: { label: t('jobs.status.providerDeclined'), badgeClass: 'bg-muted text-muted-foreground/70 border-border',          icon: X },
-  };
-}
-
-// Pipeline grouping by display-status
-const PIPELINE_SEGMENTS: { key: string; statusKeys: string[] }[] = [
-  { key: 'inspection', statusKeys: ['inspection_scheduled', 'inspection_in_progress', 'final_quote_pending', 'final_quote_available'] },
-  { key: 'active',     statusKeys: ['selected', 'scheduled', 'in_progress'] },
-  { key: 'awaiting',   statusKeys: ['awaiting_confirmation', 'completion_pending'] },
-  { key: 'completed',  statusKeys: ['completed'] },
-  { key: 'issue',      statusKeys: ['issue', 'issue_reported'] },
-  { key: 'cancelled',  statusKeys: ['cancelled', 'provider_declined_by_customer'] },
-];
-
-// ─── Job card ─────────────────────────────────────────────────────────────────
-
-function JobCard({
-  job,
-  statusConfig,
-}: {
-  job: EnrichedJob;
-  statusConfig: Record<string, StatusConfig>;
-}) {
-  const [, navigate] = useLocation();
-  const { t } = useI18n();
-  const markComplete = useMarkInspectionComplete();
-
-  const ds = derivedStatus(job);
-  const config = statusConfig[ds] ?? { label: ds, badgeClass: 'bg-muted text-muted-foreground border-border', icon: Briefcase };
-  const Icon = config.icon;
-
-  // Relevant date
-  const relevantDate = React.useMemo(() => {
-    if (job.inspectionCompletedAt) {
-      return `Inspection: ${format(new Date(job.inspectionCompletedAt), 'MMM d')}`;
-    }
-    if (job.scheduledDate) return format(new Date(job.scheduledDate), 'MMM d, yyyy');
-    return null;
-  }, [job.inspectionCompletedAt, job.scheduledDate]);
-
-  // Quote/payment status label
-  const quoteLabel = React.useMemo(() => {
-    if (!job.finalQuoteStatus) return null;
-    if (job.finalQuoteStatus === 'selected' && job.finalQuoteTotalClientPrice != null) {
-      return `AWG ${job.finalQuoteTotalClientPrice.toFixed(2)} · Accepted`;
-    }
-    if (job.finalQuoteStatus === 'not_selected') return 'Quote declined';
-    if (job.finalQuoteTotalClientPrice != null) {
-      return `AWG ${job.finalQuoteTotalClientPrice.toFixed(2)} quoted`;
-    }
-    return null;
-  }, [job.finalQuoteStatus, job.finalQuoteTotalClientPrice]);
-
-  // Last update
-  const lastUpdated = React.useMemo(() => {
-    const ts = job.updatedAt ?? job.createdAt;
-    if (!ts) return null;
-    try { return formatDistanceToNow(new Date(ts), { addSuffix: true }); } catch { return null; }
-  }, [job.updatedAt, job.createdAt]);
-
-  // Action handler
-  const handleAction = (e: React.MouseEvent) => {
-    e.stopPropagation();
-    if (ds === 'final_quote_pending' && job.inviteToken) {
-      navigate(`/provider/invites/${job.inviteToken}?jobId=${job.id}`);
-    } else if (ds === 'final_quote_available' && job.inviteToken) {
-      const mode = job.finalQuoteEditable ? 'edit' : 'view';
-      navigate(`/provider/invites/${job.inviteToken}?mode=${mode}&jobId=${job.id}`);
-    } else if (ds === 'inspection_in_progress') {
-      markComplete.mutate({ id: job.id }, { onSuccess: () => navigate(`/provider/jobs/${job.id}`) });
-    } else {
-      navigate(`/provider/jobs/${job.id}`);
-    }
-  };
-
-  const actionLabel = (() => {
-    switch (ds) {
-      case 'final_quote_pending':    return t('jobs.action.submitFinalQuote');
-      case 'final_quote_available':  return job.finalQuoteEditable ? t('jobs.action.editFinalQuote') : t('jobs.action.viewFinalQuote');
-      case 'inspection_in_progress': return t('jobs.detail.markComplete');
-      case 'completion_pending':
-      case 'awaiting_confirmation':  return t('jobs.action.awaitingConfirmation');
-      case 'completed':              return t('jobs.action.viewCompletedJob');
-      default:                       return t('jobs.action.openJob');
-    }
-  })();
-
-  const isPassive = ds === 'completion_pending' || ds === 'awaiting_confirmation';
-  const isPrimary = ds === 'final_quote_pending' || ds === 'final_quote_available';
-
-  return (
-    <Card className="hover:border-secondary/30 hover:shadow-sm transition-all">
-      <CardContent className="p-4">
-        <div className="flex items-start gap-3">
-          {/* Status icon */}
-          <div className={`h-9 w-9 rounded-xl flex items-center justify-center shrink-0 mt-0.5 ${config.badgeClass}`}>
-            <Icon className="h-4 w-4" />
-          </div>
-
-          {/* Main content */}
-          <div className="flex-1 min-w-0 space-y-1.5">
-            {/* Request number + status badge */}
-            <div className="flex items-center gap-2 flex-wrap">
-              {job.requestNumber && (
-                <span className="font-mono text-xs text-muted-foreground">{job.requestNumber}</span>
-              )}
-              <span className={`text-[10px] font-semibold px-1.5 py-0.5 rounded-full border ${config.badgeClass}`}>
-                {config.label}
-              </span>
-            </div>
-
-            {/* Job title (category name) */}
-            {job.categoryName && (
-              <p className="text-sm font-medium leading-tight">{job.categoryName}</p>
-            )}
-
-            {/* Details row */}
-            <div className="flex items-center flex-wrap gap-x-3 gap-y-0.5 text-xs text-muted-foreground">
-              {job.areaName && (
-                <span className="flex items-center gap-1">
-                  <MapPin className="h-3 w-3" />{job.areaName}
-                </span>
-              )}
-              {relevantDate && (
-                <span className="flex items-center gap-1">
-                  <Clock className="h-3 w-3" />{relevantDate}
-                </span>
-              )}
-              {job.finalPrice != null && (
-                <span className="flex items-center gap-1 font-medium text-foreground">
-                  <DollarSign className="h-3 w-3" />AWG {job.finalPrice.toFixed(2)}
-                </span>
-              )}
-              {quoteLabel && (
-                <span className="flex items-center gap-1 text-secondary">
-                  <FileText className="h-3 w-3" />{quoteLabel}
-                </span>
-              )}
-            </div>
-
-            {/* Last update */}
-            {lastUpdated && (
-              <p className="text-[10px] text-muted-foreground/60">{lastUpdated}</p>
-            )}
-          </div>
-
-          {/* Action */}
-          <div className="shrink-0 self-center ml-1">
-            {isPassive ? (
-              <ChevronRight
-                className="h-4 w-4 text-muted-foreground cursor-pointer hover:text-foreground transition-colors"
-                onClick={() => navigate(`/provider/jobs/${job.id}`)}
-              />
-            ) : (
-              <Button
-                size="sm"
-                variant={isPrimary ? 'default' : 'outline'}
-                className="text-xs h-8 px-2.5 gap-1 whitespace-nowrap"
-                onClick={handleAction}
-                disabled={ds === 'inspection_in_progress' && markComplete.isPending}
-              >
-                {ds === 'inspection_in_progress' && markComplete.isPending
-                  ? <Loader2 className="h-3 w-3 animate-spin" />
-                  : ds === 'final_quote_available' && !job.finalQuoteEditable
-                    ? <Eye className="h-3 w-3" />
-                    : ds === 'final_quote_available' && job.finalQuoteEditable
-                      ? <Edit2 className="h-3 w-3" />
-                      : null
-                }
-                {actionLabel}
-              </Button>
-            )}
-          </div>
-        </div>
-      </CardContent>
-    </Card>
-  );
-}
-
-// ─── Page ─────────────────────────────────────────────────────────────────────
-
+/** Jobs: Hasi Public invites and jobs and Hasi Direct jobs in one list, each tagged with its source. */
 export default function ProviderJobsPage() {
-  const { data: rawJobs, isLoading } = useListMyJobs();
-  const { t } = useI18n();
-  const statusConfig = useStatusConfig(t);
-  const jobs = rawJobs as unknown as EnrichedJob[] | undefined;
+  const { t, tf } = useFmt();
+  const work = useProviderWork();
+  const search = useSearch();
+  const [, navigate] = useLocation();
+  const asked = new URLSearchParams(search).get('show') as Filter | null;
+  const filter: Filter = asked && FILTERS.includes(asked) ? asked : 'needs';
+  const [showClosed, setShowClosed] = useState(false);
+
+  const counts = Object.fromEntries(FILTERS.map(f => [f, work.items.filter(i => matches(i, f)).length])) as Record<Filter, number>;
+  const shown = work.items.filter(i => matches(i, filter));
+  const closed = work.items.filter(i => i.stage === 'closed');
+
+  const setFilter = (f: Filter) => navigate(f === 'needs' ? '/provider/jobs' : `/provider/jobs?show=${f}`, { replace: true });
 
   return (
     <ProviderLayout>
-      <div className="space-y-6">
-        <div>
-          <h1 className="font-display text-2xl sm:text-3xl font-bold">{t('provider.jobs')}</h1>
-          <p className="text-sm text-muted-foreground mt-1">{t('jobs.subtitle')}</p>
-        </div>
+      <PageTitle
+        title={t('pw.jobs.title')}
+        subtitle={t('pw.jobs.subtitle')}
+        action={work.hasDirect ? (
+          <Link href="/provider/direct/create" className="inline-flex min-h-11 items-center gap-1.5 rounded-[14px] bg-white px-4 text-sm font-semibold text-hasi-navy shadow-[0_1px_0_var(--hasi-line)] hover:bg-hasi-off-white focus-visible:outline-2 focus-visible:outline-hasi-turquoise">
+            <Plus className="h-4 w-4" aria-hidden="true" /><span className="hidden sm:inline">{t('pw.jobs.newDirect')}</span><span className="sm:hidden">Direct</span>
+          </Link>
+        ) : undefined}
+      />
 
-        {isLoading ? (
-          <div className="space-y-3">
-            {[0, 1, 2].map(i => (
-              <Card key={i} className="animate-pulse">
-                <CardContent className="p-4">
-                  <div className="flex gap-3">
-                    <div className="h-9 w-9 rounded-xl bg-muted shrink-0" />
-                    <div className="flex-1 space-y-2">
-                      <div className="h-3 bg-muted rounded w-24" />
-                      <div className="h-3 bg-muted rounded w-1/2" />
-                      <div className="h-3 bg-muted rounded w-1/3" />
-                    </div>
-                  </div>
-                </CardContent>
-              </Card>
-            ))}
-          </div>
-        ) : jobs && jobs.length > 0 ? (
-          <div className="space-y-8">
-            {PIPELINE_SEGMENTS.map(seg => {
-              const segJobs = jobs.filter(j => seg.statusKeys.includes(derivedStatus(j)));
-              if (segJobs.length === 0) return null;
-              return (
-                <div key={seg.key}>
-                  <h2 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground mb-3">
-                    {t(`jobs.pipeline.${seg.key}`)} · {segJobs.length}
-                  </h2>
-                  <div className="space-y-2">
-                    {segJobs.map(job => (
-                      <JobCard key={job.id} job={job} statusConfig={statusConfig} />
-                    ))}
-                  </div>
-                </div>
-              );
-            })}
-          </div>
+      {/* Filter chips: a radio group so screen readers hear one choice */}
+      <div role="radiogroup" aria-label={t('pw.jobs.filterLabel')} className="-mx-4 mb-5 flex gap-2 overflow-x-auto px-4 pb-1 sm:mx-0 sm:px-0 [scrollbar-width:none]">
+        {FILTERS.map(f => {
+          const on = f === filter;
+          return (
+            <button
+              key={f}
+              role="radio"
+              aria-checked={on}
+              onClick={() => setFilter(f)}
+              className={[
+                'inline-flex min-h-11 shrink-0 items-center gap-2 rounded-full border px-4 text-[15px] font-semibold transition-colors duration-150',
+                'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-hasi-turquoise',
+                on ? 'border-hasi-navy bg-hasi-navy text-white' : 'border-hasi-line bg-white text-[#3E546A] hover:border-[#CFC6B5]',
+              ].join(' ')}
+            >
+              {t(`pw.jobs.filter.${f}`)}
+              {!work.isLoading && counts[f] > 0 && (
+                <span className={`rounded-full px-1.5 text-[12px] ${on ? 'bg-white/20' : f === 'needs' ? 'bg-hasi-warm-yellow text-hasi-navy' : 'bg-hasi-sand'}`}>{counts[f]}</span>
+              )}
+            </button>
+          );
+        })}
+      </div>
+
+      {work.agreementNeeded && (
+        <p className="mb-4 flex items-start gap-2 rounded-2xl bg-hasi-amber-wash px-4 py-3 text-sm text-hasi-amber-ink">
+          <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+          <span>{t('pw.jobs.agreement')} <Link href="/provider/dashboard" className="font-semibold underline">{t('pw.tab.today')}</Link></span>
+        </p>
+      )}
+      {work.isError && (
+        <div role="alert" className="mb-4 flex flex-wrap items-center gap-3 rounded-2xl bg-white px-4 py-3 text-sm shadow-[0_1px_0_var(--hasi-line)]">
+          <AlertCircle className="h-4 w-4 shrink-0 text-red-700" aria-hidden="true" />
+          <span className="flex-1">{t('pw.jobs.loadError')}</span>
+          <button onClick={work.refetch} className="inline-flex min-h-11 items-center gap-1.5 rounded-xl px-3 font-semibold text-hasi-navy hover:bg-hasi-sand focus-visible:outline-2 focus-visible:outline-hasi-turquoise">
+            <RefreshCw className="h-4 w-4" aria-hidden="true" />{t('pw.jobs.retry')}
+          </button>
+        </div>
+      )}
+
+      <div aria-live="polite" aria-busy={work.isLoading}>
+        {work.isLoading ? (
+          <div className="grid gap-4 md:grid-cols-2"><WorkCardSkeleton /><WorkCardSkeleton /><WorkCardSkeleton /></div>
+        ) : shown.length === 0 ? (
+          <CoastEmpty icon={Briefcase} title={t(EMPTY[filter])} body={t('pw.jobs.emptyBody')} />
         ) : (
-          <EmptyState
-            icon={Briefcase}
-            title={t('jobs.empty')}
-            description={t('jobs.emptyDesc')}
-          />
+          <div className="grid gap-4 md:grid-cols-2">
+            {shown.map(item => <WorkCard key={item.key} item={item} />)}
+          </div>
         )}
       </div>
+
+      {!work.isLoading && closed.length > 0 && (filter === 'all' || filter === 'done') && (
+        <section className="mt-2">
+          <SectionLabel count={closed.length}>{t('pw.jobs.closed')}</SectionLabel>
+          {showClosed ? (
+            <>
+              <div className="grid gap-3 md:grid-cols-2">
+                {closed.map(item => <WorkCard key={item.key} item={item} showTrack={false} />)}
+              </div>
+              <button onClick={() => setShowClosed(false)} className="mt-3 min-h-11 font-semibold text-hasi-aqua-ink hover:underline">{t('pw.jobs.hideClosed')}</button>
+            </>
+          ) : (
+            <button onClick={() => setShowClosed(true)} className="min-h-11 rounded-[14px] bg-white px-4 font-semibold text-hasi-navy shadow-[0_1px_0_var(--hasi-line)] hover:bg-hasi-off-white focus-visible:outline-2 focus-visible:outline-hasi-turquoise">
+              {tf('pw.jobs.showClosed', { n: closed.length })}
+            </button>
+          )}
+        </section>
+      )}
     </ProviderLayout>
   );
 }
