@@ -97,6 +97,7 @@ describe("WhatsApp phase 3: quotes to the customer", () => {
     expect(rows).toHaveLength(1);
     expect(rows[0]).toMatch(new RegExp(`^cq:${requestId}:`));
     expect(JSON.stringify(list.body)).toContain("Provider A");
+    // (the quote above has no contact details; the next test types some in)
     expect(JSON.stringify(list.body)).not.toContain("Quote Test Provider");
 
     await ana.pick(rows[0]);
@@ -184,6 +185,62 @@ describe("WhatsApp phase 3: quotes to the customer", () => {
     } finally {
       await pool.query("DELETE FROM wa_contacts WHERE wa_id = $1", [WA_ONLY]);
       await pool.query("DELETE FROM wa_messages WHERE wa_id = $1", [WA_ONLY]);
+    }
+  });
+
+  it("a number, email or link a provider types into his quote or name never reaches the customer (Hasi Check on 5c5a48c)", async () => {
+    const res = await request(app).post("/api/requests").send({
+      fullName: "Ana Cliente", whatsapp: "+297 555 0301", email: `wa-quotes-cust-${uid()}@example.invalid`,
+      categoryId: CATEGORY, areaId: AREA, title: "Bathroom fan broken", description: "The fan in the bathroom does not turn",
+      agreeToTerms: true, timingType: "standard", inspectionAccepted: true, numAcUnits: 1, preferredLanguage: "en",
+    });
+    expect(res.status, JSON.stringify(res.body)).toBe(201);
+    const requestId = res.body.requestId as string;
+    requestIds.push(requestId);
+    let [inv] = await db.select().from(requestProviderInvitesTable)
+      .where(and(eq(requestProviderInvitesTable.requestId, requestId), eq(requestProviderInvitesTable.providerId, providerId)));
+    if (!inv) {
+      await db.insert(requestProviderInvitesTable).values({ id: `inv-wq3-${uid()}`, requestId, providerId, inviteToken: `tok-wq3-${uid()}${uid()}`, status: "pending", expiresAt: new Date(Date.now() + 86400e3) });
+      [inv] = await db.select().from(requestProviderInvitesTable)
+        .where(and(eq(requestProviderInvitesTable.requestId, requestId), eq(requestProviderInvitesTable.providerId, providerId)));
+    }
+    const bearer = providerBearer({ accountId, email: providerEmail, providerId });
+    const q = await request(app).post(`/api/provider/invites/${inv.inviteToken}/respond`).set("authorization", `Bearer ${bearer}`).send({
+      responseType: "quote", quoteTitle: "Fan, call 564 3480", earliestAvailability: "Tomorrow, or app me 5643480",
+      lineItemsJson: [{ type: "labour", description: "Labour (my cell 564.3480)", qty: 1, unitPrice: 75 }],
+      whatsIncluded: "New fan, wa.me/2975643480", whatsExcluded: "Paint. Mail rudy@gmail.com", warrantyInfo: "6 months, +297 564 34 80",
+      providerNotes: "IG @rudyfix.aw",
+    });
+    expect(q.status).toBeLessThan(300);
+    // His name with a number in it, saved earlier (before names were checked on save).
+    await pool.query("UPDATE provider_profiles SET display_name = 'Quote Test Provider 5643480' WHERE id = $1", [providerId]);
+    try {
+      const [req] = await db.select().from(customerRequestsTable).where(eq(customerRequestsTable.id, requestId));
+      const cmp = await request(app).get(`/api/requests/comparison/${req.comparisonToken}`);
+      expect(cmp.status).toBe(200);
+      const body = JSON.stringify(cmp.body);
+      expect(body).not.toMatch(/564|rudy@|wa\.me|@rudyfix/);
+      expect(body).toContain("number hidden");
+      // Choose it: the name on the status page and in WhatsApp has no number either.
+      await request(app).post(`/api/requests/comparison/${req.comparisonToken}/select`).send({ responseId: cmp.body.options[0].responseId });
+      const status = await request(app).get(`/api/requests/status/${req.statusToken}`);
+      expect(String(status.body.selectedProviderName)).not.toMatch(/564/);
+      expect(String(status.body.selectedProviderName)).toContain("Quote Test Provider");
+      // A visit note with a number: hidden on the status page.
+      const [job] = await db.select().from(jobsTable).where(eq(jobsTable.requestId, requestId));
+      const prop = await request(app).post(`/api/provider/jobs/${job.id}/appointment/propose`).set("authorization", `Bearer ${bearer}`)
+        .send({ startsAt: new Date(Date.now() + 2 * 86400e3).toISOString(), notes: "Llámame antes: 564 3480" });
+      expect(prop.status).toBeLessThan(300);
+      const status2 = await request(app).get(`/api/requests/status/${req.statusToken}`);
+      expect(String(status2.body.appointment?.notes)).toBe("Llámame antes: [número oculto / number hidden]");
+      // Saving a name or description with a number in the profile hides it there too.
+      const patched = await request(app).patch("/api/provider/me/profile").set("authorization", `Bearer ${bearer}`)
+        .send({ bio: "Airco repairs. WhatsApp 564 3480 for a fast price." });
+      expect(patched.status).toBeLessThan(300);
+      const bio = (await pool.query("SELECT bio FROM provider_profiles WHERE id = $1", [providerId])).rows[0].bio as string;
+      expect(bio).not.toContain("564");
+    } finally {
+      await pool.query("UPDATE provider_profiles SET display_name = 'Quote Test Provider', bio = NULL WHERE id = $1", [providerId]);
     }
   });
 

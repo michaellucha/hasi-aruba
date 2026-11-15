@@ -16,6 +16,7 @@ import { saveState, type BotState, type Contact } from "./contacts";
 import { dbName, siteLang, t, type Lang } from "./messages";
 import { money, parseAwg, publicUrl } from "./util";
 import { masked } from "../../customerPrivacy";
+import { whenLabel } from "./localize";
 
 type Ctx = { contact: Contact; lang: Lang; text: string; rid: string };
 
@@ -137,7 +138,7 @@ async function quoteSummary(c: Contact, inv: InviteView, d: Record<string, unkno
   const labour = Number(d["labour"] ?? 0), materials = Number(d["materials"] ?? 0);
   await sendButtons(c.waId, t(c.language, "prov.quote_summary", {
     requestNumber: inv.requestNumber, labour: money(labour), materials: money(materials), total: money(labour + materials),
-    when: String(d["when"] ?? ""), note: d["note"] ? `“${String(d["note"]).slice(0, 300)}”` : "",
+    when: whenLabel(c.language, String(d["when"] ?? "")), note: d["note"] ? `“${String(d["note"]).slice(0, 300)}”` : "",
   }), [
     { id: "pq:send", title: t(c.language, "prov.btn_send_quote") },
     { id: "pq:change", title: t(c.language, "prov.btn_change") },
@@ -207,7 +208,11 @@ export async function handleProvider(ctx: Ctx): Promise<boolean> {
     }
     if (step === "when") {
       const key = WHEN[rid];
-      const when = key ? t(lang, key) : (!rid && text.length >= 2 ? text.slice(0, 80) : "");
+      // "Today" and "Tomorrow" are saved with their date, in one form ("Tomorrow, Mon 16 Nov"), so the
+      // customer reads the right day later and in their own language (localize.ts whenLabel).
+      const dated = (label: string, offset: number) => `${label}, ${new Date(Date.now() + offset * 86400e3).toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short", timeZone: "America/Aruba" })}`;
+      const when = rid === "when:today" ? dated("Today", 0) : rid === "when:tomorrow" ? dated("Tomorrow", 1) : key ? t("en", key)
+        : (!rid && text.length >= 2 ? text.slice(0, 80) : "");
       if (!when) { await sendButtons(c.waId, t(lang, "prov.ask_when"), Object.entries(WHEN).map(([id, k]) => ({ id, title: t(lang, k) }))); return true; }
       d["when"] = when;
       await setFlow(c, "quote", "note", d);

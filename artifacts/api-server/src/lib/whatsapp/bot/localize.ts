@@ -17,7 +17,7 @@ export function providerLabel(lang: Lang, name: string): string {
 
 const MONTHS: Record<string, number> = {
   jan: 0, ene: 0, feb: 1, mar: 2, apr: 3, abr: 3, may: 4, mei: 4, jun: 5, jul: 6, aug: 7, ago: 7, sep: 8, sept: 8, set: 8,
-  oct: 9, okt: 9, nov: 10, dec: 11, dic: 11, des: 11,
+  oct: 9, okt: 9, nov: 10, dec: 11, dic: 11, des: 11, maa: 2, mrt: 2,
 };
 const TODAY = ["today", "hoy", "awe"];
 const TOMORROW = ["tomorrow", "manana", "manan"];
@@ -36,8 +36,8 @@ export function whenLabel(lang: Lang, text: string | null | undefined, now = new
   if (TODAY.includes(s)) return t(lang, "prov.when_today");
   if (TOMORROW.includes(s)) return t(lang, "prov.when_tomorrow");
   if (WEEK.includes(s)) return t(lang, "prov.when_week");
-  const m = /^(?:today|tomorrow|hoy|manana|awe|manan) (?:[a-z]{2,5} )?(\d{1,2}) ([a-z]{3,4})$/.exec(s);
-  const month = m ? MONTHS[m[2]] : undefined;
+  const m = /^(?:today|tomorrow|hoy|manana|awe|manan) (?:[a-z]{2,11} )?(\d{1,2}) ([a-z]{3,9})$/.exec(s);
+  const month = m ? (MONTHS[m[2]] ?? MONTHS[m[2].slice(0, 3)]) : undefined;
   if (!m || month === undefined) return raw;
   const year = Number(dayOf(now).slice(0, 4));
   let d = new Date(Date.UTC(year, month, Number(m[1]), 16)); // noon in Aruba

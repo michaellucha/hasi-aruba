@@ -1,4 +1,4 @@
-import { masked, providerFacingName } from "../lib/customerPrivacy";
+import { masked, providerFacingName, publicName } from "../lib/customerPrivacy";
 import { Router } from "express";
 import { isInternalCall } from "../lib/whatsapp/internalApi";
 import { emailOrWhatsapp } from "../lib/customerContact";
@@ -409,7 +409,7 @@ router.get("/status/:token", async (req, res) => {
     const [job] = await db.select().from(jobsTable).where(eq(jobsTable.requestId, request.id)).limit(1);
     if (job) {
       const [prov] = await db.select({ displayName: providerProfilesTable.displayName }).from(providerProfilesTable).where(eq(providerProfilesTable.id, job.providerId)).limit(1);
-      selectedProviderName = prov?.displayName ?? null;
+      selectedProviderName = prov?.displayName ? publicName(prov.displayName) : null;
       if (job.proposedAppointmentAt) {
         // actionable = customer can still confirm / request-change (job is in an eligible active state)
         const actionable = APPT_ELIGIBLE_STATUSES.has(job.status);
@@ -418,7 +418,7 @@ router.get("/status/:token", async (req, res) => {
           windowEndAt: job.appointmentWindowEndAt?.toISOString() ?? null,
           confirmedAt: job.appointmentConfirmedAt?.toISOString() ?? null,
           changeRequestedAt: job.appointmentChangeRequestedAt?.toISOString() ?? null,
-          notes: job.appointmentNotes ?? null,
+          notes: masked(job.appointmentNotes ?? null),
           jobId: job.id,
           actionable,
         };
@@ -697,7 +697,7 @@ router.get("/comparison/:token", async (req, res) => {
       const [provider] = await db.select().from(providerProfilesTable).where(eq(providerProfilesTable.id, resp.providerId)).limit(1);
       const revealIdentity = !!selectedProviderId && resp.providerId === selectedProviderId;
       const anonymousLabel = `Provider ${String.fromCharCode(65 + index)}`;
-      const displayName = revealIdentity ? (provider?.displayName ?? "Provider") : anonymousLabel;
+      const displayName = revealIdentity ? publicName(provider?.displayName) : anonymousLabel;
       const displayLogoUrl: string | null = revealIdentity ? (provider?.logoUrl ?? null) : null;
       const [ratingRow] = await db.select({ avg: avg(reviewsTable.overallRating), cnt: count(reviewsTable.id) })
         .from(reviewsTable).innerJoin(jobsTable, eq(jobsTable.id, reviewsTable.jobId)).where(eq(jobsTable.providerId, resp.providerId));
@@ -736,7 +736,7 @@ router.get("/comparison/:token", async (req, res) => {
     let selectedProvider: { providerName: string } | null = null;
     if (selectedProviderId) {
       const [selProv] = await db.select({ displayName: providerProfilesTable.displayName }).from(providerProfilesTable).where(eq(providerProfilesTable.id, selectedProviderId)).limit(1);
-      if (selProv) selectedProvider = { providerName: selProv.displayName ?? "Provider" };
+      if (selProv) selectedProvider = { providerName: publicName(selProv.displayName) };
     }
 
     return res.json({
@@ -790,6 +790,9 @@ router.get("/comparison/:token", async (req, res) => {
     if (resp.lineItemsJson) {
       try { lineItems = JSON.parse(resp.lineItemsJson as string); } catch { /* ignore */ }
     }
+    // What the provider wrote reaches the customer without phone numbers or emails (customerPrivacy).
+    lineItems = lineItems.map((li) => (li && typeof li === "object" && typeof (li as { description?: unknown }).description === "string"
+      ? { ...(li as object), description: masked((li as { description: string }).description) } : li));
     return {
       responseId: resp.id,
       providerId: resp.providerId,
@@ -808,25 +811,25 @@ router.get("/comparison/:token", async (req, res) => {
       reviewCount: Number(ratingRow?.cnt ?? 0),
       completedJobs: Number(jobRow?.cnt ?? 0),
       responseType: resp.responseType,
-      quoteTitle: resp.quoteTitle,
+      quoteTitle: masked(resp.quoteTitle),
       lineItems,
       totalClientPrice: resp.totalClientPrice,
       inspectionType: resp.inspectionType,
       inspectionFee: resp.inspectionFee,
-      inspectionNotes: resp.clarificationMessage,  // providers use clarificationMessage for inspection notes
-      clarificationMessage: resp.clarificationMessage,
-      whatsIncluded: resp.whatsIncluded,
-      whatsExcluded: resp.whatsExcluded,
-      warrantyInfo: resp.warrantyInfo,
-      earliestAvailability: resp.earliestAvailability,
-      estimatedDuration: resp.estimatedDuration,
-      paymentTerms: resp.paymentTerms,
+      inspectionNotes: masked(resp.clarificationMessage),  // providers use clarificationMessage for inspection notes
+      clarificationMessage: masked(resp.clarificationMessage),
+      whatsIncluded: masked(resp.whatsIncluded),
+      whatsExcluded: masked(resp.whatsExcluded),
+      warrantyInfo: masked(resp.warrantyInfo),
+      earliestAvailability: masked(resp.earliestAvailability),
+      estimatedDuration: masked(resp.estimatedDuration),
+      paymentTerms: masked(resp.paymentTerms),
       depositRequired: resp.depositRequired,
       quoteExpiresAt: resp.quoteExpiresAt,
-      providerNotes: resp.providerNotes,
+      providerNotes: masked(resp.providerNotes),
       estimateMinAwg: resp.estimateMinAwg,
       estimateMaxAwg: resp.estimateMaxAwg,
-      estimateNote: resp.estimateNote,
+      estimateNote: masked(resp.estimateNote),
       estimateInspectionNeeded: resp.estimateInspectionNeeded,
       waitingForOfficialQuote: resp.responseType === "interested",
     };

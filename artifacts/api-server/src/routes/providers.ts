@@ -1,3 +1,4 @@
+import { masked, publicName } from "../lib/customerPrivacy";
 import { Router } from "express";
 import { Readable } from "stream";
 import { db, providerProfilesTable, providerServicesTable, providerAreasTable, reviewsTable, serviceCategoriesTable, arubaAreasTable, providerWorkPhotosTable, providerAgreementsTable, providerInvoiceTemplatesTable } from "@workspace/db";
@@ -51,8 +52,8 @@ async function getProviderPublic(providerId: string) {
   return {
     id: profile.id,
     profileSlug: profile.profileSlug ?? null,
-    displayName: profile.displayName,
-    bio: profile.bio,
+    displayName: publicName(profile.displayName),
+    bio: masked(profile.bio),
     logoUrl: profile.logoUrl,
     invoiceLogoUrl: getPublicInvoiceLogoUrl(profile, invoiceTemplates[0]?.logoUrl),
     isCompany: profile.isCompany,
@@ -389,7 +390,7 @@ router.post("/apply", async (req, res) => {
   await db.insert(providerProfilesTable).values({
     id: profileId,
     accountId,
-    displayName: resolvedCompanyName,
+    displayName: masked(resolvedCompanyName),
     companyName: resolvedCompanyName,
     legalFirstName: resolvedLegalFirstName,
     legalLastName: resolvedLegalLastName,

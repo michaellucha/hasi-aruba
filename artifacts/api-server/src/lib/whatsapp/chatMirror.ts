@@ -129,7 +129,10 @@ export async function tellContactHidden(waId: string, conversationId: string): P
   if (!row) return;
   const last = Number(row.state?.data?.["hiddenNoteAt"] ?? 0);
   if (Date.now() - last < 10 * 60_000) return;
-  await pool.query("UPDATE wa_contacts SET state = jsonb_set(jsonb_set(coalesce(state, '{}'::jsonb), '{data}', coalesce(state->'data', '{}'::jsonb)), '{data,hiddenNoteAt}', to_jsonb($2::bigint)) WHERE wa_id = $1", [waId, Date.now()]);
+  await pool.query(
+    `UPDATE wa_contacts SET state = jsonb_set(coalesce(state, '{}'::jsonb), '{data}',
+       (CASE jsonb_typeof(state->'data') WHEN 'object' THEN state->'data' ELSE '{}'::jsonb END) || jsonb_build_object('hiddenNoteAt', $2::bigint))
+     WHERE wa_id = $1`, [waId, Date.now()]);
   await sendText(waId, t(asLang(row.language), "chat.masked"), { conversationId });
 }
 

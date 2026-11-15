@@ -5,6 +5,7 @@
  *             POST /api/requests/confirm/:token  (confirmed + amount paid, or an issue)
  * Times are Aruba time (UTC−4, no daylight saving).
  */
+import { masked, publicName } from "../../customerPrivacy";
 import { db, jobsTable, customerRequestsTable, serviceCategoriesTable, arubaAreasTable, providerProfilesTable } from "@workspace/db";
 import { eq } from "drizzle-orm";
 import { sendButtons, sendDocument, sendList, sendText, uploadMedia } from "../cloudApi";
@@ -47,7 +48,7 @@ async function loadJob(jobId: string, lang: Lang): Promise<JobView | null> {
   const [area] = await db.select().from(arubaAreasTable).where(eq(arubaAreasTable.id, req.areaId)).limit(1);
   const [p] = await db.select({ name: providerProfilesTable.displayName }).from(providerProfilesTable).where(eq(providerProfilesTable.id, job.providerId)).limit(1);
   return {
-    job, req, provider: p?.name ?? "Provider",
+    job, req, provider: publicName(p?.name),
     category: dbName(lang, cat?.name, cat?.nameEs), area: dbName(lang, area?.name, area?.nameEs),
   };
 }
@@ -269,7 +270,7 @@ async function sendJobSummary(c: Contact, v: JobView, amount: number): Promise<v
     // The PDF has English and Spanish labels only: Papiamento gets the English PDF.
     providerName: v.provider, amountPaidAwg: amount, lang: siteLang(c.language),
     completedOn: fmtDate(siteLang(c.language), job?.completedAt ?? new Date(), { timeZone: TZ, day: "numeric", month: "long", year: "numeric" }),
-    warrantyInfo: job?.warrantyInfo ?? null, completionNotes: job?.completionNotes ?? null,
+    warrantyInfo: masked(job?.warrantyInfo ?? null), completionNotes: masked(job?.completionNotes ?? null),
   });
   const filename = `Hasi-${v.req.requestNumber}-summary.pdf`;
   const mediaId = await uploadMedia(pdf, "application/pdf", filename);

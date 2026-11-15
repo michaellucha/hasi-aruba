@@ -518,6 +518,16 @@ describe("What a provider sees of a customer", () => {
     expect(hide("wa.me/2975643480")).toBe(N_);
     for (const ok of ["AWG 1,250.00 for the pump", "AWG 12500 total", "150 200 250", "Mañana 14:00 - 16:00", "2026-11-16", "16-11-2026", "16 11 2026",
       "HA-1021", "Paradera 123-A", "3 airco's of 12000 BTU", "model 24000 btu, 2 units, 110 volt", "Step 4 of 4", ""]) expect(hide(ok), ok).toBe(ok);
+    // Hasi Check on 5c5a48c: ways round the first rule, now hidden.
+    for (const [input, out] of [
+      ["Mi número es 564 34 80", `Mi número es ${N_}`], ["56 43 480", N_], ["o 564.3480", `o ${N_}`], ["564/3480", N_],
+      ["+297.564.3480", N_], ["５６４３４８０", N_], ["maria@gmail", E_], ["maria @ gmail.com", E_], ["maria(at)gmail.com", E_],
+      ["escribe a maria at gmail dot com", `escribe a ${E_}`], ["instagram @mariela.aw", E_], ["sigueme @mariela.aw", `sigueme ${E_}`],
+      ["t.me/rudyfix", N_], ["llámame 297 5643480", `llámame ${N_}`],
+    ] as const) expect(hide(input), input).toBe(out);
+    // ...and things that are not phone numbers stay (Hasi Check's list of wrong hides).
+    for (const ok of ["1400-1600", "2026 2027", "9000-12000 BTU", "pedido 12345678", "model WD-12345678", "AWG 1250000", "1.250.000",
+      "9.30-11.00", "1/11/2026", "Fl. 2.500.000", "nos vemos a las 10:30", "maria at home tomorrow"]) expect(hide(ok), ok).toBe(ok);
     expect(maskContact("no numbers here").hidden).toBe(false);
     expect(maskContact("5643480").hidden).toBe(true);
     expect(maskContact(null)).toEqual({ text: "", hidden: false });
@@ -542,6 +552,10 @@ describe("WhatsApp wording helpers", () => {
     expect(providerLabel("en", "Provider A")).toBe("Provider A");
     expect(providerLabel("es", "Alpha Repairs")).toBe("Alpha Repairs"); // a real name stays
     const sun = new Date("2026-11-15T14:00:00-04:00"); // Sunday 15 Nov in Aruba
+    // Papiamento dates (Hasi Check on 87858cb): long weekday names and "maa" for March.
+    expect(whenLabel("es", "Mañan, dialuna 16 nov", sun)).toMatch(/^Mañana, lun,? 16 nov/);
+    expect(whenLabel("en", "Mañan, diaranson 18 maa", new Date("2026-03-17T10:00:00-04:00"))).toBe("Tomorrow, Wed, Mar 18");
+    expect(whenLabel("es", "Awe, diasabra 21 november", new Date("2026-11-21T10:00:00-04:00"))).toMatch(/^Hoy, sáb,? 21 nov/);
     // Saved by the provider app in English, read in Spanish the same day: tomorrow, with its date.
     expect(whenLabel("es", "Tomorrow, Mon 16 Nov", sun)).toMatch(/^Mañana, lun,? 16 nov/);
     expect(whenLabel("en", "Mañana, lun, 16 nov", sun)).toBe("Tomorrow, Mon, Nov 16");

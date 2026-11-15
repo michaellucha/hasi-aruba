@@ -109,7 +109,7 @@ export async function relayAcrossSides(conversationId: string, messageId: string
     if (safe.hidden) await contactHidden(conv.id, msg.id, msg.clientMessageId).catch(() => {});
 
     const atts = await db.select().from(jobMessageAttachmentsTable).where(eq(jobMessageAttachmentsTable.messageId, msg.id));
-    const copies = atts.map((a) => ({ ...a, id: generateId(), messageId: copyId, createdAt: new Date() }));
+    const copies = atts.map((a) => ({ ...a, id: generateId(), messageId: copyId, createdAt: new Date(), originalFileName: a.originalFileName ? maskContact(a.originalFileName).text : a.originalFileName }));
     if (copies.length) await db.insert(jobMessageAttachmentsTable).values(copies);
 
     await db.execute(sql`

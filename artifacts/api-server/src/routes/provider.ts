@@ -1,4 +1,4 @@
-import { masked, providerFacingName, withoutPrivateJobFields } from "../lib/customerPrivacy";
+import { masked, providerFacingName, publicName, withoutPrivateJobFields } from "../lib/customerPrivacy";
 import { Router } from "express";
 import { db, providerAccountsTable, providerProfilesTable, providerServicesTable, providerAreasTable, requestProviderInvitesTable, providerResponsesTable, customerRequestsTable, jobsTable, jobStatusHistoryTable, reviewsTable, invoicesTable, invoiceSequenceTable, monthlyStatementsTable, statementItemsTable, providerFeeEntriesTable, requestStatusHistoryTable, platformSettingsTable, pricingTiersTable, serviceCategoriesTable, directCategoriesTable, arubaAreasTable, requestMediaTable, providerWorkPhotosTable, mediaUploadTokensTable, providerAgreementsTable, antiBypassResponsesTable, providerInvoiceTemplatesTable, jobConversationParticipantsTable, onCallResponsesTable, jobConversationsTable, directAssignmentsTable, directEligibleJobsTable, directInvoicesTable, directInvoiceJobsTable } from "@workspace/db";
 import { AGREEMENT_VERSION } from "../lib/agreement";
@@ -221,6 +221,8 @@ router.patch("/me/profile", async (req, res) => {
 
   const updates: Record<string, unknown> = {};
   for (const key of allowed) { if (rest[key] !== undefined) updates[key] = rest[key]; }
+  // Customers and the public read these: no phone numbers or emails in them (they talk through Hasi).
+  for (const key of ["displayName", "bio"]) if (typeof updates[key] === "string") updates[key] = masked(updates[key] as string);
   if (Object.keys(updates).length > 0) {
     await db.update(providerProfilesTable).set(updates).where(eq(providerProfilesTable.id, pid));
   }
@@ -1324,7 +1326,7 @@ router.post("/jobs/:id/appointment/propose", async (req, res) => {
 
   if (request) {
     const lang = (request.preferredLanguage === "es" ? "es" : "en") as "en" | "es";
-    const provName = providerProfile?.displayName ?? "Your provider";
+    const provName = publicName(providerProfile?.displayName ?? "Your provider");
     const ARUBA_TZ = "America/Aruba";
     const timeStr = startDate.toLocaleTimeString("en", { hour: "2-digit", minute: "2-digit", hour12: false, timeZone: ARUBA_TZ });
     const dateStr = startDate.toLocaleDateString("en", { weekday: "short", month: "short", day: "numeric", timeZone: ARUBA_TZ });
@@ -1348,7 +1350,7 @@ router.post("/jobs/:id/appointment/propose", async (req, res) => {
       const [settingsRow] = await db.select().from(platformSettingsTable).where(eq(platformSettingsTable.id, "singleton")).limit(1).catch(() => [null]);
       const publicUrl = (settingsRow as any)?.hasiPublicUrl ?? "https://hasiaruba.com";
       const statusUrl = `${publicUrl}/status/${request.statusToken}`;
-      const html = appointmentProposedEmail(lang, request.requestNumber, provName, startDate, endDate, statusUrl, notes ?? null);
+      const html = appointmentProposedEmail(lang, request.requestNumber, provName, startDate, endDate, statusUrl, masked(notes ?? null));
       const subject = lang === "es"
         ? `Fecha de visita propuesta — ${request.requestNumber}`
         : `Visit date proposed — ${request.requestNumber}`;
@@ -1493,7 +1495,7 @@ router.post("/jobs/:id/complete", async (req, res) => {
   notifyCustomersByRequest(request.id, {
     eventKey: `customer:${request.id}:completion_pending`,
     title: "Please confirm work completion",
-    body: `${profile?.displayName ?? "Your provider"} has marked the job as complete. Please review and confirm.`,
+    body: `${publicName(profile?.displayName, "Your provider")} has marked the job as complete. Please review and confirm.`,
   }).catch(() => {});
 
   // Post system events to both conversations
@@ -1502,7 +1504,7 @@ router.post("/jobs/:id/complete", async (req, res) => {
     providerId: pid,
     side: "both",
     eventKey: `completion_pending:${job.id}`,
-    body: `${profile?.displayName ?? "Your provider"} has marked the work as complete. Please check your email to confirm.`,
+    body: `${publicName(profile?.displayName, "Your provider")} has marked the work as complete. Please check your email to confirm.`,
     providerBody: "Your completion has been submitted. Waiting for customer confirmation.",
     notificationLevel: "normal",
   }).catch(() => {});
@@ -1543,7 +1545,7 @@ router.post("/jobs/:id/mark-inspection-complete", async (req, res) => {
   notifyAdmin({
     eventKey: `job:${job.id}:inspection_complete`,
     title: "Inspection completed",
-    body: `${profile?.displayName ?? "A provider"} completed inspection for request ${request?.requestNumber ?? job.requestId}.`,
+    body: `${publicName(profile?.displayName, "A provider")} completed inspection for request ${request?.requestNumber ?? job.requestId}.`,
     linkPath: `/admin/requests`,
   }).catch(() => {});
 
@@ -1560,7 +1562,7 @@ router.post("/jobs/:id/mark-inspection-complete", async (req, res) => {
     requestId: job.requestId,
     side: "customer",
     eventKey: `inspection_completed:${job.id}`,
-    body: `The inspection is complete. ${profile?.displayName ?? "Your provider"} will prepare a final quote shortly.`,
+    body: `The inspection is complete. ${publicName(profile?.displayName, "Your provider")} will prepare a final quote shortly.`,
     notificationLevel: "normal",
   }).catch(() => {});
 
