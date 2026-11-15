@@ -369,7 +369,8 @@ export function typedChoice(step: string, text: string): string {
     // ("listo?"), not "ok un momento" / "esta bien, una pregunta" / "si y tambien … otro".
     if (asks || words.length > 8 || words[0] === "no" || GREETING_START.test(s)
       || has("cambia", "cambiar", "change", "pero", "but", "cancel", "cancela", "cancelar", "warda", "espera", "wait",
-        "pregunta", "question", "momento", "moment", "rato", "otro", "otra", "another", "tambien", "also")) return "";
+        "pregunta", "question", "momento", "moment", "rato", "otro", "otra", "another", "tambien", "also",
+        "no sa", "no se", "not sure", "unsure")) return "";
     const first = words[0], two = words.slice(0, 2).join(" ");
     if (["send", "yes", "ok", "okay", "si", "enviar", "envia", "envialo", "manda", "mande", "confirm", "confirmar", "confirmo", "bon", "correcto", "correct", "dale", "listo", "tabon", "oke"].includes(first)
       || ["mand e", "ta bon", "esta bien"].includes(two)) return "confirm:send";
