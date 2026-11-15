@@ -38,16 +38,26 @@ async function runSchemaMigrations(): Promise<void> {
       AND a.status IN ('accepted', 'in_progress', 'provider_marked_complete', 'changes_requested', 'completion_rejected', 'admin_approved', 'ready_for_invoice', 'invoiced', 'completed')
     ON CONFLICT (client_org_id, provider_id) DO NOTHING
   `);
-  // Providers with a still-open invite keep being able to accept it now that the list is enforced
-  // on accept. A provider an admin took off the list (enabled = false) is left as it is.
+  // Once, when the provider list starts being enforced on accept: providers with a still-open
+  // invite from before keep being able to accept it. A provider an admin took off the list
+  // (enabled = false) is left as it is. Runs one time only (marker row in audit_logs), so later
+  // invites never add anyone to an organization's list by themselves.
   await db.execute(sql`
-    INSERT INTO direct_client_org_providers (id, client_org_id, provider_id)
-    SELECT DISTINCT md5(a.client_org_id || ':' || i.provider_id), a.client_org_id, i.provider_id
-    FROM direct_assignment_invites i
-    JOIN direct_assignments a ON a.id = i.assignment_id
-    JOIN provider_profiles p ON p.id = i.provider_id
-    WHERE a.client_org_id IS NOT NULL AND i.status = 'invited' AND a.status = 'invited'
-    ON CONFLICT (client_org_id, provider_id) DO NOTHING
+    DO $$
+    BEGIN
+      IF NOT EXISTS (SELECT 1 FROM audit_logs WHERE action = 'migration_allowlist_open_invites') THEN
+        INSERT INTO direct_client_org_providers (id, client_org_id, provider_id)
+        SELECT DISTINCT md5(a.client_org_id || ':' || i.provider_id), a.client_org_id, i.provider_id
+        FROM direct_assignment_invites i
+        JOIN direct_assignments a ON a.id = i.assignment_id
+        JOIN provider_profiles p ON p.id = i.provider_id
+        WHERE a.client_org_id IS NOT NULL AND i.status = 'invited' AND a.status = 'invited'
+        ON CONFLICT (client_org_id, provider_id) DO NOTHING;
+        INSERT INTO audit_logs (id, actor, actor_role, action, entity_type, entity_id, description)
+        VALUES (md5('migration_allowlist_open_invites'), 'system', 'system', 'migration_allowlist_open_invites', 'migration', NULL,
+                'Providers with open invites put on their organization''s Direct provider list (one time)');
+      END IF;
+    END $$;
   `);
 
   await db.execute(sql`

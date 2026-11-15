@@ -503,11 +503,24 @@ router.post("/assignments", async (req, res) => {
   const type = sendToAll ? "private_opportunity" : (assignmentType ?? "direct");
   let ids = Array.isArray(providerIds) ? providerIds as string[] : [];
   if (sendToAll) {
+    // "Send to all" means all approved providers on this organization's enabled list.
     const allApproved = await db
       .select({ id: providerProfilesTable.id })
       .from(providerProfilesTable)
+      .innerJoin(directClientOrgProvidersTable, and(
+        eq(directClientOrgProvidersTable.providerId, providerProfilesTable.id),
+        eq(directClientOrgProvidersTable.clientOrgId, String(clientOrgId)),
+        eq(directClientOrgProvidersTable.enabled, true),
+      ))
       .where(eq(providerProfilesTable.hasDirectApproved, true));
     ids = allApproved.map(p => p.id);
+  } else if (ids.length > 0) {
+    // Explicitly chosen providers must be on the organization's enabled list.
+    const notEnabled: string[] = [];
+    for (const p of ids) if (!(await providerEnabledForOrg(p, String(clientOrgId)))) notEnabled.push(p);
+    if (notEnabled.length > 0) {
+      res.status(400).json({ error: `${NOT_ENABLED_ERROR}. Enable them for the organization first.`, code: "provider_not_enabled", providerIds: notEnabled }); return;
+    }
   }
 
   const [org] = await db.select({ id: directClientOrganizationsTable.id, name: directClientOrganizationsTable.name }).from(directClientOrganizationsTable).where(eq(directClientOrganizationsTable.id, clientOrgId)).limit(1);
@@ -527,7 +540,8 @@ router.post("/assignments", async (req, res) => {
         or(isNull(providerFeeRulesTable.effectiveFrom), lte(providerFeeRulesTable.effectiveFrom, today)),
         or(isNull(providerFeeRulesTable.effectiveTo), gte(providerFeeRulesTable.effectiveTo, today)),
       )).orderBy(desc(providerFeeRulesTable.createdAt)).limit(1);
-    if (routeRule) ids = [routeRule.providerId];
+    // The fee rule's provider is the default only while on the organization's enabled list.
+    if (routeRule && (await providerEnabledForOrg(routeRule.providerId, clientOrgId))) ids = [routeRule.providerId];
   }
 
   const assignmentNumber = await nextAssignmentNumber();

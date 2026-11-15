@@ -20,6 +20,7 @@ const ON = `p0a-on-${tag}`, OFF = `p0a-off-${tag}`, ORG = `p0a-org-${tag}`;
 const J = { draft: `p0a-draft-${tag}`, invited: `p0a-inv-${tag}`, accepted: `p0a-acc-${tag}`, working: `p0a-work-${tag}` };
 const jobs = Object.values(J);
 const tokenIds: string[] = [];
+const created: string[] = [];
 const providerToken = (id: string) => signToken({ sub: id, role: "provider", email: `${id}@test.invalid`, providerId: id }, 300);
 const admin = { authorization: `Bearer ${signToken({ sub: `p0a-admin-${tag}`, role: "admin", email: `p0a-admin-${tag}@test.invalid` }, 300)}` };
 
@@ -50,6 +51,7 @@ describe("Package 0: an organization's provider list is enforced", () => {
   });
 
   afterAll(async () => {
+    jobs.push(...created.filter(Boolean));
     await pool.query("DELETE FROM direct_assignment_audit WHERE assignment_id = ANY($1)", [jobs]).catch(() => {});
     await pool.query("DELETE FROM direct_assignment_media WHERE assignment_id = ANY($1)", [jobs]).catch(() => {});
     await pool.query("DELETE FROM notifications WHERE event_key LIKE ANY($1)", [jobs.map((j) => `%${j}%`)]).catch(() => {});
@@ -76,6 +78,18 @@ describe("Package 0: an organization's provider list is enforced", () => {
     expect(patch.status).toBe(400);
     const ok = await request(app).post(`/api/admin/direct/assignments/${J.draft}/invite`).set(admin).send({ providerIds: [ON] });
     expect(ok.status).toBe(200);
+  });
+
+  it("creating a job: explicit providers must be on the list, and 'send to all' reaches only the list", async () => {
+    const base = { clientOrgId: ORG, propertyName: "Villa Test", title: "Fix the gate", description: "The gate does not close" };
+    const bad = await request(app).post("/api/admin/direct/assignments").set(admin).send({ ...base, providerIds: [OFF] });
+    expect(bad.status).toBe(400);
+    expect(bad.body.code).toBe("provider_not_enabled");
+    const all = await request(app).post("/api/admin/direct/assignments").set(admin).send({ ...base, sendToAll: true });
+    expect(all.status).toBe(201);
+    created.push(all.body.id ?? all.body.assignment?.id);
+    const invited = (await pool.query("SELECT provider_id FROM direct_assignment_invites WHERE assignment_id = $1", [created[created.length - 1]])).rows.map((r) => r.provider_id);
+    expect(invited).toEqual([ON]);
   });
 
   it("a removed provider cannot accept an earlier invite or start accepted work", async () => {
