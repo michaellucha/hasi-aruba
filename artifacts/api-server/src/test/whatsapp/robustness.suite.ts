@@ -524,10 +524,14 @@ describe("What a provider sees of a customer", () => {
       ["+297.564.3480", N_], ["５６４３４８０", N_], ["maria@gmail", E_], ["maria @ gmail.com", E_], ["maria(at)gmail.com", E_],
       ["escribe a maria at gmail dot com", `escribe a ${E_}`], ["instagram @mariela.aw", E_], ["sigueme @mariela.aw", `sigueme ${E_}`],
       ["t.me/rudyfix", N_], ["llámame 297 5643480", `llámame ${N_}`],
+      // Hasi Check on 1ce7ea5: the usual Aruban format, and three-character separators.
+      ["Mejor llámame al 564-3480", `Mejor llámame al ${N_}`], ["3 meses 564-3480", `3 meses ${N_}`], ["564 - 3480", N_], ["564 / 34 80", N_],
+      ["IG: rudyfix", E_], ["instagram mariela.aw", E_], ["@rudy_fix", E_], ["@marielaaw", E_],
     ] as const) expect(hide(input), input).toBe(out);
     // ...and things that are not phone numbers stay (Hasi Check's list of wrong hides).
     for (const ok of ["1400-1600", "2026 2027", "9000-12000 BTU", "pedido 12345678", "model WD-12345678", "AWG 1250000", "1.250.000",
-      "9.30-11.00", "1/11/2026", "Fl. 2.500.000", "nos vemos a las 10:30", "maria at home tomorrow"]) expect(hide(ok), ok).toBe(ok);
+      "9.30-11.00", "1/11/2026", "Fl. 2.500.000", "nos vemos a las 10:30", "maria at home tomorrow",
+      "10:00-12:00", "8.00 - 17.00", "facebook ayer", "instagram ayera", "snap the lid", "@home", "work @ 8"]) expect(hide(ok), ok).toBe(ok);
     expect(maskContact("no numbers here").hidden).toBe(false);
     expect(maskContact("5643480").hidden).toBe(true);
     expect(maskContact(null)).toEqual({ text: "", hidden: false });

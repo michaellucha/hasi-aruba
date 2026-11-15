@@ -36,11 +36,14 @@ const EMAIL_RE = new RegExp(
   String.raw`|[\w.+-]{2,}\s*(?:\(at\)|\[at\]|\s+at\s+(?=(?:${MAIL_DOMAINS})\b))\s*[a-z0-9-]{2,}(?:\s*(?:\.|\(dot\)|\[dot\]|\s+dot\s+)\s*[a-z]{2,})*`,
   "gi");
 // @handles of Instagram, TikTok and the like ("instagram @mariela.aw", "IG: mariela.aw").
-const HANDLE_RE = /(?:\b(?:instagram|insta|ig|tiktok|facebook|fb|telegram|snapchat|snap)\b\s*:?\s*@?[a-z0-9_][\w.]{2,}|(?<![\w@])@[a-z_][\w.]{2,})/gi;
+// A platform word followed by ":" or "@" and a name, or by a handle-like name ("mariela.aw", "rudy_fix1");
+// a bare "@name" when it looks like a handle (a dot, underscore or digit in it, or 6+ characters).
+// Ordinary words stay: "facebook ayer", "snap the lid", "@home".
+const HANDLE_RE = /\b(?:instagram|insta|ig|tiktok|facebook|fb|telegram|snapchat)\b(?:\s*[:@]\s*@?[a-z0-9_][\w.]{2,}|\s+@?(?=[\w.]*[._\d])[a-z0-9_][\w.]{2,})|(?<![\w@])@(?:(?=[\w.]*[._\d])[a-z_][\w.]{2,}|[a-z_][\w.]{5,})/gi;
 const WA_LINK_RE = /(?:https?:\/\/)?(?:wa\.me|api\.whatsapp\.com|chat\.whatsapp\.com|t\.me)\/\S+/gi;
 // Digits with up to two separators between them: spaces, brackets, dots, slashes and dashes
 // ("564 34 80", "564.3480", "+297.564.3480", "(297) 564-3480").
-const DIGITS_RE = /(?:\+|\b00)?\d(?:[\s().\/-]{0,2}\d)+/g;
+const DIGITS_RE = /(?:\+|\b00)?\d(?:[\s().\/-]{0,3}\d)+/g;
 /** A real calendar date ("2026-11-16", "16/11/2026", "1.11.26"), not just three groups of digits ("56 43 480"). */
 function isDate(t: string): boolean {
   const g = t.split(/[-\s./]+/).map(Number);
@@ -49,7 +52,12 @@ function isDate(t: string): boolean {
   if (parts[0].length === 4) return g[1] >= 1 && g[1] <= 12 && g[2] >= 1 && g[2] <= 31;
   return parts[2].length >= 2 && parts[2].length <= 4 && g[0] >= 1 && g[0] <= 31 && g[1] >= 1 && g[1] <= 12;
 }
-const TIME_RANGE_RE = /^\d{1,2}[.:]?\d{2}\s*-\s*\d{1,2}[.:]?\d{2}$/;
+const TIME_RANGE_RE = /^(\d{1,2})[.:]?(\d{2})\s*-\s*(\d{1,2})[.:]?(\d{2})$/;
+/** "9.30-11.00", "1400-1600": both sides real clock times ("564-3480" is not 5:64-34:80). */
+function isTimeRange(t: string): boolean {
+  const m = TIME_RANGE_RE.exec(t);
+  return !!m && Number(m[1]) <= 23 && Number(m[2]) <= 59 && Number(m[3]) <= 23 && Number(m[4]) <= 59;
+}
 const THOUSANDS_RE = /^\d{1,3}(?:[.,]\d{3})+(?:[.,]\d{1,2})?$/;
 const MONEY_BEFORE_RE = /(?:awg|afl|ƒ|fl\.?|florin(?:es)?|usd|us\$|\$|€|eur)\s*$/i;
 const MONEY_AFTER_RE = /^\s*(?:awg|afl|ƒ|fl\b|florin|usd|dollar|euro|eur)/i;
@@ -65,7 +73,7 @@ function phoneLike(m: string, before: string, after: string): boolean {
   const prefixed = /^(?:\+|00)/.test(t);
   if (!(digits.length === 7 || (digits.length === 10 && digits.startsWith("297")) || (prefixed && digits.length >= 7))) return false;
   if (prefixed || digits.startsWith("297")) return true;
-  if (isDate(t) || TIME_RANGE_RE.test(t) || THOUSANDS_RE.test(t)) return false;
+  if (isDate(t) || isTimeRange(t) || THOUSANDS_RE.test(t)) return false;
   if (MONEY_BEFORE_RE.test(before) || MONEY_AFTER_RE.test(after)) return false;
   return true;
 }
