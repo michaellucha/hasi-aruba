@@ -117,7 +117,37 @@ export async function tidyVoiceText(raw: string, lang: string): Promise<string> 
   return safeTidy(original, out);
 }
 
-/** Use the cleaned text only when it is clearly the same message (similar length, same numbers). */
+/** Lower-case words without accents ("Kushiná" → "kushina"); apostrophes kept for "don't". */
+function wordsOf(s: string): string[] {
+  return s.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase().replace(/[’`]/g, "'").match(/[\p{L}\p{N}']+/gu) ?? [];
+}
+
+/** Edit distance, small words only (a voice message), so the simple table is fine. */
+function editDistance(a: string, b: string): number {
+  const prev = Array.from({ length: b.length + 1 }, (_, j) => j);
+  for (let i = 1; i <= a.length; i++) {
+    let diag = prev[0]!;
+    prev[0] = i;
+    for (let j = 1; j <= b.length; j++) {
+      const up = prev[j]!;
+      prev[j] = Math.min(up + 1, prev[j - 1]! + 1, diag + (a[i - 1] === b[j - 1] ? 0 : 1));
+      diag = up;
+    }
+  }
+  return prev[b.length]!;
+}
+
+/** "no", "not", "nunca", "never", "nada", "ningun…", "niun", and "…n't": a lost one flips the meaning. */
+function negations(words: string[]): number {
+  return words.filter(w => /^(no|not|nunca|never|nada|nothing|ningun|ninguno|ninguna|niun|nobody|none)$/.test(w) || w.endsWith("n't")).length;
+}
+
+/**
+ * Use the cleaned text only when it is clearly the same message:
+ * similar length, the same numbers, the same number of "no/not" words, and most of the
+ * original words still there (a word counts as kept when it is unchanged or only respelled,
+ * kore → core, kushina → cushina). A translation, an answer or a dropped "no" falls back.
+ */
 export function safeTidy(original: string, cleaned: string | null | undefined): string {
   const c = (cleaned ?? "").trim().replace(/^["“]|["”]$/g, "");
   if (!c) return original;
@@ -125,6 +155,14 @@ export function safeTidy(original: string, cleaned: string | null | undefined): 
   if (ratio < 0.7 || ratio > 1.4) return original;
   const digits = (s: string) => (s.match(/\d+/g) ?? []).join(",");
   if (digits(c) !== digits(original)) return original;
+  const before = wordsOf(original);
+  const after = wordsOf(c);
+  if (negations(before) !== negations(after)) return original;
+  const longer = before.filter(w => w.length >= 3);
+  if (longer.length) {
+    const kept = longer.filter(w => after.some(x => x === w || (x.length >= 3 && editDistance(w, x) <= Math.max(1, Math.floor(w.length / 3))))).length;
+    if (kept / longer.length < 0.7) return original;
+  }
   return c;
 }
 

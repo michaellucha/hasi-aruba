@@ -193,6 +193,17 @@ describe("WhatsApp wording helpers", () => {
     expect(safeTidy("mi airco ta kore awa", "")).toBe("mi airco ta kore awa");
     expect(safeTidy("e luz no ta traha", "The light is not working and I also need my roof painted urgently today")).toBe("e luz no ta traha");
     expect(safeTidy("mi tin 2 airco", "Mi tin 3 airco.")).toBe("mi tin 2 airco"); // numbers must not change
+    // Hasi Check: a translation, a dropped "no" or an answer is never used.
+    expect(safeTidy("Mi airco ta core awa", "My AC is leaking water")).toBe("Mi airco ta core awa");
+    expect(safeTidy("mi airco ta kore awa", "Mi aire está goteando agua.")).toBe("mi airco ta kore awa");
+    expect(safeTidy("E airco no ta traha", "E airco ta traha.")).toBe("E airco no ta traha");
+    expect(safeTidy("the light doesn't work", "The light works.")).toBe("the light doesn't work");
+    expect(safeTidy("e luz no ta cende den cuarto", "Ok, mi ta manda un tecnico awe.")).toBe("e luz no ta cende den cuarto");
+    // Respelling to Aruban spelling is still accepted.
+    expect(safeTidy("e kranchi di kushina ta lek, kiko mi mester hasi", "E cranchi di cushina ta lek. Kico mi mester haci?"))
+      .toBe("E cranchi di cushina ta lek. Kico mi mester haci?");
+    expect(safeTidy("no tin koriente den kas, e trabao ta urgente", "No tin coriente den cas. E trabou ta urgente."))
+      .toBe("No tin coriente den cas. E trabou ta urgente.");
     const { describesRepair } = await import("../../lib/whatsapp/bot/intake.js");
     for (const no of ["Hola, ¿hay alguien cerca?", "Actually, who is this?", "Awaiting your answer", "Is the portal working?", "Ven acá", "hello how are you"]) {
       expect(describesRepair(no), no).toBe(false);

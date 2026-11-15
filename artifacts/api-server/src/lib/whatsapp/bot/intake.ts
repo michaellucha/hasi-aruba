@@ -353,11 +353,7 @@ export async function handleIntake(ctx: Ctx): Promise<void> {
       if (voice === "limit") return void sendText(c.waId, t(lang, "intake.voice_limit"));
       if (voice === "failed") return void sendText(c.waId, t(lang, "intake.voice_failed"));
       let words = voice !== "none" ? voice : caption.length >= 3 ? caption : rid ? "" : text.trim();
-      if (voice !== "none") {
-        const cleaned = await tidyVoiceText(voice, lang);
-        d.voiceRaw = voice;
-        words = `🎤 ${cleaned}`;
-      }
+      if (voice !== "none") words = `🎤 ${await tidyVoiceText(voice, lang)}`;
       // "Any news about my request?" is not a new problem.
       if (voice === "none" && !describesRepair(words) && STATUS_RE.test(words)) {
         return void sendText(c.waId, t(lang, "mine.none"));
@@ -370,6 +366,9 @@ export async function handleIntake(ctx: Ctx): Promise<void> {
         return askProblem(c);
       }
       d.description = words.slice(0, 2000);
+      // The words as first transcribed, for the Hasi team; typed text replaces an earlier voice note.
+      if (voice !== "none") d.voiceRaw = voice;
+      else delete d.voiceRaw;
       return afterProblem(c, d);
     }
     case "area": {
