@@ -8,7 +8,7 @@ import { useI18n } from '@/contexts/i18n-context';
 import { useAuth } from '@/contexts/auth-context';
 import { useAutoPushPermission } from '@/hooks/use-auto-push-permission';
 import {
-  ArrowLeft, Briefcase, MapPin, Tag, DollarSign, Clock, Phone, Mail,
+  ArrowLeft, Briefcase, MapPin, Tag, DollarSign, Clock,
   CheckCircle2, AlertTriangle, Loader2, Search, User, FileText, Edit2, Eye, Lock,
   MessageCircle, Calendar, CalendarCheck, RefreshCw,
 } from 'lucide-react';
@@ -25,12 +25,10 @@ interface JobRequest {
   categoryName?: string | null;
   areaName?: string | null;
   timingType?: string | null;
+  /** Short name ("Michael R."). The server never sends a provider the customer's phone or email. */
   customerName?: string | null;
-  customerWhatsapp?: string | null;
-  customerEmail?: string | null;
-  // On-call protected fields (revealed after selection)
+  // On-call fields for getting to the job (after selection)
   contactPerson?: string | null;
-  contactNumberOncall?: string | null;
   accessInstructionsOncall?: string | null;
   mapLinkOncall?: string | null;
 }
@@ -502,62 +500,41 @@ export default function ProviderJobDetailPage() {
           </Card>
         )}
 
-        {/* Customer contact (revealed after inspection acceptance / on-call selection) */}
-        {typedJob.contactRevealedAt && request && (request.customerWhatsapp || request.customerEmail || request.contactPerson || request.contactNumberOncall) && (
+        {/* The customer: a short name and the Hasi chat. Phone numbers and email are never shown to a
+            provider (the server does not send them): a job stays with Hasi. For on-call jobs, how to get in. */}
+        {typedJob.contactRevealedAt && request && (
           <Card className="border-secondary/30 bg-secondary/5">
             <CardContent className="p-5 space-y-3">
               <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wide flex items-center gap-1.5">
-                <User className="h-3.5 w-3.5" />{t('jobs.detail.customerContact')}
+                <User className="h-3.5 w-3.5" aria-hidden="true" />{t('pw.cust.title')}
               </p>
               {request.customerName && (
-                <p className="font-semibold">{request.customerName}</p>
+                <p className="font-display text-lg font-semibold leading-tight">{request.customerName}</p>
               )}
-              {request.customerWhatsapp && (
-                <a
-                  href={`https://wa.me/${request.customerWhatsapp.replace(/\D/g, '')}`}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="flex items-center gap-2 text-sm text-secondary hover:underline"
+              <p className="text-sm text-muted-foreground">{t('pw.cust.chatHint')}</p>
+              {conversation && (
+                <Button
+                  type="button"
+                  className="h-12 w-full gap-2 sm:w-auto"
+                  onClick={() => { setActiveTab('messages'); void triggerPushPermission(); }}
                 >
-                  <Phone className="h-4 w-4" />
-                  {request.customerWhatsapp}
-                </a>
-              )}
-              {request.customerEmail && (
-                <a
-                  href={`mailto:${request.customerEmail}`}
-                  className="flex items-center gap-2 text-sm text-secondary hover:underline"
-                >
-                  <Mail className="h-4 w-4" />
-                  {request.customerEmail}
-                </a>
+                  <MessageCircle className="h-4 w-4" aria-hidden="true" />{t('pw.cust.message')}
+                </Button>
               )}
 
-              {/* On-call protected fields */}
-              {request.timingType === 'on_call' && (request.contactPerson || request.contactNumberOncall || request.accessInstructionsOncall || request.mapLinkOncall) && (
-                <div className="pt-2 border-t border-secondary/20 space-y-2.5">
-                  <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wide">
-                    On-call details
-                  </p>
+              {/* On-call: who opens the door and how to get in */}
+              {request.timingType === 'on_call' && (request.contactPerson || request.accessInstructionsOncall || request.mapLinkOncall) && (
+                <div className="pt-3 border-t border-secondary/20 space-y-2.5">
                   {request.contactPerson && (
                     <p className="text-sm">
-                      <span className="text-muted-foreground">On-site contact: </span>
+                      <span className="text-muted-foreground">{t('pw.cust.onsite')}: </span>
                       <span className="font-semibold">{request.contactPerson}</span>
                     </p>
                   )}
-                  {request.contactNumberOncall && (
-                    <a
-                      href={`tel:${request.contactNumberOncall.replace(/\s/g, '')}`}
-                      className="flex items-center gap-2 text-sm text-secondary hover:underline"
-                    >
-                      <Phone className="h-4 w-4" />
-                      {request.contactNumberOncall}
-                    </a>
-                  )}
                   {request.accessInstructionsOncall && (
                     <div>
-                      <p className="text-xs text-muted-foreground mb-0.5">Access instructions</p>
-                      <p className="text-sm bg-muted rounded-lg px-3 py-2">{request.accessInstructionsOncall}</p>
+                      <p className="text-xs text-muted-foreground mb-0.5">{t('pw.cust.access')}</p>
+                      <p className="text-sm bg-muted rounded-lg px-3 py-2 break-words">{request.accessInstructionsOncall}</p>
                     </div>
                   )}
                   {request.mapLinkOncall && (
@@ -565,10 +542,9 @@ export default function ProviderJobDetailPage() {
                       href={request.mapLinkOncall}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="flex items-center gap-2 text-sm text-secondary hover:underline"
+                      className="inline-flex min-h-11 items-center gap-2 text-sm font-semibold text-secondary hover:underline"
                     >
-                      <MapPin className="h-4 w-4" />
-                      Open map / location link
+                      <MapPin className="h-4 w-4" aria-hidden="true" />{t('pw.cust.map')}
                     </a>
                   )}
                 </div>

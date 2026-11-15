@@ -3,6 +3,7 @@
  * Runs every hour. Finds confirmed appointments within the next 25 hours
  * that haven't had a reminder sent yet, and sends email + push to both parties.
  */
+import { providerFacingName } from "./customerPrivacy";
 import { db, jobsTable, customerRequestsTable, providerAccountsTable, providerProfilesTable, platformSettingsTable } from "@workspace/db";
 import { and, isNotNull, isNull, gte, lt, eq } from "drizzle-orm";
 import { sendEmail, appointmentReminderEmail } from "./email";
@@ -70,7 +71,7 @@ export function startAppointmentReminderJob(): void {
 
         // Email to provider
         if (providerAccount?.email) {
-          const html = appointmentReminderEmail("en", "provider", request.requestNumber, request.fullName ?? "Customer", startsAt, endsAt, null);
+          const html = appointmentReminderEmail("en", "provider", request.requestNumber, providerFacingName(request.fullName), startsAt, endsAt, null);
           sendEmail({
             to: providerAccount.email,
             subject: `Reminder: appointment tomorrow — ${request.requestNumber}`,

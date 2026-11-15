@@ -1,3 +1,4 @@
+import { providerFacingName } from "../lib/customerPrivacy";
 import { Router } from "express";
 import { isInternalCall } from "../lib/whatsapp/internalApi";
 import { emailOrWhatsapp } from "../lib/customerContact";
@@ -544,7 +545,7 @@ router.post("/status/:token/appointment/confirm", async (req, res) => {
   if (provProfile?.accountId) {
     const [provAccount] = await db.select({ email: providerAccountsTable.email }).from(providerAccountsTable).where(eq(providerAccountsTable.id, provProfile.accountId)).limit(1);
     if (provAccount?.email) {
-      const html = appointmentConfirmedEmail("en", request.requestNumber, request.fullName ?? "Customer", job.proposedAppointmentAt, job.appointmentWindowEndAt ?? null);
+      const html = appointmentConfirmedEmail("en", request.requestNumber, providerFacingName(request.fullName), job.proposedAppointmentAt, job.appointmentWindowEndAt ?? null);
       sendEmail({ to: provAccount.email, subject: `Appointment confirmed — ${request.requestNumber}`, html }).catch(() => {});
     }
   }
@@ -575,7 +576,7 @@ router.post("/status/:token/appointment/request-change", async (req, res) => {
     recipientId: job.providerId,
     eventKey: `appointment:change-requested:${job.id}:${Date.now()}`,
     title: "Different time requested",
-    body: `${request.fullName ?? "Customer"} would like a different time for ${request.requestNumber}`,
+    body: `The customer would like a different time for ${request.requestNumber}`,
     linkPath: `/provider/jobs/${job.id}`,
   }).catch(() => {});
 
@@ -594,7 +595,7 @@ router.post("/status/:token/appointment/request-change", async (req, res) => {
   if (provProfile2?.accountId) {
     const [provAccount2] = await db.select({ email: providerAccountsTable.email }).from(providerAccountsTable).where(eq(providerAccountsTable.id, provProfile2.accountId)).limit(1);
     if (provAccount2?.email) {
-      const html = appointmentChangeRequestedEmail("en", request.requestNumber, request.fullName ?? "Customer", message ?? null);
+      const html = appointmentChangeRequestedEmail("en", request.requestNumber, providerFacingName(request.fullName), message ?? null);
       sendEmail({ to: provAccount2.email, subject: `Different time requested — ${request.requestNumber}`, html }).catch(() => {});
     }
   }
@@ -949,7 +950,7 @@ router.post("/comparison/:token/select", async (req, res) => {
     const lang = (request.preferredLanguage as "en" | "es") ?? "en";
     if (provider?.email) {
       try {
-        const html = providerSelectedEmail(lang, request.requestNumber, request.fullName, request.whatsapp, request.email);
+        const html = providerSelectedEmail(lang, request.requestNumber, providerFacingName(request.fullName));
         await sendEmail({ to: provider.email, subject: lang === "es" ? `Seleccionado — ${request.requestNumber}` : `Selected — ${request.requestNumber}`, html });
       } catch { /* non-fatal */ }
     }
@@ -970,7 +971,7 @@ router.post("/comparison/:token/select", async (req, res) => {
         side: "both",
         eventKey: `provider_selected:${request.id}:${onCallResp.providerId}`,
         body: `Good news! ${provider?.displayName ?? "Your provider"} has been selected for your request.`,
-        providerBody: `You've been selected for this on-call job. The customer's contact details are now available in the job brief.`,
+        providerBody: `You've been selected for this on-call job. Message the customer here to agree on the visit; how to get in is in the job brief.`,
         notificationLevel: "normal",
       }).catch(() => {});
     } catch (err) { logger.error({ err }, "openJobConversation failed after on-call selection"); }
@@ -1095,7 +1096,7 @@ router.post("/comparison/:token/select", async (req, res) => {
   const lang = (request.preferredLanguage as "en" | "es") ?? "en";
   if (provider?.email) {
     try {
-      const html = providerSelectedEmail(lang, request.requestNumber, request.fullName, request.whatsapp, request.email);
+      const html = providerSelectedEmail(lang, request.requestNumber, providerFacingName(request.fullName));
       await sendEmail({ to: provider.email, subject: lang === "es" ? `Seleccionado — ${request.requestNumber}` : `Selected — ${request.requestNumber}`, html });
     } catch { /* non-fatal */ }
   }
@@ -1139,7 +1140,7 @@ router.post("/comparison/:token/select", async (req, res) => {
       side: "both",
       eventKey: `provider_selected:${request.id}:${response.providerId}`,
       body: `Good news! ${provider?.displayName ?? "Your provider"} has been selected for your request.`,
-      providerBody: `You've been selected for this job. The customer's contact details are now available in the job brief.`,
+      providerBody: `You've been selected for this job. Message the customer here to agree on the visit.`,
       notificationLevel: "normal",
     }).catch(() => {});
   } catch (err) {
@@ -1257,7 +1258,7 @@ router.post("/comparison/:token/select", async (req, res) => {
       if (acct?.email) {
         try {
           const provLang = (acct.preferredLanguage === "es" ? "es" : "en") as "en" | "es";
-          const html = inspectionScheduledEmail(provLang, provider.displayName ?? "Provider", request.requestNumber, request.fullName, false);
+          const html = inspectionScheduledEmail(provLang, provider.displayName ?? "Provider", request.requestNumber, providerFacingName(request.fullName), false);
           await sendEmail({ to: acct.email, subject: provLang === "es" ? `Inspección aceptada — ${request.requestNumber}` : `Inspection accepted — ${request.requestNumber}`, html });
         } catch { /* non-fatal */ }
       }

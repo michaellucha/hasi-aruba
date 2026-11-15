@@ -359,25 +359,16 @@ export function providerInviteEmail(lang: "en" | "es", requestNumber: string, ca
   return buildEmail(lang, subject, content);
 }
 
-export function providerSelectedEmail(lang: "en" | "es", requestNumber: string, customerName: string, customerWhatsapp: string, customerEmail: string): string {
+/** To the chosen provider. The customer's phone and email are never included: they talk in the Hasi chat. */
+export function providerSelectedEmail(lang: "en" | "es", requestNumber: string, customerName: string): string {
   const en = `
     <h2>You've Been Selected! — ${requestNumber}</h2>
-    <p>Great news! The customer has selected you for their service request <strong>${requestNumber}</strong>.</p>
-    <p>Customer contact details:</p>
-    <ul>
-      <li>Name: <strong>${customerName}</strong></li>
-      <li>WhatsApp: <strong>${customerWhatsapp}</strong></li>
-      ${customerEmail ? `<li>Email: <strong>${customerEmail}</strong></li>` : ""}
-    </ul>
-    <p>Please contact the customer to confirm the appointment. Good luck!</p>`;
+    <p>Great news! <strong>${customerName}</strong> has selected you for service request <strong>${requestNumber}</strong>.</p>
+    <p>Message the customer in your Hasi chat (in the provider app, or on WhatsApp through the Hasi number) to agree on the visit. Phone numbers are not shared; everything about this job goes through Hasi. Good luck!</p>`;
   const es = `
-    <h2>¡Has sido seleccionado! — ${requestNumber}</h2>
-    <p>¡Buenas noticias! El cliente te ha seleccionado para su solicitud <strong>${requestNumber}</strong>.</p>
-    <ul>
-      <li>Nombre: <strong>${customerName}</strong></li>
-      <li>WhatsApp: <strong>${customerWhatsapp}</strong></li>
-      ${customerEmail ? `<li>Email: <strong>${customerEmail}</strong></li>` : ""}
-    </ul>`;
+    <h2>Te eligieron — ${requestNumber}</h2>
+    <p>Buenas noticias: <strong>${customerName}</strong> te eligió para la solicitud <strong>${requestNumber}</strong>.</p>
+    <p>Escríbele al cliente en tu chat de Hasi (en la app de proveedores o por WhatsApp a través del número de Hasi) para acordar la visita. Los números de teléfono no se comparten; todo lo de este trabajo pasa por Hasi. Mucho éxito.</p>`;
 
   const content = lang === "es" ? es : en;
   const subject = lang === "es" ? `Seleccionado — ${requestNumber}` : `Selected — ${requestNumber}`;
@@ -885,7 +876,7 @@ export function inspectionScheduledEmail(
     <h2>Inspection Accepted — ${requestNumber}</h2>
     <p>Hi ${recipientName},</p>
     <p>A customer (<strong>${otherPartyName}</strong>) has accepted your inspection offer for request <strong>${requestNumber}</strong>.</p>
-    <p>Please contact them to confirm the appointment details.</p>`;
+    <p>Message them in your Hasi chat to confirm the appointment details.</p>`;
   const esCustomer = `
     <h2>Inspección Programada — ${requestNumber}</h2>
     <p>Hola ${recipientName},</p>
@@ -895,7 +886,7 @@ export function inspectionScheduledEmail(
     <h2>Inspección Aceptada — ${requestNumber}</h2>
     <p>Hola ${recipientName},</p>
     <p>El cliente <strong>${otherPartyName}</strong> ha aceptado tu oferta de inspección para la solicitud <strong>${requestNumber}</strong>.</p>
-    <p>Por favor contáctalo para confirmar los detalles de la cita.</p>`;
+    <p>Escríbele en tu chat de Hasi para confirmar los detalles de la cita.</p>`;
   const content = lang === "es"
     ? (isCustomer ? esCustomer : esProvider)
     : (isCustomer ? enCustomer : enProvider);

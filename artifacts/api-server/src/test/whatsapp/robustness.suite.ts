@@ -414,6 +414,11 @@ describe("WhatsApp robustness (Hasi Check break scenarios)", () => {
     expect(owned.rows.length).toBeGreaterThan(0);
 
     const p = person(N[12]);
+    // A session of the number's own account, opened before the merge.
+    h.sent = [];
+    await p.say("mi cuenta");
+    const oldSession = (await request(app).post("/api/auth/customer/whatsapp-link").send({ token: linkToken(N[12])! })).body.token as string;
+    expect((await request(app).get("/api/customer/me").set("authorization", `Bearer ${oldSession}`)).status).toBe(200);
     h.sent = [];
     await p.say("Hasi: connect AAAAAAAAAA");
     expect(texts(N[12])[0]).toBe(t("es", "account.connect_bad"));
@@ -431,6 +436,11 @@ describe("WhatsApp robustness (Hasi Check break scenarios)", () => {
     expect((await pool.query("SELECT count(*)::int AS n FROM customer_accounts WHERE id = $1", [phoneAccountId])).rows[0].n).toBe(0);
     const moved = await pool.query("SELECT customer_id FROM customer_requests WHERE id = $1", [owned.rows[0].id]);
     expect(moved.rows[0].customer_id).toBe(me.body.id);
+    // The old session of the merged account is signed out (401), on every customer route.
+    for (const path of ["/api/customer/me", "/api/customer/requests", "/api/customer/properties"]) {
+      expect((await request(app).get(path).set("authorization", `Bearer ${oldSession}`)).status, path).toBe(401);
+    }
+    expect((await request(app).post("/api/customer/properties").set("authorization", `Bearer ${oldSession}`).send({ label: "X" })).status).toBe(401);
     // The code works once.
     h.sent = [];
     await p.say(`Hasi: connect ${code.body.code}`);
@@ -477,6 +487,32 @@ describe("WhatsApp robustness (Hasi Check break scenarios)", () => {
       "Hay que esperar que se seque la pintura", "Me van a llamar del banco hoy, estaré ocupado",
       "Is anyone there at the office tomorrow?", "Ta bin un hende di gas awe"])
       expect(asksWhatNow(no), no).toBe(false);
+  });
+});
+
+describe("What a provider sees of a customer", () => {
+  it("a short name, and never a name that is really a number or an email", async () => {
+    const { providerFacingName, withoutPrivateJobFields } = await import("../../lib/customerPrivacy.js");
+    expect(providerFacingName("Michael Rasmijn")).toBe("Michael R.");
+    expect(providerFacingName("  maria  de la cruz ")).toBe("maria C.");
+    expect(providerFacingName("Ana")).toBe("Ana");
+    expect(providerFacingName("+297 564 3480")).toBe("Customer");
+    expect(providerFacingName("Juan 5643480")).toBe("Customer");
+    expect(providerFacingName("ana@example.com")).toBe("Customer");
+    expect(providerFacingName("")).toBe("Customer");
+    expect(providerFacingName(null)).toBe("Customer");
+    expect(withoutPrivateJobFields({ id: "j", antiBypassToken: "t", antiBypassSentAt: null, antiBypassReminderSentAt: null, status: "selected" }))
+      .toEqual({ id: "j", status: "selected" });
+  });
+
+  it("the email to the chosen provider has no phone number or email address", async () => {
+    const { providerSelectedEmail } = await import("../../lib/email.js");
+    for (const lang of ["en", "es"] as const) {
+      const html = providerSelectedEmail(lang, "HA-1021", "Michael R.");
+      expect(html).toContain("Michael R.");
+      expect(html).not.toMatch(/WhatsApp: <strong>|mailto:|\+297\s?\d/);
+      expect(html).toMatch(/Hasi/);
+    }
   });
 });
 

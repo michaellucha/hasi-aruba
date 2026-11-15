@@ -1,3 +1,4 @@
+import { providerFacingName, withoutPrivateJobFields } from "../lib/customerPrivacy";
 import { Router } from "express";
 import { db, providerAccountsTable, providerProfilesTable, providerServicesTable, providerAreasTable, requestProviderInvitesTable, providerResponsesTable, customerRequestsTable, jobsTable, jobStatusHistoryTable, reviewsTable, invoicesTable, invoiceSequenceTable, monthlyStatementsTable, statementItemsTable, providerFeeEntriesTable, requestStatusHistoryTable, platformSettingsTable, pricingTiersTable, serviceCategoriesTable, directCategoriesTable, arubaAreasTable, requestMediaTable, providerWorkPhotosTable, mediaUploadTokensTable, providerAgreementsTable, antiBypassResponsesTable, providerInvoiceTemplatesTable, jobConversationParticipantsTable, onCallResponsesTable, jobConversationsTable, directAssignmentsTable, directEligibleJobsTable, directInvoicesTable, directInvoiceJobsTable } from "@workspace/db";
 import { AGREEMENT_VERSION } from "../lib/agreement";
@@ -1199,7 +1200,7 @@ router.get("/jobs", async (req, res) => {
       !LOCKED_REQ_STATUSES_LIST.includes(request.status));
 
     return {
-      ...job,
+      ...withoutPrivateJobFields(job),
       categoryName: catRows[0]?.name ?? null,
       areaName: areaRows[0]?.name ?? null,
       requestNumber: request.requestNumber,
@@ -1252,9 +1253,11 @@ router.get("/jobs/:id", async (req, res) => {
     !LOCKED_RESP.includes(fq.status) &&
     !LOCKED_REQ.includes(request?.status ?? ""));
 
+  // After selection the provider gets the customer's short name and, for on-call jobs, how to get
+  // in. Never a phone number, WhatsApp number or email: they talk in the Hasi chat (lib/customerPrivacy).
   const revealContact = !!job.contactRevealedAt;
   res.json({
-    ...job,
+    ...withoutPrivateJobFields(job),
     inviteToken: inviteRows[0]?.inviteToken ?? null,
     finalQuoteStatus: fq?.status ?? null,
     finalQuoteTotalClientPrice: fq?.totalClientPrice ?? null,
@@ -1267,12 +1270,9 @@ router.get("/jobs/:id", async (req, res) => {
       categoryName: catRows[0]?.name ?? null,
       areaName: areaRows[0]?.name ?? null,
       timingType: request.timingType,
-      customerName: revealContact ? request.fullName : null,
-      customerWhatsapp: revealContact ? request.whatsapp : null,
-      customerEmail: revealContact ? request.email : null,
-      // On-call protected fields — only revealed after selection (contactRevealedAt set at job creation for on-call)
-      contactPerson: revealContact ? request.contactPerson : null,
-      contactNumberOncall: revealContact ? request.contactNumberOncall : null,
+      customerName: revealContact ? providerFacingName(request.fullName) : null,
+      // On-call fields for getting to the job — only after selection (contactRevealedAt is set at job creation)
+      contactPerson: revealContact && request.contactPerson ? providerFacingName(request.contactPerson) : null,
       accessInstructionsOncall: revealContact ? request.accessInstructionsOncall : null,
       mapLinkOncall: revealContact ? request.mapLinkOncall : null,
     } : null,

@@ -28,7 +28,7 @@ const HOW_TO_SCHEMA = {
       '@type': 'HowToStep',
       position: 3,
       name: 'You choose',
-      text: 'Compare provider responses and select the one that fits your needs. Only then is your contact information shared.',
+      text: 'Compare provider responses and select the one that fits your needs. You then talk through Hasi; your phone number is never shared.',
     },
   ],
 };

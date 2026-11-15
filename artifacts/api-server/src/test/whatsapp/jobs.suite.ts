@@ -82,6 +82,24 @@ describe("WhatsApp phase 5: booking and completion", () => {
     const card = await waitFor(() => lastFor(TOM, (b) => buttonIds(b).includes(`pj:propose:${jobId}`)));
     expect(textOf(card.body)).toMatch(/You were chosen/);
 
+    // The chosen provider never gets the customer's phone number, WhatsApp number or email
+    // (Michael, 15 Nov: with those a provider takes the client outside Hasi): a short name only.
+    const bearer = `Bearer ${providerBearer({ accountId, email: providerEmail, providerId })}`;
+    const detail = await request(app).get(`/api/provider/jobs/${jobId}`).set("authorization", bearer);
+    expect(detail.status).toBe(200);
+    expect(detail.body.contactRevealedAt).toBeTruthy(); // selected: this is when the contact used to be revealed
+    expect(detail.body.request.customerName).toBe("Rosa C.");
+    const list = await request(app).get("/api/provider/jobs").set("authorization", bearer);
+    for (const body of [JSON.stringify(detail.body), JSON.stringify(list.body)]) {
+      expect(body).not.toContain(ROSA);
+      expect(body).not.toContain(ROSA.slice(3));
+      expect(body).not.toContain(req.email);
+      expect(body).not.toContain("Rosa Cliente");
+      expect(body).not.toMatch(/customerWhatsapp|customerEmail|contactNumberOncall|antiBypass/);
+    }
+    // Nor does any WhatsApp message to the provider.
+    expect(JSON.stringify(h.sent.filter((x) => x.to === TOM))).not.toContain(ROSA);
+
     await tom.tap(`pj:propose:${jobId}`);
     const dayButtons = buttonIds(tom.last());
     expect(dayButtons).toHaveLength(3);

@@ -54,7 +54,7 @@ const STEPS = [
     icon: CheckCircle2,
     n: 3,
     title: 'You choose',
-    desc: 'Compare responses and select the provider that fits. Only then is your contact info shared.',
+    desc: 'Compare responses and select the provider that fits. You then talk through Hasi; your phone number is never shared.',
     color: '#FFB51B',
     bg: '#FFF8E7',
   },

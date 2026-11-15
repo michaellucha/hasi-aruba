@@ -1328,8 +1328,8 @@ function InviteDetail() {
               )}
               <p className="text-xs italic pt-1">
                 {t('lang') === 'es'
-                  ? 'Los detalles de contacto y acceso se revelarán si eres seleccionado.'
-                  : 'Contact and access details will be revealed if you are selected.'}
+                  ? 'Si te eligen, verás cómo entrar y hablarás con el cliente en el chat de Hasi.'
+                  : 'If you are selected, you get the access details and talk to the customer in the Hasi chat.'}
               </p>
             </CardContent>
           </Card>

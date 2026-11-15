@@ -25,7 +25,7 @@ export default function MaintenanceArubaPage() {
       canonical="https://hasiaruba.com/maintenance-aruba"
       schema={SCHEMA}
       h1="Maintenance Services in Aruba"
-      intro="Hasi Aruba helps customers and property companies connect with local maintenance professionals in Aruba. Submit a request, describe your job, and receive responses from providers who are available and interested — without sharing your contact details until you choose."
+      intro="Hasi Aruba helps customers and property companies connect with local maintenance professionals in Aruba. Submit a request, describe your job, and receive responses from providers who are available and interested — without ever sharing your phone number: you and your provider talk through Hasi."
       commonItems={[
         'Handyman work and odd jobs',
         'Air conditioning service and repair',
@@ -49,7 +49,7 @@ export default function MaintenanceArubaPage() {
         },
         {
           q: 'Do I need to share my phone number to get quotes?',
-          a: 'No. When you submit a request your contact details are kept private. Only after you select a provider does Hasi Aruba share your information so you can be introduced.',
+          a: 'No. Providers never see your phone number or email, also not after you choose one. You and your provider talk through Hasi, on the website or on WhatsApp.',
         },
         {
           q: 'How long does it take to receive responses?',
