@@ -41,17 +41,17 @@ export function Footer() {
               </li>
               <li>
                 <Link href="/maintenance-aruba" className="text-sm transition-colors hover:text-white" style={{ color: 'rgba(255,255,255,0.65)' }}>
-                  Maintenance services in Aruba
+                  {t('cs.footer.maintenance')}
                 </Link>
               </li>
               <li>
                 <Link href="/services/plumbing" className="text-sm transition-colors hover:text-white" style={{ color: 'rgba(255,255,255,0.65)' }}>
-                  Plumbing services in Aruba
+                  {t('cs.footer.plumbing')}
                 </Link>
               </li>
               <li>
                 <Link href="/hasi-direct" className="text-sm transition-colors hover:text-white" style={{ color: 'rgba(255,255,255,0.65)' }}>
-                  Hasi Direct for property companies
+                  {t('cs.footer.direct')}
                 </Link>
               </li>
               <li>
@@ -80,12 +80,12 @@ export function Footer() {
               </li>
               <li>
                 <Link href="/for-providers" className="text-sm transition-colors hover:text-white" style={{ color: 'rgba(255,255,255,0.65)' }}>
-                  Information for providers
+                  {t('cs.footer.providers')}
                 </Link>
               </li>
               <li>
                 <Link href="/contact" className="text-sm transition-colors hover:text-white" style={{ color: 'rgba(255,255,255,0.65)' }}>
-                  Contact Hasi Aruba
+                  {t('cs.footer.contact')}
                 </Link>
               </li>
               <li>

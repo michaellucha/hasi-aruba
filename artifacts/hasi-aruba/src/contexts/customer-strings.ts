@@ -4,6 +4,12 @@
  */
 export const CUSTOMER_STRINGS: Record<'en' | 'es', Record<string, string>> = {
   en: {
+    // Footer links that were English on every page
+    'cs.footer.maintenance': 'Maintenance services in Aruba',
+    'cs.footer.plumbing': 'Plumbing services in Aruba',
+    'cs.footer.direct': 'Hasi Direct for property companies',
+    'cs.footer.providers': 'Information for providers',
+    'cs.footer.contact': 'Contact Hasi Aruba',
     'cs.request': 'Request {ref}',
     // Headline per status: what is happening, in plain words
     'cs.h.received': 'We got your request',
@@ -169,6 +175,11 @@ export const CUSTOMER_STRINGS: Record<'en' | 'es', Record<string, string>> = {
     'cs.myRequests': 'My requests',
   },
   es: {
+    'cs.footer.maintenance': 'Servicios de mantenimiento en Aruba',
+    'cs.footer.plumbing': 'Servicios de plomería en Aruba',
+    'cs.footer.direct': 'Hasi Direct para empresas de propiedades',
+    'cs.footer.providers': 'Información para proveedores',
+    'cs.footer.contact': 'Contactar a Hasi Aruba',
     'cs.request': 'Solicitud {ref}',
     'cs.h.received': 'Recibimos tu solicitud',
     'cs.h.request_received': 'Recibimos tu solicitud',
