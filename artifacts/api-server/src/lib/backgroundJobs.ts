@@ -496,6 +496,19 @@ export async function sendGroupedOptionNotifications(): Promise<void> {
 
       const lang = (req.preferredLanguage as "en" | "es") ?? "en";
       const comparisonUrl = `${publicUrl}/comparison/${req.comparisonToken}`;
+      // Claim first, so two overlapping runs cannot both send (Hasi Check on 6018e4c).
+      const claimed = await db.update(customerRequestsTable)
+        .set({ lastOptionNotifiedAt: new Date() })
+        .where(and(
+          eq(customerRequestsTable.id, req.id),
+          or(
+            isNull(customerRequestsTable.lastOptionNotifiedAt),
+            lt(customerRequestsTable.lastOptionNotifiedAt, thirtyMinAgo),
+          ),
+        ))
+        .returning({ id: customerRequestsTable.id });
+      if (claimed.length === 0) continue;
+
       if (req.email) {
         const html = newOptionAvailableEmail(lang, req.fullName, req.requestNumber, comparisonUrl);
         await sendEmail({
@@ -507,20 +520,8 @@ export async function sendGroupedOptionNotifications(): Promise<void> {
         });
       }
 
-      // Record notification time AFTER send (atomic claim to avoid double-send)
-      const claimed = await db.update(customerRequestsTable)
-        .set({ lastOptionNotifiedAt: new Date() })
-        .where(and(
-          eq(customerRequestsTable.id, req.id),
-          or(
-            isNull(customerRequestsTable.lastOptionNotifiedAt),
-            lt(customerRequestsTable.lastOptionNotifiedAt, thirtyMinAgo),
-          ),
-        ))
-        .returning({ id: customerRequestsTable.id });
-
-      // WhatsApp (the updated price list) and push, for the run that made the claim only.
-      if (claimed.length > 0) {
+      // WhatsApp (the updated price list) and push.
+      {
         notifyCustomersByRequest(req.id, {
           eventKey: `customer:${req.id}:new_option:${Date.now()}`,
           title: "New option available",
