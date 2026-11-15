@@ -1811,6 +1811,25 @@ export async function runSeed(): Promise<void> {
   await db.execute(sql`ALTER TABLE direct_invoices ADD COLUMN IF NOT EXISTS snapshot_company_name text`);
   await db.execute(sql`ALTER TABLE direct_invoices ADD COLUMN IF NOT EXISTS snapshot_legal_first_name text`);
   await db.execute(sql`ALTER TABLE direct_invoices ADD COLUMN IF NOT EXISTS snapshot_legal_last_name text`);
+  // Provider invoice details (legal ids, address, bank, logo…) as printed at issue, so a later PDF
+  // regeneration of an issued invoice prints the same details.
+  await db.execute(sql`ALTER TABLE direct_invoices ADD COLUMN IF NOT EXISTS snapshot_invoice_details_json text`);
+  // One invoice number per provider. Created only when no duplicates exist yet (admin and provider
+  // finalize used different counters before); otherwise logged so an admin can resolve them first.
+  await db.execute(sql`
+    DO $$
+    BEGIN
+      IF NOT EXISTS (
+        SELECT 1 FROM direct_invoices WHERE invoice_number IS NOT NULL
+        GROUP BY provider_id, invoice_number HAVING count(*) > 1
+      ) THEN
+        CREATE UNIQUE INDEX IF NOT EXISTS direct_invoices_provider_number_unique
+          ON direct_invoices (provider_id, invoice_number) WHERE invoice_number IS NOT NULL;
+      ELSE
+        RAISE NOTICE 'direct_invoices has duplicate invoice numbers per provider; unique index not created';
+      END IF;
+    END $$;
+  `);
 
   // Migration: Labour price change request workflow
   // Adds two columns on direct_assignments and a new tracking table.

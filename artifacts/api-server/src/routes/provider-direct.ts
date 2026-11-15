@@ -9,6 +9,7 @@ import { randomBytes } from "crypto";
 import { eq, desc, and, isNull, inArray, sql, or, ne, gte, lt, lte, notInArray, ilike } from "drizzle-orm";
 import { requireAuth, type AuthenticatedRequest } from "../lib/auth";
 import { generateId } from "../lib/tokens";
+import { allocateDirectInvoiceNumber, issuedDetailsSnapshot, templateForIssuedInvoice } from "../lib/directInvoiceIssue";
 import { notify, notifyAdmin, notifyOrgAssignmentParticipants } from "../lib/notify";
 import { openJobConversation, postSystemMessage, publishJobEvent } from "../lib/chatService";
 import { logger } from "../lib/logger";
@@ -3033,15 +3034,7 @@ router.post("/invoices/:id/finalize", async (req, res) => {
   // ── Step C: lock sequence number ──────────────────────────────────────────────
   let invoiceNumber: string;
   try {
-    invoiceNumber = await db.transaction(async tx => {
-      const locked = await tx.execute(
-        sql`INSERT INTO invoice_sequence (id, last_number) VALUES (${pid}, 1)
-            ON CONFLICT (id) DO UPDATE SET last_number = invoice_sequence.last_number + 1
-            RETURNING last_number`
-      );
-      const nextNum = (locked.rows[0] as { last_number: number }).last_number;
-      return `${prefix}-${String(nextNum).padStart(4, "0")}`;
-    });
+    invoiceNumber = await db.transaction(tx => allocateDirectInvoiceNumber(tx, pid, prefix));
   } catch (err) {
     console.error("Direct invoice: sequence lock failed", err);
     await revertToDraft();
@@ -3433,6 +3426,7 @@ router.post("/invoices/:id/finalize", async (req, res) => {
         snapshotCompanyName: profile?.companyName || profile?.displayName || null,
         snapshotLegalFirstName: profile?.legalFirstName || null,
         snapshotLegalLastName: profile?.legalLastName || null,
+        snapshotInvoiceDetailsJson: issuedDetailsSnapshot(template as unknown as Record<string, unknown>),
         // Normalize legacy tax-inclusive drafts: persist zero tax so admin/API views are consistent.
         taxAmount: 0,
         subtotal: finalizeTotal,
@@ -3554,9 +3548,10 @@ router.post("/invoices/:id/regenerate-pdf", async (req, res) => {
     return;
   }
 
-  // Load current template, org, and profile
-  const [template] = await db.select().from(providerInvoiceTemplatesTable)
+  // Issued invoices print the details saved when they were issued; older ones use the current template.
+  const [currentTemplate] = await db.select().from(providerInvoiceTemplatesTable)
     .where(eq(providerInvoiceTemplatesTable.providerId, pid)).limit(1);
+  const template = templateForIssuedInvoice(inv.snapshotInvoiceDetailsJson, currentTemplate);
   if (!template || (!template.kvkNumber && !template.persoonsnummer)) {
     res.status(422).json({ error: "Invoice template is incomplete. Please add KVK number or Persoonsnummer before regenerating." });
     return;

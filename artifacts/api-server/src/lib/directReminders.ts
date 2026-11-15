@@ -223,7 +223,10 @@ async function sendReminderToProvider(
           </p>
           <p style="font-family:sans-serif;color:#6b7280;font-size:12px">Hasi Aruba</p>
         `;
-        await sendEmail({ to: acct.email, subject, html });
+        // sendEmail reports a failure in its result instead of throwing: treat it as a failure so
+        // the claim is released and a later run (same day) tries again.
+        const sent = await sendEmail({ to: acct.email, subject, html });
+        if (sent.status === "failed") throw new Error("email send failed");
       }
     }
   } catch (err) {
@@ -244,16 +247,16 @@ export function startDirectRemindersJob(): void {
     logger.error({ err }, "directReminders: startup check error"),
   );
 
-  // Run once per day (86400 s). Using 24 h interval is sufficient because the
-  // scheduler checks "is today the cutoff day?" rather than scheduling at a
-  // specific wall-clock time.
+  // Check every hour. A reminder fires only on its day and is claimed once per cycle (unique row),
+  // so running more often never sends twice; it lets a failed email be retried the same day
+  // (the claim is released on failure) and catches a day the server was down at its usual time.
   setInterval(async () => {
     try {
       await checkAndSendDirectInvoiceReminders();
     } catch (err) {
-      logger.error({ err }, "directReminders: daily job error");
+      logger.error({ err }, "directReminders: hourly job error");
     }
-  }, 24 * 60 * 60 * 1000);
+  }, 60 * 60 * 1000);
 
-  logger.info("Direct invoice reminders job started (24h interval, immediate startup check)");
+  logger.info("Direct invoice reminders job started (1h interval, immediate startup check)");
 }
