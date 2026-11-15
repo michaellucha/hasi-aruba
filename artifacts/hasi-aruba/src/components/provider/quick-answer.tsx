@@ -3,7 +3,7 @@
  * It sends the same payload as the full quote form (and as the WhatsApp bot), so pricing, fees,
  * validation and admin review are unchanged. Everything else lives behind "More details".
  */
-import { useEffect, useId, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { BadgeDollarSign, Eye, Loader2, Plus, ThumbsDown, X, type LucideIcon } from 'lucide-react';
 import { useAuth } from '@/contexts/auth-context';
 import { useI18n } from '@/contexts/i18n-context';
@@ -104,7 +104,7 @@ function AmountField({ id, label, hint, value, onChange, autoFocus, error }: {
           className="h-full w-full min-w-0 bg-transparent font-display text-2xl font-bold tabular-nums text-hasi-navy outline-none placeholder:text-[#B9C4CE]"
         />
       </div>
-      {error && <p id={`${id}-err`} className="mt-1 text-sm text-red-700">{error}</p>}
+      {error && <p id={`${id}-err`} role="alert" className="mt-1 text-sm text-red-700">{error}</p>}
     </div>
   );
 }
@@ -113,13 +113,15 @@ function AmountField({ id, label, hint, value, onChange, autoFocus, error }: {
  * Price, optional materials, when, optional note. `onMore` opens the full form with these
  * values carried over.
  */
-export function QuickQuote({ title, onSubmit, loading, submitLabel, onMore, initial }: {
+export function QuickQuote({ title, onSubmit, loading, submitLabel, onMore, initial, onDraft }: {
   title: string;
   onSubmit: (data: Record<string, unknown>) => void;
   loading: boolean;
   submitLabel?: string;
   onMore: (draft: QuickQuoteDraft) => void;
   initial?: Partial<QuickQuoteDraft>;
+  /** Called with the current values whenever they change, so the page can restore them later. */
+  onDraft?: (draft: QuickQuoteDraft) => void;
 }) {
   const { t, lang } = useI18n();
   const { token } = useAuth();
@@ -128,7 +130,8 @@ export function QuickQuote({ title, onSubmit, loading, submitLabel, onMore, init
   const [materials, setMaterials] = useState(initial?.materials ?? '');
   const [showMaterials, setShowMaterials] = useState(!!initial?.materials);
   const [when, setWhen] = useState(initial?.when ?? '');
-  const [otherDay, setOtherDay] = useState(false);
+  // A restored value that is not one of the quick choices belongs to "Another day".
+  const [otherDay, setOtherDay] = useState(() => !!initial?.when && !/^(Today|Tomorrow|Hoy|Mañana|This week|Esta semana)/.test(initial.when));
   const [note, setNote] = useState(initial?.note ?? '');
   const [showNote, setShowNote] = useState(!!initial?.note);
   const [tried, setTried] = useState(false);
@@ -151,12 +154,29 @@ export function QuickQuote({ title, onSubmit, loading, submitLabel, onMore, init
     return () => { clearTimeout(timer); controller.abort(); };
   }, [total, token]);
 
-  const days = [t('pw.q.today'), t('pw.q.tomorrow'), t('pw.q.week')];
+  // "Today" and "Tomorrow" are saved with their date (Aruba time), so the answer still reads right later.
+  const dayWithDate = (label: string, offset: number) => {
+    const d = new Date(Date.now() + offset * 86400e3);
+    return `${label}, ${d.toLocaleDateString(lang === 'es' ? 'es' : 'en-GB', { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'America/Aruba' })}`;
+  };
+  const days = [
+    { label: t('pw.q.today'), value: dayWithDate(t('pw.q.today'), 0) },
+    { label: t('pw.q.tomorrow'), value: dayWithDate(t('pw.q.tomorrow'), 1) },
+    { label: t('pw.q.week'), value: t('pw.q.week') },
+  ];
   const draft = (): QuickQuoteDraft => ({ labour, materials: showMaterials ? materials : '', when, note: showNote ? note : '' });
+  const formRef = useRef<HTMLFormElement>(null);
+  const onDraftRef = useRef(onDraft);
+  onDraftRef.current = onDraft;
+  useEffect(() => { onDraftRef.current?.({ labour, materials: showMaterials ? materials : '', when, note: showNote ? note : '' }); }, [labour, materials, showMaterials, when, note, showNote]);
 
   const send = () => {
     setTried(true);
-    if (!ready || labourN === null) return;
+    if (!ready || labourN === null) {
+      // Take the provider to the first thing that is missing.
+      requestAnimationFrame(() => (formRef.current?.querySelector('[aria-invalid="true"], [data-missing="true"] button') as HTMLElement | null)?.focus());
+      return;
+    }
     const items = [{ type: 'labour', description: lang === 'es' ? 'Mano de obra' : 'Labour', qty: 1, unitPrice: labourN, amountAwg: labourN }];
     if (materialsN && materialsN > 0) items.push({ type: 'materials', description: lang === 'es' ? 'Materiales' : 'Materials', qty: 1, unitPrice: materialsN, amountAwg: materialsN });
     onSubmit({
@@ -179,7 +199,7 @@ export function QuickQuote({ title, onSubmit, loading, submitLabel, onMore, init
   const addLink = 'inline-flex min-h-11 items-center gap-1.5 rounded-full px-1 text-[15px] font-semibold text-hasi-aqua-ink hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-hasi-turquoise';
 
   return (
-    <form className="space-y-6" onSubmit={e => { e.preventDefault(); send(); }} noValidate>
+    <form ref={formRef} className="space-y-6" onSubmit={e => { e.preventDefault(); send(); }} noValidate>
       <AmountField
         id={`${uid}-labour`}
         label={t('pw.q.labour')}
@@ -200,13 +220,13 @@ export function QuickQuote({ title, onSubmit, loading, submitLabel, onMore, init
         <button type="button" className={addLink} onClick={() => setShowMaterials(true)}><Plus className="h-4 w-4" aria-hidden="true" />{t('pw.q.addMaterials')}</button>
       )}
 
-      <fieldset>
+      <fieldset data-missing={tried && when.trim().length < 2}>
         <legend className="font-display text-base font-semibold text-hasi-navy">{t('pw.q.when')}</legend>
         <div className="mt-2 flex flex-wrap gap-2">
           {days.map(d => (
-            <button key={d} type="button" aria-pressed={!otherDay && when === d} className={chip(!otherDay && when === d)} onClick={() => { setOtherDay(false); setWhen(d); }}>{d}</button>
+            <button key={d.label} type="button" aria-pressed={!otherDay && when === d.value} className={chip(!otherDay && when === d.value)} onClick={() => { setOtherDay(false); setWhen(d.value); }}>{d.label}</button>
           ))}
-          <button type="button" aria-pressed={otherDay} className={chip(otherDay)} onClick={() => { setOtherDay(true); if (days.includes(when)) setWhen(''); }}>{t('pw.q.otherDay')}</button>
+          <button type="button" aria-pressed={otherDay} className={chip(otherDay)} onClick={() => { setOtherDay(true); if (days.some(d => d.value === when)) setWhen(''); }}>{t('pw.q.otherDay')}</button>
         </div>
         {otherDay && (
           <input
@@ -218,7 +238,7 @@ export function QuickQuote({ title, onSubmit, loading, submitLabel, onMore, init
             className="mt-2 h-12 w-full rounded-[14px] border-2 border-hasi-line bg-white px-4 text-base text-hasi-navy outline-none transition-[border-color] duration-150 placeholder:text-muted-foreground focus:border-hasi-turquoise"
           />
         )}
-        {tried && when.trim().length < 2 && <p className="mt-1 text-sm text-red-700">{t('pw.q.needWhen')}</p>}
+        {tried && when.trim().length < 2 && <p role="alert" className="mt-1 text-sm text-red-700">{t('pw.q.needWhen')}</p>}
       </fieldset>
 
       {showNote ? (

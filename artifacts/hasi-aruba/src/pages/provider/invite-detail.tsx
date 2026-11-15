@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { useParams, Link, useLocation } from 'wouter';
 import { ProviderLayout } from '@/components/provider-layout';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -1066,6 +1066,8 @@ export default function ProviderInviteDetailPage() {
   const [, navigate] = useLocation();
   // The simple price form is shown first; "More details" opens the full form with its values.
   const [fullQuote, setFullQuote] = useState<QuickQuoteDraft | null>(null);
+  // What was typed in the simple form, kept while the provider looks at another answer or the full form.
+  const quickDraft = useRef<QuickQuoteDraft | undefined>(undefined);
 
   // Parse ?mode and ?jobId from URL
   const urlParams = new URLSearchParams(typeof window !== 'undefined' ? window.location.search : '');
@@ -1405,7 +1407,7 @@ export default function ProviderInviteDetailPage() {
                   />
                 </>
               ) : (
-                <QuickQuote title={quoteTitle} onSubmit={handleSubmit} loading={submitting} submitLabel={t('pw.q.sendFinal')} onMore={setFullQuote} />
+                <QuickQuote title={quoteTitle} onSubmit={handleSubmit} loading={submitting} submitLabel={t('pw.q.sendFinal')} onMore={setFullQuote} initial={quickDraft.current} onDraft={d => { quickDraft.current = d; }} />
               )}
             </CardContent>
           </Card>
@@ -1460,11 +1462,18 @@ export default function ProviderInviteDetailPage() {
                       <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />{t('invite.inspectionNo')}
                     </p>
                   )}
-                  <QuickQuote title={quoteTitle} onSubmit={handleSubmit} loading={submitting} onMore={setFullQuote} />
+                  <QuickQuote title={quoteTitle} onSubmit={handleSubmit} loading={submitting} onMore={setFullQuote} initial={quickDraft.current} onDraft={d => { quickDraft.current = d; }} />
                 </>
               ))}
               {responseType === 'inspection' && (
-                <InspectionForm onSubmit={handleSubmit} loading={submitting} relatedRecordId={jobId || undefined} />
+                <>
+                  {req?.inspectionAccepted === false && (
+                    <p className="mb-5 flex items-start gap-2 rounded-2xl bg-hasi-amber-wash px-4 py-3 text-sm text-hasi-amber-ink">
+                      <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />{t('invite.inspectionNo')}
+                    </p>
+                  )}
+                  <InspectionForm onSubmit={handleSubmit} loading={submitting} relatedRecordId={jobId || undefined} />
+                </>
               )}
               {responseType === 'clarification' && (
                 <ClarificationForm onSubmit={handleSubmit} loading={submitting} relatedRecordId={jobId || undefined} />
