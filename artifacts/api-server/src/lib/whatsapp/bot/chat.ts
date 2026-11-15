@@ -11,7 +11,7 @@ import {
 } from "@workspace/db";
 import { and, eq, inArray, sql } from "drizzle-orm";
 import { logger } from "../../logger";
-import { downloadMedia, sendList, sendText } from "../cloudApi";
+import { downloadMedia, sendButtons, sendList, sendText } from "../cloudApi";
 import { normalizeWaId } from "../config";
 import type { WaInboundMessage } from "../frontDoor";
 import { callApi, providerBearer } from "../internalApi";
@@ -130,7 +130,16 @@ async function post(c: Contact, conv: Conv, m: WaInboundMessage, text: string, h
   const prior = await pool.query("SELECT 1 FROM wa_messages WHERE wa_id = $1 AND direction = 'in' AND conversation_id = $2 LIMIT 1", [c.waId, conv.id]);
   await pool.query("UPDATE wa_messages SET conversation_id = $2 WHERE wamid = $1", [m.id, conv.id]);
   await pool.query("UPDATE wa_contacts SET active_conversation_id = $2, updated_at = now() WHERE wa_id = $1", [c.waId, conv.id]);
-  if (!prior.rowCount || hasiOnly) await sendText(c.waId, t(c.language, "chat.sent", { who: hasiOnly ? t(c.language, "chat.who_hasi") : await recipientLabel(c, conv), ref: await refOf(conv) }));
+  const sentText = async () => t(c.language, "chat.sent", { who: hasiOnly ? t(c.language, "chat.who_hasi") : await recipientLabel(c, conv), ref: await refOf(conv) });
+  if (auth.side === "customer" && !hasiOnly && media?.id) {
+    // A photo or voice message from a customer: always confirm, and offer "New problem" in case
+    // they meant a new job (older customers often just send a voice message about something new).
+    c.state = { ...c.state, data: { ...(c.state.data ?? {}), lastChatMsg: m } };
+    await saveState(c.waId, c.state);
+    await sendButtons(c.waId, await sentText(), [{ id: "chat:newjob", title: t(c.language, "chat.btn_newjob") }]);
+  } else if (!prior.rowCount || hasiOnly) {
+    await sendText(c.waId, await sentText());
+  }
   return true;
 }
 

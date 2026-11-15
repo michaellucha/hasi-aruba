@@ -1,15 +1,15 @@
 /** Phase 4: customer ↔ provider chat through Hasi on WhatsApp. Runs inside whatsapp.test.ts. */
 import { describe, it, expect, beforeAll, afterAll, beforeEach } from "vitest";
 import request from "supertest";
-import { and, eq } from "drizzle-orm";
+import { and, eq, inArray } from "drizzle-orm";
 import {
   db, pool, customerRequestsTable, jobConversationsTable, jobMessagesTable, providerProfilesTable, providerAccountsTable,
-  providerServicesTable, providerAreasTable, providerAgreementsTable, requestProviderInvitesTable,
+  providerServicesTable, providerAreasTable, providerAgreementsTable, requestProviderInvitesTable, mediaUploadTokensTable,
 } from "@workspace/db";
 import app from "../../app.js";
 import { AGREEMENT_VERSION } from "../../lib/agreement.js";
 import { providerBearer } from "../../lib/whatsapp/internalApi.js";
-import { configure, h, linkRequest, person, textOf, uid, waitFor, waitForAsync } from "./harness.js";
+import { buttonIds as ids, configure, h, linkRequest, person, textOf, uid, waitFor, waitForAsync } from "./harness.js";
 
 const LIA = "2975550401";      // customer
 const PEDRO = "2975550402";    // provider
@@ -139,6 +139,35 @@ describe("WhatsApp phase 4: chat through Hasi", () => {
     expect(r.status).toBe(201);
     await waitFor(() => textsTo(LIA).find((x) => x.includes("I'm on my way")));
     delete process.env["HASI_CHAT_RELAY"];
+  });
+
+  it("a customer's photo in a job chat is always confirmed, with 'New problem' to start a new job from it", async () => {
+    const uploads: string[] = [];
+    h.extra = (url) => {
+      if (url.endsWith("/storage/uploads/request-url")) {
+        const id = `tok-wa-${uid()}`;
+        uploads.push(id);
+        return db.insert(mediaUploadTokensTable).values({ id, objectPath: `/objects/uploads/${id}`, contentType: "image/jpeg", sizeBytes: 3, expiresAt: new Date(Date.now() + 3600e3) })
+          .then(() => new Response(JSON.stringify({ uploadURL: `https://storage.test/put/${id}`, uploadTokenId: id }), { status: 200 }));
+      }
+      if (url.startsWith("https://storage.test/put/")) return Promise.resolve(new Response("", { status: 200 }));
+      if (url.includes("graph.facebook.com") && url.includes("/media-chat-1")) {
+        return Promise.resolve(new Response(JSON.stringify({ url: "https://lookaside.test/media-chat-1", mime_type: "image/jpeg", file_size: 3 }), { status: 200 }));
+      }
+      if (url.startsWith("https://lookaside.test/")) return Promise.resolve(new Response(new Uint8Array([1, 2, 3]), { status: 200, headers: { "content-type": "image/jpeg" } }));
+      return null;
+    };
+    try {
+      await lia.send({ type: "image", image: { id: "media-chat-1", mime_type: "image/jpeg", caption: "The kitchen tap is leaking too" } });
+      expect(textOf(lia.last())).toMatch(/Sent to/);
+      expect(ids(lia.last())).toEqual(["chat:newjob"]);
+      await lia.tap("chat:newjob");
+      expect(ids(lia.last())).toContain("area:area-001"); // a new job, starting from that photo
+    } finally {
+      h.extra = null;
+      await pool.query("UPDATE wa_contacts SET state = '{\"langSet\": true}'::jsonb WHERE wa_id = $1", [LIA]);
+      await db.delete(mediaUploadTokensTable).where(inArray(mediaUploadTokensTable.id, uploads.length ? uploads : ["none"]));
+    }
   });
 
   it("'ok' in a job chat reaches the provider; a message for the Hasi team does not", async () => {

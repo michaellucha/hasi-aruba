@@ -222,6 +222,10 @@ async function askForPerson(c: Contact, text: string): Promise<void> {
   }).catch(() => {});
 }
 
+const LANG_WORDS: Record<string, Lang> = {
+  papiamento: "pap", papiamentu: "pap", "na papiamento": "pap", english: "en", ingles: "en", "inglés": "en",
+  "español": "es", espanol: "es", spanish: "es", "en español": "es",
+};
 const HELP_WORDS = new Set(["help", "ayuda", "agent", "person", "persona", "human", "yudami", "yuda"]);
 const START_WORDS = new Set(["hasi", "start", "inicio", "hi", "hello", "hola", "bon dia", "bon tardi", "bon nochi", "hello?", "hola?", "hi?"]);
 const CANCEL_RE = /^(cancel|cancelar|stop|kanselá)\b/i;
@@ -241,6 +245,26 @@ async function dispatch(c: Contact, m: WaInboundMessage): Promise<void> {
   if (link) return linkRequest(c, link[1].toUpperCase(), link[2].toUpperCase());
 
   menuMsgTs = Number(m.timestamp ?? 0) * 1000;
+
+  // Typing a language name switches to it (e.g. someone who started in English but speaks Papiamento).
+  const langWord = LANG_WORDS[lower.replace(/[.!¡?¿]+/g, "").trim()];
+  if (!rid && langWord) {
+    await setLanguage(c.waId, langWord);
+    c.language = langWord;
+    // Ask the current question again, now in the new language.
+    c.state = { ...c.state, langSet: true, data: { ...(c.state.data ?? {}), askedAt: 0 } };
+    await saveState(c.waId, c.state);
+    if (flow === "intake") return handleIntake({ contact: c, lang: langWord, text: "", rid: "", msg: { ...m, type: "text", text: { body: "" } } });
+    return c.providerId ? sendProviderMenu(c) : sendMainMenu(c);
+  }
+
+  // "New problem" under a chat confirmation: the photo or voice message they sent starts a new job.
+  if (rid === "chat:newjob") {
+    const last = c.state.data?.["lastChatMsg"] as WaInboundMessage | undefined;
+    c.state = { ...c.state, data: {} };
+    if (last && !c.providerId) return startIntakeWith(c, last, messageText(last).trim());
+    return startIntake(c);
+  }
 
   // "Show me" on a link template (review, the anti-bypass question, completion reminder): the link.
   const go = /^go:(\/(?:confirm|review|anti-bypass|status)\/[A-Za-z0-9_-]{8,128})$/.exec(rid);

@@ -179,7 +179,7 @@ async function takeMedia(msg: WaInboundMessage, data: IntakeData): Promise<"save
 }
 
 /** A voice message as text: the text, "too_long", or "failed". */
-async function takeVoice(msg: WaInboundMessage): Promise<string | "too_long" | "failed" | "limit" | "none"> {
+async function takeVoice(msg: WaInboundMessage, lang: Lang): Promise<string | "too_long" | "failed" | "limit" | "none"> {
   if (msg.type !== "audio" || !msg.audio?.id) return "none";
   const file = await downloadMedia(msg.audio.id);
   if (!file) return "failed";
@@ -190,7 +190,7 @@ async function takeVoice(msg: WaInboundMessage): Promise<string | "too_long" | "
     [normalizeFrom(msg.from)],
   ).catch(() => ({ rows: [{ n: 0 }] }));
   if (Number(today.rows[0]?.n ?? 0) > MAX_VOICE_PER_DAY) return "limit";
-  return (await transcribeVoice(file.bytes, file.mimeType)) ?? "failed";
+  return (await transcribeVoice(file.bytes, file.mimeType, lang)) ?? "failed";
 }
 
 /** Hasi Assist's category, else General handyman, else the first active category. */
@@ -339,7 +339,7 @@ export async function handleIntake(ctx: Ctx): Promise<void> {
   switch (step) {
     case "problem": {
       // A voice message, a photo caption, or typed words.
-      const voice = await takeVoice(msg);
+      const voice = await takeVoice(msg, lang);
       if (voice === "too_long") return void sendText(c.waId, t(lang, "intake.voice_too_long"));
       if (voice === "limit") return void sendText(c.waId, t(lang, "intake.voice_limit"));
       if (voice === "failed") return void sendText(c.waId, t(lang, "intake.voice_failed"));

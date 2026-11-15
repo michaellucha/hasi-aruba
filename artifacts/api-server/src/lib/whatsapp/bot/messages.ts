@@ -296,6 +296,7 @@ export const MESSAGES = {
   "chat.not_for_job": { en: "Not about a job", es: "No es de un trabajo" },
   "chat.not_sent": { en: "OK, it wasn't sent to anyone. Type *menu* for options.", es: "Bien, no se envió a nadie. Escribe *menú* para ver opciones." },
   "chat.sent": { en: "✓ Sent to {who} ({ref}).", es: "✓ Enviado a {who} ({ref})." },
+  "chat.btn_newjob": { en: "New problem", es: "Problema nuevo", pap: "Problema nobo" },
   "chat.who_hasi": { en: "the Hasi team", es: "el equipo de Hasi" },
   "chat.who_provider": { en: "your provider", es: "tu proveedor" },
   "chat.who_customer": { en: "the customer", es: "el cliente" },

@@ -33,7 +33,14 @@ async function assistOn(feature: "voice" | "category"): Promise<boolean> {
 export const MAX_VOICE_BYTES = 1_500_000;
 
 /** A WhatsApp voice message as text, or null. */
-export async function transcribeVoice(bytes: Buffer, mimeType: string): Promise<string | null> {
+/** Example sentences in the person's language: they steer the spelling and keep Papiamento Papiamento. */
+const VOICE_PROMPTS: Record<string, string> = {
+  pap: "Bon dia. Mi airco ta kore awa. E tubo di baño ta lek. E luz no ta traha. Mi mester un tecnico pa drecha e porta.",
+  es: "Buenos días. Mi aire acondicionado gotea agua. La tubería del baño tiene una fuga. No hay luz en la casa.",
+  en: "Hello. My AC is leaking water. The bathroom pipe is leaking. The lights in the house don't work.",
+};
+
+export async function transcribeVoice(bytes: Buffer, mimeType: string, lang = "en"): Promise<string | null> {
   if (transcriberOverride) return transcriberOverride(bytes, mimeType);
   if (!(await assistOn("voice"))) return null;
   try {
@@ -41,8 +48,10 @@ export async function transcribeVoice(bytes: Buffer, mimeType: string): Promise<
     const ext = type.includes("mpeg") ? "mp3" : type.includes("mp4") || type.includes("m4a") || type.includes("aac") ? "m4a" : "ogg";
     const res = await openaiClient.audio.transcriptions.create({
       file: await toFile(bytes, `voice.${ext}`, { type }),
-      model: process.env["OPENAI_TRANSCRIBE_MODEL"] || "gpt-4o-mini-transcribe",
-      prompt: "A customer in Aruba describes a problem in their home (air conditioning, plumbing, electricity, roof, paint). They may speak Papiamento, English, Spanish or Dutch.",
+      model: process.env["OPENAI_TRANSCRIBE_MODEL"] || "gpt-4o-transcribe",
+      // Write down what was said, in the language it was said in (no translation).
+      prompt: VOICE_PROMPTS[lang] ?? VOICE_PROMPTS["en"],
+      ...(lang === "es" || lang === "en" ? { language: lang } : {}),
     }, { timeout: 30_000 });
     const text = (res.text ?? "").trim();
     return text.length >= 2 ? text.slice(0, 2000) : null;

@@ -119,6 +119,17 @@ describe("WhatsApp robustness (Hasi Check break scenarios)", () => {
     expect(textOf(p.last())).toBe(t("en", "intake.voice_failed"));
   });
 
+  it("typing a language name switches language and asks the same question again", async () => {
+    const p = person(N[1]);
+    await pool.query("DELETE FROM wa_contacts WHERE wa_id = $1", [N[1]]);
+    await p.say("Hello, I need help");
+    expect(textOf(p.last())).toMatch(ASK_PROBLEM);
+    await p.say("Papiamento");
+    const r = await pool.query("SELECT language FROM wa_contacts WHERE wa_id = $1", [N[1]]);
+    expect(r.rows[0].language).toBe("pap");
+    expect(textOf(p.last())).toContain(t("pap", "intake.ask_problem").split("\n")[0]);
+  });
+
   it("Papiamento: recognised from the words, and the problem starts the job", async () => {
     const p = person(N[6]);
     await p.say("Bon dia, mi tin un problema");
