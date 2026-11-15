@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import { useParams, Link } from 'wouter';
 import { useI18n } from '@/contexts/i18n-context';
 import { useAuth } from '@/contexts/auth-context';
@@ -7,196 +7,72 @@ import { useGetRequestStatus, useConfirmAppointment, useRequestAppointmentChange
 import { Header } from '@/components/header';
 import { Footer } from '@/components/footer';
 import { CustomerPushCard } from '@/components/customer-push-card';
-import { Card, CardContent } from '@/components/ui/card';
-import { Button } from '@/components/ui/button';
-import { Badge } from '@/components/ui/badge';
 import {
-  CheckCircle2,
-  Circle,
-  Clock,
-  MessageCircle,
-  ArrowRight,
-  User,
-  Loader2,
-  AlertCircle,
-  Calendar,
-  CalendarCheck,
+  AlertCircle, ArrowRight, CalendarCheck, CalendarClock, Check, ChevronDown, Clock, Loader2, MessageCircle, UserRound,
 } from 'lucide-react';
 import { format } from 'date-fns';
+import { es as esLocale } from 'date-fns/locale';
 import { useMarketplaceConversation } from '@/lib/chat-hooks';
 import { ChatHeader, ChatView } from '@/components/chat';
 import type { Conversation } from '@/components/chat/types';
 
-// ── Status → journey step mapping ──────────────────────────────────────────
-// Collapsed 6-step visual journey (some internal states merge into one visible step)
-const JOURNEY_STEPS = [
-  {
-    id: 'received',
-    labelKey: 'status.step.received',
-    statuses: ['received', 'request_received'],   // API sends 'received'
-  },
-  {
-    id: 'review',
-    labelKey: 'status.step.review',
-    statuses: ['under_review'],
-  },
-  {
-    id: 'quotes',
-    labelKey: 'status.step.quotes',
-    statuses: ['providers_contacted', 'responses_received', 'options_available', 'looking_for_more_providers'],
-  },
-  {
-    id: 'selected',
-    labelKey: 'status.step.selected',
-    statuses: ['provider_selected', 'inspection_scheduled'],
-  },
-  {
-    id: 'inprogress',
-    labelKey: 'status.step.inprogress',
-    statuses: ['work_in_progress', 'completion_pending'],  // API sends 'completion_pending'
-  },
-  {
-    id: 'done',
-    labelKey: 'status.step.completed',
-    statuses: ['completed'],
-  },
-] as const;
+/**
+ * The customer's link (Coastline): one headline that says where the request stands, a four-step
+ * progress line, the one next step, then the provider, updates and history.
+ * Data and actions are the existing ones (status, appointment confirm/change, chat, comparison).
+ */
 
-function getJourneyStepIndex(statusCode: string): number {
-  for (let i = 0; i < JOURNEY_STEPS.length; i++) {
-    if ((JOURNEY_STEPS[i].statuses as readonly string[]).includes(statusCode)) return i;
-  }
-  return 0;
-}
+// ── Status → the four steps a customer cares about ──────────────────────────
+// 0 Sent · 1 Prices · 2 Work · 3 Done. `done` = that step is finished too.
+const STEP_OF: Record<string, { at: number; done?: boolean }> = {
+  received: { at: 1 }, request_received: { at: 1 }, under_review: { at: 1 }, providers_contacted: { at: 1 },
+  responses_received: { at: 1 }, looking_for_more_providers: { at: 1 }, options_available: { at: 1 },
+  provider_selected: { at: 2 }, inspection_scheduled: { at: 2 }, work_in_progress: { at: 2 },
+  completion_pending: { at: 3 }, completion_awaiting_confirmation: { at: 3 },
+  completed: { at: 3, done: true },
+};
+const STEP_KEYS = ['cs.track.sent', 'cs.track.prices', 'cs.track.work', 'cs.track.done'];
 
-// ── Status badge color ──────────────────────────────────────────────────────
-function StatusBadge({ label, statusCode }: { label: string; statusCode: string }) {
-  const colorMap: Record<string, string> = {
-    request_received: 'bg-blue-50 text-blue-700 border-blue-200',
-    under_review: 'bg-amber-50 text-amber-700 border-amber-200',
-    providers_contacted: 'bg-cyan-50 text-cyan-700 border-cyan-200',
-    responses_received: 'bg-cyan-50 text-cyan-700 border-cyan-200',
-    options_available: 'bg-primary/10 text-primary border-primary/20',
-    provider_selected: 'bg-secondary/10 text-secondary border-secondary/20',
-    inspection_scheduled: 'bg-amber-50 text-amber-700 border-amber-200',
-    looking_for_more_providers: 'bg-cyan-50 text-cyan-700 border-cyan-200',
-    work_in_progress: 'bg-cyan-50 text-cyan-700 border-cyan-200',
-    completion_awaiting_confirmation: 'bg-amber-50 text-amber-700 border-amber-200',
-    completed: 'bg-green-50 text-green-700 border-green-200',
-    issue_reported: 'bg-red-50 text-red-700 border-red-200',
-    cancelled: 'bg-muted text-muted-foreground border-border',
-  };
-  const cls = colorMap[statusCode] ?? 'bg-muted text-muted-foreground border-border';
+const fill = (s: string, vars: Record<string, string | number>) => s.replace(/\{(\w+)\}/g, (m, k) => (k in vars ? String(vars[k]) : m));
+
+const CARD = 'rounded-[22px_22px_22px_6px] bg-white shadow-[0_1px_0_var(--hasi-line),0_6px_18px_rgba(6,43,79,0.07)]';
+const BTN_PRIMARY = 'inline-flex min-h-[52px] w-full items-center justify-center gap-2 rounded-[14px] bg-hasi-navy px-5 font-display text-base font-semibold text-white transition-[background-color] duration-150 hover:bg-hasi-deep-blue focus-visible:outline-[3px] focus-visible:outline-offset-2 focus-visible:outline-hasi-turquoise disabled:opacity-60';
+const BTN_QUIET = 'inline-flex min-h-11 items-center justify-center gap-2 rounded-[14px] bg-hasi-sand px-4 text-[15px] font-semibold text-hasi-navy transition-[background-color] duration-150 hover:bg-[#EDE5D6] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-hasi-turquoise disabled:opacity-60';
+
+/** Progress on the navy band: finished steps turquoise with a check, the current one ringed in yellow. */
+function ProgressTrack({ at, done, t }: { at: number; done: boolean; t: (k: string) => string }) {
+  const label = fill(t('cs.track.label'), { n: Math.min(at + 1, 4), step: t(STEP_KEYS[at]) });
   return (
-    <span className={`inline-flex items-center px-3 py-1 rounded-full text-sm font-semibold border ${cls}`}>
-      {label}
-    </span>
-  );
-}
-
-// ── "Get updates on WhatsApp" card ──────────────────────────────────────────
-// Opens Hasi's WhatsApp with a prefilled link code; sending it links this request to
-// that WhatsApp number. Same card shape as CustomerPushCard's offer card.
-function WhatsAppUpdatesCard({ href, t }: { href: string; t: (key: string) => string }) {
-  return (
-    <div className="rounded-xl border bg-card p-5 mb-6 shadow-sm">
-      <div className="flex items-start gap-3 mb-4">
-        <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-secondary/10 text-secondary">
-          <MessageCircle className="h-4 w-4" />
-        </div>
-        <p className="flex-1 min-w-0 text-sm text-muted-foreground pt-2">{t('status.whatsapp.message')}</p>
+    <div className="mt-6" role="img" aria-label={label}>
+      <div className="flex items-center">
+        {STEP_KEYS.map((k, i) => {
+          const finished = i < at || done;
+          const current = i === at && !done;
+          return (
+            <div key={k} className={`flex items-center ${i < STEP_KEYS.length - 1 ? 'flex-1' : ''}`}>
+              <span className={[
+                'flex h-7 w-7 shrink-0 items-center justify-center rounded-full',
+                finished ? 'bg-hasi-turquoise text-white' : current ? 'border-[3px] border-hasi-warm-yellow bg-hasi-navy' : 'bg-white/20',
+              ].join(' ')}>
+                {finished && <Check className="h-4 w-4" strokeWidth={3} aria-hidden="true" />}
+              </span>
+              {i < STEP_KEYS.length - 1 && <span className={`h-1 flex-1 ${i < at || done ? 'bg-hasi-turquoise' : 'bg-white/20'}`} />}
+            </div>
+          );
+        })}
       </div>
-      <Button asChild className="gap-2 min-h-11 sm:min-h-9 w-full sm:w-auto">
-        <a href={href} target="_blank" rel="noopener noreferrer">
-          <MessageCircle className="h-4 w-4" />
-          {t('status.whatsapp.button')}
-        </a>
-      </Button>
+      <div className="mt-2 flex justify-between text-[13px]" aria-hidden="true">
+        {STEP_KEYS.map((k, i) => (
+          <span key={k} className={i === at && !done ? 'font-bold text-hasi-warm-yellow' : i < at || done ? 'text-white' : 'text-white/55'}>{t(k)}</span>
+        ))}
+      </div>
     </div>
   );
 }
 
-// ── Visual step timeline ────────────────────────────────────────────────────
-function JourneyTimeline({
-  activeIndex,
-  isCancelled,
-  t,
-}: {
-  activeIndex: number;
-  isCancelled: boolean;
-  t: (key: string) => string;
-}) {
-  if (isCancelled) return null;
-
-  return (
-    <div className="relative">
-      {JOURNEY_STEPS.map((step, i) => {
-        const isDone = i < activeIndex;
-        const isActive = i === activeIndex;
-        const isFuture = i > activeIndex;
-        const isLast = i === JOURNEY_STEPS.length - 1;
-
-        return (
-          <div key={step.id} className="flex gap-4">
-            {/* Icon column */}
-            <div className="flex flex-col items-center">
-              <div
-                className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-full transition-all ${
-                  isDone
-                    ? 'bg-secondary text-secondary-foreground'
-                    : isActive
-                    ? 'border-2 border-secondary bg-secondary/10 text-secondary'
-                    : 'bg-muted text-muted-foreground/40'
-                }`}
-              >
-                {isDone ? (
-                  <CheckCircle2 className="h-5 w-5" />
-                ) : isActive ? (
-                  <Circle className="h-4 w-4 fill-secondary" />
-                ) : (
-                  <Circle className="h-4 w-4" />
-                )}
-              </div>
-              {!isLast && (
-                <div
-                  className={`w-0.5 flex-1 my-1 min-h-[24px] rounded-full transition-colors ${
-                    isDone ? 'bg-secondary/40' : 'bg-border'
-                  }`}
-                />
-              )}
-            </div>
-
-            {/* Label column */}
-            <div className={`flex-1 pb-5 pt-0.5 ${isLast ? 'pb-0' : ''}`}>
-              <p
-                className={`text-sm font-semibold leading-tight ${
-                  isActive
-                    ? 'text-foreground'
-                    : isDone
-                    ? 'text-muted-foreground'
-                    : 'text-muted-foreground/50'
-                }`}
-              >
-                {t(step.labelKey)}
-              </p>
-            </div>
-          </div>
-        );
-      })}
-    </div>
-  );
-}
-
-// ── Aruba timezone helpers for status page ─────────────────────────────────
+// ── Visit (the customer confirms it or asks for another time) ───────────────
 const APPT_TZ = 'America/Aruba';
-function fmtApptDate(iso: string) {
-  return new Date(iso).toLocaleDateString('en', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric', timeZone: APPT_TZ });
-}
-function fmtApptTime(iso: string) {
-  return new Date(iso).toLocaleTimeString('en', { hour: '2-digit', minute: '2-digit', hour12: false, timeZone: APPT_TZ });
-}
 
-// ── Appointment card (customer confirm / request change) ───────────────────
 interface AppointmentData {
   proposedAt: string;
   windowEndAt: string | null;
@@ -207,7 +83,7 @@ interface AppointmentData {
   actionable: boolean;
 }
 
-function AppointmentCard({ token, appointment, lang }: { token: string; appointment: AppointmentData; lang: string }) {
+function AppointmentCard({ token, appointment, lang, t }: { token: string; appointment: AppointmentData; lang: string; t: (k: string) => string }) {
   const confirm = useConfirmAppointment();
   const requestChange = useRequestAppointmentChange();
   const [showChangeForm, setShowChangeForm] = useState(false);
@@ -216,189 +92,117 @@ function AppointmentCard({ token, appointment, lang }: { token: string; appointm
   const [changeRequested, setChangeRequested] = useState(false);
 
   const isConfirmed = !!appointment.confirmedAt || confirmed;
-  const isChangeRequested = !!appointment.changeRequestedAt || changeRequested;
+  const isChangeRequested = !isConfirmed && (!!appointment.changeRequestedAt || changeRequested);
+  const loc = lang === 'es' ? 'es' : 'en-GB';
+  const dateStr = new Date(appointment.proposedAt).toLocaleDateString(loc, { weekday: 'long', day: 'numeric', month: 'long', timeZone: APPT_TZ });
+  const time = (iso: string) => new Date(iso).toLocaleTimeString(loc, { hour: '2-digit', minute: '2-digit', hour12: false, timeZone: APPT_TZ });
+  const timeStr = `${time(appointment.proposedAt)}${appointment.windowEndAt ? ` – ${time(appointment.windowEndAt)}` : ''}`;
 
-  const dateStr = fmtApptDate(appointment.proposedAt);
-  const timeStr = fmtApptTime(appointment.proposedAt);
-  const endStr = appointment.windowEndAt ? ` – ${fmtApptTime(appointment.windowEndAt)}` : '';
-
-  const handleConfirm = () => {
-    confirm.mutate({ token }, {
-      onSuccess: () => setConfirmed(true),
-    });
-  };
-
-  const handleRequestChange = () => {
-    requestChange.mutate({ token, data: { message: changeMessage || undefined } }, {
-      onSuccess: () => {
-        setChangeRequested(true);
-        setShowChangeForm(false);
-      },
-    });
-  };
-
-  if (isConfirmed) {
-    return (
-      <Card className="border-green-200 bg-green-50/50 mb-6">
-        <CardContent className="p-5">
-          <div className="flex items-start gap-3">
-            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-green-100 text-green-600">
-              <CalendarCheck className="h-5 w-5" />
-            </div>
-            <div className="flex-1 min-w-0">
-              <p className="text-xs text-green-700 font-semibold uppercase tracking-wide mb-1">
-                {lang === 'es' ? 'Visita confirmada' : 'Visit confirmed'}
-              </p>
-              <p className="font-semibold text-lg leading-tight">{dateStr}</p>
-              <p className="text-sm text-muted-foreground">{timeStr}{endStr}</p>
-              {appointment.notes && (
-                <p className="text-xs text-muted-foreground mt-1.5 italic">{appointment.notes}</p>
-              )}
-            </div>
-          </div>
-        </CardContent>
-      </Card>
-    );
-  }
+  const handleConfirm = () => confirm.mutate({ token }, { onSuccess: () => setConfirmed(true) });
+  const handleRequestChange = () => requestChange.mutate({ token, data: { message: changeMessage || undefined } }, {
+    onSuccess: () => { setChangeRequested(true); setShowChangeForm(false); },
+  });
 
   if (isChangeRequested) {
     return (
-      <Card className="border-amber-200 bg-amber-50/50 mb-6">
-        <CardContent className="p-5">
-          <div className="flex items-start gap-3">
-            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-amber-100 text-amber-600">
-              <Calendar className="h-5 w-5" />
-            </div>
-            <div className="flex-1 min-w-0">
-              <p className="text-xs text-amber-700 font-semibold uppercase tracking-wide mb-1">
-                {lang === 'es' ? 'Cambio de horario solicitado' : 'Different time requested'}
-              </p>
-              <p className="text-sm text-amber-800">
-                {lang === 'es'
-                  ? 'Tu proveedor te contactará con una nueva fecha pronto.'
-                  : 'Your provider will reach out with a new date shortly.'}
-              </p>
-            </div>
+      <section className={`${CARD} p-5`}>
+        <div className="flex items-start gap-3">
+          <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-hasi-amber-wash text-hasi-amber-ink"><CalendarClock className="h-5 w-5" aria-hidden="true" /></span>
+          <div>
+            <p className="font-display text-lg font-semibold text-hasi-navy">{t('cs.visit.change')}</p>
+            <p className="text-[15px] text-[#3E546A]">{t('cs.visit.changeHint')}</p>
           </div>
-        </CardContent>
-      </Card>
+        </div>
+      </section>
     );
   }
 
-  // Proposed — awaiting customer action (only show action buttons if job is still actionable)
   return (
-    <Card className="border-2 border-primary/30 bg-primary/5 mb-6">
-      <CardContent className="p-5 space-y-4">
-        <div className="flex items-start gap-3">
-          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-primary/10 text-primary">
-            <Calendar className="h-5 w-5" />
-          </div>
-          <div className="flex-1 min-w-0">
-            <p className="text-xs text-primary font-semibold uppercase tracking-wide mb-1">
-              {lang === 'es' ? 'Visita propuesta' : 'Visit proposed'}
-            </p>
-            <p className="font-semibold text-lg leading-tight">{dateStr}</p>
-            <p className="text-sm text-muted-foreground">{timeStr}{endStr}</p>
-            {appointment.notes && (
-              <p className="text-xs text-muted-foreground mt-1.5 italic">{appointment.notes}</p>
-            )}
-          </div>
+    <section className={`${CARD} p-5`}>
+      <div className="flex items-start gap-3">
+        <span className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-xl ${isConfirmed ? 'bg-hasi-light-aqua text-hasi-aqua-ink' : 'bg-hasi-amber-wash text-hasi-amber-ink'}`}>
+          {isConfirmed ? <CalendarCheck className="h-5 w-5" aria-hidden="true" /> : <CalendarClock className="h-5 w-5" aria-hidden="true" />}
+        </span>
+        <div className="min-w-0">
+          <p className={`text-[13px] font-bold uppercase tracking-[0.08em] ${isConfirmed ? 'text-hasi-aqua-ink' : 'text-hasi-amber-ink'}`}>{t(isConfirmed ? 'cs.visit.confirmed' : 'cs.visit.proposed')}</p>
+          <p className="font-display text-xl font-bold capitalize leading-tight text-hasi-navy first-letter:uppercase">{dateStr}</p>
+          <p className="text-base tabular-nums text-[#3E546A]">{timeStr}</p>
+          {appointment.notes && <p className="mt-1.5 text-sm text-[#3E546A]">{appointment.notes}</p>}
         </div>
+      </div>
 
-        {appointment.actionable && (
-          showChangeForm ? (
-            <div className="space-y-3">
-              <div>
-                <label className="text-xs font-medium text-muted-foreground block mb-1">
-                  {lang === 'es' ? 'Mensaje (opcional)' : 'Message (optional)'}
-                </label>
-                <textarea
-                  value={changeMessage}
-                  onChange={e => setChangeMessage(e.target.value)}
-                  rows={2}
-                  placeholder={lang === 'es' ? 'ej. Tengo disponibilidad por las mañanas\u2026' : "e.g. I'm available mornings\u2026"}
-                  className="w-full text-sm border rounded-md px-3 py-2 bg-background focus:outline-none focus:ring-1 focus:ring-primary resize-none"
-                />
-              </div>
-              <div className="flex gap-2">
-                <Button
-                  onClick={handleRequestChange}
-                  disabled={requestChange.isPending}
-                  variant="outline"
-                  size="sm"
-                  className="gap-1.5"
-                >
-                  {requestChange.isPending && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-                  {lang === 'es' ? 'Enviar solicitud' : 'Send request'}
-                </Button>
-                <Button variant="ghost" size="sm" onClick={() => setShowChangeForm(false)}>
-                  {lang === 'es' ? 'Cancelar' : 'Cancel'}
-                </Button>
-              </div>
+      {!isConfirmed && appointment.actionable && (
+        showChangeForm ? (
+          <div className="mt-4 space-y-3">
+            <label className="block text-sm font-semibold text-hasi-navy" htmlFor="visit-msg">{t('cs.visit.msg')}</label>
+            <textarea
+              id="visit-msg"
+              value={changeMessage}
+              onChange={e => setChangeMessage(e.target.value)}
+              rows={2}
+              placeholder={t('cs.visit.msgPlaceholder')}
+              className="w-full resize-none rounded-[14px] border-2 border-hasi-line bg-white px-4 py-3 text-base text-hasi-navy outline-none transition-[border-color] duration-150 placeholder:text-muted-foreground focus:border-hasi-turquoise"
+            />
+            <div className="flex flex-wrap gap-2">
+              <button type="button" onClick={handleRequestChange} disabled={requestChange.isPending} className={`${BTN_PRIMARY} sm:w-auto`}>
+                {requestChange.isPending && <Loader2 className="h-4 w-4 animate-spin motion-reduce:animate-none" aria-hidden="true" />}{t('cs.visit.send')}
+              </button>
+              <button type="button" onClick={() => setShowChangeForm(false)} className={BTN_QUIET}>{t('cs.visit.cancel')}</button>
             </div>
-          ) : (
-            <div className="flex gap-3 flex-wrap">
-              <Button
-                onClick={handleConfirm}
-                disabled={confirm.isPending}
-                className="gap-2"
-              >
-                {confirm.isPending
-                  ? <Loader2 className="h-4 w-4 animate-spin" />
-                  : <CalendarCheck className="h-4 w-4" />
-                }
-                {lang === 'es' ? 'Confirmar visita' : 'Confirm visit'}
-              </Button>
-              <Button
-                variant="outline"
-                onClick={() => setShowChangeForm(true)}
-                className="gap-2"
-              >
-                {lang === 'es' ? 'Pedir otro horario' : 'Request a different time'}
-              </Button>
-            </div>
-          )
-        )}
-      </CardContent>
-    </Card>
+          </div>
+        ) : (
+          <div className="mt-4 grid gap-2 sm:grid-cols-2">
+            <button type="button" onClick={handleConfirm} disabled={confirm.isPending} className={BTN_PRIMARY}>
+              {confirm.isPending ? <Loader2 className="h-5 w-5 animate-spin motion-reduce:animate-none" aria-hidden="true" /> : <CalendarCheck className="h-5 w-5" aria-hidden="true" />}
+              {t('cs.visit.confirm')}
+            </button>
+            <button type="button" onClick={() => setShowChangeForm(true)} className={`${BTN_QUIET} min-h-[52px]`}>{t('cs.visit.other')}</button>
+          </div>
+        )
+      )}
+      {(confirm.isError || requestChange.isError) && <p role="alert" className="mt-3 text-sm text-red-700">{t('cs.visit.failed')}</p>}
+    </section>
   );
 }
 
-// ── Loading & error states ─────────────────────────────────────────────────
+// ── Page shell (public header and footer stay) ──────────────────────────────
+function Shell({ children }: { children: ReactNode }) {
+  return (
+    <div className="flex min-h-screen flex-col bg-hasi-sand">
+      <PageHead noIndex title="Request Status | Hasi Aruba" />
+      <Header />
+      {children}
+      <Footer />
+    </div>
+  );
+}
+
 function LoadingState() {
   const { t } = useI18n();
   return (
-    <div className="min-h-screen flex flex-col bg-background">
-      <PageHead noIndex title="Request Status | Hasi Aruba" />
-      <Header />
-      <main className="flex-1 flex items-center justify-center">
-        <div className="flex items-center gap-3 text-muted-foreground">
-          <Loader2 className="h-5 w-5 animate-spin" />
+    <Shell>
+      <main className="flex flex-1 items-center justify-center" aria-busy="true">
+        <div className="flex items-center gap-3 text-[#3E546A]">
+          <Loader2 className="h-5 w-5 animate-spin motion-reduce:animate-none" aria-hidden="true" />
           <span>{t('common.loading')}</span>
         </div>
       </main>
-      <Footer />
-    </div>
+    </Shell>
   );
 }
 
 function ErrorState({ t }: { t: (k: string) => string }) {
   return (
-    <div className="min-h-screen flex flex-col bg-background">
-      <PageHead noIndex title="Request Status | Hasi Aruba" />
-      <Header />
-      <main className="flex-1 flex items-center justify-center px-4">
-        <div className="max-w-sm w-full text-center">
-          <AlertCircle className="h-12 w-12 text-muted-foreground/40 mx-auto mb-4" />
-          <p className="font-semibold text-lg mb-2">{t('status.invalid')}</p>
-          <p className="text-sm text-muted-foreground mb-6">{t('status.invalidHint')}</p>
-          <Link href="/find-request">
-            <Button variant="outline">{t('lostLink')}</Button>
-          </Link>
+    <Shell>
+      <main className="flex flex-1 items-center justify-center px-4 py-16">
+        <div className={`${CARD} w-full max-w-sm p-6 text-center`}>
+          <AlertCircle className="mx-auto mb-3 h-10 w-10 text-hasi-amber-ink" aria-hidden="true" />
+          <p className="font-display text-lg font-semibold text-hasi-navy">{t('status.invalid')}</p>
+          <p className="mt-1 text-[15px] text-[#3E546A]">{t('status.invalidHint')}</p>
+          <Link href="/find-request" className={`${BTN_PRIMARY} mt-5`}>{t('lostLink')}</Link>
         </div>
       </main>
-      <Footer />
-    </div>
+    </Shell>
   );
 }
 
@@ -438,41 +242,57 @@ export default function StatusPage() {
   if (isLoading) return <LoadingState />;
   if (isError || !status) return <ErrorState t={t} />;
 
+  const extra = status as unknown as {
+    appointment?: AppointmentData | null; reviewingCount?: number; optionsCount?: number; confirmationToken?: string | null; isUrgent?: boolean;
+  };
   const statusCode = status.status ?? '';
-  const isCancelled = statusCode === 'cancelled' || statusCode === 'issue_reported';
-  const activeStepIndex = getJourneyStepIndex(statusCode);
+  const isCancelled = statusCode === 'cancelled';
+  const isIssue = statusCode === 'issue_reported';
+  const step = STEP_OF[statusCode];
   const statusLabel = lang === 'es' && status.statusLabelEs ? status.statusLabelEs : status.statusLabel;
   const hasiWhatsapp = status.hasiWhatsapp ?? '+2975000000';
-  // Links this request to the customer's WhatsApp ("Get updates on WhatsApp" card).
+  // Links this request to the customer's WhatsApp ("Get updates on WhatsApp").
   const whatsappLink = status.whatsappLink || null;
+  const provider = status.selectedProviderName ?? '';
+  const dateLocale = lang === 'es' ? esLocale : undefined;
 
-  // Last update from history
+  // Headline: what is happening, in plain words (falls back to the status label).
+  const headKey = `cs.h.${statusCode}`;
+  const has = (k: string) => t(k) !== k;
+  const headline = !has(headKey)
+    ? statusLabel || t('cs.h.other')
+    : t(headKey).includes('{provider}')
+      ? (provider ? fill(t(headKey), { provider }) : t(`${headKey}.none`))
+      : t(headKey);
+
   const lastEntry = status.statusHistory?.[status.statusHistory.length - 1];
-  const lastUpdated = lastEntry?.createdAt
-    ? format(new Date(lastEntry.createdAt), 'MMM d, yyyy · h:mm a')
-    : null;
+  const lastUpdated = lastEntry?.createdAt ? format(new Date(lastEntry.createdAt), 'd MMM, HH:mm', { locale: dateLocale }) : null;
 
-  // Next-step hint
+  // Next-step hint (existing wording per status)
   const hintKey = `status.hint.${statusCode}`;
   const nextHint = t(hintKey) !== hintKey ? t(hintKey) : null;
 
-  const whatsappMsg = encodeURIComponent(
-    `Hi Hasi Aruba, I have a question about request ${status.requestNumber}`
-  );
+  const reviewing = extra.reviewingCount ?? 0;
+  const options = extra.optionsCount ?? 0;
+  const canCompare = !!status.comparisonAvailable && !!status.comparisonToken;
+  const mustChoose = canCompare && !provider;
+  const mustConfirmDone = (statusCode === 'completion_pending' || statusCode === 'completion_awaiting_confirmation') && !!extra.confirmationToken;
+  // A visit that waits for the customer's answer is the next step; the general hint would only repeat it.
+  const visitIsNext = !!extra.appointment && ['provider_selected', 'inspection_scheduled'].includes(statusCode);
+  const unread = conversation?.unreadCount ?? 0;
+  const open = !isCancelled && statusCode !== 'completed';
 
-  // Full-screen messages view for mobile
+  const whatsappMsg = encodeURIComponent(`Hi Hasi Aruba, I have a question about request ${status.requestNumber}`);
+
+  // Full-screen messages view
   if (activeTab === 'messages' && conversation) {
     return (
-      <div className="min-h-screen flex flex-col bg-background">
+      <div className="flex min-h-screen flex-col bg-background">
         <PageHead noIndex title="Request Status | Hasi Aruba" />
         <Header />
-        <div className="flex-1 flex flex-col overflow-hidden">
-          <ChatHeader
-            conversation={conversation}
-            showBack
-            onBack={() => setActiveTab('details')}
-          />
-          <div className="flex-1 relative overflow-hidden">
+        <div className="flex flex-1 flex-col overflow-hidden">
+          <ChatHeader conversation={conversation} showBack onBack={() => setActiveTab('details')} />
+          <div className="relative flex-1 overflow-hidden">
             <ChatView
               conversationId={conversationDiscovery!.conversationId}
               conversation={conversation!}
@@ -486,292 +306,139 @@ export default function StatusPage() {
   }
 
   return (
-    <div className="min-h-screen flex flex-col bg-background">
-      <PageHead noIndex title="Request Status | Hasi Aruba" />
-      <Header />
-      <main className="flex-1 py-10 sm:py-16">
-        <div className="container mx-auto px-4 sm:px-6 lg:px-8 max-w-2xl">
-
-          {/* ── Tab navigation (only when conversation exists) ── */}
-          {conversation && (
-            <>
-              <div className="flex gap-0 border rounded-xl overflow-hidden mb-3 bg-muted/40">
-                <button
-                  onClick={() => setActiveTab('details')}
-                  className={`flex-1 py-2.5 text-sm font-medium transition-colors ${
-                    activeTab === 'details'
-                      ? 'bg-background text-foreground shadow-sm'
-                      : 'text-muted-foreground hover:text-foreground'
-                  }`}
-                >
-                  {t('chat.tab.details')}
-                </button>
-                <button
-                  onClick={() => setActiveTab('messages')}
-                  className={`flex-1 py-2.5 text-sm font-medium flex items-center justify-center gap-1.5 transition-colors ${
-                    activeTab === 'messages'
-                      ? 'bg-background text-foreground shadow-sm'
-                      : 'text-muted-foreground hover:text-foreground'
-                  }`}
-                >
-                  <MessageCircle className="h-3.5 w-3.5" />
-                  {t('chat.tab.messages')}
-                  {(conversation.unreadCount ?? 0) > 0 && (
-                    <span className="flex h-4 w-4 items-center justify-center rounded-full bg-secondary text-[10px] font-bold text-secondary-foreground">
-                      {conversation.unreadCount}
-                    </span>
-                  )}
-                </button>
-              </div>
-              {/* For logged-in customers: shortcut to the full inbox */}
-              {authToken && (
-                <div className="flex justify-end mb-4">
-                  <Link href={`/account/messages/${conversation.id}`}>
-                    <span className="text-xs font-medium hover:underline flex items-center gap-1" style={{ color: '#10A6A6' }}>
-                      <MessageCircle className="h-3 w-3" />
-                      View in your messages inbox →
-                    </span>
-                  </Link>
-                </div>
-              )}
-            </>
-          )}
-
-          {/* ── Page header ── */}
-          <div className="mb-8">
-            <div className="flex flex-wrap items-start justify-between gap-3 mb-3">
-              <div>
-                <p className="text-sm text-muted-foreground mb-1">
-                  {t('status.requestLabel')} <span className="font-mono font-semibold text-foreground">{status.requestNumber}</span>
-                </p>
-                {status.title && (
-                  <h1 className="font-display text-2xl sm:text-3xl font-bold leading-tight">
-                    {status.title}
-                  </h1>
-                )}
-              </div>
-              <StatusBadge label={statusLabel} statusCode={statusCode} />
-            </div>
-
-            {lastUpdated && (
-              <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
-                <Clock className="h-3.5 w-3.5" />
-                {t('status.lastUpdated')}: {lastUpdated}
-              </div>
-            )}
-
-            {/* Category / area chips */}
-            <div className="flex flex-wrap gap-2 mt-3">
-              {status.categoryName && (
-                <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-muted text-muted-foreground">
-                  {status.categoryName}
-                </span>
-              )}
-              {status.areaName && (
-                <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-muted text-muted-foreground">
-                  {status.areaName}
-                </span>
-              )}
-            </div>
-          </div>
-
-          {/* ── Selected provider callout ── */}
-          {status.selectedProviderName && (
-            <Card className="border-2 border-secondary bg-secondary/5 mb-6">
-              <CardContent className="p-5">
-                <div className="flex items-start gap-3">
-                  <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-secondary/20 text-secondary">
-                    <User className="h-5 w-5" />
-                  </div>
-                  <div className="flex-1 min-w-0">
-                    <p className="text-xs text-muted-foreground mb-0.5">
-                      {t('status.providerSelected')}
-                    </p>
-                    <p className="font-semibold text-lg leading-tight">{status.selectedProviderName}</p>
-                    <p className="text-sm text-muted-foreground mt-1">
-                      {t('status.providerContact')}
-                    </p>
-                  </div>
-                </div>
-              </CardContent>
-            </Card>
-          )}
-
-          {/* ── Appointment card ── */}
-          {(status as any).appointment && (
-            <AppointmentCard
-              token={token!}
-              appointment={(status as any).appointment}
-              lang={lang}
-            />
-          )}
-
-          {/* ── WhatsApp updates (links this request to the sender's WhatsApp) ── */}
-          {whatsappLink && !isCancelled && statusCode !== 'completed' && (
-            <WhatsAppUpdatesCard href={whatsappLink} t={t} />
-          )}
-
-          {/* ── Push notification onboarding card ── */}
-          {!isCancelled && statusCode !== 'completed' && (
-            <CustomerPushCard token={token!} />
-          )}
-
-          {/* ── Provider activity hint (reviewing count) ── */}
-          {(() => {
-            const rc = (status as any).reviewingCount as number | undefined;
-            const oc = (status as any).optionsCount as number | undefined;
-            if ((rc ?? 0) > 0 && (oc ?? 0) === 0 && !status.comparisonAvailable) {
-              const msg = rc === 1
-                ? t('status.reviewing.one')
-                : `${rc} ${t('status.reviewing.many')}`;
-              return (
-                <div className="flex items-start gap-3 px-4 py-3 rounded-lg bg-cyan-50 border border-cyan-200 mb-6">
-                  <Loader2 className="h-4 w-4 mt-0.5 text-cyan-600 shrink-0 animate-spin" />
-                  <p className="text-sm text-cyan-800">{msg}</p>
-                </div>
-              );
-            }
-            return null;
-          })()}
-
-          {/* ── Compare quotes CTA (pre-selection) ── */}
-          {status.comparisonAvailable && status.comparisonToken && !status.selectedProviderName && (
-            <Card className="mb-6 border-2 border-primary/30 bg-primary/5">
-              <CardContent className="p-5">
-                <div className="flex items-center justify-between gap-4 flex-wrap">
-                  <div>
-                    <p className="font-semibold">
-                      {t('status.quotesReady')}
-                    </p>
-                    <p className="text-sm text-muted-foreground mt-0.5">
-                      {(() => {
-                        const oc = (status as any).optionsCount as number | undefined;
-                        if ((oc ?? 0) > 1) {
-                          return oc === 1
-                            ? t('status.options.one')
-                            : `${oc} ${t('status.options.many')}`;
-                        }
-                        return t('status.quotesReadyHint');
-                      })()}
-                    </p>
-                  </div>
-                  <Link href={`/comparison/${status.comparisonToken}`}>
-                    <Button className="gap-2 shrink-0">
-                      {t('status.viewQuotes')}
-                      <ArrowRight className="h-4 w-4" />
-                    </Button>
-                  </Link>
-                </div>
-              </CardContent>
-            </Card>
-          )}
-
-          {/* ── View comparison (post-selection) ── */}
-          {status.comparisonAvailable && status.comparisonToken && status.selectedProviderName && (
-            <div className="mb-6">
-              <Link href={`/comparison/${status.comparisonToken}`}>
-                <Button variant="outline" size="sm" className="gap-1.5">
-                  <User className="h-4 w-4" />
-                  {t('status.viewQuotesAll')}
-                </Button>
-              </Link>
-            </div>
-          )}
-
-          {/* ── Next step hint ── */}
-          {nextHint && !isCancelled && (
-            <div className="flex items-start gap-3 px-4 py-3 rounded-lg bg-muted/60 border mb-6">
-              <ArrowRight className="h-4 w-4 mt-0.5 text-primary shrink-0" />
-              <div>
-                <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wide mb-0.5">
-                  {t('status.nextStep')}
-                </p>
-                <p className="text-sm">{nextHint}</p>
-              </div>
-            </div>
-          )}
-
-          {/* ── Visual timeline ── */}
-          <Card className="mb-6">
-            <CardContent className="p-6">
-              <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wide mb-5">
-                {t('status.timeline.title')}
+    <Shell>
+      <main className="flex-1">
+        {/* ── Band: where the request stands ── */}
+        <section className="relative bg-hasi-navy px-4 pb-16 pt-8 text-white sm:px-6 sm:pt-10">
+          <div className="mx-auto max-w-2xl">
+            <p className="text-[15px] font-medium text-[#9FD8D8]">
+              {fill(t('cs.request'), { ref: status.requestNumber })}
+              {extra.isUrgent ? <span className="ml-2 rounded-full bg-hasi-warm-yellow px-2 py-0.5 text-xs font-bold text-hasi-navy">{t('pw.urgent')}</span> : null}
+            </p>
+            <h1 className="mt-1 font-display text-[28px] font-bold leading-[1.15] text-balance sm:text-4xl">{headline}</h1>
+            {(status.title || status.categoryName || status.areaName) && (
+              <p className="mt-2 text-[15px] text-white/75 break-words">
+                {[status.title, [status.categoryName, status.areaName].filter(Boolean).join(' · ')].filter(Boolean).join(' — ')}
               </p>
-              <JourneyTimeline
-                activeIndex={activeStepIndex}
-                isCancelled={isCancelled}
-                t={t}
-              />
-              {isCancelled && (
-                <div className="flex items-center gap-2 text-sm text-muted-foreground">
-                  <AlertCircle className="h-4 w-4 text-destructive shrink-0" />
-                  {statusLabel}
-                </div>
-              )}
-            </CardContent>
-          </Card>
+            )}
+            {step && !isCancelled && !isIssue && <ProgressTrack at={step.at} done={!!step.done} t={t} />}
+          </div>
+          <svg aria-hidden="true" className="absolute inset-x-0 -bottom-px h-8 w-full text-hasi-sand" viewBox="0 0 360 34" preserveAspectRatio="none">
+            <path d="M0 34 L0 18 C60 2 120 2 180 14 C240 26 300 28 360 10 L360 34 Z" fill="currentColor" />
+          </svg>
+        </section>
 
-          {/* ── Status history (collapsed) ── */}
-          {status.statusHistory && status.statusHistory.length > 0 && (
-            <Card className="mb-6">
-              <CardContent className="p-6">
-                <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wide mb-4">
-                  {t('status.history.title')}
+        <div className="relative mx-auto -mt-8 max-w-2xl space-y-4 px-4 pb-14 sm:px-6">
+          {/* ── The one next step ── */}
+          {mustChoose ? (
+            <section className={`${CARD} p-5`}>
+              <p className="text-[15px] text-[#3E546A]">
+                {options > 1 ? fill(t('cs.act.compareHintN'), { n: options }) : options === 1 ? t('cs.act.compareHint1') : t('status.quotesReadyHint')}
+              </p>
+              <Link href={`/comparison/${status.comparisonToken}`} className={`${BTN_PRIMARY} mt-3`}>
+                {t('cs.act.compare')}<ArrowRight className="h-5 w-5" aria-hidden="true" />
+              </Link>
+            </section>
+          ) : mustConfirmDone ? (
+            <section className={`${CARD} p-5`}>
+              <p className="text-[15px] text-[#3E546A]">{t('cs.act.confirmDoneHint')}</p>
+              <Link href={`/confirm/${extra.confirmationToken}`} className={`${BTN_PRIMARY} mt-3`}>
+                {t('cs.act.confirmDone')}<ArrowRight className="h-5 w-5" aria-hidden="true" />
+              </Link>
+            </section>
+          ) : visitIsNext ? null : (nextHint || isCancelled || isIssue) ? (
+            <section className={`${CARD} p-5`}>
+              {!isCancelled && <p className="text-[13px] font-bold uppercase tracking-[0.08em] text-hasi-amber-ink">{t('cs.next')}</p>}
+              <p className="mt-1 text-base text-hasi-navy">{nextHint ?? statusLabel}</p>
+              {reviewing > 0 && options === 0 && !canCompare && (
+                <p className="mt-2 flex items-center gap-2 text-[15px] text-hasi-aqua-ink">
+                  <span className="h-2 w-2 shrink-0 rounded-full bg-hasi-turquoise" aria-hidden="true" />
+                  {reviewing === 1 ? t('cs.reviewing1') : fill(t('cs.reviewingN'), { n: reviewing })}
                 </p>
-                <div className="space-y-3">
-                  {[...status.statusHistory].reverse().map((entry, index) => {
-                    // Use i18n label in Spanish when available; fall back to API English label
-                    const historyLabel =
-                      lang === 'es'
-                        ? (t(`status.${entry.status}`) !== `status.${entry.status}`
-                            ? t(`status.${entry.status}`)
-                            : entry.statusLabel)
-                        : entry.statusLabel;
-                    return (
-                      <div key={index} className="flex items-start gap-3">
-                        <div className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-muted mt-0.5">
-                          <Clock className="h-3.5 w-3.5 text-muted-foreground" />
-                        </div>
-                        <div className="flex-1 min-w-0">
-                          <p className="text-sm font-medium leading-tight">{historyLabel}</p>
-                          <p className="text-xs text-muted-foreground mt-0.5">
-                            {format(new Date(entry.createdAt), 'MMM d, yyyy · h:mm a')}
-                          </p>
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              </CardContent>
-            </Card>
+              )}
+            </section>
+          ) : null}
+
+          {/* ── Visit ── */}
+          {extra.appointment && <AppointmentCard token={token!} appointment={extra.appointment} lang={lang} t={t} />}
+
+          {/* ── Provider and messages ── */}
+          {(provider || conversation) && (
+            <section className={`${CARD} flex flex-wrap items-center gap-3 p-5`}>
+              <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-hasi-light-aqua text-hasi-aqua-ink"><UserRound className="h-5 w-5" aria-hidden="true" /></span>
+              <div className="min-w-0 flex-1">
+                <p className="text-sm text-[#3E546A]">{t('cs.provider')}</p>
+                <p className="font-display text-lg font-semibold leading-tight text-hasi-navy break-words">{provider || t('status.contactHasi')}</p>
+                {provider && !extra.appointment && statusCode === 'provider_selected' && <p className="mt-0.5 text-sm text-[#3E546A]">{t('status.providerContact')}</p>}
+              </div>
+              {conversation && (
+                <button type="button" onClick={() => setActiveTab('messages')} className={`${BTN_QUIET} relative`}>
+                  <MessageCircle className="h-4 w-4" aria-hidden="true" />{t('cs.message')}
+                  {unread > 0 && <span className="rounded-full bg-hasi-warm-yellow px-2 py-0.5 text-xs font-bold text-hasi-navy">{fill(t('cs.unread'), { n: unread })}</span>}
+                </button>
+              )}
+              {(canCompare && provider) || (conversation && authToken) ? (
+                <p className="flex w-full flex-wrap gap-x-5 gap-y-1 border-t border-hasi-line pt-3 text-sm">
+                  {canCompare && provider && <Link href={`/comparison/${status.comparisonToken}`} className="inline-flex min-h-11 items-center font-semibold text-hasi-aqua-ink hover:underline">{t('cs.act.allPrices')}</Link>}
+                  {conversation && authToken && <Link href={`/account/messages/${conversation.id}`} className="inline-flex min-h-11 items-center font-semibold text-hasi-aqua-ink hover:underline">{t('cs.inbox')}</Link>}
+                </p>
+              ) : null}
+            </section>
           )}
 
-          {/* ── Footer actions ── */}
-          <div className="flex flex-col sm:flex-row gap-3 items-start sm:items-center justify-between pt-2">
-            <a
-              href={`https://wa.me/${hasiWhatsapp.replace(/\D/g, '')}?text=${whatsappMsg}`}
-              target="_blank"
-              rel="noopener noreferrer"
-            >
-              <Button variant="outline" className="gap-2">
-                <MessageCircle className="h-4 w-4" />
-                {t('status.contactHasi')}
-              </Button>
+          {/* ── Get updates (WhatsApp link and notifications) ── */}
+          {open && whatsappLink && (
+            <section className={`${CARD} p-5`}>
+              <div className="flex items-start gap-3">
+                <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-hasi-light-aqua text-hasi-aqua-ink"><MessageCircle className="h-5 w-5" aria-hidden="true" /></span>
+                <p className="min-w-0 flex-1 text-[15px] text-[#3E546A]">{t('status.whatsapp.message')}</p>
+              </div>
+              <a href={whatsappLink} target="_blank" rel="noopener noreferrer" className={`${BTN_QUIET} mt-3 w-full min-h-[52px]`}>
+                <MessageCircle className="h-5 w-5" aria-hidden="true" />{t('status.whatsapp.button')}
+              </a>
+            </section>
+          )}
+          {open && <CustomerPushCard token={token!} />}
+
+          {/* ── History, folded away ── */}
+          {status.statusHistory && status.statusHistory.length > 0 && (
+            <details className={`${CARD} group`}>
+              <summary className="flex min-h-[56px] cursor-pointer list-none items-center gap-3 px-5 py-3 focus-visible:outline-[3px] focus-visible:-outline-offset-[3px] focus-visible:outline-hasi-turquoise [&::-webkit-details-marker]:hidden">
+                <Clock className="h-5 w-5 shrink-0 text-[#3E546A]" aria-hidden="true" />
+                <span className="flex-1">
+                  <span className="block font-semibold text-hasi-navy">{t('cs.history')}</span>
+                  {lastUpdated && <span className="block text-sm text-[#3E546A]">{fill(t('cs.lastUpdate'), { date: lastUpdated })}</span>}
+                </span>
+                <ChevronDown className="h-5 w-5 shrink-0 text-[#3E546A] transition-transform duration-200 group-open:rotate-180 motion-reduce:transition-none" aria-hidden="true" />
+              </summary>
+              <ol className="space-y-3 border-t border-hasi-line px-5 py-4">
+                {[...status.statusHistory].reverse().map((entry, index) => {
+                  // Use the i18n label in Spanish when available; fall back to the API label
+                  const key = `status.${entry.status}`;
+                  const label = lang === 'es' ? (t(key) !== key ? t(key) : entry.statusLabel) : entry.statusLabel;
+                  return (
+                    <li key={index} className="flex items-baseline justify-between gap-4 text-[15px]">
+                      <span className={index === 0 ? 'font-semibold text-hasi-navy' : 'text-[#3E546A]'}>{label}</span>
+                      <time className="shrink-0 text-sm tabular-nums text-[#3E546A]" dateTime={String(entry.createdAt)}>{format(new Date(entry.createdAt), 'd MMM, HH:mm', { locale: dateLocale })}</time>
+                    </li>
+                  );
+                })}
+              </ol>
+            </details>
+          )}
+
+          {/* ── Help ── */}
+          <div className="flex flex-wrap items-center justify-between gap-x-5 gap-y-1 pt-2 text-sm">
+            <a href={`https://wa.me/${hasiWhatsapp.replace(/\D/g, '')}?text=${whatsappMsg}`} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-11 items-center gap-2 font-semibold text-hasi-navy hover:underline">
+              <MessageCircle className="h-4 w-4" aria-hidden="true" />{t('status.contactHasi')}
             </a>
-
-            <div className="flex flex-col gap-1 text-right">
-              <Link href="/find-request" className="text-xs text-muted-foreground hover:text-foreground underline underline-offset-2">
-                {t('lostLink')}
-              </Link>
-              <Link href="/my-requests" className="text-xs text-muted-foreground hover:text-foreground underline underline-offset-2">
-                {lang === 'es' ? 'Mis Solicitudes' : 'My Requests'}
-              </Link>
-            </div>
+            <span className="flex gap-5">
+              <Link href="/find-request" className="inline-flex min-h-11 items-center text-[#3E546A] underline underline-offset-2 hover:text-hasi-navy">{t('lostLink')}</Link>
+              <Link href="/my-requests" className="inline-flex min-h-11 items-center text-[#3E546A] underline underline-offset-2 hover:text-hasi-navy">{t('cs.myRequests')}</Link>
+            </span>
           </div>
-
         </div>
       </main>
-      <Footer />
-    </div>
+    </Shell>
   );
 }

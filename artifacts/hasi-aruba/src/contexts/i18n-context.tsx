@@ -1,5 +1,6 @@
 import React, { createContext, useContext, useState, useEffect, ReactNode } from 'react';
 import { PROVIDER_APP_STRINGS } from './provider-app-strings';
+import { CUSTOMER_STRINGS } from './customer-strings';
 
 export type Language = 'en' | 'es';
 
@@ -2257,7 +2258,7 @@ export function I18nProvider({ children }: { children: ReactNode }) {
   }, [lang]);
 
   const t = (key: string): string => {
-    return translations[lang][key] || PROVIDER_APP_STRINGS[lang][key] || key;
+    return translations[lang][key] || PROVIDER_APP_STRINGS[lang][key] || CUSTOMER_STRINGS[lang][key] || key;
   };
 
   return (

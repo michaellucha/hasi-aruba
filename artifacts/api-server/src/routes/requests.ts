@@ -483,6 +483,9 @@ router.get("/status/:token", async (req, res) => {
     comparisonToken: comparisonVisible ? request.comparisonToken : null,
     selectedProviderName,
     appointment,
+    // The customer's "Confirm the job" step, while the provider's completion waits for them.
+    // (The same link is sent by email and WhatsApp; the status page now shows it as a button.)
+    confirmationToken: request.status === "completion_pending" ? request.confirmationToken ?? null : null,
     preferredDate: request.preferredDate,
     isUrgent: request.isUrgent,
     reviewingCount,
