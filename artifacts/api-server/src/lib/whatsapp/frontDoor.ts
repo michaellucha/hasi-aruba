@@ -328,10 +328,14 @@ export class FrontDoor {
    */
   async chooseFromMenu(waId: string, svc: FrontDoorService, m: WaInboundMessage, single: string, why: string) {
     const internal = svc.webhookUrl.startsWith("internal:");
+    // The label as the menu showed it: the tapped one, else the one in the menu's language (the
+    // person typed "drecha cas" or "2"). It tells the bot which language to carry on in.
+    const shown = await this.menuLang(waId, "");
+    const label = (replyId(m).startsWith("route:") && messageText(m)) || (shown === "en" ? svc.label : menuLabel(svc, shown));
     const tapOnly: WaInboundMessage = {
       from: m.from, id: m.id, timestamp: m.timestamp, type: "interactive",
       // The label they tapped (it tells the bot which language the menu was in), else the English one.
-      interactive: { type: "button_reply", button_reply: { id: `route:${svc.id}`, title: (replyId(m).startsWith("route:") && messageText(m)) || svc.label } },
+      interactive: { type: "button_reply", button_reply: { id: `route:${svc.id}`, title: label } },
     };
     const parsed = JSON.parse(single) as WaPayload;
     const value = parsed.entry?.[0]?.changes?.[0]?.value ?? {};

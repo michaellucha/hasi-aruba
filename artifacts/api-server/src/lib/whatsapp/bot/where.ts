@@ -49,10 +49,18 @@ const ASKS_PAP = [
   /\b(tin cu|mester|ta) (warda|spera)\b/, /\b(sperando|wardando)\b/, /\bcuanto tempo\b/,
   /^(kon|con) ta ba[iy]( cu (mi|e) (trabou|pedido))?$/,
   /\bta bin (un )?(hende|tecnico)\b(?! di\b)/, /\bkiko ta pasa (cu|ku) (mi|e) (pedido|trabou)\b/, /\bainda no tin (hende|contesta)\b/, /\bki ora .{0,12}ta bin\b/, /\bken (lo|ta|por) (yuda|bin|haci)\b/,
-  /\b(ningun|niun) hende (no )?a (contesta|yuda|bin|yama)\b/, /\btin (noticia|contesta)\b/, /^(kico awor|awor kico)$/,
+  /\b(ningun|niun) hende (no )?a (contesta|yuda|bin|yama)\b/, /\btin (noticia|contesta)\b/, /^(kico|kiko) awor$/, /^awor (kico|kiko)$/, /\b(kico|kiko) (mi )?(mester|tin cu|por) haci\b/,
 ];
 /** "Hello?", "Hola?": someone checking whether anybody is there. */
 const ANYONE_RE = /^(hello|hi|hey|hola|halo|alo|buenas)\s*\?+$/i;
+
+const PERSON_RE = /\b(papia|combersa|habla|hablar|hablo|talk|speak|chat|chatear|praat)\b.{0,30}\b(hende|persona|alguien|someone|somebody|person|human|humano|agente|agent|operador|operator|ekipo|equipo|team)\b/;
+
+/** "Mi kier papia cu un hende", "quiero hablar con una persona", "can I talk to someone": asking for a person. */
+export function wantsPerson(text: string): boolean {
+  const s = strip(text).replace(/[^\p{L}\p{N} ]+/gu, " ").replace(/\s+/g, " ").trim();
+  return !!s && s.split(" ").length <= 15 && PERSON_RE.test(s);
+}
 
 /** A short question about waiting, who helps, or what happened to their request (not ordinary chat, not a repair). */
 export function asksWhatNow(text: string): boolean {

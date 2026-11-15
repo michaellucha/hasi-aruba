@@ -43,6 +43,15 @@ async function comparison(token: string, lang: Lang): Promise<Comparison | null>
   };
 }
 
+/** "Labour" / "Materials" (the standard line names of the quick quote) in the reader's language; a provider's own text stays. */
+function lineName(lang: Lang, li: { type?: string; description?: string }): string {
+  const d = (li.description ?? "").trim();
+  const std = /^(labou?r|mano de obra|mano di obra)$/i.test(d) ? "labour" : /^(materials?|materiales)$/i.test(d) ? "materials" : !d ? li.type : "";
+  if (std === "labour") return t(lang, "quotes.li_labour");
+  if (std === "materials") return t(lang, "quotes.li_materials");
+  return d || li.type || "";
+}
+
 const choosable = (o: Option) => o.responseType === "quote" || o.responseType === "inspection";
 
 function feeLabel(lang: Lang, o: Option): string {
@@ -60,7 +69,8 @@ function badges(lang: Lang, o: Option): string {
   if (o.badges["businessRegVerified"]) b.push(t(lang, "quotes.badge_business"));
   if (o.badges["hasiPreferred"]) b.push("Hasi Preferred");
   // No verification badges: show the track record (the rating line already says "new on Hasi").
-  return b.length ? b.join(" · ") : t(lang, "quotes.jobs_done", { count: o.completedJobs });
+  // A provider with no jobs yet: the rating line already says "new on Hasi", so no "0 jobs done".
+  return b.length ? b.join(" · ") : o.completedJobs > 0 ? t(lang, "quotes.jobs_done", { count: o.completedJobs }) : "";
 }
 
 /** Send the list of options for one request (or say there are none yet). */
@@ -80,7 +90,9 @@ export async function sendQuotes(c: Contact, requestId: string): Promise<void> {
     rows: options.slice(0, 10).map((o) => ({
       id: `cq:${requestId}:${o.responseId}`,
       title: `${o.providerName} · ${o.responseType === "quote" ? t(lang, "quotes.row_quote", { price: money(Number(o.totalClientPrice ?? 0)) }) : t(lang, "quotes.row_inspection", { fee: feeLabel(lang, o) })}`,
-      description: t(lang, "quotes.row_desc", { when: o.earliestAvailability ?? "—", rating: ratingLabel(lang, o), jobs: o.completedJobs }),
+      description: o.completedJobs > 0
+        ? t(lang, "quotes.row_desc", { when: o.earliestAvailability ?? "—", rating: ratingLabel(lang, o), jobs: o.completedJobs })
+        : t(lang, "quotes.row_desc_new", { when: o.earliestAvailability ?? "—", rating: ratingLabel(lang, o) }),
     })),
   }], { header: "Hasi Aruba" });
 }
@@ -110,8 +122,8 @@ export async function handleQuoteTap(c: Contact, rid: string): Promise<boolean> 
   const what = o.responseType === "quote" ? `AWG ${money(Number(o.totalClientPrice ?? 0))}` : t(lang, "quotes.row_inspection", { fee: feeLabel(lang, o) });
 
   if (m[1] === "cq") {
-    const lines = (o.lineItems ?? []).map((li) => `• ${li.description ?? li.type ?? ""}: AWG ${money(Number(li.amountAwg ?? 0))}`).join("\n");
-    const body = o.responseType === "quote"
+    const lines = (o.lineItems ?? []).map((li) => `• ${lineName(lang, li)}: AWG ${money(Number(li.amountAwg ?? 0))}`).join("\n");
+    const raw = o.responseType === "quote"
       ? t(lang, "quotes.detail_quote", {
           provider: o.providerName, badges: badges(lang, o), price: money(Number(o.totalClientPrice ?? 0)), lines,
           when: o.earliestAvailability ?? "—", duration: o.estimatedDuration ? ` · ${o.estimatedDuration}` : "",
@@ -122,6 +134,7 @@ export async function handleQuoteTap(c: Contact, rid: string): Promise<boolean> 
           provider: o.providerName, badges: badges(lang, o), fee: feeLabel(lang, o),
           notes: o.inspectionNotes ? `“${o.inspectionNotes.slice(0, 300)}”\n` : "", rating: ratingLabel(lang, o),
         });
+    const body = raw.replace(/ · (?=\n|$)/g, "");
     await sendButtons(c.waId, body, [
       { id: `cs:${req.id}:${o.responseId}`, title: t(lang, o.responseType === "quote" ? "quotes.btn_choose" : "quotes.btn_accept_inspection") },
       { id: `cq:list:${req.id}`, title: t(lang, "quotes.btn_others") },

@@ -15,11 +15,11 @@ import { describesRepair, handleIntake, problemWords, startIntake, startIntakeWi
 import { handleProvider, sendProviderMenu } from "./provider";
 import { handleQuoteTap } from "./quotes";
 import { handleChat } from "./chat";
-import { handleJobs } from "./jobs";
+import { answerOpenCard, handleJobs } from "./jobs";
 import { handleStatementTap } from "../statements";
 import { asLang, guessLang, pick, t, type Lang } from "./messages";
 import { STATUS_LABELS_PAP } from "./messages.pap";
-import { answerWhatNow, asksWhatNow } from "./where";
+import { answerWhatNow, asksWhatNow, wantsPerson } from "./where";
 import { langParam } from "./util";
 import { ensureAccount, handleAccount, sendAccountLink } from "./account";
 
@@ -261,7 +261,8 @@ async function dispatch(c: Contact, m: WaInboundMessage): Promise<void> {
 
   // "account" / "mi cuenta": the one-time link to their account; "connect CODE": connect this
   // number to their email account. Not while a job step waits for an answer.
-  if (!rid && (!flow || ["menu", "lang", "provider_menu"].includes(flow)) && (await handleAccount(c, text))) return;
+  // (Also in the middle of a new request: "mi cuenta" is answered and the request carries on.)
+  if (!rid && (!flow || ["menu", "lang", "provider_menu", "intake"].includes(flow)) && (await handleAccount(c, text))) return;
 
   menuMsgTs = Number(m.timestamp ?? 0) * 1000;
 
@@ -368,7 +369,7 @@ async function dispatch(c: Contact, m: WaInboundMessage): Promise<void> {
     flow = undefined;
   }
 
-  if (!rid && HELP_WORDS.has(lower)) return askForPerson(c, text, m);
+  if (!rid && (HELP_WORDS.has(lower) || wantsPerson(text))) return askForPerson(c, text, m);
   // Only a short "cancel" message cancels (not a sentence that happens to start with the word).
   if (!rid && CANCEL_RE.test(lower) && lower.split(/\s+/).length <= 3 && flow && !["menu", "provider_menu", "lang"].includes(flow)) {
     await resetState(c);
@@ -413,6 +414,10 @@ async function dispatch(c: Contact, m: WaInboundMessage): Promise<void> {
   if (rid === "menu:help") return askForPerson(c, "", m);
 
   if (flow === "intake") return handleIntake({ contact: c, lang: c.language, text, rid, msg: m });
+
+  // A typed "yes" while a visit or the "is this what you paid?" card waits is the answer to that
+  // card (older customers type instead of tapping), not a chat message for the provider.
+  if (!rid && !flow && !c.providerId && (await answerOpenCard(c, text))) return;
 
   // Free text, photos and voice notes from people with an open job go into that job's chat.
   if (!rid && (await handleChat(c, m, text, ""))) return;

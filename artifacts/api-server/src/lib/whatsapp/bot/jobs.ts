@@ -6,14 +6,14 @@
  * Times are Aruba time (UTC−4, no daylight saving).
  */
 import { masked, publicName } from "../../customerPrivacy";
-import { db, jobsTable, customerRequestsTable, serviceCategoriesTable, arubaAreasTable, providerProfilesTable } from "@workspace/db";
+import { db, pool, jobsTable, customerRequestsTable, serviceCategoriesTable, arubaAreasTable, providerProfilesTable } from "@workspace/db";
 import { eq } from "drizzle-orm";
 import { sendButtons, sendDocument, sendList, sendText, uploadMedia } from "../cloudApi";
 import { generateJobSummaryPdf } from "../jobSummaryPdf";
 import { logger } from "../../logger";
 import { normalizeWaId } from "../config";
 import { callApi } from "../internalApi";
-import { ownsRequest, saveState, type Contact } from "./contacts";
+import { ownedRequestIds, ownsRequest, saveState, type Contact } from "./contacts";
 import { dbName, fmtDate, siteLang, t, type Lang } from "./messages";
 import { providerSession } from "./provider";
 import { money, parseAwg, publicUrl } from "./util";
@@ -96,6 +96,42 @@ export async function sendCompletionCard(waId: string, lang: Lang, jobId: string
     { id: `cd:amt:${jobId}`, title: t(lang, "done.btn_amount") },
     { id: `cd:issue:${jobId}`, title: t(lang, "done.btn_issue") },
   ]);
+}
+
+const YES_FIRST = new Set(["si", "yes", "ok", "okay", "bon", "correcto", "correct", "dale", "claro", "perfecto", "perfect", "confirmo", "confirm"]);
+const NOT_A_YES = /\b(no|pero|but|problema|problem|mal|falta|ainda|todavia|otro|otra|another|cambia|cambiar|change|despues|later|mas laat|not)\b/;
+
+/**
+ * The customer typed instead of tapping while a card waits for them: "si ta bon mi ta na cas" to a
+ * proposed visit, "si mi a paga e 175 florin" to "is this what you paid?". A clear yes is taken as
+ * the tap on the card's first button; anything else is left alone (it goes to the chat as before).
+ * Only when exactly one card waits, so the yes cannot land on the wrong job.
+ */
+export async function answerOpenCard(c: Contact, text: string): Promise<boolean> {
+  const s = text.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+  const words = s.split(" ").filter(Boolean);
+  if (!s || words.length > 16) return false;
+  const yes = YES_FIRST.has(words[0]) || s.startsWith("ta bon") || s.startsWith("esta bien") || s.startsWith("all good");
+  if (!yes || NOT_A_YES.test(s)) return false;
+  const owned = await ownedRequestIds(c.waId);
+  if (owned.length === 0) return false;
+  const r = await pool.query(
+    `SELECT id, status, final_price, proposed_appointment_at, appointment_confirmed_at, appointment_change_requested_at
+       FROM jobs WHERE request_id = ANY($1) AND status <> 'cancelled'`, [owned]);
+  type Row = { id: string; status: string; final_price: number | null; proposed_appointment_at: Date | null; appointment_confirmed_at: Date | null; appointment_change_requested_at: Date | null };
+  const rows = r.rows as Row[];
+  const paid = rows.filter((j) => j.status === "completion_pending");
+  const visits = rows.filter((j) => j.status !== "completion_pending" && j.proposed_appointment_at && !j.appointment_confirmed_at && !j.appointment_change_requested_at);
+  if (paid.length + visits.length !== 1) return false;
+  if (paid.length === 1) {
+    // Money: a short yes, or a yes that names the amount on the card. A longer story gets the card again.
+    const amount = String(Math.round(Number(paid[0].final_price ?? 0)));
+    if (words.length <= 5 || (amount !== "0" && words.includes(amount))) return handleJobs(c, "", `cd:ok:${paid[0].id}`);
+    await sendText(c.waId, t(c.language, "card.tap_hint"));
+    await sendCompletionCard(c.waId, c.language, paid[0].id);
+    return true;
+  }
+  return handleJobs(c, "", `ap:ok:${visits[0].id}`);
 }
 
 // ── Taps and steps ─────────────────────────────────────────────────────────────

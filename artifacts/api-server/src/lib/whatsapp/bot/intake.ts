@@ -90,11 +90,26 @@ function plain(s: string): string {
 /** The active area whose name matches what they typed, or null. */
 async function areaByName(text: string): Promise<string | null> {
   const typed = plain(text);
-  if (!typed || typed.split(" ").length > 4) return null;
+  const count = typed.split(" ").length;
+  if (!typed || count > 25) return null;
   const rows = await db.select().from(arubaAreasTable).where(eq(arubaAreasTable.isActive, true));
-  const hit = rows.find((r) => [r.name, r.nameEs].some((n) => n && plain(n) === typed))
-    ?? rows.find((r) => [r.name, r.nameEs].some((n) => n && typed.length >= 4 && plain(n).split(" ").includes(typed)));
-  return hit?.id ?? null;
+  if (count <= 4) {
+    const hit = rows.find((r) => [r.name, r.nameEs].some((n) => n && plain(n) === typed))
+      ?? rows.find((r) => [r.name, r.nameEs].some((n) => n && typed.length >= 4 && plain(n).split(" ").includes(typed)));
+    if (hit) return hit.id;
+  }
+  // A place name inside a sentence ("santa cruz, pariba di e misa"): the longest name that is in it.
+  // Names of several places in one row ("Eagle Beach / Manchebo") count by each part.
+  let best: { id: string; len: number } | null = null;
+  for (const r of rows) {
+    for (const n of [r.name, r.nameEs]) {
+      for (const part of (n ?? "").split("/")) {
+        const p = plain(part);
+        if (p.length >= 5 && ` ${typed} `.includes(` ${p} `) && (!best || p.length > best.len)) best = { id: r.id, len: p.length };
+      }
+    }
+  }
+  return best?.id ?? null;
 }
 
 async function sendPagedList(waId: string, lang: Lang, body: string, all: ListRow[], page: number, morePrefix: string) {
@@ -148,7 +163,7 @@ const askProblem = async (c: Contact): Promise<void> => {
 };
 const askArea = async (c: Contact) => sendPagedList(c.waId, c.language, t(c.language, "intake.ask_area"), await areaRows(c.language), 0, "areapage");
 const askCategory = async (c: Contact) => sendPagedList(c.waId, c.language, t(c.language, "intake.ask_category"), await categoryRows(c.language), 0, "catpage");
-const askUrgency = (c: Contact) => sendButtons(c.waId, t(c.language, "intake.ask_urgency"), [
+const askUrgency = (c: Contact, hint = false) => sendButtons(c.waId, `${hint ? `${t(c.language, "intake.hint_urgency")}\n\n` : ""}${t(c.language, "intake.ask_urgency")}`, [
   { id: "urg:yes", title: t(c.language, "intake.btn_urgent") },
   { id: "urg:no", title: t(c.language, "intake.btn_not_urgent") },
 ]);
@@ -234,8 +249,13 @@ async function afterProblem(c: Contact, d: IntakeData) {
   return askArea(c);
 }
 
-function titleFrom(d: IntakeData): string {
-  const first = (d.description ?? "").split(/[.!?\n]/)[0].trim();
+const GREETING_RE = /^(?:(?:bon dia|bon tardi|bon nochi|hola|buenos d[ií]as|buen d[ií]a|buenas tardes|buenas noches|buenas|hello|hi|hey|good morning|good afternoon|good evening|saludos|danki|gracias|thanks|por fabor|por favor|please|con ta|kon ta)\b[\s,!.]*(?:mi yu|mi amigo|mi amiga|amigo|amiga|se[ñn]ora?|shon|dushi|hasi|mi hermano)?[\s,!.]*)+/i;
+const INTRO_RE = /^(?:ami ta|mi ta|mi nomber ta|me llamo|soy|mi nombre es|my name is|i am|i'm|this is)\s+\p{Lu}/u;
+
+/** The job title providers see: the first sentence that says something about the problem (not "Bon dia mi yu"). */
+export function titleFrom(d: IntakeData): string {
+  const sentences = (d.description ?? "").split(/[.!?\n]+/).map((x) => x.trim().replace(GREETING_RE, "").trim()).filter(Boolean);
+  const first = sentences.find((x) => x.length >= 8 && !INTRO_RE.test(x)) ?? "";
   const base = first.length >= 8 ? first : `${d.categoryName ?? "Repair"} – ${d.areaName ?? "Aruba"}`;
   return base.length > 80 ? base.slice(0, 79).trimEnd() + "…" : base;
 }
@@ -315,17 +335,22 @@ async function submit(c: Contact, d: IntakeData): Promise<void> {
   await finishSubmit(c, res.data.requestId ?? res.data.requestNumber, res.data.requestNumber, res.data.statusUrl ?? "", d.voiceRaw);
 }
 
-/** Typed answers people use instead of tapping, mapped to the button ids. */
-function typedChoice(step: string, text: string): string {
-  const s = text.trim().toLowerCase().replace(/[.!¡¿?]+/g, "");
-  if (!s) return "";
-  const any = (...w: string[]) => w.includes(s);
+/**
+ * Typed answers people use instead of tapping, mapped to the button ids. Older people answer in a
+ * sentence ("si urgente pls, ta hasi calor"), so the yes or no word may stand anywhere in a short answer.
+ */
+export function typedChoice(step: string, text: string): string {
+  const s = plain(text);
+  const words = s.split(" ").filter(Boolean);
+  if (!s || words.length > 14) return "";
+  const has = (...w: string[]) => w.some((x) => (x.includes(" ") ? ` ${s} `.includes(` ${x} `) : words.includes(x)));
   if (step === "urgency") {
-    if (any("yes", "y", "si", "sí", "urgent", "urgente", "today", "hoy", "awe", "ta urgente", "yes urgent", "sí urgente", "si urgente")) return "urg:yes";
-    if (any("no", "nò", "not urgent", "no urgente", "this week", "esta semana", "e siman aki", "no, this week")) return "urg:no";
+    if (words[0] === "no" || has("no urgente", "not urgent", "no ta urgente", "siman", "semana", "week", "no hurry", "sin prisa", "sin purei")) return "urg:no";
+    if (s === "y" || has("si", "yes", "urgent", "urgente", "hoy", "awe", "today", "awor mes", "awor aki", "ahora mismo", "right now", "mesora", "rapido", "pronto", "asap", "emergencia", "emergency")) return "urg:yes";
   }
   if (step === "confirm") {
-    if (any("send", "yes", "ok", "okay", "si", "sí", "enviar", "manda", "mand'e", "confirm", "confirmar", "bon")) return "confirm:send";
+    if (words.length > 8 || words[0] === "no" || has("cambia", "cambiar", "change", "pero", "but", "cancel", "cancela", "cancelar", "warda", "espera", "wait")) return "";
+    if (has("send", "yes", "ok", "okay", "si", "enviar", "envia", "envialo", "manda", "mande", "mand e", "confirm", "confirmar", "confirmo", "bon", "correcto", "correct", "dale", "listo", "ta bon", "esta bien")) return "confirm:send";
   }
   return "";
 }
@@ -399,7 +424,14 @@ export async function handleIntake(ctx: Ctx): Promise<void> {
       // A typed place name ("Noord", "san nicolas") picks that area.
       if (!rid && text.trim()) {
         const typed = await areaByName(text);
-        if (typed) return handleIntake({ ...ctx, rid: `area:${typed}`, text: "" });
+        if (typed) {
+          // Directions that came with the place ("… pariba di e misa") stay with the job.
+          if (plain(text).split(" ").length > 4) {
+            d.description = `${d.description ?? ""}\n${text.trim()}`.trim().slice(0, 2000);
+            c.state = { ...c.state, data: d as Record<string, unknown> };
+          }
+          return handleIntake({ ...ctx, rid: `area:${typed}`, text: "" });
+        }
       }
       // More words about the problem while we wait for the area: keep them.
       if (!rid && text.trim().length >= 3) d.description = `${d.description ?? ""}\n${text.trim()}`.trim().slice(0, 2000);
@@ -413,7 +445,8 @@ export async function handleIntake(ctx: Ctx): Promise<void> {
         await setStep(c, "confirm", d);
         return sendSummary(c, d);
       }
-      return void askUrgency(c);
+      // Words that are neither yes nor no: ask again and say how to answer.
+      return void askUrgency(c, !rid && text.trim().length > 0);
     }
     case "category": {
       // Only from "Change something" → "Type of work".
@@ -466,6 +499,8 @@ export async function handleIntake(ctx: Ctx): Promise<void> {
         await saveState(c.waId, state);
         return void sendText(c.waId, t(lang, "intake.cancelled"));
       }
+      // Words that are not a clear yes: the summary is still above, so only say how to send it.
+      if (!rid && text.trim()) return void sendText(c.waId, t(lang, "intake.hint_confirm"));
       return sendSummary(c, d);
     }
     default:

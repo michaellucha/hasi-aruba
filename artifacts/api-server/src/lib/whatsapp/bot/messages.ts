@@ -284,6 +284,13 @@ export const MESSAGES = {
   "update.generic": { en: "Hasi Aruba · {requestNumber}\n*{title}*\n{body}\n{link}", es: "Hasi Aruba · {requestNumber}\n*{title}*\n{body}\n{link}" },
 
   // ── Chat through Hasi ───────────────────────────────────────────────────────
+  // Persona run (Hasi Check, 15 Nov): an older customer answers in his own words.
+  "intake.hint_urgency": { en: "Please tap one of the two buttons below, or write *yes* or *no*.", es: "Toca uno de los dos botones de abajo, o escribe *sí* o *no*.", pap: "Primi un di e dos botonnan aki bou, of skirbi *si* of *no*." },
+  "intake.hint_confirm": { en: "To send your request, write *yes* or tap the first button above. Nothing is sent before that.", es: "Para enviar tu solicitud, escribe *sí* o toca el primer botón de arriba. Antes de eso no se envía nada.", pap: "Pa manda bo peticion, skirbi *si* of primi e prome boton aki riba. Prome cu esey nos no ta manda nada." },
+  "card.tap_hint": { en: "Hasi Aruba: to answer, please tap one of the buttons below.", es: "Hasi Aruba: para responder, toca uno de los botones de abajo.", pap: "Hasi Aruba: pa contesta, primi un di e botonnan aki bou." },
+  "quotes.li_labour": { en: "Labour", es: "Mano de obra", pap: "Mano di obra" },
+  "quotes.li_materials": { en: "Materials", es: "Materiales", pap: "Material" },
+  "quotes.row_desc_new": { en: "Start: {when} · {rating}", es: "Inicio: {when} · {rating}", pap: "Cuminsa: {when} · {rating}" },
   "chat.masked": {
     en: "Hasi Aruba: we don’t pass on phone numbers or email addresses. Please arrange everything here in this chat, so Hasi can help if something goes wrong.",
     es: "Hasi Aruba: no pasamos números de teléfono ni correos. Por favor, acuerda todo aquí en este chat, así Hasi puede ayudar si algo sale mal.",

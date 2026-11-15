@@ -115,7 +115,12 @@ describe("WhatsApp phase 5: booking and completion", () => {
 
     const appt = await waitFor(() => lastFor(ROSA, (b) => buttonIds(b).includes(`ap:ok:${jobId}`)));
     expect(textOf(appt.body)).toContain("Tom Tecnico");
-    await rosa.tap(`ap:ok:${jobId}`);
+    // Persona run: an older customer types the answer instead of tapping.
+    // Not a clear yes: it goes to the chat as before, and the visit stays open.
+    await rosa.say("No puedo ese dia, mejor el viernes");
+    expect((await db.select().from(jobsTable).where(eq(jobsTable.id, jobId)))[0].appointmentConfirmedAt).toBeNull();
+    // A typed yes is the answer to the card.
+    await rosa.say("si ta bon mi ta na cas");
     expect(textOf(rosa.last())).toMatch(/Visit confirmed/);
     const [confirmed] = await db.select().from(jobsTable).where(eq(jobsTable.id, jobId));
     expect(confirmed.appointmentConfirmedAt).not.toBeNull();
@@ -170,6 +175,12 @@ describe("WhatsApp phase 5: booking and completion", () => {
 
     const done = await waitFor(() => lastFor(ROSA, (b) => buttonIds(b).includes(`cd:ok:${jobId}`)));
     expect(textOf(done.body)).toContain("AWG 250");
+    // A long "yes" story without the amount does not confirm money: the card comes again with a hint.
+    h.sent = [];
+    await rosa.say("yes he came and he was very friendly and the airco is cold again thank you");
+    expect(h.sent.filter((x) => x.to === ROSA).map((x) => textOf(x.body))[0]).toMatch(/tap one of the buttons/);
+    expect(buttonIds(rosa.last())).toContain(`cd:ok:${jobId}`);
+    expect((await db.select().from(jobsTable).where(eq(jobsTable.id, jobId)))[0].status).toBe("completion_pending");
     await rosa.tap(`cd:amt:${jobId}`);
     expect(textOf(rosa.last())).toMatch(/How much/);
     await rosa.say("AWG 240");

@@ -12,7 +12,7 @@ import { buttonIds, configure, h, person, textOf } from "./harness.js";
 import { t } from "../../lib/whatsapp/bot/messages.js";
 
 const N = ["2975550701", "2975550702", "2975550703", "2975550704", "2975550705", "2975550706", "2975550707", "2975550708",
-  "2975550709", "2975550710", "2975550711", "2975550712", "2975550713", "2975550714", "2975550715"];
+  "2975550709", "2975550710", "2975550711", "2975550712", "2975550713", "2975550714", "2975550715", "2975550716", "2975550717"];
 /** Button or list row titles of a sent menu. */
 function titles(b: Record<string, unknown>): string[] {
   const i = b["interactive"] as { action: { buttons?: Array<{ reply: { title: string } }>; sections?: Array<{ rows: Array<{ title: string }> }> } } | undefined;
@@ -223,6 +223,88 @@ describe("WhatsApp robustness (Hasi Check break scenarios)", () => {
     await p.say("?");
     expect(textOf(p.last())).toContain("Welcome to Sync Technologies");
     expect(titles(p.last())).toEqual(["Driving theory exam", "Home repairs"]);
+  });
+
+  // ── Persona run (Hasi Check, 15 Nov): Shon Andres, 79, types instead of tapping ──
+
+  it("an older customer who answers in his own words gets through, and can ask for a person at any time", async () => {
+    const p = person(N[15], "Shon Andres");
+    await p.say("bon dia");
+    await p.say("bon dia mi yu. ami ta Andres, mi tin 79 aña. e airco den mi kamber ta gotia awa riba suela y e no ta frieu mas. mi nieta a pone e telefon aki");
+    // The place inside a sentence is understood, and the directions stay with the job.
+    h.sent = [];
+    await p.say("santa cruz, pariba di e misa");
+    expect(buttonIds(p.last())).toEqual(["urg:yes", "urg:no"]);
+    // Asking for a person in a sentence: help, and the open question again (the request is kept).
+    h.sent = [];
+    await p.say("mi kier papia cu un hende por fabor");
+    expect(texts(N[15])[0]).toBe(t("pap", "help.in_intake"));
+    expect(buttonIds(p.last())).toEqual(["urg:yes", "urg:no"]);
+    // "mi cuenta" is answered in the middle of the request, which carries on.
+    h.sent = [];
+    await p.say("mi cuenta");
+    expect(texts(N[15]).join(" ")).toMatch(/\/account\/wa\/[a-f0-9]{48}/);
+    // Words that are neither yes nor no: the question again, with how to answer it.
+    h.sent = [];
+    await p.say("danki");
+    expect(textOf(p.last())).toContain(t("pap", "intake.hint_urgency"));
+    expect(buttonIds(p.last())).toEqual(["urg:yes", "urg:no"]);
+    // His own words for yes.
+    h.sent = [];
+    await p.say("si urgente pls mi ta biew y ta hasi calor");
+    expect(buttonIds(p.last())).toContain("confirm:send");
+    // Not a clear yes at the summary: nothing is sent, and he is told how to send it.
+    h.sent = [];
+    await p.say("pero warda un rato");
+    expect(texts(N[15])).toEqual([t("pap", "intake.hint_confirm")]);
+    await p.say("si ta bon");
+    const req = (await pool.query("SELECT id, title, description, area_id, is_urgent, timing_type FROM customer_requests WHERE whatsapp = $1 AND status <> 'cancelled' ORDER BY created_at DESC LIMIT 1", [`+${N[15]}`])).rows[0];
+    expect(req).toBeTruthy();
+    expect(req.area_id).toBe("area-005"); // Santa Cruz
+    expect(req.description).toContain("pariba di e misa");
+    expect(req.title).toMatch(/^e airco den mi kamber/); // not "bon dia mi yu", not "ami ta Andres"
+    expect(req.is_urgent).toBe(true);
+    // After sending, "I want to talk to a person" is answered too (it used to get no reply).
+    h.sent = [];
+    await p.say("mi kier papia cu un hende por fabor");
+    expect(texts(N[15])[0]).toContain("ekipo di Hasi"); // "write your question, it reaches the Hasi team"
+  });
+
+  it("typing the Papiamento menu label carries on in Papiamento, with no language question", async () => {
+    configure(true);
+    const p = person(N[16], "Shon Andres");
+    await p.say("bon dia");
+    expect(titles(p.last())).toEqual(["Examen di rijbewijs", "Drecha cas"]);
+    h.sent = [];
+    await p.say("drecha cas");
+    const all = texts(N[16]).join(" ");
+    expect(all).not.toMatch(/Which language|Ki idioma|Qué idioma/);
+    expect(all).toContain(t("pap", "intake.ask_problem").split("\n")[0]);
+    expect((await pool.query("SELECT language FROM wa_contacts WHERE wa_id = $1", [N[16]])).rows[0].language).toBe("pap");
+  });
+
+  it("typed answers, titles and 'talk to a person' are recognised; ordinary sentences are not", async () => {
+    const { typedChoice, titleFrom } = await import("../../lib/whatsapp/bot/intake.js");
+    const { wantsPerson, asksWhatNow } = await import("../../lib/whatsapp/bot/where.js");
+    const { whenLabel } = await import("../../lib/whatsapp/bot/localize.js");
+    for (const yes of ["si", "Sí!", "si urgente pls mi ta biew y ta hasi calor", "awe mes por fabor", "urgent", "ta urgente", "today if possible", "y"])
+      expect(typedChoice("urgency", yes), yes).toBe("urg:yes");
+    for (const no of ["no", "No, e siman aki", "no ta urgente", "esta semana está bien", "this week is fine", "sin prisa"])
+      expect(typedChoice("urgency", no), no).toBe("urg:no");
+    for (const neither of ["danki", "kiko mester haci awor??", "la casa y el patio", ""]) expect(typedChoice("urgency", neither), neither).toBe("");
+    for (const send of ["si ta bon", "ok manda", "Sí, enviar", "dale", "yes send it", "ta bon"]) expect(typedChoice("confirm", send), send).toBe("confirm:send");
+    for (const not of ["no", "pero warda un rato", "si pero cambia e area", "cancel", "mi no sa", "si, ta bon, pero mi kier agrega cu e ta den e kamber di mi yiu tambe"])
+      expect(typedChoice("confirm", not), not).toBe("");
+    expect(titleFrom({ description: "bon dia mi yu. ami ta Andres, mi tin 79 aña. e airco den mi kamber ta gotia awa" } as never)).toBe("e airco den mi kamber ta gotia awa");
+    expect(titleFrom({ description: "Hola, buenas tardes. El grifo del baño gotea toda la noche" } as never)).toBe("El grifo del baño gotea toda la noche");
+    expect(titleFrom({ description: "The tap is leaking" } as never)).toBe("The tap is leaking");
+    expect(titleFrom({ description: "hola", categoryName: "Plumbing", areaName: "Noord" } as never)).toBe("Plumbing – Noord");
+    for (const yes of ["mi kier papia cu un hende por fabor", "Quiero hablar con una persona", "can I talk to someone?", "puedo hablar con alguien"]) expect(wantsPerson(yes), yes).toBe(true);
+    for (const no of ["mi airco ta papia", "necesito una persona para pintar la casa", "The person at the door has the key", "hablamos mañana"]) expect(wantsPerson(no), no).toBe(false);
+    expect(asksWhatNow("kiko mester haci awor??")).toBe(true);
+    // What the bot's own provider flow saves for "Tomorrow" is shown with its date, in the reader's language.
+    const sun = new Date("2026-11-15T14:00:00-04:00");
+    expect(whenLabel("pap", "Tomorrow, Mon 16 Nov", sun)).toMatch(/^Mañan, /);
   });
 
   it("'Talk to someone' while describing a job keeps the job and asks the open question again", async () => {
