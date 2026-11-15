@@ -94,6 +94,9 @@ async function recipientLabel(c: Contact, conv: Conv): Promise<string> {
 
 const CHAT_MEDIA = new Set(["image", "audio", "video"]);
 
+/** A second question right after an acknowledged one is part of the same burst. */
+const QUESTION_NOTE_MS = 2 * 60_000;
+
 async function post(c: Contact, conv: Conv, m: WaInboundMessage, text: string, hasiOnly = false): Promise<boolean> {
   const auth = await authFor(c, conv);
   if (!auth) return false;
@@ -149,8 +152,19 @@ async function post(c: Contact, conv: Conv, m: WaInboundMessage, text: string, h
     c.state = { ...c.state, data: { ...(c.state.data ?? {}), chatMsgs } };
     await saveState(c.waId, c.state);
     await sendButtons(c.waId, await sentText(), [{ id: `chat:newjob:${m.id}`, title: t(c.language, "chat.btn_newjob") }]);
-  } else if (!prior.rowCount || hasiOnly) {
-    await sendText(c.waId, await sentText());
+  } else {
+    // A customer's question is never met with silence, whatever its wording: when the bot says
+    // nothing else, the short "sent" note comes back (at most every 2 minutes for questions).
+    const isQuestion = auth.side === "customer" && /\?\s*$|^\s*¿/.test(body);
+    const justAnswered = Date.now() - Number(c.state.data?.["whereAt"] ?? 0) < 10_000; // the status answer just went out
+    const questionDue = isQuestion && !justAnswered && Date.now() - Number(c.state.data?.["questionNoteAt"] ?? 0) > QUESTION_NOTE_MS;
+    if (!prior.rowCount || hasiOnly || questionDue) {
+      await sendText(c.waId, await sentText());
+      if (isQuestion) {
+        c.state = { ...c.state, data: { ...(c.state.data ?? {}), questionNoteAt: Date.now() } };
+        await saveState(c.waId, c.state);
+      }
+    }
   }
   return true;
 }

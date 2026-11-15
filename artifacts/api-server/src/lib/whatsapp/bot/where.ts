@@ -16,11 +16,13 @@ const strip = (s: string) => s.normalize("NFD").replace(/\p{M}/gu, "").toLowerCa
 // "todavía", "how long", "nobody") are not enough: "Espero que puedas venir mañana" and
 // "How long is the warranty?" are ordinary chat for the provider or the Hasi team.
 const ASKS_ES = [
-  /\b(tengo|tenemos|debo|hay) que esperar\b/, /\bsigo esperando\b/, /\bllevo .{0,20}esperando\b/, /\bhasta cuando\b/,
+  /\b(tengo|tenemos|debo) que esperar\b/, /\bhay que esperar( (algo|mucho|mas|tanto)( tiempo)?)?$/, /\bsigo esperando\b/, /\bllevo .{0,20}esperando\b/, /\bhasta cuando\b/,
   /\bcuanto (tiempo )?((tengo|hay) que |debo )?(esperar|tarda|tardan|demora|demoran|falta)\b/,
   /\bcuando (me |nos )?(llaman|llama|vienen|viene|llegan|contestan|responden|avisan|empiezan|van a (venir|llamar|llegar|contestar|responder|empezar)|va a (venir|llamar|llegar|empezar))\b/,
   /\bquien (me |nos )(va|viene|ayuda|atiende|llama)\b/, /\bquien (viene|va a venir|lo va a hacer)\b/,
-  /\b(me|nos) van a (llamar|contestar|responder|escribir|avisar|ayudar|atender|contactar)\b/,
+  /\b(me|nos) van a (llamar|contestar|responder|escribir|avisar|ayudar|atender|contactar)\b(?! del?\b)/,
+  /\bcuando (me |nos )?(mandan|envian|dan|llegan) (los |el )?precios?\b/, /\bhay (novedad|novedades|noticias)\b/,
+  /\b(me|nos) olvidaron\b/, /\bsigue en pie\b/,
   /^(hola |buenas )?(hay )?alguien( ahi| aqui| alli)?$/,
   /\bnadie (me |nos )?(responde|contesta|ayuda|atiende|viene|vino|llama|llamo|ha (venido|respondido|contestado|llamado))\b/,
   /\bno (me|nos) (han )?(ayud|respond|contest|llam|atend)\w*/,
@@ -34,7 +36,9 @@ const ASKS_EN = [
   /\bhow long (do i|will it|does it|will this|until|till|before|to wait|is the wait)\b/,
   /\bwhen (will|is|are) (someone|somebody|anyone|they|you|he|she|the provider|a provider|the technician) (come|coming|call|contact|arrive|reply|answer|be here|going to)\b/,
   /\bwho (is|will|s) (coming|helping|going to help)\b/, /\bwho will (help|come|call)\b/,
-  /\bis (someone|somebody|anyone|anybody) (coming|there|going to (come|help|call))\b/, /\b(anyone|anybody) there\b/,
+  /\bis (someone|somebody|anyone|anybody) (coming|going to (come|help|call))\b/, /\b(someone|somebody|anyone|anybody) there$/,
+  /\bwhen (will|do) i get (the |my |a )?(prices?|quotes?)\b/, /\bany progress\b/,
+  /\b(has|did) (anyone|someone|somebody|anybody) (looked at|look at|seen|see|get|got|received) my (request|message)\b/,
   /\bwhat (s|is) (happening|going on|up) with\b/, /\b(what about|any news on|update on|status of) (my|the) (request|job|repair|order)\b/,
   /^(and )?my (request|job|order)$/, /^status$/, /\bany (news|update|updates)\b/,
   /^what (now|next)$/, /\bwhat happens (now|next)\b/, /\bwhat (do|should) i do (now|next)\b/, /\bwhat s next\b/,
@@ -44,7 +48,7 @@ const ASKS_EN = [
 const ASKS_PAP = [
   /\b(tin cu|mester|ta) (warda|spera)\b/, /\b(sperando|wardando)\b/, /\bcuanto tempo\b/,
   /^(kon|con) ta ba[iy]( cu (mi|e) (trabou|pedido))?$/,
-  /\bta bin (un )?(hende|tecnico)\b/, /\bki ora .{0,12}ta bin\b/, /\bken (lo|ta|por) (yuda|bin|haci)\b/,
+  /\bta bin (un )?(hende|tecnico)\b(?! di\b)/, /\bkiko ta pasa (cu|ku) (mi|e) (pedido|trabou)\b/, /\bainda no tin (hende|contesta)\b/, /\bki ora .{0,12}ta bin\b/, /\bken (lo|ta|por) (yuda|bin|haci)\b/,
   /\b(ningun|niun) hende (no )?a (contesta|yuda|bin|yama)\b/, /\btin (noticia|contesta)\b/, /^(kico awor|awor kico)$/,
 ];
 /** "Hello?", "Hola?": someone checking whether anybody is there. */

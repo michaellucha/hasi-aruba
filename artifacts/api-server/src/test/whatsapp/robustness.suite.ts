@@ -281,6 +281,26 @@ describe("WhatsApp robustness (Hasi Check break scenarios)", () => {
     h.sent = [];
     await p.say("Se llama Carmen");
     expect(texts(N[11])).toEqual([]); // same burst: no second confirmation
+    // A question in any wording is never met with silence: the note comes back, then at most every 2 minutes.
+    // (The earlier questions of this chat were acknowledged more than 2 minutes ago.)
+    await pool.query("UPDATE wa_contacts SET state = state #- '{data,questionNoteAt}' WHERE wa_id = $1", [N[11]]);
+    h.sent = [];
+    await p.say("Ya tienen técnico?");
+    expect(texts(N[11])).toEqual([t("es", "chat.sent_hasi", { ref: req.requestNumber })]);
+    h.sent = [];
+    await p.say("Seguro que les llegó?");
+    expect(texts(N[11])).toEqual([]); // right after an acknowledged question
+    await pool.query("UPDATE wa_contacts SET state = jsonb_set(state, '{data,questionNoteAt}', to_jsonb((extract(epoch from now()) * 1000)::bigint - 121000)) WHERE wa_id = $1", [N[11]]);
+    h.sent = [];
+    await p.say("Ya pasó una hora y nada, me pueden decir algo?");
+    expect(texts(N[11])).toEqual([t("es", "chat.sent_hasi", { ref: req.requestNumber })]);
+    // A status question still gets the status, not the note on top of it.
+    await pool.query("UPDATE wa_contacts SET state = state #- '{data,whereAt}' WHERE wa_id = $1", [N[11]]);
+    await pool.query("UPDATE wa_contacts SET state = state #- '{data,questionNoteAt}' WHERE wa_id = $1", [N[11]]);
+    h.sent = [];
+    await p.say("Cuándo me mandan los precios?");
+    expect(texts(N[11])).toHaveLength(1);
+    expect(texts(N[11])[0]).toContain(`${req.requestNumber}: estamos pidiendo precios`);
   });
 
   it("questions about waiting are recognised; a problem description is not", async () => {
@@ -292,13 +312,20 @@ describe("WhatsApp robustness (Hasi Check break scenarios)", () => {
       "Hola? alguien?", "Hay alguien ahí?", "Cuándo me llaman?", "Cuándo van a venir?", "Ya me van a contestar?", "Hasta cuándo?",
       "Qué pasó con mi solicitud?", "Y mi pedido?", "Me van a llamar?", "Hello?", "Is someone coming?",
       "What's happening with my request?", "Status?", "Kon ta bai?", "Ta bin un hende?", "Ken lo yuda mi?", "Mi ta sperando ainda",
-      "Dikon ningun hende no a contesta?"]) expect(asksWhatNow(yes), yes).toBe(true);
+      "Dikon ningun hende no a contesta?",
+      // Hasi Check (wa-clearer-84c8a6c): fresh phrasings.
+      "Hay que esperar?", "Hay que esperar mucho?", "Cuándo me mandan los precios?", "Me olvidaron?", "Hola, hay novedades?",
+      "Sigue en pie mi solicitud?", "Has anyone looked at my request?", "When will I get prices?", "Any progress?",
+      "Did someone get my request?", "Is anyone there?", "Kiko ta pasa cu mi pedido?", "Ainda no tin hende?"]) expect(asksWhatNow(yes), yes).toBe(true);
     for (const no of ["Hola", "Gracias", "Cuando llueve el techo gotea en el cuarto", "Mi airco ta core awa", "The tap is leaking", "ok", "",
       // Hasi Check: ordinary chat for the provider or the Hasi team, which wrongly got a status answer.
       "Espero que puedas venir mañana", "Gracias, espero su llamada", "Todavía tengo la llave", "Nadie estará en casa el lunes",
       "Cuando llegue, toque el timbre", "Quién paga los materiales?", "Qué pasa si llueve?", "Que hago con el perro?", "Ya hay agua otra vez",
       "How long is the warranty?", "No one will be home Monday", "When is a good time for you?", "Nobody told me the price",
-      "Ainda mi tin e yabi", "Niun hende ta na cas diaranson", "Ok perfecto, espero", "Cómo va a pagar, efectivo?"])
+      "Ainda mi tin e yabi", "Niun hende ta na cas diaranson", "Ok perfecto, espero", "Cómo va a pagar, efectivo?",
+      // Hasi Check (wa-clearer-84c8a6c): still answered wrongly.
+      "Hay que esperar que se seque la pintura", "Me van a llamar del banco hoy, estaré ocupado",
+      "Is anyone there at the office tomorrow?", "Ta bin un hende di gas awe"])
       expect(asksWhatNow(no), no).toBe(false);
   });
 });
