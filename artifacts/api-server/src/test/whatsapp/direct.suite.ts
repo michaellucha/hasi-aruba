@@ -3,7 +3,7 @@ import { describe, it, expect, beforeAll, afterAll, beforeEach } from "vitest";
 import { eq, inArray } from "drizzle-orm";
 import {
   db, pool, providerProfilesTable, providerAccountsTable, directClientOrganizationsTable, directAssignmentsTable,
-  directAssignmentInvitesTable, mediaUploadTokensTable,
+  directAssignmentInvitesTable, mediaUploadTokensTable, directClientOrgProvidersTable,
 } from "@workspace/db";
 import { notify } from "../../lib/notify.js";
 import { nudgeKind, sendDirectNudges } from "../../lib/directNudges.js";
@@ -71,6 +71,8 @@ describe("WhatsApp: Hasi Direct assignments for providers", () => {
     await db.insert(providerAccountsTable).values({ id: accountId, email: `wa-direct-${tag}@example.invalid` });
     await db.insert(providerProfilesTable).values({ id: providerId, accountId, displayName: "Dino Direct", status: "active", whatsapp: "+297 555 0951", hasDirectApproved: true });
     await db.insert(directClientOrganizationsTable).values({ id: orgId, name: "Lucha Test", financeEmail: `f-${tag}@test.invalid` });
+    // Providers work for an organization only while they are on its enabled list.
+    await db.insert(directClientOrgProvidersTable).values({ id: `cop-dj-${tag}`, clientOrgId: orgId, providerId, enabled: true });
     await assignment(A.main, `HD-T1-${tag}`, "invited");
     await assignment(A.decline, `HD-T2-${tag}`, "invited");
   });

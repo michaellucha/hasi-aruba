@@ -38,6 +38,17 @@ async function runSchemaMigrations(): Promise<void> {
       AND a.status IN ('accepted', 'in_progress', 'provider_marked_complete', 'changes_requested', 'completion_rejected', 'admin_approved', 'ready_for_invoice', 'invoiced', 'completed')
     ON CONFLICT (client_org_id, provider_id) DO NOTHING
   `);
+  // Providers with a still-open invite keep being able to accept it now that the list is enforced
+  // on accept. A provider an admin took off the list (enabled = false) is left as it is.
+  await db.execute(sql`
+    INSERT INTO direct_client_org_providers (id, client_org_id, provider_id)
+    SELECT DISTINCT md5(a.client_org_id || ':' || i.provider_id), a.client_org_id, i.provider_id
+    FROM direct_assignment_invites i
+    JOIN direct_assignments a ON a.id = i.assignment_id
+    JOIN provider_profiles p ON p.id = i.provider_id
+    WHERE a.client_org_id IS NOT NULL AND i.status = 'invited' AND a.status = 'invited'
+    ON CONFLICT (client_org_id, provider_id) DO NOTHING
+  `);
 
   await db.execute(sql`
     CREATE TABLE IF NOT EXISTS direct_client_org_properties (
