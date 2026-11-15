@@ -1,4 +1,5 @@
 import React from 'react';
+import { providerLabel, whenLabel } from '@/lib/customer-words';
 import { useParams, Link } from 'wouter';
 import { useI18n } from '@/contexts/i18n-context';
 import { PageHead } from '@/components/PageHead';
@@ -252,7 +253,10 @@ export default function ComparisonPage() {
     );
   };
 
-  const options = comparison.options as ComparisonOption[];
+  // "Provider A" and the provider's start day arrive in English or in the provider's language.
+  const options = (comparison.options as ComparisonOption[]).map(o => ({
+    ...o, providerName: providerLabel(lang, o.providerName), earliestAvailability: whenLabel(lang, o.earliestAvailability) || null,
+  }));
   const interestedCount = Number((comparison as any).interestedCount ?? options.filter(o => o.responseType === 'interested').length);
   const officialQuoteCount = Number((comparison as any).officialQuoteCount ?? options.filter(o => o.responseType === 'quote').length);
   const customerConversationId = (comparison as any).customerConversationId as string | null | undefined;

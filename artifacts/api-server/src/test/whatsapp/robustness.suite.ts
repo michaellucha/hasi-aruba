@@ -481,6 +481,30 @@ describe("WhatsApp robustness (Hasi Check break scenarios)", () => {
 });
 
 describe("WhatsApp wording helpers", () => {
+  it("the price list has no English words for a Spanish or Papiamento customer (real chat, 15 Nov)", async () => {
+    const { providerLabel, whenLabel } = await import("../../lib/whatsapp/bot/localize.js");
+    expect(providerLabel("es", "Provider A")).toBe("Proveedor A");
+    expect(providerLabel("pap", "Provider C")).toBe("Proveedor C");
+    expect(providerLabel("en", "Provider A")).toBe("Provider A");
+    expect(providerLabel("es", "Alpha Repairs")).toBe("Alpha Repairs"); // a real name stays
+    const sun = new Date("2026-11-15T14:00:00-04:00"); // Sunday 15 Nov in Aruba
+    // Saved by the provider app in English, read in Spanish the same day: tomorrow, with its date.
+    expect(whenLabel("es", "Tomorrow, Mon 16 Nov", sun)).toMatch(/^Mañana, lun,? 16 nov/);
+    expect(whenLabel("en", "Mañana, lun, 16 nov", sun)).toBe("Tomorrow, Mon, Nov 16");
+    expect(whenLabel("pap", "Tomorrow, Mon 16 Nov", sun)).toMatch(/^Mañan, /);
+    // Read three days later: only the date, "tomorrow" is no longer true.
+    expect(whenLabel("es", "Tomorrow, Mon 16 Nov", new Date("2026-11-18T10:00:00-04:00"))).toMatch(/^lun,? 16 nov/);
+    expect(whenLabel("es", "Today, Sun 15 Nov", sun)).toMatch(/^Hoy, dom,? 15 nov/);
+    // The plain day buttons, and a date in January read in December.
+    expect(whenLabel("es", "This week", sun)).toBe("Esta semana");
+    expect(whenLabel("en", "Esta semana", sun)).toBe("This week");
+    expect(whenLabel("es", "Tomorrow, Fri 1 Jan", new Date("2026-12-31T10:00:00-04:00"))).toMatch(/^Mañana, vie,? 1 ene/);
+    // What a provider typed themselves is left alone.
+    expect(whenLabel("es", "Tomorrow after 3pm", sun)).toBe("Tomorrow after 3pm");
+    expect(whenLabel("es", "Next Tuesday morning", sun)).toBe("Next Tuesday morning");
+    expect(whenLabel("es", null, sun)).toBe("");
+  });
+
   it("Spanish and Papiamento contacts never get an English title or body", async () => {
     const { titleFor, bodyFor, tidy, fmtDate, guessLang } = await import("../../lib/whatsapp/bot/messages.js");
     const { templateLang } = await import("../../lib/whatsapp/cloudApi.js");

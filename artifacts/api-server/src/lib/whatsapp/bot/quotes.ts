@@ -11,6 +11,7 @@ import { normalizeWaId } from "../config";
 import { ownsRequest, type Contact } from "./contacts";
 import { t, type Lang } from "./messages";
 import { langParam, money, publicUrl } from "./util";
+import { providerLabel, whenLabel } from "./localize";
 
 type Option = {
   responseId: string; providerName: string; responseType: string;
@@ -29,9 +30,17 @@ export async function ownRequest(c: Contact, requestId: string) {
   return r;
 }
 
-async function comparison(token: string): Promise<Comparison | null> {
+/** The comparison as the customer's page shows it, with its labels in the reader's language. */
+async function comparison(token: string, lang: Lang): Promise<Comparison | null> {
   const res = await callApi<Comparison>("GET", `/requests/comparison/${encodeURIComponent(token)}`);
-  return res.ok ? res.data : null;
+  if (!res.ok) return null;
+  const cmp = res.data;
+  return {
+    ...cmp,
+    // "Provider A" and "Tomorrow, Mon 16 Nov" come from the server and the provider in English.
+    options: (cmp.options ?? []).map((o) => ({ ...o, providerName: providerLabel(lang, o.providerName), earliestAvailability: whenLabel(lang, o.earliestAvailability) || null })),
+    selectedProvider: cmp.selectedProvider ? { ...cmp.selectedProvider, providerName: providerLabel(lang, cmp.selectedProvider.providerName) } : null,
+  };
 }
 
 const choosable = (o: Option) => o.responseType === "quote" || o.responseType === "inspection";
@@ -59,7 +68,7 @@ export async function sendQuotes(c: Contact, requestId: string): Promise<void> {
   const req = await ownRequest(c, requestId);
   if (!req) return;
   const lang = c.language;
-  const cmp = req.comparisonToken ? await comparison(req.comparisonToken) : null;
+  const cmp = req.comparisonToken ? await comparison(req.comparisonToken, lang) : null;
   const options = (cmp?.options ?? []).filter(choosable);
   if (!cmp?.isPublished || options.length === 0) {
     return void sendText(c.waId, t(lang, "quotes.none", { requestNumber: req.requestNumber }));
@@ -79,7 +88,7 @@ export async function sendQuotes(c: Contact, requestId: string): Promise<void> {
 async function findOption(c: Contact, requestId: string, responseId: string) {
   const req = await ownRequest(c, requestId);
   if (!req?.comparisonToken) return null;
-  const cmp = await comparison(req.comparisonToken);
+  const cmp = await comparison(req.comparisonToken, c.language);
   const o = cmp?.options.find((x) => x.responseId === responseId && choosable(x));
   return o && cmp ? { req, cmp, o } : null;
 }
@@ -133,7 +142,7 @@ export async function handleQuoteTap(c: Contact, rid: string): Promise<boolean> 
   const res = await callApi<{ error?: string }>("POST", `/requests/comparison/${encodeURIComponent(req.comparisonToken!)}/${path}`, { body: { responseId: o.responseId } });
   if (res.status === 409) { await sendText(c.waId, t(lang, "quotes.already_chosen", { requestNumber: req.requestNumber })); return true; }
   if (!res.ok) { await sendText(c.waId, t(lang, "quotes.failed", { reason: res.data.error ?? `HTTP ${res.status}`, link })); return true; }
-  const after = await comparison(req.comparisonToken!);
+  const after = await comparison(req.comparisonToken!, c.language);
   const provider = after?.selectedProvider?.providerName ?? after?.options.find((x) => x.responseId === o.responseId)?.providerName ?? o.providerName;
   await sendText(c.waId, t(lang, o.responseType === "quote" ? "quotes.chosen" : "quotes.inspection_booked", { provider, requestNumber: req.requestNumber }));
   return true;
