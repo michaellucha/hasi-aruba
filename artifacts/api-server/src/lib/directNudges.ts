@@ -1,0 +1,108 @@
+/**
+ * Reminders that keep Hasi Direct jobs moving: a provider who has not answered an assignment, has
+ * not started a job that is due, has not finished one that is due today or overdue, or has not
+ * fixed what was asked gets one reminder per day for that job, in the provider portal's bell and
+ * (through notify()) in WhatsApp as the job card with the button for the next step.
+ *
+ * Rules that keep it calm and cheap:
+ *  - only between 08:00 and 18:00 in Aruba;
+ *  - one reminder per job, per kind, per day (the event key carries the date);
+ *  - at most three days in a row per kind; after that the Hasi team is told once instead;
+ *  - not on a day the existing "due date approaching" reminder already went out for that job.
+ */
+import { pool } from "@workspace/db";
+import { logger } from "./logger";
+import { notify, notifyAdmin } from "./notify";
+
+const ARUBA = "America/Aruba";
+const dayOf = (d: Date) => new Intl.DateTimeFormat("en-CA", { timeZone: ARUBA }).format(d);
+const hourOf = (d: Date) => Number(new Intl.DateTimeFormat("en-GB", { timeZone: ARUBA, hour: "2-digit", hourCycle: "h23" }).format(d));
+
+export const NUDGE_FROM_HOUR = 8;
+export const NUDGE_UNTIL_HOUR = 18;
+const FINISH_FROM_HOUR = 14;
+const MAX_DAYS = 3;
+const ANSWER_AFTER_MS = 3 * 60 * 60_000;
+const FIX_AFTER_MS = 20 * 60 * 60_000;
+
+type Kind = "answer" | "start" | "finish" | "overdue" | "fix";
+const TITLE: Record<Kind, string> = {
+  answer: "Direct job waiting for your answer",
+  start: "Direct job due: time to start",
+  finish: "Direct job due today",
+  overdue: "Direct job is overdue",
+  fix: "Changes still needed",
+};
+const BODY: Record<Kind, string> = {
+  answer: "is waiting for your answer. Please accept or decline it.",
+  start: "is due. Please start the job.",
+  finish: "is due today. Please finish it and send the photos.",
+  overdue: "is past its due date. Please finish it, or tell us what the problem is.",
+  fix: "still needs the changes that were asked. Please fix it and send it again.",
+};
+
+type Row = {
+  id: string; assignment_number: string; status: string; due: string | null; provider_id: string;
+  invited_at: Date | null; changes_requested_at: Date | null; rejection_at: Date | null; due_reminder_at: Date | null;
+};
+
+/** Which reminder a job needs right now, if any. */
+export function nudgeKind(r: Pick<Row, "status" | "due" | "invited_at" | "changes_requested_at" | "rejection_at">, now: Date): Kind | null {
+  const today = dayOf(now);
+  if (r.status === "invited") return r.invited_at && now.getTime() - new Date(r.invited_at).getTime() > ANSWER_AFTER_MS ? "answer" : null;
+  if (r.status === "changes_requested" || r.status === "completion_rejected") {
+    const at = r.status === "changes_requested" ? r.changes_requested_at : r.rejection_at;
+    return at && now.getTime() - new Date(at).getTime() > FIX_AFTER_MS ? "fix" : null;
+  }
+  if (!r.due || (r.status !== "accepted" && r.status !== "in_progress")) return null;
+  if (r.due < today) return "overdue";
+  if (r.due > today) return null;
+  if (r.status === "accepted") return "start";
+  if (r.status === "in_progress") return hourOf(now) >= FINISH_FROM_HOUR ? "finish" : null;
+  return null;
+}
+
+/** Send today's reminders. Returns how many went out. */
+export async function sendDirectNudges(now = new Date()): Promise<number> {
+  const hour = hourOf(now);
+  if (hour < NUDGE_FROM_HOUR || hour >= NUDGE_UNTIL_HOUR) return 0;
+  const today = dayOf(now);
+  const rows = await pool.query(
+    `SELECT a.id, a.assignment_number, a.status, a.requested_completion_date AS due, i.provider_id,
+            i.invited_at, a.changes_requested_at, a.rejection_at, a.due_date_reminder_sent_at AS due_reminder_at
+       FROM direct_assignments a JOIN direct_assignment_invites i ON i.assignment_id = a.id
+      WHERE (a.status = 'invited' AND i.status = 'invited')
+         OR (a.status IN ('accepted', 'in_progress', 'changes_requested', 'completion_rejected')
+             AND i.status = 'accepted' AND a.assigned_provider_id = i.provider_id)
+      LIMIT 500`);
+  let sent = 0;
+  for (const r of rows.rows as Row[]) {
+    try {
+      const kind = nudgeKind(r, now);
+      if (!kind) continue;
+      // The "due date approaching" reminder already went out today for this job: one message is enough.
+      if (kind !== "answer" && kind !== "fix" && r.due_reminder_at && dayOf(new Date(r.due_reminder_at)) === today) continue;
+      const prefix = `direct:nudge:${kind}:${r.id}:`;
+      const eventKey = `${prefix}${r.provider_id}:${today}`;
+      const before = await pool.query("SELECT event_key FROM notifications WHERE event_key LIKE $1", [`${prefix.replace(/[\\%_]/g, "\\$&")}%`]);
+      if (before.rows.some((x: { event_key: string }) => x.event_key === eventKey)) continue; // today's is out
+      if (before.rows.filter((x: { event_key: string }) => x.event_key.startsWith(`${prefix}${r.provider_id}:`)).length >= MAX_DAYS) {
+        await notifyAdmin({
+          eventKey: `direct:nudge-stalled:${kind}:${r.id}:${r.provider_id}`,
+          title: "Direct job: provider is not responding",
+          body: `${r.assignment_number}: ${MAX_DAYS} reminders (${kind}) went out and nothing changed. Please call the provider.`,
+          linkPath: `/admin/direct/assignments/${r.id}`,
+        });
+        continue;
+      }
+      await notify({
+        recipientType: "provider", recipientId: r.provider_id, eventKey,
+        title: TITLE[kind], body: `${r.assignment_number} ${BODY[kind]}`, linkPath: `/provider/direct/${r.id}`,
+      });
+      sent++;
+    } catch (err) {
+      logger.warn({ err: String(err), assignmentId: r.id }, "Direct reminder failed");
+    }
+  }
+  return sent;
+}

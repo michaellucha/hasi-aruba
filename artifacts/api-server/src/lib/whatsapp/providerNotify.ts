@@ -15,6 +15,7 @@ import { claimForHasi } from "./service";
 import { pool } from "@workspace/db";
 import { loadInvite, sendJobCard } from "./bot/provider";
 import { sendProviderJobCard } from "./bot/jobs";
+import { sendDirectCard } from "./bot/direct";
 import { jobsTable } from "@workspace/db";
 import { asLang, bodyFor, t, tidy, titleFor, type Lang } from "./bot/messages";
 import { publicUrl } from "./bot/util";
@@ -25,6 +26,8 @@ export const TEMPLATES = {
 };
 
 const INVITE_KEY = /^(generalrelease|directbooking):([^:]+):([^:]+)$/;
+/** `direct:{assignmentId}:…`, `direct:due-date-reminder:{assignmentId}:…`, `direct:nudge:{kind}:{assignmentId}:…` */
+const DIRECT_KEY = /^direct:(?:due-date-reminder:|nudge:[a-z_]+:)?([^:]+):/;
 
 type ProviderContact = { waId: string; language: Lang; lastInboundAt: Date | null };
 
@@ -75,6 +78,21 @@ export async function mirrorProviderNotification(opts: NotifyOptions): Promise<v
             await sendProviderJobCard(c.waId, c.language, job.id, !!chosen);
           } else {
             await sendTemplate(c.waId, TEMPLATES.update, templateLang(c.language), [titleFor(templateLang(c.language), opts.title)], { quickReplyPayloads: [`pj:view:${job.id}`] });
+          }
+          continue;
+        }
+      }
+      // A Hasi Direct assignment: its card with the buttons for the next step. Outside the window
+      // the template's "Show me" opens that card (not the list of Public jobs).
+      const direct = DIRECT_KEY.exec(opts.eventKey);
+      if (direct) {
+        const own = await pool.query("SELECT 1 FROM direct_assignment_invites WHERE assignment_id = $1 AND provider_id = $2 AND status IN ('invited', 'accepted') LIMIT 1", [direct[1], opts.recipientId]);
+        if (own.rowCount) {
+          if (open) {
+            await sendText(c.waId, tidy(t(c.language, "prov.update", { title: titleFor(c.language, opts.title), body: "", link: "" })));
+            await sendDirectCard(c.waId, c.language, opts.recipientId, direct[1]);
+          } else {
+            await sendTemplate(c.waId, TEMPLATES.update, templateLang(c.language), [titleFor(templateLang(c.language), opts.title)], { quickReplyPayloads: [`dj:view:${direct[1]}`] });
           }
           continue;
         }

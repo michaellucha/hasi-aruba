@@ -901,6 +901,10 @@ export function startBackgroundJobs(): void {
     await sendDirectAssignmentDueDateReminders().catch(err =>
       logger.error({ err }, "Direct assignment due-date reminder job failed"),
     );
+    // Daily reminders for Direct jobs that wait on the provider (answer, start, finish, fix).
+    await import("./directNudges").then(m => m.sendDirectNudges()).catch(err =>
+      logger.error({ err }, "Direct job reminder job failed"),
+    );
     await retryPendingAntiBypassInitialSends().catch(err =>
       logger.error({ err }, "Anti-bypass initial-send retry job failed"),
     );

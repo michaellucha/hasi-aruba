@@ -19,4 +19,5 @@ import "./whatsapp/quotes.suite.js";
 import "./whatsapp/chat.suite.js";
 import "./whatsapp/jobs.suite.js";
 import "./whatsapp/statements.suite.js";
+import "./whatsapp/direct.suite.js";
 import "./whatsapp/robustness.suite.js";

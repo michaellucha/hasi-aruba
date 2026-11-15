@@ -111,10 +111,15 @@ async function sendOpenInvites(c: Contact) {
     `SELECT j.id, r.request_number, r.title FROM jobs j JOIN customer_requests r ON r.id = j.request_id
      WHERE j.provider_id = $1 AND j.status IN ('selected', 'inspection_scheduled', 'inspection_completed', 'work_in_progress')
      ORDER BY j.created_at DESC LIMIT 5`, [c.providerId]);
-  if (views.length === 0 && jobs.rows.length === 0) return void sendText(c.waId, t(c.language, "prov.no_invites"));
+  const { directRows } = await import("./direct");
+  const direct = await directRows(c.providerId!, 4);
+  if (views.length === 0 && jobs.rows.length === 0 && direct.length === 0) return void sendText(c.waId, t(c.language, "prov.no_invites"));
   const sections = [];
-  if (jobs.rows.length) sections.push({ title: t(c.language, "prov.section_jobs"), rows: jobs.rows.map((j: { id: string; request_number: string; title: string }) => ({ id: `pj:view:${j.id}`, title: j.request_number, description: masked(j.title) })) });
-  if (views.length) sections.push({ title: t(c.language, "prov.section_quote"), rows: views.slice(0, 10).map((v) => ({ id: `pv:${v.inviteId}`, title: `${v.requestNumber} ${v.categoryName}`, description: `${v.areaName} · ${v.title}` })) });
+  if (direct.length) sections.push({ title: t(c.language, "dj.section"), rows: direct });
+  const jobRows = jobs.rows.slice(0, Math.min(5, 10 - direct.length));
+  if (jobRows.length) sections.push({ title: t(c.language, "prov.section_jobs"), rows: jobRows.map((j: { id: string; request_number: string; title: string }) => ({ id: `pj:view:${j.id}`, title: j.request_number, description: masked(j.title) })) });
+  const room = 10 - direct.length - jobRows.length;
+  if (views.length && room > 0) sections.push({ title: t(c.language, "prov.section_quote"), rows: views.slice(0, room).map((v) => ({ id: `pv:${v.inviteId}`, title: `${v.requestNumber} ${v.categoryName}`, description: `${v.areaName} · ${v.title}` })) });
   await sendList(c.waId, t(c.language, "prov.invites_list"), t(c.language, "intake.list_button"), sections, { header: "Hasi Aruba" });
 }
 

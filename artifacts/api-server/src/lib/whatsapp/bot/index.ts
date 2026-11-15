@@ -22,6 +22,7 @@ import { STATUS_LABELS_PAP } from "./messages.pap";
 import { answerWhatNow, asksWhatNow, wantsPerson } from "./where";
 import { langParam } from "./util";
 import { ensureAccount, handleAccount, sendAccountLink } from "./account";
+import { handleDirect } from "./direct";
 
 const STATUS_LABELS: Record<string, { en: string; es: string; pap?: string }> = {
   received: { en: "received", es: "recibida" },
@@ -392,6 +393,9 @@ async function dispatch(c: Contact, m: WaInboundMessage): Promise<void> {
     await resetState(c);
     if (await handleChat(c, m, text, "", { hasiOnly: true })) return;
   }
+
+  // Providers: Hasi Direct assignments (accept, start, photos, problem, finish).
+  if (c.providerId && flow !== "intake" && (await handleDirect({ contact: c, lang: c.language, text, rid, msg: m }))) return;
 
   // Providers: alerts, open jobs, quotes, inspections, declines.
   if (c.providerId && flow !== "intake" && (await handleProvider({ contact: c, lang: c.language, text, rid }))) return;
