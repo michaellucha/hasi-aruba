@@ -53,6 +53,19 @@ describe("WhatsApp: incoming messages survive a crash", () => {
     expect(q.rows[0].n).toBe(0);
   });
 
+  it("a message an older version logged without a claim (deploy overlap) is never handled again", async () => {
+    const id = `wamid.retry.${crypto.randomUUID().slice(0, 8)}`;
+    await pool.query(
+      "INSERT INTO wa_messages (wamid, wa_id, direction, msg_type, body, status) VALUES ($1, $2, 'in', 'text', 'Hi', 'received')",
+      [id, WA],
+    );
+    await post(withId(id, "Hi"));
+    expect(sentToWa()).toHaveLength(0);
+    expect((await row(id))?.handled_at).toBeNull();
+    const q = await pool.query("SELECT count(*)::int AS n FROM wa_router_outbox WHERE delivered_at IS NULL AND body LIKE $1", [`%${id}%`]);
+    expect(q.rows[0].n).toBe(0); // delivered (dropped as already seen), not waiting
+  });
+
   it("a retry while an earlier attempt is still running waits (nothing sent twice)", async () => {
     const id = `wamid.retry.${crypto.randomUUID().slice(0, 8)}`;
     await pool.query(

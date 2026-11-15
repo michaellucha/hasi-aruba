@@ -73,7 +73,9 @@ function logBody(m: WaInboundMessage): string {
 }
 
 /** An unfinished handling attempt older than this is taken over by a retried delivery. */
-export const INBOUND_CLAIM_MS = 90_000;
+// Longer than the bot's slowest handling (its outbound timeouts add up past 90 s), so a second
+// process (deploy overlap) never takes over a handling that is still running.
+export const INBOUND_CLAIM_MS = 180_000;
 
 /** A retried delivery arrived while an earlier attempt may still be handling the message. */
 export class InboundBusyError extends Error {}
@@ -93,12 +95,15 @@ async function handleMessage(m: WaInboundMessage, profileName: string | null): P
     const retry = await pool.query(
       `UPDATE wa_messages SET claimed_at = now()
        WHERE wamid = $1 AND direction = 'in' AND handled_at IS NULL
-         AND (claimed_at IS NULL OR claimed_at < now() - make_interval(secs => $2))
+         -- Rows without a claim were written by an older version (e.g. during a deploy), which
+         -- handled messages without marking them: never handle those again.
+         AND claimed_at IS NOT NULL AND claimed_at < now() - make_interval(secs => $2)
        RETURNING id`,
       [m.id, INBOUND_CLAIM_MS / 1000],
     );
     if (retry.rowCount === 0) {
-      const open = await pool.query("SELECT 1 FROM wa_messages WHERE wamid = $1 AND direction = 'in' AND handled_at IS NULL", [m.id]);
+      const open = await pool.query(
+        "SELECT 1 FROM wa_messages WHERE wamid = $1 AND direction = 'in' AND handled_at IS NULL AND claimed_at IS NOT NULL", [m.id]);
       // Still being handled by an earlier attempt: fail this delivery so the queue tries again later.
       if ((open.rowCount ?? 0) > 0) throw new InboundBusyError(`message ${m.id} is still being handled`);
       return; // already handled
