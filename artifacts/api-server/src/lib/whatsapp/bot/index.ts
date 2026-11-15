@@ -365,7 +365,13 @@ async function dispatch(c: Contact, m: WaInboundMessage): Promise<void> {
     await resetState(c);
     return void sendText(c.waId, t(c.language, "intake.cancelled"));
   }
-  if (!rid && START_WORDS.has(lower) && flow !== "intake") return c.providerId ? sendProviderMenu(c) : sendMainMenu(c);
+  // "Do I have to wait?", "Who will help me?", "Hola?": say where their request stands and what
+  // happens next. A real question still goes to the Hasi team in the request's chat (further down).
+  const answered = !rid && !c.providerId && (!flow || flow === "menu") && asksWhatNow(text) && (await answerWhatNow(c));
+  if (!rid && START_WORDS.has(lower) && flow !== "intake") {
+    if (answered) return;
+    return c.providerId ? sendProviderMenu(c) : sendMainMenu(c);
+  }
   // "ok" / "thanks" in an open job chat is a real message for the other side; otherwise a short reply.
   if (!rid && THANKS_RE.test(text) && flow !== "intake" && flow !== "help_msg" && !(await hasOpenConversation(c))) {
     return void sendText(c.waId, t(c.language, "fallback.thanks"));
@@ -398,10 +404,6 @@ async function dispatch(c: Contact, m: WaInboundMessage): Promise<void> {
   if (rid === "menu:help") return askForPerson(c, "", m);
 
   if (flow === "intake") return handleIntake({ contact: c, lang: c.language, text, rid, msg: m });
-
-  // "Do I have to wait?", "Who will help me?": say where their request stands and what happens
-  // next. The message still goes to the Hasi team in the request's chat (next line).
-  const answered = !rid && !c.providerId && (!flow || flow === "menu") && asksWhatNow(text) && (await answerWhatNow(c));
 
   // Free text, photos and voice notes from people with an open job go into that job's chat.
   if (!rid && (await handleChat(c, m, text, ""))) return;

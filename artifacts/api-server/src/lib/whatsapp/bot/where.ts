@@ -12,15 +12,50 @@ import { langParam, publicUrl } from "./util";
 
 const strip = (s: string) => s.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
 
-const ASKS_ES = /\b(esperar|espero|esperando|cuanto (tiempo|tarda|tardan|demora|demoran|falta)|cuando (viene|vienen|llega|llegan|me|van|va|sera)|quien (me |nos )?(va|viene|ayuda|atiende|lo hace)|que (hago|sigue|pasa|debo|tengo que hacer)|y ahora|ahora que|algun[ao]? (noticia|novedad|respuesta)|como va|nadie (me )?(responde|contesta|ayuda|viene|ha)|no me (ayud\w*|respond\w*|contest\w*)|ya (viene|vienen|respondieron|hay)|sigo esperando|todavia)\b/;
-const ASKS_EN = /\b(do i (have|need) to wait|how long|when (will|is|are|do|does)|who (is|will|s) (coming|going|helping|doing)|who will help|what (now|next|happens|do i do|should i do)|any (news|update|updates)|still waiting|nobody|no one|is anyone|didn t help|did not help)\b/;
-const ASKS_PAP = /\b(warda|spera|sperando|cuanto tempo|ki ora|ki dia|ken ta (bin|yuda|haci)|kico (awor|mi mester haci|ta pasa)|awor kico|tin (noticia|contesta)|ainda|niun hende)\b/;
+// Each pattern needs the waiting or my-request sense. Single everyday words ("espero" = I hope,
+// "todavía", "how long", "nobody") are not enough: "Espero que puedas venir mañana" and
+// "How long is the warranty?" are ordinary chat for the provider or the Hasi team.
+const ASKS_ES = [
+  /\b(tengo|tenemos|debo|hay) que esperar\b/, /\bsigo esperando\b/, /\bllevo .{0,20}esperando\b/, /\bhasta cuando\b/,
+  /\bcuanto (tiempo )?((tengo|hay) que |debo )?(esperar|tarda|tardan|demora|demoran|falta)\b/,
+  /\bcuando (me |nos )?(llaman|llama|vienen|viene|llegan|contestan|responden|avisan|empiezan|van a (venir|llamar|llegar|contestar|responder|empezar)|va a (venir|llamar|llegar|empezar))\b/,
+  /\bquien (me |nos )(va|viene|ayuda|atiende|llama)\b/, /\bquien (viene|va a venir|lo va a hacer)\b/,
+  /\b(me|nos) van a (llamar|contestar|responder|escribir|avisar|ayudar|atender|contactar)\b/,
+  /^(hola |buenas )?(hay )?alguien( ahi| aqui| alli)?$/,
+  /\bnadie (me |nos )?(responde|contesta|ayuda|atiende|viene|vino|llama|llamo|ha (venido|respondido|contestado|llamado))\b/,
+  /\bno (me|nos) (han )?(ayud|respond|contest|llam|atend)\w*/,
+  /\b(que paso|que pasa|como va|que hay|y) (con |de )?(mi|la|el) (solicitud|pedido|trabajo|reparacion|arreglo)\b/,
+  /\bestado de (mi|la) (solicitud|pedido)\b/, /^(estado|status)$/,
+  /\balgun[ao]? (noticia|novedad|respuesta)\b/,
+  /^(y )?ahora que( hago| sigue)?$/, /^que sigue( ahora)?$/, /^(y )?que hago ahora$/,
+];
+const ASKS_EN = [
+  /\bdo i (have|need) to wait\b/, /\bstill waiting\b/,
+  /\bhow long (do i|will it|does it|will this|until|till|before|to wait|is the wait)\b/,
+  /\bwhen (will|is|are) (someone|somebody|anyone|they|you|he|she|the provider|a provider|the technician) (come|coming|call|contact|arrive|reply|answer|be here|going to)\b/,
+  /\bwho (is|will|s) (coming|helping|going to help)\b/, /\bwho will (help|come|call)\b/,
+  /\bis (someone|somebody|anyone|anybody) (coming|there|going to (come|help|call))\b/, /\b(anyone|anybody) there\b/,
+  /\bwhat (s|is) (happening|going on|up) with\b/, /\b(what about|any news on|update on|status of) (my|the) (request|job|repair|order)\b/,
+  /^(and )?my (request|job|order)$/, /^status$/, /\bany (news|update|updates)\b/,
+  /^what (now|next)$/, /\bwhat happens (now|next)\b/, /\bwhat (do|should) i do (now|next)\b/, /\bwhat s next\b/,
+  /\b(nobody|no one) (has |is |have )?(answered|answering|replied|replying|responded|called|came|come|helped|helping|contacted)\b/,
+  /\b(didn t|did not|haven t|have not) (help|helped|answer|answered|reply|replied)\b/,
+];
+const ASKS_PAP = [
+  /\b(tin cu|mester|ta) (warda|spera)\b/, /\b(sperando|wardando)\b/, /\bcuanto tempo\b/,
+  /^(kon|con) ta ba[iy]( cu (mi|e) (trabou|pedido))?$/,
+  /\bta bin (un )?(hende|tecnico)\b/, /\bki ora .{0,12}ta bin\b/, /\bken (lo|ta|por) (yuda|bin|haci)\b/,
+  /\b(ningun|niun) hende (no )?a (contesta|yuda|bin|yama)\b/, /\btin (noticia|contesta)\b/, /^(kico awor|awor kico)$/,
+];
+/** "Hello?", "Hola?": someone checking whether anybody is there. */
+const ANYONE_RE = /^(hello|hi|hey|hola|halo|alo|buenas)\s*\?+$/i;
 
-/** A short question about waiting, timing or who helps (not a description of something to repair). */
+/** A short question about waiting, who helps, or what happened to their request (not ordinary chat, not a repair). */
 export function asksWhatNow(text: string): boolean {
+  if (ANYONE_RE.test(text.trim())) return true;
   const s = strip(text).replace(/[’']/g, " ").replace(/[^\p{L}\p{N} ]+/gu, " ").replace(/\s+/g, " ").trim();
   if (!s || s.split(" ").length > 20 || describesRepair(text)) return false;
-  return ASKS_ES.test(s) || ASKS_EN.test(s) || ASKS_PAP.test(s);
+  return [...ASKS_ES, ...ASKS_EN, ...ASKS_PAP].some((re) => re.test(s));
 }
 
 const KEY: Record<string, MessageKey> = {

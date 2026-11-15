@@ -2251,8 +2251,21 @@ export function I18nProvider({ children }: { children: ReactNode }) {
   const [lang, setLangState] = useState<Language>(() => {
     // A link can say which language to open in (?lang=es): links sent on WhatsApp carry the
     // language the person uses there. Then the earlier choice, then the phone's own language.
-    const fromLink = new URLSearchParams(window.location.search).get('lang');
-    if (fromLink === 'es' || fromLink === 'en') return fromLink;
+    const url = new URL(window.location.href);
+    const fromLink = url.searchParams.get('lang');
+    if (fromLink === 'es' || fromLink === 'en') {
+      // Applied once: remove it from the address, so a later choice on the site is kept when the
+      // same link is opened again (WhatsApp keeps the link).
+      url.searchParams.delete('lang');
+      window.history.replaceState(window.history.state, '', url.pathname + url.search + url.hash);
+      // The same link opened again after the person chose another language on the site keeps
+      // their choice; a link in a new language (they switched on WhatsApp) applies.
+      const applied = localStorage.getItem('hasi-lang-link');
+      localStorage.setItem('hasi-lang-link', fromLink);
+      const stored = localStorage.getItem('hasi-lang');
+      if (applied === fromLink && (stored === 'es' || stored === 'en')) return stored;
+      return fromLink;
+    }
     const stored = localStorage.getItem('hasi-lang');
     if (stored === 'es' || stored === 'en') return stored;
     return (navigator.language ?? '').toLowerCase().startsWith('es') ? 'es' : 'en';

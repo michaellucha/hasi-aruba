@@ -263,14 +263,42 @@ describe("WhatsApp robustness (Hasi Check break scenarios)", () => {
     h.sent = [];
     await p.say("Necesito saber quién me va ayudar");
     expect(texts(N[11]).some((x) => x.includes("estamos pidiendo precios"))).toBe(false);
+    // Ordinary chat is relayed without a status answer, and "Hola?" later gets the answer, not the menu.
+    await pool.query("UPDATE wa_contacts SET state = state #- '{data,whereAt}' WHERE wa_id = $1", [N[11]]);
+    h.sent = [];
+    await p.say("Espero que puedas venir mañana");
+    expect(texts(N[11]).some((x) => x.includes("estamos pidiendo precios"))).toBe(false);
+    h.sent = [];
+    await p.say("Hola?");
+    expect(texts(N[11])[0]).toContain(`${req.requestNumber}: estamos pidiendo precios`);
+    expect(buttonIds(p.last())).not.toContain("menu:new");
+    // After 10 quiet minutes the next message is confirmed again (the first burst got one confirmation).
+    await pool.query("UPDATE wa_messages SET created_at = created_at - interval '11 minutes' WHERE wa_id = $1", [N[11]]);
+    await pool.query("UPDATE wa_contacts SET state = state #- '{data,whereAt}' WHERE wa_id = $1", [N[11]]);
+    h.sent = [];
+    await p.say("Mi vecina también quiere limpiar su sofá, le paso el número");
+    expect(texts(N[11])).toEqual([t("es", "chat.sent_hasi", { ref: req.requestNumber })]);
+    h.sent = [];
+    await p.say("Se llama Carmen");
+    expect(texts(N[11])).toEqual([]); // same burst: no second confirmation
   });
 
   it("questions about waiting are recognised; a problem description is not", async () => {
     const { asksWhatNow } = await import("../../lib/whatsapp/bot/where.js");
     for (const yes of ["Tengo que esperar algo ?", "Necesito saber quién me va ayudar", "Pero no me ayudaron en lo que necesito",
       "Cuánto tiempo tarda?", "y ahora qué hago", "Do I have to wait?", "who will help me", "any news?", "what happens next?",
-      "Mi tin cu warda?", "Ki ora nan ta bin?"]) expect(asksWhatNow(yes), yes).toBe(true);
-    for (const no of ["Hola", "Gracias", "Cuando llueve el techo gotea en el cuarto", "Mi airco ta core awa", "The tap is leaking", "ok", ""])
+      "Mi tin cu warda?", "Ki ora nan ta bin?",
+      // Hasi Check (wa-clearer-5080405): common ways people ask, which were missed.
+      "Hola? alguien?", "Hay alguien ahí?", "Cuándo me llaman?", "Cuándo van a venir?", "Ya me van a contestar?", "Hasta cuándo?",
+      "Qué pasó con mi solicitud?", "Y mi pedido?", "Me van a llamar?", "Hello?", "Is someone coming?",
+      "What's happening with my request?", "Status?", "Kon ta bai?", "Ta bin un hende?", "Ken lo yuda mi?", "Mi ta sperando ainda",
+      "Dikon ningun hende no a contesta?"]) expect(asksWhatNow(yes), yes).toBe(true);
+    for (const no of ["Hola", "Gracias", "Cuando llueve el techo gotea en el cuarto", "Mi airco ta core awa", "The tap is leaking", "ok", "",
+      // Hasi Check: ordinary chat for the provider or the Hasi team, which wrongly got a status answer.
+      "Espero que puedas venir mañana", "Gracias, espero su llamada", "Todavía tengo la llave", "Nadie estará en casa el lunes",
+      "Cuando llegue, toque el timbre", "Quién paga los materiales?", "Qué pasa si llueve?", "Que hago con el perro?", "Ya hay agua otra vez",
+      "How long is the warranty?", "No one will be home Monday", "When is a good time for you?", "Nobody told me the price",
+      "Ainda mi tin e yabi", "Niun hende ta na cas diaranson", "Ok perfecto, espero", "Cómo va a pagar, efectivo?"])
       expect(asksWhatNow(no), no).toBe(false);
   });
 });

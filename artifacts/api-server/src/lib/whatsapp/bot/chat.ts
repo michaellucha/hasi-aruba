@@ -126,8 +126,11 @@ async function post(c: Contact, conv: Conv, m: WaInboundMessage, text: string, h
     await sendText(c.waId, t(c.language, "chat.failed", { reason: res.data.error ?? `HTTP ${res.status}`, link: auth.link }));
     return true;
   }
-  // Tell them once per conversation where their message went.
-  const prior = await pool.query("SELECT 1 FROM wa_messages WHERE wa_id = $1 AND direction = 'in' AND conversation_id = $2 LIMIT 1", [c.waId, conv.id]);
+  // Tell them where their message went: the first time, and again after 10 quiet minutes
+  // (not after every line of a back-and-forth).
+  const prior = await pool.query(
+    "SELECT 1 FROM wa_messages WHERE wa_id = $1 AND direction = 'in' AND conversation_id = $2 AND created_at > now() - interval '10 minutes' LIMIT 1",
+    [c.waId, conv.id]);
   await pool.query("UPDATE wa_messages SET conversation_id = $2 WHERE wamid = $1", [m.id, conv.id]);
   await pool.query("UPDATE wa_contacts SET active_conversation_id = $2, updated_at = now() WHERE wa_id = $1", [c.waId, conv.id]);
   const sentText = async () => {
