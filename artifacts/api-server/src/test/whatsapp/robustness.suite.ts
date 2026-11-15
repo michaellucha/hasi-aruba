@@ -9,7 +9,13 @@ import { db, pool, customerRequestsTable, jobMessagesTable, jobConversationsTabl
 import { buttonIds, configure, h, person, textOf } from "./harness.js";
 import { t } from "../../lib/whatsapp/bot/messages.js";
 
-const N = ["2975550701", "2975550702", "2975550703", "2975550704", "2975550705", "2975550706", "2975550707", "2975550708"];
+const N = ["2975550701", "2975550702", "2975550703", "2975550704", "2975550705", "2975550706", "2975550707", "2975550708",
+  "2975550709", "2975550710", "2975550711", "2975550712"];
+/** Button or list row titles of a sent menu. */
+function titles(b: Record<string, unknown>): string[] {
+  const i = b["interactive"] as { action: { buttons?: Array<{ reply: { title: string } }>; sections?: Array<{ rows: Array<{ title: string }> }> } } | undefined;
+  return i?.action.buttons?.map((x) => x.reply.title) ?? i?.action.sections?.flatMap((s) => s.rows.map((r) => r.title)) ?? [];
+}
 const to = (wa: string) => h.sent.filter((s) => s.to === wa);
 const texts = (wa: string) => to(wa).map((s) => textOf(s.body));
 
@@ -159,7 +165,113 @@ describe("WhatsApp robustness (Hasi Check break scenarios)", () => {
     const convs = await db.select().from(jobConversationsTable).where(eq(jobConversationsTable.requestId, req.id));
     const msgs = await db.select().from(jobMessagesTable).where(inArray(jobMessagesTable.conversationId, convs.map((c) => c.id)));
     expect(msgs.some((m) => m.body === "Can the provider come after 5pm?" && m.senderType === "customer")).toBe(true);
-    expect(textOf(p.last())).toMatch(/Sent to the Hasi team/);
+    expect(textOf(p.last())).toMatch(/reached the Hasi team/);
+  });
+
+  // ── A real chat (15 Nov): "Hola" got an English menu, the language was asked again, "Talk to
+  //    someone" pointed to a button that was not there, and "Do I have to wait?" got no answer. ──
+
+  it("the first menu follows the greeting: Hola → Spanish, and Hasi does not ask the language again", async () => {
+    configure(true);
+    const p = person(N[8]);
+    await p.say("Hola");
+    expect(textOf(p.last())).toContain("Te damos la bienvenida a Sync Technologies");
+    expect(textOf(p.last())).toContain("2. Reparaciones de casa");
+    expect(titles(p.last())).toEqual(["Examen teórico", "Reparaciones de casa"]);
+    expect(buttonIds(p.last())).toEqual(["route:aruba-theory", "route:hasi"]);
+    h.sent = [];
+    await p.tap("route:hasi", "Reparaciones de casa");
+    const all = texts(N[8]);
+    expect(all.join(" ")).not.toMatch(/Which language|Ki idioma/);
+    expect(all.filter((x) => x.includes(t("es", "intake.ask_problem").split("\n")[0]))).toHaveLength(1);
+  });
+
+  it("a tapped Spanish label alone sets the language (nothing typed before)", async () => {
+    configure(true);
+    const p = person(N[9]);
+    await p.say("menú"); // the Spanish menu word: Spanish menu, and nothing is kept waiting
+    expect(titles(p.last())).toEqual(["Examen teórico", "Reparaciones de casa"]);
+    h.sent = [];
+    await p.tap("route:hasi", "Reparaciones de casa");
+    const r = await pool.query("SELECT language FROM wa_contacts WHERE wa_id = $1", [N[9]]);
+    expect(r.rows[0].language).toBe("es");
+    expect(texts(N[9]).join(" ")).not.toMatch(/Which language|Ki idioma/);
+    // Typing the Spanish label also picks the service.
+    await p.say("menú");
+    h.sent = [];
+    await p.say("Reparaciones de casa");
+    expect(texts(N[9]).join(" ")).toContain(t("es", "intake.ask_problem").split("\n")[0]);
+  });
+
+  it("Bon dia gets the Papiamento menu; an unknown greeting keeps the English one", async () => {
+    configure(true);
+    const p = person(N[10]);
+    await p.say("Bon dia");
+    expect(textOf(p.last())).toContain("Bon bini na Sync Technologies");
+    expect(titles(p.last())).toEqual(["Examen di rijbewijs", "Drecha cas"]);
+    await pool.query("DELETE FROM wa_router_menus WHERE wa_id = $1", [N[10]]);
+    await pool.query("DELETE FROM wa_router_held WHERE wa_id = $1", [N[10]]);
+    h.sent = [];
+    await p.say("?");
+    expect(textOf(p.last())).toContain("Welcome to Sync Technologies");
+    expect(titles(p.last())).toEqual(["Driving theory exam", "Home repairs"]);
+  });
+
+  it("'Talk to someone' while describing a job keeps the job and asks the open question again", async () => {
+    const p = person(N[11]);
+    await p.say("Hola, necesito ayuda");
+    await p.say("El grifo del baño gotea toda la noche");
+    expect(buttonIds(p.last())).toContain("area:area-001");
+    h.sent = [];
+    await p.tap("menu:help", "Hablar con alguien");
+    const all = texts(N[11]);
+    expect(all[0]).toBe(t("es", "help.in_intake"));
+    expect(all.join(" ")).not.toMatch(/Nueva solicitud|support@/);
+    expect(buttonIds(p.last())).toContain("area:area-001"); // the place question again
+    await p.pick("area:area-001");
+    expect(buttonIds(p.last())).toEqual(["urg:yes", "urg:no"]); // the job carries on
+  });
+
+  it("'Do I have to wait?' after sending gets a straight answer, and still reaches the Hasi team", async () => {
+    const p = person(N[11]);
+    await p.tap("urg:yes");
+    h.sent = [];
+    await p.tap("confirm:send");
+    const sent = texts(N[11]).find((x) => x.includes("recibida"))!;
+    expect(sent).toContain("No tienes que hacer nada más");
+    expect(sent).toMatch(/\/status\/[a-f0-9]+\?lang=es/); // the link opens in Spanish
+    // The request just made (earlier runs can leave cancelled ones for this number).
+    const made = await pool.query("SELECT id, request_number FROM customer_requests WHERE whatsapp = $1 AND status <> 'cancelled' ORDER BY created_at DESC LIMIT 1", [`+${N[11]}`]);
+    const req = { id: made.rows[0].id as string, requestNumber: made.rows[0].request_number as string };
+    for (let i = 0; i < 40; i++) {
+      const c = await db.select().from(jobConversationsTable).where(eq(jobConversationsTable.requestId, req.id));
+      if (c.length) break;
+      await new Promise((r) => setTimeout(r, 50));
+    }
+    h.sent = [];
+    await p.say("Tengo que esperar algo ?");
+    const all = texts(N[11]);
+    expect(all[0]).toContain(`${req.requestNumber}: estamos pidiendo precios`);
+    expect(all[0]).toContain("No tienes que hacer nada");
+    expect(all[0]).toMatch(/\?lang=es/);
+    expect(all[1]).toBe(t("es", "chat.sent_hasi", { ref: req.requestNumber })); // "al equipo", not "a el equipo"
+    expect(all.join(" ")).not.toContain("a el equipo");
+    const convs = await db.select().from(jobConversationsTable).where(eq(jobConversationsTable.requestId, req.id));
+    const msgs = await db.select().from(jobMessagesTable).where(inArray(jobMessagesTable.conversationId, convs.map((c) => c.id)));
+    expect(msgs.some((m) => m.body === "Tengo que esperar algo ?" && m.senderType === "customer")).toBe(true);
+    // Right after, a second question is not answered twice by the bot; it goes to the team.
+    h.sent = [];
+    await p.say("Necesito saber quién me va ayudar");
+    expect(texts(N[11]).some((x) => x.includes("estamos pidiendo precios"))).toBe(false);
+  });
+
+  it("questions about waiting are recognised; a problem description is not", async () => {
+    const { asksWhatNow } = await import("../../lib/whatsapp/bot/where.js");
+    for (const yes of ["Tengo que esperar algo ?", "Necesito saber quién me va ayudar", "Pero no me ayudaron en lo que necesito",
+      "Cuánto tiempo tarda?", "y ahora qué hago", "Do I have to wait?", "who will help me", "any news?", "what happens next?",
+      "Mi tin cu warda?", "Ki ora nan ta bin?"]) expect(asksWhatNow(yes), yes).toBe(true);
+    for (const no of ["Hola", "Gracias", "Cuando llueve el techo gotea en el cuarto", "Mi airco ta core awa", "The tap is leaking", "ok", ""])
+      expect(asksWhatNow(no), no).toBe(false);
   });
 });
 

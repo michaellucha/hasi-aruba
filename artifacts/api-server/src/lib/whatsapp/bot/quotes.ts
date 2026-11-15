@@ -10,7 +10,7 @@ import { callApi } from "../internalApi";
 import { normalizeWaId } from "../config";
 import { ownsRequest, type Contact } from "./contacts";
 import { t, type Lang } from "./messages";
-import { money, publicUrl } from "./util";
+import { langParam, money, publicUrl } from "./util";
 
 type Option = {
   responseId: string; providerName: string; responseType: string;
@@ -95,7 +95,7 @@ export async function handleQuoteTap(c: Contact, rid: string): Promise<boolean> 
   const found = await findOption(c, m[2], m[3]);
   if (!found) { await sendText(c.waId, t(lang, "job.not_yours")); return true; }
   const { req, cmp, o } = found;
-  const link = `${await publicUrl()}/comparison/${req.comparisonToken}`;
+  const link = `${await publicUrl()}/comparison/${req.comparisonToken}${langParam(lang)}`;
   if (cmp.selectedProvider) { await sendText(c.waId, t(lang, "quotes.already_chosen", { requestNumber: req.requestNumber })); return true; }
 
   const what = o.responseType === "quote" ? `AWG ${money(Number(o.totalClientPrice ?? 0))}` : t(lang, "quotes.row_inspection", { fee: feeLabel(lang, o) });

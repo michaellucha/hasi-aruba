@@ -2249,8 +2249,13 @@ const translations: Record<Language, Record<string, string>> = {
 
 export function I18nProvider({ children }: { children: ReactNode }) {
   const [lang, setLangState] = useState<Language>(() => {
+    // A link can say which language to open in (?lang=es): links sent on WhatsApp carry the
+    // language the person uses there. Then the earlier choice, then the phone's own language.
+    const fromLink = new URLSearchParams(window.location.search).get('lang');
+    if (fromLink === 'es' || fromLink === 'en') return fromLink;
     const stored = localStorage.getItem('hasi-lang');
-    return (stored === 'es' ? 'es' : 'en') as Language;
+    if (stored === 'es' || stored === 'en') return stored;
+    return (navigator.language ?? '').toLowerCase().startsWith('es') ? 'es' : 'en';
   });
 
   useEffect(() => {

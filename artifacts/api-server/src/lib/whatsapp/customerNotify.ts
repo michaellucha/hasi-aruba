@@ -17,7 +17,7 @@ import { sendAppointmentCard, sendCompletionCard } from "./bot/jobs";
 import { jobsTable } from "@workspace/db";
 import { and, ne } from "drizzle-orm";
 import { bodyFor, t, tidy, titleFor } from "./bot/messages";
-import { publicUrl } from "./bot/util";
+import { langParam, publicUrl } from "./bot/util";
 
 export const CUSTOMER_TEMPLATES = {
   quotesReady: "hasi_quotes_ready", // {{1}} request number; quick reply: See options
@@ -98,7 +98,7 @@ async function mirrorTo(contact: Contact, req: typeof customerRequestsTable.$inf
       else await sendTemplate(contact.waId, CUSTOMER_TEMPLATES.quotesReady, templateLang(contact.language), [req.requestNumber], { quickReplyPayloads: [`cq:list:${requestId}`] });
       return;
     }
-    const link = `${await publicUrl()}/status/${req.statusToken}`;
+    const link = `${await publicUrl()}/status/${req.statusToken}${langParam(contact.language)}`;
     if (open) await sendText(contact.waId, tidy(t(contact.language, "update.generic", { requestNumber: req.requestNumber, title: titleFor(contact.language, opts.title), body: bodyFor(contact.language, opts.body), link })));
     else await sendTemplate(contact.waId, CUSTOMER_TEMPLATES.update, templateLang(contact.language), [req.requestNumber, titleFor(templateLang(contact.language), opts.title)], { quickReplyPayloads: ["menu:mine"] });
   } catch (err) {

@@ -13,7 +13,8 @@
  *       "claimUrl":"https://arubatheory.com/api/whatsapp/claim","claimSecret":"…",
  *       "prefixes":["Halo Aruba Theory"],"contains":["ArubaTheory PRO"]}]
  *   WHATSAPP_ROUTER_ADMIN_TOKEN  optional bearer token other bots use for POST /api/whatsapp/handoff
- *   WHATSAPP_MENU_TEXT           optional greeting above the service menu
+ *       ("labels":{"es":"…","pap":"…"} sets that bot's menu label in Spanish and Papiamento)
+ *   WHATSAPP_MENU_TEXT           optional English greeting above the service menu
  */
 
 export type FrontDoorService = {
@@ -25,6 +26,8 @@ export type FrontDoorService = {
   contains?: string[];
   /** Words that pick this service when someone types instead of tapping the menu. */
   keywords?: string[];
+  /** The menu label in Spanish and Papiamento (the menu follows the language of the first message). */
+  labels?: { es?: string; pap?: string };
   claimUrl?: string;
   claimSecret?: string;
 };
@@ -55,6 +58,9 @@ export function parseServices(raw: string | undefined): FrontDoorService[] {
     if (!/^[a-z0-9-]+$/.test(s.id)) throw new Error(`Service id must be lowercase letters, digits or dashes: ${s.id}`);
     if (seen.has(s.id)) throw new Error(`Duplicate service id: ${s.id}`);
     if (s.label.length > 20) throw new Error(`Menu label over 20 characters: ${s.label}`);
+    for (const l of Object.values(s.labels ?? {})) {
+      if (typeof l !== "string" || !l || l.length > 20) throw new Error(`Menu label for ${s.id} must be 1 to 20 characters: ${String(l)}`);
+    }
     if (!/^https:\/\//.test(s.webhookUrl) && !/^http:\/\/(127\.0\.0\.1|localhost)[:/]/.test(s.webhookUrl)) {
       throw new Error(`Service ${s.id} webhookUrl must be https`);
     }
@@ -67,8 +73,45 @@ export function parseServices(raw: string | undefined): FrontDoorService[] {
 export function hasiService(): FrontDoorService {
   return {
     id: HASI_SERVICE_ID, label: "Home repairs", webhookUrl: HASI_INTERNAL_URL, prefixes: ["Hasi:", "Hasi Aruba"],
-    keywords: ["home repairs", "home repair", "repair", "repairs", "reparación", "reparacion", "reparaciones", "casa", "hasi"],
+    labels: { es: "Reparaciones de casa", pap: "Drecha cas" },
+    keywords: ["home repairs", "home repair", "repair", "repairs", "reparación", "reparacion", "reparaciones", "casa", "hasi", "drecha", "drecha cas"],
   };
+}
+
+export type MenuLang = "en" | "es" | "pap";
+
+/** The greeting above the first menu, in Spanish and Papiamento (English comes from WHATSAPP_MENU_TEXT). */
+export const MENU_TEXTS: Record<Exclude<MenuLang, "en">, string> = {
+  es: "Te damos la bienvenida a Sync Technologies. En qué te podemos ayudar?",
+  pap: "Bon bini na Sync Technologies. Kico nos por haci pa bo?",
+};
+export const MENU_CHOOSE: Record<MenuLang, { button: string; section: string }> = {
+  en: { button: "Choose", section: "Services" },
+  es: { button: "Elegir", section: "Servicios" },
+  pap: { button: "Scoge", section: "Servicio" },
+};
+
+/** Menu labels for bots whose settings give only the English one (WHATSAPP_FRONT_DOOR_SERVICES can set "labels"). */
+const DEFAULT_LABELS: Record<string, { es?: string; pap?: string }> = {
+  "aruba-theory": { es: "Examen teórico", pap: "Examen di rijbewijs" },
+};
+
+/** A service's menu label in the menu's language. */
+export function menuLabel(s: FrontDoorService, lang: MenuLang): string {
+  return (lang !== "en" && s.labels?.[lang]) || s.label;
+}
+
+/** The language of a tapped menu label, when it is a Spanish or Papiamento one (English says nothing). */
+export function menuLangOfLabel(services: FrontDoorService[], title: string): Exclude<MenuLang, "en"> | null {
+  const x = title.trim().toLowerCase();
+  if (!x) return null;
+  for (const s of services) {
+    if (s.label.toLowerCase() === x) continue;
+    const es = s.labels?.es?.toLowerCase(), pap = s.labels?.pap?.toLowerCase();
+    if (es === x && pap !== x) return "es";
+    if (pap === x && es !== x) return "pap";
+  }
+  return null;
 }
 
 let cached: WhatsappConfig | null = null;
@@ -87,7 +130,7 @@ export function whatsappConfig(env: NodeJS.ProcessEnv = process.env): WhatsappCo
     appSecret: env["WHATSAPP_APP_SECRET"] || "",
     verifyToken: env["WHATSAPP_VERIFY_TOKEN"] || "",
     graphVersion: env["WHATSAPP_GRAPH_VERSION"] || "v23.0",
-    services: [...others, hasiService()],
+    services: [...others.map((s) => ({ ...s, labels: s.labels ?? DEFAULT_LABELS[s.id] })), hasiService()],
     menuText: env["WHATSAPP_MENU_TEXT"] || "Welcome to Sync Technologies. What can we help you with?",
     menuCommands: ["menu", "menú"],
     stickyDays: 90,

@@ -7,6 +7,11 @@ export async function publicUrl(): Promise<string> {
   return (s?.url ?? "https://hasiaruba.com").replace(/\/+$/, "");
 }
 
+/** Added to a website link so it opens in the language the person uses on WhatsApp (the site has English and Spanish). */
+export function langParam(lang: string): string {
+  return lang === "es" ? "?lang=es" : lang === "en" ? "?lang=en" : "";
+}
+
 /** "150", "150.5", "AWG 1,250", "ƒ 99,50" → number; null when it is not a sensible amount. */
 export function parseAwg(text: string): number | null {
   let s = text.trim().replace(/^(awg|afl\.?|ƒ|fl\.?)\s*/i, "").replace(/\s*(awg|florin|fl)$/i, "").replace(/\s/g, "");

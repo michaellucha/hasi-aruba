@@ -95,8 +95,9 @@ export const MESSAGES = {
   "intake.btn_restart": { en: "Start over", es: "Empezar de nuevo" },
   "intake.btn_cancel": { en: "Cancel", es: "Cancelar" },
   "intake.sent": {
-    en: "✅ Request {requestNumber} received!\nWe're sending it to matching providers. Their prices come to you right here, and you choose.\n\nFollow it online: {statusUrl}",
-    es: "✅ ¡Solicitud {requestNumber} recibida!\nLa estamos enviando a proveedores. Sus precios te llegan aquí mismo y tú eliges.\n\nSíguela en línea: {statusUrl}",
+    en: "✅ Request {requestNumber} received!\nYou don't need to do anything else now. When a provider sends a price, it arrives right here and you choose.\n\nFollow it online: {statusUrl}",
+    es: "✅ ¡Solicitud {requestNumber} recibida!\nNo tienes que hacer nada más por ahora. Cuando un proveedor envíe su precio, te llega aquí mismo y tú eliges.\n\nSíguela en línea: {statusUrl}",
+    pap: "✅ Nos a ricibi bo trabou {requestNumber}!\nAwor bo no mester haci nada mas. Ora un tecnico manda su prijs, e ta yega aki mes y bo ta scoge.\n\nMira con e ta bayendo: {statusUrl}",
   },
   "intake.failed": {
     en: "Sorry, your request didn't go through. Nothing is lost: tap *Send request* to try again, or type *help*.",
@@ -296,6 +297,11 @@ export const MESSAGES = {
   "chat.not_for_job": { en: "Not about a job", es: "No es de un trabajo" },
   "chat.not_sent": { en: "OK, it wasn't sent to anyone. Type *menu* for options.", es: "Bien, no se envió a nadie. Escribe *menú* para ver opciones." },
   "chat.sent": { en: "✓ Sent to {who} ({ref}).", es: "✓ Enviado a {who} ({ref})." },
+  "chat.sent_hasi": {
+    en: "✓ Your message reached the Hasi team ({ref}). They'll answer you right here.",
+    es: "✓ Tu mensaje llegó al equipo de Hasi ({ref}). Te responden aquí mismo.",
+    pap: "✓ Bo mensahe a yega na e ekipo di Hasi ({ref}). Nan ta contesta bo aki mes.",
+  },
   "chat.btn_newjob": { en: "New problem", es: "Problema nuevo", pap: "Problema nobo" },
   "chat.who_hasi": { en: "the Hasi team", es: "el equipo de Hasi" },
   "chat.who_provider": { en: "your provider", es: "tu proveedor" },
@@ -369,11 +375,73 @@ export const MESSAGES = {
   "done.already": { en: "Job {ref} is already confirmed. Thank you!", es: "El trabajo {ref} ya está confirmado. ¡Gracias!" },
 
   // ── My requests / help / fallbacks ──────────────────────────────────────────
+  // "Do I have to wait?", "Who will help me?": where the request stands, per stage.
+  "where.finding": {
+    en: "{ref}: we're asking repair people for prices. You don't need to do anything. When a price comes in, it arrives here and you choose.",
+    es: "{ref}: estamos pidiendo precios a técnicos. No tienes que hacer nada. Cuando llegue un precio, te llega aquí y tú eliges.",
+    pap: "{ref}: nos ta pidi tecniconan un prijs. Bo no mester haci nada. Ora un prijs yega, nos ta manda bo e aki y bo ta scoge.",
+  },
+  "where.prices": {
+    en: "{ref}: your prices are ready. Tap *See prices* to compare and choose.",
+    es: "{ref}: tus precios están listos. Toca *Ver precios* para comparar y elegir.",
+    pap: "{ref}: bo prijsnan ta cla. Primi *Mira prijs* pa compara y scoge.",
+  },
+  "where.btn_prices": {
+    en: "See prices",
+    es: "Ver precios",
+    pap: "Mira prijs",
+  },
+  "where.chosen": {
+    en: "{ref}: {provider} will do the job and will agree a time with you here.",
+    es: "{ref}: {provider} hará el trabajo y acordará una hora contigo por aquí.",
+    pap: "{ref}: {provider} lo haci e trabou. E ta bisa bo aki ki dia y ora e por bin.",
+  },
+  "where.final_price": {
+    en: "{ref}: {provider} has seen the job and is preparing the final price.",
+    es: "{ref}: {provider} ya vio el trabajo y está preparando el precio final.",
+    pap: "{ref}: {provider} a mira e trabou caba y ta preparando e prijs final.",
+  },
+  "where.working": {
+    en: "{ref}: {provider} is working on it. Write here if you need anything.",
+    es: "{ref}: {provider} está trabajando en ello. Escribe aquí si necesitas algo.",
+    pap: "{ref}: {provider} ta trahando riba e trabou. Skirbi aki si bo mester algo.",
+  },
+  "where.confirm": {
+    en: "{ref}: {provider} says the job is done. Tap *Confirm* to tell us how it went.",
+    es: "{ref}: {provider} dice que el trabajo está terminado. Toca *Confirmar* para contarnos cómo quedó.",
+    pap: "{ref}: {provider} ta bisa cu e trabou ta cla. Primi *Confirma* pa bisa nos con e tabata.",
+  },
+  "where.btn_confirm": {
+    en: "Confirm",
+    es: "Confirmar",
+    pap: "Confirma",
+  },
+  "where.issue": {
+    en: "{ref}: the Hasi team is looking into the problem and will contact you here.",
+    es: "{ref}: el equipo de Hasi está revisando el problema y te contactará por aquí.",
+    pap: "{ref}: e ekipo di Hasi ta mirando e problema y lo contacta bo aki.",
+  },
+  "where.your_provider": {
+    en: "your provider",
+    es: "tu proveedor",
+    pap: "bo proveedor",
+  },
+  "where.link": {
+    en: "Follow it: {link}",
+    es: "Síguela: {link}",
+    pap: "Mira con e ta bayendo: {link}",
+  },
   "mine.none": { en: "You have no open requests with this number yet.", es: "Aún no tienes solicitudes abiertas con este número." },
   "mine.list": { en: "Your requests:\n{lines}", es: "Tus solicitudes:\n{lines}" },
   "help.body": {
-    en: "For a question that isn't about a request, email support@hasiaruba.com and the Hasi team will help. To get a repair done, tap *New request*: you can chat with Hasi there.",
-    es: "Para una pregunta que no sea sobre una solicitud, escribe a support@hasiaruba.com y el equipo de Hasi te ayudará. Para una reparación, toca *Nueva solicitud*: ahí puedes chatear con Hasi.",
+    en: "Tell us what needs fixing and we'll pass it to local repair people. For any other question, write to support@hasiaruba.com.",
+    es: "Cuéntanos qué hay que arreglar y se lo pasamos a técnicos de Aruba. Para otra pregunta, escribe a support@hasiaruba.com.",
+    pap: "Bisa nos kico mester drecha, y nos ta pasa e pa tecniconan di Aruba. Pa otro pregunta, skirbi na support@hasiaruba.com.",
+  },
+  "help.in_intake": {
+    en: "Sure. First finish this request: it's only a few steps. Once it's sent, the Hasi team sees it and you can write to us right here.",
+    es: "Claro. Primero termina esta solicitud: son solo unos pasos. Al enviarla, el equipo de Hasi la ve y puedes escribirnos aquí mismo.",
+    pap: "Cla. Prome termina e trabou aki: ta solamente un par di paso. Ora bo manda e, e ekipo di Hasi ta mira e y bo por skirbi nos aki mes.",
   },
   "help.ask_message": {
     en: "Type your question and send it. It goes to the Hasi team in your request's chat, and their answer comes back here.",

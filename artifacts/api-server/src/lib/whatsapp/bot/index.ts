@@ -8,7 +8,7 @@ import { logger } from "../../logger";
 import { logAudit } from "../../audit";
 import { notifyAdmin } from "../../notify";
 import { markRead, sendButtons, sendText } from "../cloudApi";
-import { normalizeWaId } from "../config";
+import { menuLangOfLabel, normalizeWaId, whatsappConfig } from "../config";
 import { messageText, replyId, type WaInboundMessage, type WaPayload } from "../frontDoor";
 import { customerRequestsFor, ownedRequestIds, requestLinkCode, saveState, setLanguage, touchInbound, type Contact, type BotState } from "./contacts";
 import { describesRepair, handleIntake, problemWords, startIntake, startIntakeWith } from "./intake";
@@ -19,6 +19,8 @@ import { handleJobs } from "./jobs";
 import { handleStatementTap } from "../statements";
 import { asLang, guessLang, pick, t, type Lang } from "./messages";
 import { STATUS_LABELS_PAP } from "./messages.pap";
+import { answerWhatNow, asksWhatNow } from "./where";
+import { langParam } from "./util";
 
 const STATUS_LABELS: Record<string, { en: string; es: string; pap?: string }> = {
   received: { en: "received", es: "recibida" },
@@ -201,17 +203,25 @@ async function sendMyRequests(c: Contact): Promise<void> {
   const base = await publicUrl();
   const lines = list.map((r) => {
     const label = STATUS_LABELS[r.status] ? pick(c.language, { ...STATUS_LABELS[r.status], pap: STATUS_LABELS_PAP[r.status] }) : r.status;
-    return `• ${r.requestNumber} · ${r.title} · ${label}\n  ${base}/status/${r.statusToken}`;
+    return `• ${r.requestNumber} · ${r.title} · ${label}\n  ${base}/status/${r.statusToken}${langParam(c.language)}`;
   }).join("\n");
   await sendText(c.waId, t(c.language, "mine.list", { lines }));
 }
 
-async function askForPerson(c: Contact, text: string): Promise<void> {
+async function askForPerson(c: Contact, text: string, m?: WaInboundMessage): Promise<void> {
   // With an open request or job, their next message goes into that job's chat, which Hasi staff
   // read and answer in the admin messaging hub (the answer comes back here on WhatsApp).
   if (await hasOpenConversation(c)) {
     await resetState(c, { flow: "help_msg" });
     return void sendText(c.waId, t(c.language, "help.ask_message"));
+  }
+  // In the middle of describing a job: keep it, say how they reach a person, and ask the open question again.
+  if (c.state.flow === "intake" && !c.providerId) {
+    await sendText(c.waId, t(c.language, "help.in_intake"));
+    if (m && c.state.step && c.state.step !== "problem") {
+      await handleIntake({ contact: c, lang: c.language, text: "", rid: "", msg: { ...m, type: "text", text: { body: "" } } });
+    }
+    return;
   }
   await sendText(c.waId, t(c.language, "help.body"));
   await notifyAdmin({
@@ -280,7 +290,8 @@ async function dispatch(c: Contact, m: WaInboundMessage): Promise<void> {
     // What they sent before choosing arrives right after this tap (the front door releases it next).
     const waiting = await waitingMessages(c.waId);
     if (!c.state.langSet) {
-      const guess = waiting.map((w) => guessLang(messageText(w))).find((g) => g) ?? null;
+      // What they wrote first ("Hola", "Bon dia"), else the language of the menu label they tapped.
+      const guess = waiting.map((w) => guessLang(messageText(w))).find((g) => g) ?? menuLangOfLabel(whatsappConfig().services, text);
       if (guess) {
         await setLanguage(c.waId, guess);
         c.language = guess;
@@ -348,7 +359,7 @@ async function dispatch(c: Contact, m: WaInboundMessage): Promise<void> {
     flow = undefined;
   }
 
-  if (!rid && HELP_WORDS.has(lower)) return askForPerson(c, text);
+  if (!rid && HELP_WORDS.has(lower)) return askForPerson(c, text, m);
   // Only a short "cancel" message cancels (not a sentence that happens to start with the word).
   if (!rid && CANCEL_RE.test(lower) && lower.split(/\s+/).length <= 3 && flow && !["menu", "provider_menu", "lang"].includes(flow)) {
     await resetState(c);
@@ -384,12 +395,17 @@ async function dispatch(c: Contact, m: WaInboundMessage): Promise<void> {
 
   if (rid === "menu:new") return startIntake(c);
   if (rid === "menu:mine") return sendMyRequests(c);
-  if (rid === "menu:help") return askForPerson(c, "");
+  if (rid === "menu:help") return askForPerson(c, "", m);
 
   if (flow === "intake") return handleIntake({ contact: c, lang: c.language, text, rid, msg: m });
 
+  // "Do I have to wait?", "Who will help me?": say where their request stands and what happens
+  // next. The message still goes to the Hasi team in the request's chat (next line).
+  const answered = !rid && !c.providerId && (!flow || flow === "menu") && asksWhatNow(text) && (await answerWhatNow(c));
+
   // Free text, photos and voice notes from people with an open job go into that job's chat.
   if (!rid && (await handleChat(c, m, text, ""))) return;
+  if (answered) return;
 
   // Customers often just write or say the problem: start a new job with it, no menu first.
   if (!c.providerId && !rid && (isJobMedia(m) || looksLikeProblem(text))) return startIntakeWith(c, m, text);

@@ -19,6 +19,7 @@ import { saveState, type Contact, type BotState } from "./contacts";
 import { categoryShortName, dbName, siteLang, t, type Lang } from "./messages";
 import { guessCategory, MAX_VOICE_BYTES, tidyVoiceText, transcribeVoice } from "./assist";
 import { normalizeWaId as normalizeFrom } from "../config";
+import { langParam } from "./util";
 
 const AC_CATEGORY_ID = "cat-003"; // same rule as POST /api/requests: AC jobs need a unit count
 const GENERAL_CATEGORY_ID = "cat-000"; // when Hasi Assist can't tell
@@ -212,7 +213,7 @@ async function sendSummary(c: Contact, d: IntakeData) {
     timing: t(c.language, d.timing === "urgent" ? "intake.btn_urgent" : "intake.timing_week"),
     description: (d.description ?? "").slice(0, 400),
     photos: photos ? `${t(c.language, "intake.summary_photos", { count: photos })}\n` : "",
-    termsUrl: `${await publicUrl()}/terms`,
+    termsUrl: `${await publicUrl()}/terms${langParam(c.language)}`,
   });
   await sendButtons(c.waId, body, [
     { id: "confirm:send", title: t(c.language, "intake.btn_send") },
@@ -266,7 +267,9 @@ async function finishSubmit(c: Contact, requestId: string, requestNumber: string
   const state: BotState = { langSet: c.state.langSet };
   c.state = state;
   await saveState(c.waId, state);
-  await sendText(c.waId, t(c.language, "intake.sent", { requestNumber, statusUrl }));
+  // The link opens in the language they use here.
+  const link = statusUrl && !statusUrl.includes("?") ? `${statusUrl}${langParam(c.language)}` : statusUrl;
+  await sendText(c.waId, t(c.language, "intake.sent", { requestNumber, statusUrl: link }));
 }
 
 async function submit(c: Contact, d: IntakeData): Promise<void> {

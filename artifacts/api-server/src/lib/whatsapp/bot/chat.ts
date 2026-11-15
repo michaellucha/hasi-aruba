@@ -18,7 +18,7 @@ import { callApi, providerBearer } from "../internalApi";
 import { sendMissedMessages } from "../chatMirror";
 import { ownedRequestIds, ownsRequest, saveState, type Contact } from "./contacts";
 import { t } from "./messages";
-import { publicUrl } from "./util";
+import { langParam, publicUrl } from "./util";
 
 type Conv = typeof jobConversationsTable.$inferSelect;
 type Auth = { bearer?: string; guestToken?: string; side: "customer" | "provider"; link: string };
@@ -57,7 +57,7 @@ async function authFor(c: Contact, conv: Conv): Promise<Auth | null> {
   if (conv.conversationSide === "customer" && conv.requestId) {
     const [req] = await db.select().from(customerRequestsTable).where(eq(customerRequestsTable.id, conv.requestId)).limit(1);
     if (!req || !(await ownsRequest(c.waId, req.id))) return null;
-    return { guestToken: req.statusToken, side: "customer", link: `${base}/status/${req.statusToken}` };
+    return { guestToken: req.statusToken, side: "customer", link: `${base}/status/${req.statusToken}${langParam(c.language)}` };
   }
   if (conv.conversationSide === "provider" && c.providerId) {
     const [p] = await db.select().from(providerProfilesTable).where(eq(providerProfilesTable.id, c.providerId)).limit(1);
@@ -130,7 +130,13 @@ async function post(c: Contact, conv: Conv, m: WaInboundMessage, text: string, h
   const prior = await pool.query("SELECT 1 FROM wa_messages WHERE wa_id = $1 AND direction = 'in' AND conversation_id = $2 LIMIT 1", [c.waId, conv.id]);
   await pool.query("UPDATE wa_messages SET conversation_id = $2 WHERE wamid = $1", [m.id, conv.id]);
   await pool.query("UPDATE wa_contacts SET active_conversation_id = $2, updated_at = now() WHERE wa_id = $1", [c.waId, conv.id]);
-  const sentText = async () => t(c.language, "chat.sent", { who: hasiOnly ? t(c.language, "chat.who_hasi") : await recipientLabel(c, conv), ref: await refOf(conv) });
+  const sentText = async () => {
+    const who = hasiOnly ? t(c.language, "chat.who_hasi") : await recipientLabel(c, conv);
+    const ref = await refOf(conv);
+    // To the Hasi team: say that the answer comes back here. Otherwise "Sent to …" ("a el" → "al" in Spanish).
+    if (who === t(c.language, "chat.who_hasi")) return t(c.language, "chat.sent_hasi", { ref });
+    return t(c.language, "chat.sent", { who, ref }).replace(/\ba el\b/g, "al");
+  };
   if (auth.side === "customer" && !hasiOnly && media?.id) {
     // A photo or voice message from a customer: always confirm, and offer "New problem" in case
     // they meant a new job (older customers often just send a voice message about something new).

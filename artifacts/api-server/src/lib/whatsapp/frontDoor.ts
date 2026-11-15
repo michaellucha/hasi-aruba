@@ -13,7 +13,8 @@
 import crypto from "node:crypto";
 import { pool } from "@workspace/db";
 import { logger } from "../logger";
-import { type FrontDoorService, type WhatsappConfig, HASI_INTERNAL_URL } from "./config";
+import { type FrontDoorService, type MenuLang, type WhatsappConfig, HASI_INTERNAL_URL, MENU_CHOOSE, MENU_TEXTS, menuLabel } from "./config";
+import { guessLang } from "./bot/messages";
 
 type Fetch = typeof fetch;
 
@@ -104,6 +105,23 @@ const store = {
        ON CONFLICT (wa_id) DO UPDATE SET menu_sent_at = EXCLUDED.menu_sent_at`, [waId, at]);
   },
   async clearMenu(waId: string) { await pool.query("DELETE FROM wa_router_menus WHERE wa_id = $1", [waId]); },
+  /** The texts of what this person sent while the menu is open, oldest first. */
+  async heldTexts(waId: string): Promise<string[]> {
+    const r = await pool.query("SELECT payload FROM wa_router_held WHERE wa_id = $1 ORDER BY created_at", [waId]);
+    const out: string[] = [];
+    for (const row of r.rows as { payload: string }[]) {
+      try {
+        const p = JSON.parse(row.payload) as WaPayload;
+        for (const e of p.entry ?? []) for (const ch of e.changes ?? []) for (const m of ch.value?.messages ?? []) out.push(messageText(m));
+      } catch { /* not a payload we can read */ }
+    }
+    return out;
+  },
+  /** The language this person chose in Hasi before, if any. */
+  async knownLanguage(waId: string): Promise<string | null> {
+    const r = await pool.query("SELECT language FROM wa_contacts WHERE wa_id = $1 AND state->>'langSet' = 'true'", [waId]).catch(() => ({ rows: [] }));
+    return (r.rows[0]?.language as string | undefined) ?? null;
+  },
   async hold(waId: string, wamid: string, payload: string, now: Date) {
     await pool.query(
       "INSERT INTO wa_router_held (wamid, wa_id, payload, created_at) VALUES ($1, $2, $3, $4) ON CONFLICT (wamid) DO NOTHING",
@@ -243,7 +261,7 @@ export class FrontDoor {
     if (lower && this.cfg.menuCommands.includes(lower)) {
       await store.clearAssignment(waId);
       await store.takeHeld(waId);
-      await this.sendMenu(waId);
+      await this.sendMenu(waId, lower === "menú" ? "es" : await this.menuLang(waId, ""));
       return;
     }
 
@@ -261,10 +279,10 @@ export class FrontDoor {
       const n = /^\d{1,2}$/.test(lower) ? Number(lower) : 0;
       // A number, or words like "home repairs" typed instead of tapping.
       const svc = (n >= 1 ? this.cfg.services[n - 1] : undefined)
-        ?? this.cfg.services.find((s) => [s.label, ...(s.keywords ?? [])].some((k) => k && lower.replace(/[?!.¡¿]/g, "").trim() === k.toLowerCase()));
+        ?? this.cfg.services.find((s) => [s.label, ...Object.values(s.labels ?? {}), ...(s.keywords ?? [])].some((k) => k && lower.replace(/[?!.¡¿]/g, "").trim() === k.toLowerCase()));
       if (svc) return this.chooseFromMenu(waId, svc, m, single, "menu typed");
       await store.hold(waId, m.id, single, now);
-      if (+now - +menuAt > MENU_RESEND_MS) await this.sendMenu(waId);
+      if (+now - +menuAt > MENU_RESEND_MS) await this.sendMenu(waId, await this.menuLang(waId, text));
       return;
     }
 
@@ -290,7 +308,18 @@ export class FrontDoor {
     }
 
     await store.hold(waId, m.id, single, now);
-    await this.sendMenu(waId);
+    await this.sendMenu(waId, await this.menuLang(waId, text));
+  }
+
+  /**
+   * The menu's language: what the person just wrote ("Hola" → Spanish, "Bon dia" → Papiamento),
+   * else what they wrote while the menu was open, else the language they chose in Hasi before.
+   */
+  async menuLang(waId: string, text: string): Promise<MenuLang> {
+    const fromWords = guessLang(text) ?? (await store.heldTexts(waId).catch(() => [] as string[])).map((x) => guessLang(x)).find((g) => g);
+    if (fromWords) return fromWords;
+    const known = await store.knownLanguage(waId);
+    return known === "es" || known === "pap" ? known : "en";
   }
 
   /**
@@ -301,7 +330,8 @@ export class FrontDoor {
     const internal = svc.webhookUrl.startsWith("internal:");
     const tapOnly: WaInboundMessage = {
       from: m.from, id: m.id, timestamp: m.timestamp, type: "interactive",
-      interactive: { type: "button_reply", button_reply: { id: `route:${svc.id}`, title: svc.label } },
+      // The label they tapped (it tells the bot which language the menu was in), else the English one.
+      interactive: { type: "button_reply", button_reply: { id: `route:${svc.id}`, title: (replyId(m).startsWith("route:") && messageText(m)) || svc.label } },
     };
     const parsed = JSON.parse(single) as WaPayload;
     const value = parsed.entry?.[0]?.changes?.[0]?.value ?? {};
@@ -345,18 +375,18 @@ export class FrontDoor {
     return results.filter((s): s is FrontDoorService => s !== null);
   }
 
-  menuBody(): string {
-    const lines = this.cfg.services.map((s, i) => `${i + 1}. ${s.label}`);
-    return `${this.cfg.menuText}\n\n${lines.join("\n")}`;
+  menuBody(lang: MenuLang = "en"): string {
+    const lines = this.cfg.services.map((s, i) => `${i + 1}. ${menuLabel(s, lang)}`);
+    return `${lang === "en" ? this.cfg.menuText : MENU_TEXTS[lang]}\n\n${lines.join("\n")}`;
   }
 
-  async sendMenu(waId: string): Promise<boolean> {
+  async sendMenu(waId: string, lang: MenuLang = "en"): Promise<boolean> {
     const svcs = this.cfg.services;
     const interactive = svcs.length <= 3
-      ? { type: "button", body: { text: this.menuBody() },
-          action: { buttons: svcs.map((s) => ({ type: "reply", reply: { id: `route:${s.id}`, title: s.label } })) } }
-      : { type: "list", body: { text: this.menuBody() },
-          action: { button: "Choose", sections: [{ title: "Services", rows: svcs.map((s) => ({ id: `route:${s.id}`, title: s.label })) }] } };
+      ? { type: "button", body: { text: this.menuBody(lang) },
+          action: { buttons: svcs.map((s) => ({ type: "reply", reply: { id: `route:${s.id}`, title: menuLabel(s, lang) } })) } }
+      : { type: "list", body: { text: this.menuBody(lang) },
+          action: { button: MENU_CHOOSE[lang].button, sections: [{ title: MENU_CHOOSE[lang].section, rows: svcs.map((s) => ({ id: `route:${s.id}`, title: menuLabel(s, lang) })) }] } };
     try {
       const r = await this.fetch(`https://graph.facebook.com/${this.cfg.graphVersion}/${this.cfg.phoneNumberId}/messages`, {
         method: "POST",

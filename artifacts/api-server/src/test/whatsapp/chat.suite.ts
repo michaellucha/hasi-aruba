@@ -180,7 +180,7 @@ describe("WhatsApp phase 4: chat through Hasi", () => {
     await lia.say("help");
     expect(textOf(lia.last())).toMatch(/Type your question/);
     await lia.say("Private question for Hasi: is this provider insured?");
-    expect(textOf(lia.last())).toMatch(/Sent to the Hasi team/);
+    expect(textOf(lia.last())).toMatch(/reached the Hasi team/);
     await new Promise((r) => setTimeout(r, 500));
     expect(textsTo(PEDRO).some((x) => x.includes("Private question"))).toBe(false);
   });

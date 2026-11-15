@@ -174,7 +174,7 @@ export const MESSAGES_PAP: Record<string, string> = {
   "cust.link_confirm_reminder": NEW_MESSAGES["cust.link_confirm_reminder"].pap,
   "cust.link_open": NEW_MESSAGES["cust.link_open"].pap,
   "intake.btn_cancel": "Cancela",
-  "intake.sent": "✅ Nos a ricibi bo trabou {requestNumber}!\nAwor nos ta busca tecniconan pa bo. Nan prijs ta yega aki mes, y bo ta scoge.\n\nMira con e ta bayendo: {statusUrl}",
+  "intake.sent": "✅ Nos a ricibi bo trabou {requestNumber}!\nAwor bo no mester haci nada mas. Ora un tecnico manda su prijs, e ta yega aki mes y bo ta scoge.\n\nMira con e ta bayendo: {statusUrl}",
   "intake.failed": NEW_MESSAGES["intake.failed"].pap,
   "intake.cancelled": "Ta bon, nada no a wordo manda. Skirbi *menu* ora bo ta cla.",
 
@@ -325,7 +325,7 @@ export const MESSAGES_PAP: Record<string, string> = {
   // ── My requests / help / fallbacks ──────────────────────────────────────────
   "mine.none": "Ainda bo no tin trabou habri cu e telefon aki.",
   "mine.list": "Bo trabounan:\n{lines}",
-  "help.body": "Pa un pregunta cu no ta tocante un trabou, manda un email na support@hasiaruba.com y e ekipo di Hasi ta yuda bo. Pa drecha algo, primi *Trabou nobo*: ey bo por chat cu Hasi.",
+  "help.body": "Bisa nos kico mester drecha, y nos ta pasa e pa tecniconan di Aruba. Pa otro pregunta, skirbi na support@hasiaruba.com.",
   "help.ask_message": "Skirbi bo pregunta y manda e. E ta yega na e ekipo di Hasi, y nan contesta ta yega aki.",
   "fallback.thanks": "Di nada! 🙂",
   "fallback.not_understood": "Sorry, mi no a compronde. Primi un di e botonnan, of skirbi *menu* pa cuminsa di nobo.",
