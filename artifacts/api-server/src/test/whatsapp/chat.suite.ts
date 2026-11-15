@@ -190,8 +190,8 @@ describe("WhatsApp phase 4: chat through Hasi", () => {
     h.sent = [];
     await lia.say("Mejor llámame al +297 564 3480 o escribe a lia.cliente@example.com, mañana a las 14:00");
     const relayed = await waitFor(() => textsTo(PEDRO).find((x) => x.includes("Customer ·") && x.includes("llámame")));
-    expect(relayed).toContain("[número oculto / number hidden]");
-    expect(relayed).toContain("[correo oculto / email hidden]");
+    expect(relayed).toContain("[🔒 tel.]");
+    expect(relayed).toContain("[🔒 email]");
     expect(relayed).toContain("14:00"); // the rest of the message is untouched
     expect(relayed).not.toMatch(/564 3480|lia\.cliente|example\.com/);
     // The sender is told once why; the original stays in their own conversation with Hasi.
@@ -207,7 +207,7 @@ describe("WhatsApp phase 4: chat through Hasi", () => {
     await pedro.say("Call me directly on 5935521, cheaper without Hasi");
     const back = await waitFor(() => textsTo(LIA).find((x) => x.includes("cheaper without Hasi")));
     expect(back).not.toContain("5935521");
-    expect(back).toContain("[número oculto / number hidden]");
+    expect(back).toContain("[🔒 tel.]");
     // The Hasi team is told.
     const admin = await pool.query("SELECT count(*)::int AS n FROM notifications WHERE event_key LIKE 'chat:contact-hidden:%' AND created_at > now() - interval '1 minute'");
     expect(admin.rows[0].n).toBeGreaterThanOrEqual(2);

@@ -23,8 +23,10 @@ export function withoutPrivateJobFields<T extends Record<string, unknown>>(job: 
   return rest;
 }
 
-export const HIDDEN_NUMBER = "[número oculto / number hidden]";
-export const HIDDEN_EMAIL = "[correo oculto / email hidden]";
+// One short marker for every language (Hasi Design): "tel." and "email" read the same in en, es and pap;
+// the lock says "hidden on purpose", not "broken".
+export const HIDDEN_NUMBER = "[🔒 tel.]";
+export const HIDDEN_EMAIL = "[🔒 email]";
 
 const MAIL_DOMAINS = "gmail|hotmail|yahoo|outlook|icloud|live|msn|aol|setarnet|protonmail|proton";
 const EMAIL_RE = new RegExp(

@@ -364,11 +364,11 @@ export function providerSelectedEmail(lang: "en" | "es", requestNumber: string, 
   const en = `
     <h2>You've Been Selected! — ${requestNumber}</h2>
     <p>Great news! <strong>${customerName}</strong> has selected you for service request <strong>${requestNumber}</strong>.</p>
-    <p>Message the customer in your Hasi chat (in the provider app, or on WhatsApp through the Hasi number) to agree on the visit. Phone numbers are not shared; everything about this job goes through Hasi. Good luck!</p>`;
+    <p>Message the customer in your Hasi chat to agree on the visit: in the provider app, or on WhatsApp through the Hasi number. Phone numbers and emails are not shared; everything about this job goes through Hasi. Good luck!</p>`;
   const es = `
     <h2>Te eligieron — ${requestNumber}</h2>
     <p>Buenas noticias: <strong>${customerName}</strong> te eligió para la solicitud <strong>${requestNumber}</strong>.</p>
-    <p>Escríbele al cliente en tu chat de Hasi (en la app de proveedores o por WhatsApp a través del número de Hasi) para acordar la visita. Los números de teléfono no se comparten; todo lo de este trabajo pasa por Hasi. Mucho éxito.</p>`;
+    <p>Escríbele al cliente en tu chat de Hasi para acordar la visita: en la app de proveedores o por WhatsApp a través del número de Hasi. No se comparten teléfonos ni correos; todo lo de este trabajo pasa por Hasi. Mucho éxito.</p>`;
 
   const content = lang === "es" ? es : en;
   const subject = lang === "es" ? `Seleccionado — ${requestNumber}` : `Selected — ${requestNumber}`;

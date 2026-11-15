@@ -285,9 +285,9 @@ export const MESSAGES = {
 
   // ── Chat through Hasi ───────────────────────────────────────────────────────
   "chat.masked": {
-    en: "Hasi Aruba: phone numbers and email addresses are not passed on. Please arrange everything in this chat, so your job stays protected by Hasi.",
-    es: "Hasi Aruba: los números de teléfono y los correos no se pasan a la otra persona. Acuerden todo en este chat; así tu trabajo sigue protegido por Hasi.",
-    pap: "Hasi Aruba: nos no ta pasa number di telefon ni email pa e otro persona. Regla tur cos den e chat aki; asina bo trabou ta keda proteha pa Hasi.",
+    en: "Hasi Aruba: we don’t pass on phone numbers or email addresses. Please arrange everything here in this chat, so Hasi can help if something goes wrong.",
+    es: "Hasi Aruba: no pasamos números de teléfono ni correos. Por favor, acuerda todo aquí en este chat, así Hasi puede ayudar si algo sale mal.",
+    pap: "Hasi Aruba: nos no ta pasa number di telefon ni email. Por fabor, regla tur cos aki den e chat aki, asina Hasi por yuda si algo bay robes.",
   },
   "chat.relay": { en: "Hasi Aruba\n*{sender} · {ref}:*\n{body}", es: "Hasi Aruba\n*{sender} · {ref}:*\n{body}" },
   "chat.sender_hasi": { en: "Hasi team", es: "Equipo Hasi" },

@@ -220,7 +220,7 @@ describe("WhatsApp phase 3: quotes to the customer", () => {
       expect(cmp.status).toBe(200);
       const body = JSON.stringify(cmp.body);
       expect(body).not.toMatch(/564|rudy@|wa\.me|@rudyfix/);
-      expect(body).toContain("number hidden");
+      expect(body).toContain("[🔒 tel.]");
       // Choose it: the name on the status page and in WhatsApp has no number either.
       await request(app).post(`/api/requests/comparison/${req.comparisonToken}/select`).send({ responseId: cmp.body.options[0].responseId });
       const status = await request(app).get(`/api/requests/status/${req.statusToken}`);
@@ -232,7 +232,7 @@ describe("WhatsApp phase 3: quotes to the customer", () => {
         .send({ startsAt: new Date(Date.now() + 2 * 86400e3).toISOString(), notes: "Llámame antes: 564 3480" });
       expect(prop.status).toBeLessThan(300);
       const status2 = await request(app).get(`/api/requests/status/${req.statusToken}`);
-      expect(String(status2.body.appointment?.notes)).toBe("Llámame antes: [número oculto / number hidden]");
+      expect(String(status2.body.appointment?.notes)).toBe("Llámame antes: [🔒 tel.]");
       // Saving a name or description with a number in the profile hides it there too.
       const patched = await request(app).patch("/api/provider/me/profile").set("authorization", `Bearer ${bearer}`)
         .send({ bio: "Airco repairs. WhatsApp 564 3480 for a fast price." });
