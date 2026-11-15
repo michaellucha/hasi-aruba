@@ -199,7 +199,10 @@ describe("WhatsApp wording helpers", () => {
     expect(safeTidy("E airco no ta traha", "E airco ta traha.")).toBe("E airco no ta traha");
     expect(safeTidy("the light doesn't work", "The light works.")).toBe("the light doesn't work");
     expect(safeTidy("e luz no ta cende den cuarto", "Ok, mi ta manda un tecnico awe.")).toBe("e luz no ta cende den cuarto");
-    // Respelling to Aruban spelling is still accepted.
+    // Respelling to Aruban spelling is still accepted, weekdays included.
+    expect(safeTidy("djaweps mi por, djasabra no", "Diahuebs mi por, diasabra no.")).toBe("Diahuebs mi por, diasabra no.");
+    expect(safeTidy("bon dia mi airco ta kore awa i e no ta fria mas desde ayera", "Bon dia. Mi airco ta core awa y e no ta fria mas desde ayera."))
+      .toBe("Bon dia. Mi airco ta core awa y e no ta fria mas desde ayera.");
     expect(safeTidy("e kranchi di kushina ta lek, kiko mi mester hasi", "E cranchi di cushina ta lek. Kico mi mester haci?"))
       .toBe("E cranchi di cushina ta lek. Kico mi mester haci?");
     expect(safeTidy("no tin koriente den kas, e trabao ta urgente", "No tin coriente den cas. E trabou ta urgente."))
