@@ -65,11 +65,18 @@ describe("WhatsApp phase 3: quotes to the customer", () => {
     const status = await request(app).get(statusPath);
     await pool.query("UPDATE platform_settings SET hasi_whatsapp_number = $1 WHERE id = 'singleton'", [prevNumber ?? "+2975000000"]);
     expect(String(status.body.whatsappLink)).toMatch(/^https:\/\/wa\.me\/2975550999\?text=/);
+    expect(status.body.whatsappLinked).toBe(false); // a website request, not on WhatsApp yet: the offer shows
     const linkText = decodeURIComponent(String(status.body.whatsappLink).split("?text=")[1]);
     await ana.say(linkText.slice(0, -8) + "00000000");
     expect(textOf(ana.last())).toMatch(/doesn't match/);
     await ana.say(linkText);
     expect(textOf(ana.last())).toMatch(/Linked/);
+    // Once linked, the status page no longer offers "Get updates on WhatsApp" (even with a real number set).
+    await pool.query("UPDATE platform_settings SET hasi_whatsapp_number = '+2975550999' WHERE id = 'singleton'");
+    const linked = await request(app).get(statusPath);
+    await pool.query("UPDATE platform_settings SET hasi_whatsapp_number = $1 WHERE id = 'singleton'", [prevNumber ?? "+2975000000"]);
+    expect(linked.body.whatsappLinked).toBe(true);
+    expect(linked.body.whatsappLink).toBeUndefined();
     const [inv] = await db.select().from(requestProviderInvitesTable)
       .where(and(eq(requestProviderInvitesTable.requestId, requestId), eq(requestProviderInvitesTable.providerId, providerId)));
     expect(inv).toBeTruthy();

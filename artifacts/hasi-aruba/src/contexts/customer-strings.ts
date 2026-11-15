@@ -64,6 +64,7 @@ export const CUSTOMER_STRINGS: Record<'en' | 'es', Record<string, string>> = {
     'cs.visit.failed': 'That did not work. Please try again.',
     // Updates and history
     'cs.updates': 'Get updates',
+    'cs.onWhatsapp': 'You get updates about this request on WhatsApp.',
     'cs.history': 'All updates',
     'cs.lastUpdate': 'Last update {date}',
     'cs.tab.status': 'Status',
@@ -125,6 +126,7 @@ export const CUSTOMER_STRINGS: Record<'en' | 'es', Record<string, string>> = {
     'cs.visit.cancel': 'Cancelar',
     'cs.visit.failed': 'No funcionó. Inténtalo de nuevo.',
     'cs.updates': 'Recibir avisos',
+    'cs.onWhatsapp': 'Recibes los avisos de esta solicitud por WhatsApp.',
     'cs.history': 'Todos los avisos',
     'cs.lastUpdate': 'Último aviso {date}',
     'cs.tab.status': 'Estado',

@@ -19,7 +19,7 @@ import { logAudit } from "../lib/audit";
 import { sendEmail, customerRequestConfirmation, completionConfirmationEmail, reviewInvitationEmail, providerSelectedEmail, customerSelectionConfirmationEmail, providerInviteEmail, inspectionScheduledEmail, antiBypassQuestionEmail, inspectionCompletedEmail, providerDeclinedByCustomerEmail, appointmentConfirmedEmail, appointmentChangeRequestedEmail } from "../lib/email";
 import { logger } from "../lib/logger";
 import { triggerGeneralRelease, inviteMoreProviders } from "../lib/autoRelease";
-import { requestLinkCode } from "../lib/whatsapp/bot/contacts";
+import { requestLinkCode, waIdsForRequest } from "../lib/whatsapp/bot/contacts";
 import { whatsappEnabled } from "../lib/whatsapp/config";
 import { autoPublishResponse } from "../lib/autoPublish";
 import { notify, notifyCustomersByRequest, deactivateCustomerPushSubscriptions } from "../lib/notify";
@@ -458,13 +458,17 @@ router.get("/status/:token", async (req, res) => {
   `);
   const unreadChatMessages = Number(unreadChatResult.rows[0]?.total ?? 0);
 
+  // Already followed on WhatsApp (made there, or linked from this page): no offer to link it again.
+  const whatsappLinked = whatsappEnabled() && (await waIdsForRequest(request.id).catch(() => [] as string[])).length > 0;
+
   res.json({
     requestNumber: request.requestNumber,
     requestId: request.id,
+    whatsappLinked,
     // "Get updates on WhatsApp": opens Hasi's WhatsApp with a code that links this request to the
     // number that sends it (the number typed on the form is never trusted on its own).
     // Only once WhatsApp is connected and the real number is set in admin settings (not the placeholder).
-    ...(whatsappEnabled() && !["", "2975000000"].includes(String(hasiWhatsapp).replace(/\D/g, ""))
+    ...(!whatsappLinked && whatsappEnabled() && !["", "2975000000"].includes(String(hasiWhatsapp).replace(/\D/g, ""))
       ? { whatsappLink: `https://wa.me/${String(hasiWhatsapp).replace(/\D/g, "")}?text=${encodeURIComponent(`Hasi: link ${request.requestNumber} ${requestLinkCode(request.id)}`)}` }
       : {}),
     title: request.title,

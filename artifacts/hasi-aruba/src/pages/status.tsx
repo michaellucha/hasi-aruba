@@ -243,7 +243,8 @@ export default function StatusPage() {
   if (isError || !status) return <ErrorState t={t} />;
 
   const extra = status as unknown as {
-    appointment?: AppointmentData | null; reviewingCount?: number; optionsCount?: number; confirmationToken?: string | null; isUrgent?: boolean;
+    appointment?: AppointmentData | null; reviewingCount?: number; optionsCount?: number; confirmationToken?: string | null;
+    whatsappLinked?: boolean; isUrgent?: boolean;
   };
   const statusCode = status.status ?? '';
   const isCancelled = statusCode === 'cancelled';
@@ -402,7 +403,13 @@ export default function StatusPage() {
               </a>
             </section>
           )}
-          {open && <CustomerPushCard token={token!} />}
+          {/* Already on WhatsApp: one quiet line instead of the offer (and no browser-notification card on top of it). */}
+          {open && extra.whatsappLinked && (
+            <p className="flex items-center gap-2 px-1 text-[15px] text-hasi-aqua-ink">
+              <MessageCircle className="h-4 w-4 shrink-0" aria-hidden="true" />{t('cs.onWhatsapp')}
+            </p>
+          )}
+          {open && !extra.whatsappLinked && <CustomerPushCard token={token!} />}
 
           {/* ── History, folded away ── */}
           {status.statusHistory && status.statusHistory.length > 0 && (

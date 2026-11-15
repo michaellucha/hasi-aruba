@@ -6,6 +6,8 @@ import { describe, it, expect, beforeAll, afterAll, beforeEach } from "vitest";
 import crypto from "node:crypto";
 import { eq, inArray, like } from "drizzle-orm";
 import { db, pool, customerRequestsTable, jobMessagesTable, jobConversationsTable } from "@workspace/db";
+import request from "supertest";
+import app from "../../app.js";
 import { buttonIds, configure, h, person, textOf } from "./harness.js";
 import { t } from "../../lib/whatsapp/bot/messages.js";
 
@@ -153,6 +155,10 @@ describe("WhatsApp robustness (Hasi Check break scenarios)", () => {
     await p.tap("urg:no");
     await p.tap("confirm:send");
     const [req] = await db.select().from(customerRequestsTable).where(eq(customerRequestsTable.whatsapp, `+${N[7]}`));
+    // A request made on WhatsApp is already followed there: its status page does not offer to link it.
+    const page = await request(app).get(`/api/requests/status/${req.statusToken}`);
+    expect(page.body.whatsappLinked).toBe(true);
+    expect(page.body.whatsappLink).toBeUndefined();
     // The customer conversation is created right after the request (fire-and-forget on the website path).
     for (let i = 0; i < 40; i++) {
       const c = await db.select().from(jobConversationsTable).where(eq(jobConversationsTable.requestId, req.id));
