@@ -9,6 +9,7 @@ import { randomBytes } from "crypto";
 import { eq, desc, and, isNull, inArray, sql, or, ne, gte, lt, lte, notInArray, ilike } from "drizzle-orm";
 import { requireAuth, type AuthenticatedRequest } from "../lib/auth";
 import { generateId } from "../lib/tokens";
+import { tokenFresh, tokenUsableBy } from "../lib/uploadTokens";
 import { notify, notifyAdmin, notifyOrgAssignmentParticipants } from "../lib/notify";
 import { openJobConversation, postSystemMessage, publishJobEvent } from "../lib/chatService";
 import { logger } from "../lib/logger";
@@ -1419,15 +1420,43 @@ router.post("/assignments/:id/progress", async (req, res) => {
   const assignmentId = req.params.id;
   let savedNote: { id: string; text: string; imagesJson: string[]; createdAt: string } | null = null;
 
-  // Look up actual MIME types from upload tokens by objectPath (pre-transaction read)
+  // Each photo must be the provider's own fresh upload (an unused, unexpired upload token for that
+  // path, not issued to someone else) or already belong to this job. Without this, a known file path
+  // from another organization's job could be registered here and then served to this provider.
+  if (imageUrls !== undefined && (!Array.isArray(imageUrls) || imageUrls.some((u) => typeof u !== "string" || !u))) {
+    res.status(400).json({ error: "imageUrls must be a list of uploaded file paths" }); return;
+  }
   const progressMimeByPath = new Map<string, string>();
+  const progressTokenIds: string[] = [];
   if (imageUrls && imageUrls.length > 0) {
     const tokenRecords = await db.select({
+      id: mediaUploadTokensTable.id,
       objectPath: mediaUploadTokensTable.objectPath,
       contentType: mediaUploadTokensTable.contentType,
+      issuerType: mediaUploadTokensTable.issuerType,
+      issuerId: mediaUploadTokensTable.issuerId,
     }).from(mediaUploadTokensTable)
-      .where(inArray(mediaUploadTokensTable.objectPath, imageUrls));
-    for (const t of tokenRecords) progressMimeByPath.set(t.objectPath, t.contentType);
+      .where(and(
+        inArray(mediaUploadTokensTable.objectPath, imageUrls),
+        sql`${mediaUploadTokensTable.usedAt} IS NULL`,
+        sql`${mediaUploadTokensTable.expiresAt} > NOW()`,
+      ));
+    for (const t of tokenRecords) {
+      if (!tokenUsableBy(t, { type: "provider", id: pid })) continue;
+      progressMimeByPath.set(t.objectPath, t.contentType);
+      progressTokenIds.push(t.id);
+    }
+    const untokened = imageUrls.filter((url) => !progressMimeByPath.has(url));
+    if (untokened.length > 0) {
+      const existing = await db.select({ url: directAssignmentMediaTable.url, mediaType: directAssignmentMediaTable.mediaType })
+        .from(directAssignmentMediaTable)
+        .where(and(inArray(directAssignmentMediaTable.url, untokened), eq(directAssignmentMediaTable.assignmentId, req.params.id)));
+      const known = new Map(existing.map((m) => [m.url, m.mediaType]));
+      if (untokened.some((url) => !known.has(url))) {
+        res.status(400).json({ error: "Images must be uploaded through the secure upload flow" }); return;
+      }
+      for (const [url, type] of known) progressMimeByPath.set(url, type === "video" ? "video/mp4" : "image/jpeg");
+    }
   }
   const progressInferMediaType = (url: string): 'photo' | 'video' | 'document' =>
     (progressMimeByPath.get(url) ?? '').startsWith('video/') ? 'video' : 'photo';
@@ -1447,6 +1476,15 @@ router.post("/assignments/:id/progress", async (req, res) => {
         .limit(1);
 
       if (!current) throw Object.assign(new Error("STATUS_CHANGED"), { httpStatus: 409 });
+
+      // Claim the upload tokens; one already claimed by another request means a race: refuse.
+      if (progressTokenIds.length > 0) {
+        const claimed = await tx.update(mediaUploadTokensTable)
+          .set({ usedAt: new Date() })
+          .where(and(inArray(mediaUploadTokensTable.id, progressTokenIds), sql`${mediaUploadTokensTable.usedAt} IS NULL`))
+          .returning({ id: mediaUploadTokensTable.id });
+        if (claimed.length !== progressTokenIds.length) throw Object.assign(new Error("TOKEN_USED"), { httpStatus: 400 });
+      }
 
       let notes: Array<{ id: string; text: string; imagesJson: string[]; createdAt: string }> = [];
       try { notes = JSON.parse(current.progressNotesJson ?? "[]"); } catch { notes = []; }
@@ -1481,6 +1519,7 @@ router.post("/assignments/:id/progress", async (req, res) => {
   } catch (e: unknown) {
     const err = e as { httpStatus?: number };
     if (err.httpStatus === 409) { res.status(409).json({ error: "Assignment status has changed" }); return; }
+    if (err.httpStatus === 400) { res.status(400).json({ error: "Images must be uploaded through the secure upload flow" }); return; }
     throw e;
   }
 
@@ -4102,8 +4141,12 @@ router.post("/receipts/parse", async (req, res) => {
     .where(eq(mediaUploadTokensTable.id, uploadTokenId.trim()))
     .limit(1);
 
+  // Only the provider's own fresh upload may be read: a used, expired or someone else's token
+  // would let a guessed id reveal another person's receipt.
+  const pidParse = providerId(req as unknown as AuthenticatedRequest);
+  const fresh = token && tokenFresh(token) && tokenUsableBy(token, { type: "provider", id: pidParse });
   // Only image MIME types are supported by vision; PDFs fall through immediately
-  if (!token || !token.contentType.startsWith("image/")) {
+  if (!token || !fresh || !token.contentType.startsWith("image/")) {
     res.json(empty); return;
   }
 
