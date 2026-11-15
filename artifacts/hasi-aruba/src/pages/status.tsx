@@ -377,7 +377,7 @@ export default function StatusPage() {
                 {provider && !extra.appointment && statusCode === 'provider_selected' && <p className="mt-0.5 text-sm text-[#3E546A]">{t('status.providerContact')}</p>}
               </div>
               {conversation && (
-                <button type="button" onClick={() => setActiveTab('messages')} className={`${BTN_QUIET} relative`}>
+                <button type="button" onClick={() => setActiveTab('messages')} className={`${BTN_QUIET} w-full sm:w-auto`}>
                   <MessageCircle className="h-4 w-4" aria-hidden="true" />{t('cs.message')}
                   {unread > 0 && <span className="rounded-full bg-hasi-warm-yellow px-2 py-0.5 text-xs font-bold text-hasi-navy">{fill(t('cs.unread'), { n: unread })}</span>}
                 </button>
@@ -409,7 +409,9 @@ export default function StatusPage() {
               <MessageCircle className="h-4 w-4 shrink-0" aria-hidden="true" />{t('cs.onWhatsapp')}
             </p>
           )}
-          {open && !extra.whatsappLinked && <CustomerPushCard token={token!} />}
+          {/* Browser notifications stay on offer for a WhatsApp customer too: outside WhatsApp's 24-hour
+              window an update needs a Meta-approved template, and those are not all live yet. */}
+          {open && <CustomerPushCard token={token!} />}
 
           {/* ── History, folded away ── */}
           {status.statusHistory && status.statusHistory.length > 0 && (
