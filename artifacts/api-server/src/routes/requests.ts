@@ -1,4 +1,4 @@
-import { providerFacingName } from "../lib/customerPrivacy";
+import { masked, providerFacingName } from "../lib/customerPrivacy";
 import { Router } from "express";
 import { isInternalCall } from "../lib/whatsapp/internalApi";
 import { emailOrWhatsapp } from "../lib/customerContact";
@@ -595,7 +595,7 @@ router.post("/status/:token/appointment/request-change", async (req, res) => {
   if (provProfile2?.accountId) {
     const [provAccount2] = await db.select({ email: providerAccountsTable.email }).from(providerAccountsTable).where(eq(providerAccountsTable.id, provProfile2.accountId)).limit(1);
     if (provAccount2?.email) {
-      const html = appointmentChangeRequestedEmail("en", request.requestNumber, providerFacingName(request.fullName), message ?? null);
+      const html = appointmentChangeRequestedEmail("en", request.requestNumber, providerFacingName(request.fullName), masked(message ?? null));
       sendEmail({ to: provAccount2.email, subject: `Different time requested — ${request.requestNumber}`, html }).catch(() => {});
     }
   }

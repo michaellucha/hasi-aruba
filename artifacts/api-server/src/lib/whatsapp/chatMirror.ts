@@ -121,6 +121,18 @@ async function sendAttachment(target: Target, att: typeof jobMessageAttachmentsT
   }
 }
 
+/** The sender wrote a phone number or email: say once per 10 minutes that these are not passed on. */
+export async function tellContactHidden(waId: string, conversationId: string): Promise<void> {
+  if (!whatsappEnabled()) return;
+  const r = await pool.query("SELECT language, state FROM wa_contacts WHERE wa_id = $1", [waId]);
+  const row = r.rows[0] as { language: string; state: { data?: Record<string, unknown> } | null } | undefined;
+  if (!row) return;
+  const last = Number(row.state?.data?.["hiddenNoteAt"] ?? 0);
+  if (Date.now() - last < 10 * 60_000) return;
+  await pool.query("UPDATE wa_contacts SET state = jsonb_set(jsonb_set(coalesce(state, '{}'::jsonb), '{data}', coalesce(state->'data', '{}'::jsonb)), '{data,hiddenNoteAt}', to_jsonb($2::bigint)) WHERE wa_id = $1", [waId, Date.now()]);
+  await sendText(waId, t(asLang(row.language), "chat.masked"), { conversationId });
+}
+
 export async function mirrorJobMessage(conversationId: string, senderParticipantId: string, messageId: string): Promise<void> {
   if (!whatsappEnabled()) return;
   try {

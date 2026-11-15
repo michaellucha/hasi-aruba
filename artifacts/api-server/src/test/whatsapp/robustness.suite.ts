@@ -505,6 +505,24 @@ describe("What a provider sees of a customer", () => {
       .toEqual({ id: "j", status: "selected" });
   });
 
+  it("phone numbers, emails and WhatsApp links in typed text are hidden; prices, dates and times are not", async () => {
+    const { maskContact, HIDDEN_NUMBER: N_, HIDDEN_EMAIL: E_ } = await import("../../lib/customerPrivacy.js");
+    const hide = (s: string) => maskContact(s).text;
+    expect(hide("Llámame al 5643480")).toBe(`Llámame al ${N_}`);
+    expect(hide("mi número es 564 3480")).toBe(`mi número es ${N_}`);
+    expect(hide("call +297 564-3480 please")).toBe(`call ${N_} please`);
+    expect(hide("Tel: (297) 5643480.")).toBe(`Tel: (${N_}.`);
+    expect(hide("00297 5643480")).toBe(N_);
+    expect(hide("write to juan.fixit+hasi@gmail.com")).toBe(`write to ${E_}`);
+    expect(hide("https://wa.me/2975643480?text=hola")).toBe(N_);
+    expect(hide("wa.me/2975643480")).toBe(N_);
+    for (const ok of ["AWG 1,250.00 for the pump", "AWG 12500 total", "150 200 250", "Mañana 14:00 - 16:00", "2026-11-16", "16-11-2026", "16 11 2026",
+      "HA-1021", "Paradera 123-A", "3 airco's of 12000 BTU", "model 24000 btu, 2 units, 110 volt", "Step 4 of 4", ""]) expect(hide(ok), ok).toBe(ok);
+    expect(maskContact("no numbers here").hidden).toBe(false);
+    expect(maskContact("5643480").hidden).toBe(true);
+    expect(maskContact(null)).toEqual({ text: "", hidden: false });
+  });
+
   it("the email to the chosen provider has no phone number or email address", async () => {
     const { providerSelectedEmail } = await import("../../lib/email.js");
     for (const lang of ["en", "es"] as const) {

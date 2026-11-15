@@ -15,6 +15,7 @@ import { callApi, providerBearer } from "../internalApi";
 import { saveState, type BotState, type Contact } from "./contacts";
 import { dbName, siteLang, t, type Lang } from "./messages";
 import { money, parseAwg, publicUrl } from "./util";
+import { masked } from "../../customerPrivacy";
 
 type Ctx = { contact: Contact; lang: Lang; text: string; rid: string };
 
@@ -36,7 +37,7 @@ export async function loadInvite(inviteId: string, providerId: string, lang: Lan
   const [ph] = await db.select({ n: count() }).from(requestMediaTable).where(eq(requestMediaTable.requestId, req.id));
   return {
     inviteId: inv.id, token: inv.inviteToken, status: inv.status, expired: !!inv.expiresAt && inv.expiresAt < new Date(),
-    requestNumber: req.requestNumber, title: req.title, description: req.description,
+    requestNumber: req.requestNumber, title: masked(req.title), description: masked(req.description),
     timingType: req.timingType ?? "standard", isUrgent: !!req.isUrgent,
     categoryName: dbName(lang, cat?.name, cat?.nameEs), areaName: dbName(lang, area?.name, area?.nameEs),
     photos: Number(ph?.n ?? 0), requestStatus: req.status,
@@ -111,7 +112,7 @@ async function sendOpenInvites(c: Contact) {
      ORDER BY j.created_at DESC LIMIT 5`, [c.providerId]);
   if (views.length === 0 && jobs.rows.length === 0) return void sendText(c.waId, t(c.language, "prov.no_invites"));
   const sections = [];
-  if (jobs.rows.length) sections.push({ title: t(c.language, "prov.section_jobs"), rows: jobs.rows.map((j: { id: string; request_number: string; title: string }) => ({ id: `pj:view:${j.id}`, title: j.request_number, description: j.title })) });
+  if (jobs.rows.length) sections.push({ title: t(c.language, "prov.section_jobs"), rows: jobs.rows.map((j: { id: string; request_number: string; title: string }) => ({ id: `pj:view:${j.id}`, title: j.request_number, description: masked(j.title) })) });
   if (views.length) sections.push({ title: t(c.language, "prov.section_quote"), rows: views.slice(0, 10).map((v) => ({ id: `pv:${v.inviteId}`, title: `${v.requestNumber} ${v.categoryName}`, description: `${v.areaName} · ${v.title}` })) });
   await sendList(c.waId, t(c.language, "prov.invites_list"), t(c.language, "intake.list_button"), sections, { header: "Hasi Aruba" });
 }

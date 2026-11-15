@@ -284,6 +284,11 @@ export const MESSAGES = {
   "update.generic": { en: "Hasi Aruba · {requestNumber}\n*{title}*\n{body}\n{link}", es: "Hasi Aruba · {requestNumber}\n*{title}*\n{body}\n{link}" },
 
   // ── Chat through Hasi ───────────────────────────────────────────────────────
+  "chat.masked": {
+    en: "Hasi Aruba: phone numbers and email addresses are not passed on. Please arrange everything in this chat, so your job stays protected by Hasi.",
+    es: "Hasi Aruba: los números de teléfono y los correos no se pasan a la otra persona. Acuerden todo en este chat; así tu trabajo sigue protegido por Hasi.",
+    pap: "Hasi Aruba: nos no ta pasa number di telefon ni email pa e otro persona. Regla tur cos den e chat aki; asina bo trabou ta keda proteha pa Hasi.",
+  },
   "chat.relay": { en: "Hasi Aruba\n*{sender} · {ref}:*\n{body}", es: "Hasi Aruba\n*{sender} · {ref}:*\n{body}" },
   "chat.sender_hasi": { en: "Hasi team", es: "Equipo Hasi" },
   "chat.sender_customer": { en: "Customer", es: "Cliente" },

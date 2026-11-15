@@ -1,4 +1,4 @@
-import { providerFacingName, withoutPrivateJobFields } from "../lib/customerPrivacy";
+import { masked, providerFacingName, withoutPrivateJobFields } from "../lib/customerPrivacy";
 import { Router } from "express";
 import { db, providerAccountsTable, providerProfilesTable, providerServicesTable, providerAreasTable, requestProviderInvitesTable, providerResponsesTable, customerRequestsTable, jobsTable, jobStatusHistoryTable, reviewsTable, invoicesTable, invoiceSequenceTable, monthlyStatementsTable, statementItemsTable, providerFeeEntriesTable, requestStatusHistoryTable, platformSettingsTable, pricingTiersTable, serviceCategoriesTable, directCategoriesTable, arubaAreasTable, requestMediaTable, providerWorkPhotosTable, mediaUploadTokensTable, providerAgreementsTable, antiBypassResponsesTable, providerInvoiceTemplatesTable, jobConversationParticipantsTable, onCallResponsesTable, jobConversationsTable, directAssignmentsTable, directEligibleJobsTable, directInvoicesTable, directInvoiceJobsTable } from "@workspace/db";
 import { AGREEMENT_VERSION } from "../lib/agreement";
@@ -443,10 +443,10 @@ router.get("/invites", async (req, res) => {
     return {
       ...inv,
       requestNumber: req2?.requestNumber ?? null,
-      title: req2?.title ?? null,
+      title: masked(req2?.title ?? null),
       categoryName: catRow?.name ?? null,
       areaName: areaRow?.name ?? null,
-      description: req2?.description ?? null,
+      description: masked(req2?.description ?? null),
       earlyAccessExpiresAt: req2?.earlyAccessExpiresAt?.toISOString() ?? null,
     };
   }));
@@ -532,7 +532,7 @@ router.get("/invites/:token", async (req, res) => {
     canSubmitFinalQuote,
     quoteEditable,
     request: request ? {
-      requestNumber: request.requestNumber, title: request.title, description: request.description,
+      requestNumber: request.requestNumber, title: masked(request.title), description: masked(request.description),
       categoryId: request.categoryId, areaId: request.areaId, preferredDate: request.preferredDate,
       isFlexibleDate: request.isFlexibleDate, isUrgent: request.isUrgent, hasAccess: request.hasAccess,
       inspectionAccepted: request.inspectionAccepted, budgetAwg: request.budgetAwg,
@@ -1204,7 +1204,7 @@ router.get("/jobs", async (req, res) => {
       categoryName: catRows[0]?.name ?? null,
       areaName: areaRows[0]?.name ?? null,
       requestNumber: request.requestNumber,
-      title: request.title,
+      title: masked(request.title),
       inviteToken: inviteRows[0]?.inviteToken ?? null,
       finalQuoteStatus: fq?.status ?? null,
       finalQuoteTotalClientPrice: fq?.totalClientPrice ?? null,
@@ -1264,7 +1264,7 @@ router.get("/jobs/:id", async (req, res) => {
     finalQuoteEditable,
     request: request ? {
       requestNumber: request.requestNumber,
-      title: request.title,
+      title: masked(request.title),
       categoryId: request.categoryId,
       areaId: request.areaId,
       categoryName: catRows[0]?.name ?? null,
@@ -1273,7 +1273,7 @@ router.get("/jobs/:id", async (req, res) => {
       customerName: revealContact ? providerFacingName(request.fullName) : null,
       // On-call fields for getting to the job — only after selection (contactRevealedAt is set at job creation)
       contactPerson: revealContact && request.contactPerson ? providerFacingName(request.contactPerson) : null,
-      accessInstructionsOncall: revealContact ? request.accessInstructionsOncall : null,
+      accessInstructionsOncall: revealContact ? masked(request.accessInstructionsOncall) : null,
       mapLinkOncall: revealContact ? request.mapLinkOncall : null,
     } : null,
     statusHistory: history,
@@ -2547,7 +2547,7 @@ router.get("/conversations", async (req, res) => {
     providerUnreadCount: r.provider_unread_count != null ? Number(r.provider_unread_count) : 0,
     requestNumber: r.request_number as string | null,
     assignmentNumber: r.assignment_number as string | null,
-    jobTitle: (r.cr_title ?? r.da_title) as string | null,
+    jobTitle: (r.cr_title ? masked(r.cr_title as string) : r.da_title) as string | null,
     jobStatus: (r.cr_status ?? r.da_status) as string | null,
     categoryName: r.category_name as string | null,
     inviteToken: r.invite_token as string | null,
@@ -2669,7 +2669,7 @@ router.get("/conversations/:conversationId", async (req, res) => {
     providerUnreadCount: r.provider_unread_count != null ? Number(r.provider_unread_count) : 0,
     requestNumber: r.request_number as string | null,
     assignmentNumber: r.assignment_number as string | null,
-    jobTitle: (r.cr_title ?? r.da_title) as string | null,
+    jobTitle: (r.cr_title ? masked(r.cr_title as string) : r.da_title) as string | null,
     jobStatus: (r.cr_status ?? r.da_status) as string | null,
     categoryName: r.category_name as string | null,
     inviteToken: r.invite_token as string | null,

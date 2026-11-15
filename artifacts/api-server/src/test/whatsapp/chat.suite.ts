@@ -1,4 +1,5 @@
 /** Phase 4: customer ↔ provider chat through Hasi on WhatsApp. Runs inside whatsapp.test.ts. */
+import { t } from "../../lib/whatsapp/bot/messages.js";
 import { describe, it, expect, beforeAll, afterAll, beforeEach } from "vitest";
 import request from "supertest";
 import { and, eq, inArray } from "drizzle-orm";
@@ -183,6 +184,33 @@ describe("WhatsApp phase 4: chat through Hasi", () => {
     expect(textOf(lia.last())).toMatch(/reached the Hasi team/);
     await new Promise((r) => setTimeout(r, 500));
     expect(textsTo(PEDRO).some((x) => x.includes("Private question"))).toBe(false);
+  });
+
+  it("a phone number or email typed in the chat is hidden from the other side; the Hasi team keeps the original", async () => {
+    h.sent = [];
+    await lia.say("Mejor llámame al +297 564 3480 o escribe a lia.cliente@example.com, mañana a las 14:00");
+    const relayed = await waitFor(() => textsTo(PEDRO).find((x) => x.includes("Customer ·") && x.includes("llámame")));
+    expect(relayed).toContain("[número oculto / number hidden]");
+    expect(relayed).toContain("[correo oculto / email hidden]");
+    expect(relayed).toContain("14:00"); // the rest of the message is untouched
+    expect(relayed).not.toMatch(/564 3480|lia\.cliente|example\.com/);
+    // The sender is told once why; the original stays in their own conversation with Hasi.
+    await waitFor(() => textsTo(LIA).find((x) => x === t("en", "chat.masked")));
+    const [custConv] = await conversations("customer");
+    const original = await pool.query("SELECT body FROM job_messages WHERE conversation_id = $1 ORDER BY created_at DESC LIMIT 1", [custConv.id]);
+    expect(original.rows[0].body).toContain("+297 564 3480");
+    const [provConv] = await conversations("provider");
+    const copy = await pool.query("SELECT body FROM job_messages WHERE conversation_id = $1 AND client_message_id LIKE 'relay:%' ORDER BY created_at DESC LIMIT 1", [provConv.id]);
+    expect(copy.rows[0].body).not.toMatch(/564 3480|example\.com/);
+    // And the other way: the provider's own number does not reach the customer either.
+    h.sent = [];
+    await pedro.say("Call me directly on 5935521, cheaper without Hasi");
+    const back = await waitFor(() => textsTo(LIA).find((x) => x.includes("cheaper without Hasi")));
+    expect(back).not.toContain("5935521");
+    expect(back).toContain("[número oculto / number hidden]");
+    // The Hasi team is told.
+    const admin = await pool.query("SELECT count(*)::int AS n FROM notifications WHERE event_key LIKE 'chat:contact-hidden:%' AND created_at > now() - interval '1 minute'");
+    expect(admin.rows[0].n).toBeGreaterThanOrEqual(2);
   });
 
   it("uses one template when the person has not written for a day, then sends what they missed", async () => {

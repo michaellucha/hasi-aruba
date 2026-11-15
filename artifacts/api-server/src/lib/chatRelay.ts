@@ -16,7 +16,8 @@ import { and, eq, sql } from "drizzle-orm";
 import { generateId } from "./tokens";
 import { logger } from "./logger";
 import { fanOutSse, serializeMessage } from "./chatService";
-import { notifyChatMessage } from "./notify";
+import { notifyAdmin, notifyChatMessage } from "./notify";
+import { maskContact } from "./customerPrivacy";
 
 const ACTIVE_JOB = sql`${jobsTable.status} NOT IN ('cancelled')`;
 
@@ -30,6 +31,21 @@ export function relayMode(): "off" | "whatsapp" | "all" {
   return v === "off" ? "off" : v === "all" ? "all" : "whatsapp";
 }
 export function relayEnabled(): boolean { return relayMode() !== "off"; }
+
+/** Tell the sender (on WhatsApp) that contact details are not passed on, and let the Hasi team know. */
+async function contactHidden(conversationId: string, messageId: string, clientMessageId: string | null): Promise<void> {
+  await notifyAdmin({
+    eventKey: `chat:contact-hidden:${messageId}`,
+    title: "Contact details hidden in a chat",
+    body: "A customer or provider wrote a phone number or email address to the other side. It was hidden in the copy; the original is in the conversation.",
+    linkPath: `/admin/conversations/${conversationId}`,
+  });
+  const wa = /^wa:(\d+):/.exec(clientMessageId ?? "");
+  if (wa) {
+    const { tellContactHidden } = await import("./whatsapp/chatMirror");
+    await tellContactHidden(wa[1], conversationId);
+  }
+}
 
 export async function relayAcrossSides(conversationId: string, messageId: string): Promise<void> {
   if (!relayEnabled()) return;
@@ -74,6 +90,10 @@ export async function relayAcrossSides(conversationId: string, messageId: string
     }
     if (!target) return;
 
+    // The other side never gets a phone number, email address or WhatsApp link, also not when the
+    // sender types one: the copy has them hidden. The original stays on the sender's side, where
+    // the Hasi team reads it.
+    const safe = maskContact(msg.body);
     const copyId = generateId();
     const inserted = await db.insert(jobMessagesTable).values({
       id: copyId,
@@ -83,9 +103,10 @@ export async function relayAcrossSides(conversationId: string, messageId: string
       senderGuestAccessId: null,
       clientMessageId: `relay:${msg.id}`,
       messageType: msg.messageType,
-      body: msg.body,
+      body: msg.body === null ? null : safe.text,
     }).onConflictDoNothing().returning({ id: jobMessagesTable.id });
     if (inserted.length === 0) return; // already relayed
+    if (safe.hidden) await contactHidden(conv.id, msg.id, msg.clientMessageId).catch(() => {});
 
     const atts = await db.select().from(jobMessageAttachmentsTable).where(eq(jobMessageAttachmentsTable.messageId, msg.id));
     const copies = atts.map((a) => ({ ...a, id: generateId(), messageId: copyId, createdAt: new Date() }));
