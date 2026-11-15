@@ -72,16 +72,39 @@ function logBody(m: WaInboundMessage): string {
   return `[${m.type}]`;
 }
 
+/** An unfinished handling attempt older than this is taken over by a retried delivery. */
+export const INBOUND_CLAIM_MS = 90_000;
+
+/** A retried delivery arrived while an earlier attempt may still be handling the message. */
+export class InboundBusyError extends Error {}
+
 async function handleMessage(m: WaInboundMessage, profileName: string | null): Promise<void> {
   const waId = normalizeWaId(m.from);
-  // Log once: Meta retries a webhook until it is acknowledged, so the same wamid can arrive twice.
+  // Meta and the front door retry a delivery until it succeeds, so the same wamid can arrive again.
+  // Handle it once: a new message is claimed on insert; a repeat is handled only when an earlier
+  // attempt never finished (the server stopped mid-way) and its claim has expired.
   const inserted = await pool.query(
-    `INSERT INTO wa_messages (wamid, wa_id, direction, msg_type, body, status)
-     VALUES ($1, $2, 'in', $3, $4, 'received')
+    `INSERT INTO wa_messages (wamid, wa_id, direction, msg_type, body, status, claimed_at)
+     VALUES ($1, $2, 'in', $3, $4, 'received', now())
      ON CONFLICT (wamid) DO NOTHING RETURNING id`,
     [m.id, waId, m.type, logBody(m)],
   );
-  if (inserted.rowCount === 0) return;
+  if (inserted.rowCount === 0) {
+    const retry = await pool.query(
+      `UPDATE wa_messages SET claimed_at = now()
+       WHERE wamid = $1 AND direction = 'in' AND handled_at IS NULL
+         AND (claimed_at IS NULL OR claimed_at < now() - make_interval(secs => $2))
+       RETURNING id`,
+      [m.id, INBOUND_CLAIM_MS / 1000],
+    );
+    if (retry.rowCount === 0) {
+      const open = await pool.query("SELECT 1 FROM wa_messages WHERE wamid = $1 AND direction = 'in' AND handled_at IS NULL", [m.id]);
+      // Still being handled by an earlier attempt: fail this delivery so the queue tries again later.
+      if ((open.rowCount ?? 0) > 0) throw new InboundBusyError(`message ${m.id} is still being handled`);
+      return; // already handled
+    }
+    logger.warn({ waId: "…" + waId.slice(-4) }, "WhatsApp bot: handling a message again after an unfinished attempt");
+  }
 
   const contact = await touchInbound(waId, profileName);
   markRead(m.id).catch(() => {});
@@ -91,6 +114,7 @@ async function handleMessage(m: WaInboundMessage, profileName: string | null): P
     logger.error({ err, waId: "…" + waId.slice(-4) }, "WhatsApp bot: handling failed");
     await sendText(waId, t(contact.language, "fallback.not_understood")).catch(() => {});
   }
+  await pool.query("UPDATE wa_messages SET handled_at = now() WHERE wamid = $1 AND direction = 'in'", [m.id]);
 }
 
 /** Timestamp (ms) of the message being handled; see sendMainMenu. */
