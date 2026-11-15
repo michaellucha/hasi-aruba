@@ -56,6 +56,7 @@ import {
 } from "../lib/chatService";
 import { notifyChatMessage, notify } from "../lib/notify";
 import { generateId, generateSecureToken } from "../lib/tokens";
+import { providerEnabledForOrg } from "../lib/directAccess";
 import { sendEmail, completionConfirmationEmail, reviewInvitationEmail } from "../lib/email";
 import { logAudit } from "../lib/audit";
 import { deactivateCustomerPushSubscriptions } from "../lib/notify";
@@ -2590,13 +2591,18 @@ router.get("/:jobId/chat/property-access/:grantId/credentials", async (req: Requ
 
   // Check the provider is still the current assignee (reassignment invalidation)
   const [assignment] = await db
-    .select({ assignedProviderId: directAssignmentsTable.assignedProviderId })
+    .select({ assignedProviderId: directAssignmentsTable.assignedProviderId, clientOrgId: directAssignmentsTable.clientOrgId })
     .from(directAssignmentsTable)
     .where(eq(directAssignmentsTable.id, grant.jobId))
     .limit(1);
 
   if (!assignment || assignment.assignedProviderId !== providerId) {
     res.status(403).json({ error: "You are no longer the assigned provider on this job", reason: "unauthorized" });
+    return;
+  }
+  // A provider taken off the organization's list no longer gets the property's codes.
+  if (!(await providerEnabledForOrg(providerId, assignment.clientOrgId))) {
+    res.status(403).json({ error: "You are no longer enabled for this organization's jobs", reason: "unauthorized" });
     return;
   }
 

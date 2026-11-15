@@ -32,6 +32,7 @@ import { requireAuth, type AuthenticatedRequest } from "../lib/auth";
 import { notify, notifyOrgAssignmentParticipants } from "../lib/notify";
 import { logger } from "../lib/logger";
 import { publishJobEvent, fanOutSse } from "../lib/chatService";
+import { NOT_ENABLED_ERROR, providerEnabledForOrg } from "../lib/directAccess";
 import { sendEmail, directAssignmentInviteEmail, directChangesRequestedEmail, directCompletionApprovedEmail, directCompletionRejectedEmail, directAssignmentCancelledEmail } from "../lib/email";
 import type { Request } from "express";
 import { randomBytes } from "crypto";
@@ -1076,6 +1077,9 @@ router.patch("/assignments/:id", async (req, res) => {
     if (!["draft","invited"].includes(current.status)) {
       res.status(409).json({ error: "assignedProviderId cannot be changed after the assignment has been accepted" }); return;
     }
+    if (req.body.assignedProviderId && !(await providerEnabledForOrg(String(req.body.assignedProviderId), current.clientOrgId))) {
+      res.status(400).json({ error: `${NOT_ENABLED_ERROR}. Enable them for the organization first.`, code: "provider_not_enabled" }); return;
+    }
   }
 
   // ── Validate labourPrice changes ─────────────────────────────────────────
@@ -1465,6 +1469,13 @@ router.post("/assignments/:id/invite", async (req, res) => {
   const INVITE_ALLOWED_STATES = ["draft", "invited"];
   if (!INVITE_ALLOWED_STATES.includes(assignment.status)) {
     res.status(409).json({ error: `Cannot add providers to an assignment in '${assignment.status}' state` }); return;
+  }
+
+  // Only providers on the organization's enabled list can be offered its jobs.
+  const notEnabled: string[] = [];
+  for (const p of providerIds) if (!(await providerEnabledForOrg(p, assignment.clientOrgId))) notEnabled.push(p);
+  if (notEnabled.length > 0) {
+    res.status(400).json({ error: `${NOT_ENABLED_ERROR}. Enable them for the organization first.`, code: "provider_not_enabled", providerIds: notEnabled }); return;
   }
 
   // Check which providers are already invited
