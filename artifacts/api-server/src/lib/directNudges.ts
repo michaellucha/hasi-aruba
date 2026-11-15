@@ -74,6 +74,7 @@ export async function sendDirectNudges(now = new Date()): Promise<number> {
       WHERE (a.status = 'invited' AND i.status = 'invited')
          OR (a.status IN ('accepted', 'in_progress', 'changes_requested', 'completion_rejected')
              AND i.status = 'accepted' AND a.assigned_provider_id = i.provider_id)
+      ORDER BY a.requested_completion_date ASC NULLS LAST, a.created_at ASC
       LIMIT 500`);
   let sent = 0;
   for (const r of rows.rows as Row[]) {

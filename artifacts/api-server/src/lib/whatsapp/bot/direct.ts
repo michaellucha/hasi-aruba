@@ -13,6 +13,7 @@
  */
 import { pool } from "@workspace/db";
 import { logger } from "../../logger";
+import { notifyAdmin } from "../../notify";
 import { downloadMedia, sendButtons, sendText, whatsappFetch } from "../cloudApi";
 import { callApi } from "../internalApi";
 import type { WaInboundMessage } from "../frontDoor";
@@ -51,8 +52,11 @@ export function tooVague(text: string): boolean {
   return VAGUE.some((p) => s === p || s.startsWith(`${p}.`) || s.startsWith(`${p},`) || s.includes(`. ${p}`) || s.includes(`, ${p}`));
 }
 
+/** An open Direct step stops catching messages after this long (the provider went on to something else). */
+const FLOW_MAX_MS = 2 * 60 * 60_000;
+
 async function setFlow(c: Contact, flow: string | undefined, step?: string, data?: Record<string, unknown>) {
-  const state: BotState = { langSet: c.state.langSet, ...(flow ? { flow, step, data } : { data: { flowEndedAt: Date.now() } }) };
+  const state: BotState = { langSet: c.state.langSet, ...(flow ? { flow, step, data: { ...data, flowAt: Date.now() } } : { data: { flowEndedAt: Date.now() } }) };
   c.state = state;
   await saveState(c.waId, state);
 }
@@ -164,9 +168,19 @@ export async function directRows(providerId: string, limit = 4): Promise<Array<{
   return r.rows.map((x: { id: string; assignment_number: string; title: string }) => ({ id: `dj:view:${x.id}`, title: x.assignment_number, description: x.title ?? "" }));
 }
 
+/**
+ * A refused action. When the job changed meanwhile (cancelled, already sent, taken by someone
+ * else: 404 or 409) the step is closed and the card shows where the job stands now. Otherwise a
+ * short "that did not work" with the portal link; the server's English reason only for English readers.
+ */
 async function fail(c: Contact, id: string, reason: string | undefined, status: number) {
   logger.warn({ status, reason, assignmentId: id }, "WhatsApp Direct action failed");
-  await sendText(c.waId, t(c.language, "dj.failed", { reason: reason ?? `HTTP ${status}`, link: await portalLink(id) }));
+  if (status === 404 || status === 409) {
+    await setFlow(c, undefined);
+    await sendDirectCard(c.waId, c.language, c.providerId!, id);
+    return;
+  }
+  await sendText(c.waId, t(c.language, "dj.failed", { reason: c.language === "en" && reason ? `: ${reason.replace(/\.$/, "")}` : "", link: await portalLink(id) }));
 }
 
 const mediaOf = (m: WaInboundMessage) => (m.type === "image" ? m.image : m.type === "video" ? m.video : undefined);
@@ -254,6 +268,15 @@ async function startFinish(c: Contact, id: string) {
     a = (await load(c.providerId!, id)) ?? a;
   }
   if (!CAN_FINISH.includes(a.status ?? "")) return void sendDirectCard(c.waId, c.language, c.providerId!, id);
+  if (!(price(a) > 0)) {
+    // No agreed price on the job: the completion would be refused. The Hasi team has to set it.
+    await notifyAdmin({
+      eventKey: `direct:no-price:${id}:${arubaToday()}`, title: "Direct job has no price",
+      body: `${a.assignmentNumber}: the provider wants to finish it on WhatsApp, but the job has no labour price. Please set it.`,
+      linkPath: `/admin/direct/assignments/${id}`,
+    }).catch(() => {});
+    return void sendText(c.waId, t(c.language, "dj.no_price", { number: a.assignmentNumber }));
+  }
   await askPhotos(c, a, { id, number: a.assignmentNumber });
 }
 
@@ -266,7 +289,15 @@ async function submit(c: Contact, id: string, data: Record<string, unknown>) {
     imageUrls: [...savedPhotos(a), ...pending.map((p) => p.objectPath)], imageUploadTokenIds: pending.map((p) => p.tokenId),
   });
   if (!res.ok) {
-    // Keep the answers: the provider can fix what the server refused and send again.
+    // Photos that waited too long (their upload ran out after 2 hours): ask for them again.
+    if (pending.length && /upload token/i.test(res.data.error ?? "")) {
+      const kept = { ...data };
+      delete kept["pending"];
+      await setFlow(c, "dj_done", "photos", kept);
+      await sendText(c.waId, t(c.language, "dj.photos_again", { number: a.assignmentNumber }));
+      return;
+    }
+    // Otherwise keep the answers: the provider can fix what was refused and send again.
     await fail(c, id, res.data.error, res.status);
     return;
   }
@@ -288,6 +319,10 @@ export async function handleDirect(ctx: Ctx): Promise<boolean> {
   const tap = /^dj:(view|acc|dec|start|photo|done|prob):([A-Za-z0-9_-]{3,})$/.exec(rid);
   if (tap) {
     const [, action, id] = tap;
+    // Leaving a finish step for another job: photos that were only waiting in the chat are gone.
+    if (flow === "dj_done" && flowId && flowId !== id && ((data["pending"] as Photo[] | undefined)?.length ?? 0) > 0) {
+      await sendText(c.waId, t(lang, "dj.pending_dropped", { number }));
+    }
     if (action === "view") { await setFlow(c, undefined); await sendDirectCard(c.waId, lang, c.providerId, id); return true; }
     const a = await load(c.providerId, id);
     if (!a?.status) { await sendText(c.waId, t(lang, "dj.not_found")); return true; }
@@ -327,7 +362,19 @@ export async function handleDirect(ctx: Ctx): Promise<boolean> {
     return true;
   }
 
-  if (!flow.startsWith("dj_") || !flowId) return false;
+  const ownTap = /^(djr|djm|djs):/.test(rid);
+  if (!flow.startsWith("dj_") || !flowId) return ownTap; // a late tap on a finished step: nothing to do
+  // A step left open for hours no longer catches what the provider writes.
+  if (Date.now() - Number(data["flowAt"] ?? 0) > FLOW_MAX_MS) {
+    await setFlow(c, undefined);
+    return ownTap;
+  }
+  // A tap on something else (the menu, another job's button of the Public flow, a chat button):
+  // the Direct step is over and that tap is handled as usual. It is never taken as an answer.
+  if (rid && !ownTap) {
+    await setFlow(c, undefined);
+    return false;
+  }
   const isMedia = !!mediaOf(m)?.id;
 
   // ── Decline: the reason ──
@@ -362,7 +409,14 @@ export async function handleDirect(ctx: Ctx): Promise<boolean> {
       return true;
     }
     if (rid) return false;
-    if (!isMedia) { await sendText(c.waId, t(lang, "dj.photos_ask", { number })); return true; }
+    if (!isMedia) {
+      // Words instead of a photo: the photo step ends and the message goes its normal way
+      // (to a job chat, after "which job?"). It is not swallowed.
+      const n = Number(data["count"] ?? 0);
+      await setFlow(c, undefined);
+      if (n > 0) await sendText(c.waId, t(lang, "dj.photos_done", { number, n }));
+      return false;
+    }
     if (!(await takePhoto(c, flowId, m, data))) { await sendText(c.waId, t(lang, "dj.photo_failed")); return true; }
     await ackPhoto(c, data, number, { id: "djm:photos_ok", title: t(lang, "dj.b_thats_all") });
     await setFlow(c, "dj_photos", "send", data);

@@ -218,6 +218,14 @@ describe("WhatsApp: Hasi Direct assignments for providers", () => {
   it("decline asks for the reason and saves it; a problem goes to the Hasi team", async () => {
     await dino.tap(`dj:dec:${A.decline}`);
     expect(buttonIds(dino.last())).toEqual(["djr:busy", "djr:far", "djr:other"]);
+    // Hasi Check: a tap on something else is not an answer. The job is not declined.
+    await dino.tap("prov:invites", "Open jobs");
+    expect((await pool.query("SELECT status FROM direct_assignment_invites WHERE assignment_id = $1", [A.decline])).rows[0].status).toBe("invited");
+    expect(rowIds(dino.last())).toContain(`dj:view:${A.decline}`); // the list they asked for
+    // And the next words are not taken as the reason either: the step is over.
+    await dino.say("Buenas, una pregunta sobre otro trabajo");
+    expect((await pool.query("SELECT status FROM direct_assignment_invites WHERE assignment_id = $1", [A.decline])).rows[0].status).toBe("invited");
+    await dino.tap(`dj:dec:${A.decline}`);
     await dino.tap("djr:other");
     expect(textOf(dino.last())).toBe(t("en", "dj.reason_ask"));
     await dino.say("I am off the island that week");
@@ -235,6 +243,52 @@ describe("WhatsApp: Hasi Direct assignments for providers", () => {
     expect(textOf(dino.last())).toBe(t("en", "dj.problem_sent", { number: `HD-T3-${tag}` }));
     const audit = await pool.query("SELECT 1 FROM direct_assignment_audit WHERE assignment_id = $1 AND action = 'problem_report' LIMIT 1", [A.due]);
     expect(audit.rowCount).toBe(1);
+  });
+
+  it("an open step does not swallow messages, expires, and a job that changed meanwhile shows its card", async () => {
+    const id = `asg-dj5-${tag}`;
+    ids.push(id);
+    await assignment(id, `HD-T5-${tag}`, "in_progress");
+    // Photo step: words end it and are handled the normal way (here: no open chat, so not a Direct reply).
+    await dino.tap(`dj:photo:${id}`);
+    await dino.send(photo(6));
+    h.sent = [];
+    await dino.say("Hola, llego a las 3 a la otra casa");
+    const state1 = (await pool.query("SELECT state FROM wa_contacts WHERE wa_id = $1", [DINO])).rows[0].state;
+    expect(state1.flow).toBeUndefined();
+    expect(textsTo(DINO)).toContain(t("en", "dj.photos_done", { number: `HD-T5-${tag}`, n: 1 }));
+    expect(textsTo(DINO)).not.toContain(t("en", "dj.photos_ask", { number: `HD-T5-${tag}` }));
+    // Finish flow left open for more than two hours: the next text is not taken as the description.
+    await dino.tap(`dj:done:${id}`);
+    await dino.tap("djm:photos_ok");
+    expect(textOf(dino.last())).toBe(t("en", "dj.desc_ask"));
+    await pool.query("UPDATE wa_contacts SET state = jsonb_set(state, '{data,flowAt}', to_jsonb($2::bigint)) WHERE wa_id = $1", [DINO, Date.now() - 3 * 3600e3]);
+    h.sent = [];
+    await dino.say("Mañana paso por la otra casa a revisar el techo con el dueño");
+    expect((await pool.query("SELECT state FROM wa_contacts WHERE wa_id = $1", [DINO])).rows[0].state.flow).toBeUndefined();
+    expect(textsTo(DINO).some((x) => x === t("en", "dj.materials_ask"))).toBe(false);
+    // A late tap on a button of that step does nothing (no menu).
+    h.sent = [];
+    await dino.tap("djs:send");
+    expect(sentTo(DINO)).toHaveLength(0);
+    // The job is cancelled while the provider is at the summary: Send shows the card, no English server text.
+    await dino.tap(`dj:done:${id}`);
+    await dino.tap("djm:photos_ok");
+    await dino.say("Replaced the broken tap and tested that the water runs without leaking.");
+    await dino.tap("djm:no");
+    await pool.query("UPDATE direct_assignments SET status = 'cancelled' WHERE id = $1", [id]);
+    h.sent = [];
+    await dino.tap("djs:send");
+    expect(textsTo(DINO).join(" ")).not.toMatch(/Assignment must be|That did not work/);
+    expect(textsTo(DINO).join(" ")).toContain(t("en", "dj.s_closed"));
+    expect((await pool.query("SELECT state FROM wa_contacts WHERE wa_id = $1", [DINO])).rows[0].state.flow).toBeUndefined();
+    // A job without a price cannot be finished here: the provider is told, and the Hasi team too.
+    const noPrice = `asg-dj6-${tag}`;
+    ids.push(noPrice);
+    await assignment(noPrice, `HD-T6-${tag}`, "in_progress", { labourPrice: null });
+    await dino.tap(`dj:done:${noPrice}`);
+    expect(textOf(dino.last())).toBe(t("en", "dj.no_price", { number: `HD-T6-${tag}` }));
+    expect((await pool.query("SELECT count(*)::int AS n FROM notifications WHERE event_key LIKE $1", [`direct:no-price:${noPrice}:%`])).rows[0].n).toBe(1);
   });
 
   it("someone who is not the provider cannot open or change a Direct job", async () => {
