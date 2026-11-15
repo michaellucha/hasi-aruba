@@ -49,7 +49,7 @@ const ASKS_PAP = [
   /\b(tin cu|mester|ta) (warda|spera)\b/, /\b(sperando|wardando)\b/, /\bcuanto tempo\b/,
   /^(kon|con) ta ba[iy]( cu (mi|e) (trabou|pedido))?$/,
   /\bta bin (un )?(hende|tecnico)\b(?! di\b)/, /\bkiko ta pasa (cu|ku) (mi|e) (pedido|trabou)\b/, /\bainda no tin (hende|contesta)\b/, /\bki ora .{0,12}ta bin\b/, /\bken (lo|ta|por) (yuda|bin|haci)\b/,
-  /\b(ningun|niun) hende (no )?a (contesta|yuda|bin|yama)\b/, /\btin (noticia|contesta)\b/, /^(kico|kiko) awor$/, /^awor (kico|kiko)$/, /\b(kico|kiko) (mi )?(mester|tin cu|por) haci\b/,
+  /\b(ningun|niun) hende (no )?a (contesta|yuda|bin|yama)\b/, /\btin (noticia|contesta)\b/, /^(kico|kiko|kiku) awor$/, /^awor (kico|kiko|kiku)$/, /\b(kico|kiko|kiku) (mi )?(mester|tin cu|por) haci\b/,
 ];
 /** "Hello?", "Hola?": someone checking whether anybody is there. */
 const ANYONE_RE = /^(hello|hi|hey|hola|halo|alo|buenas)\s*\?+$/i;

@@ -361,7 +361,7 @@ export function typedChoice(step: string, text: string): string {
     if (words[0] !== "no" && words.slice(1).includes("no")) return "";
     if (words[0] === "no" || has("no urgente", "not urgent", "no ta urgente", "siman", "semana", "week", "no hurry", "sin prisa", "sin purei")) return "urg:no";
     const hasYes = (...w: string[]) => w.some((x) => (x.includes(" ") ? ` ${yesText} `.includes(` ${x} `) : yesWords.includes(x)));
-    if (s === "y" || hasYes("si", "yes", "urgent", "urgente", "hoy", "awe", "today", "awor mes", "awor aki", "ahora mismo", "right now", "mesora", "rapido", "pronto", "asap", "emergencia", "emergency")) return "urg:yes";
+    if (s === "y" || hasYes("si", "yes", "urgent", "urgente", "hoy", "awe", "today", "awor mes", "awor aki", "ahora mismo", "right now", "mesora", "rapido", "lihe", "pronto", "asap", "emergencia", "emergency")) return "urg:yes";
   }
   if (step === "confirm") {
     // Only a yes at the start of the answer sends: not a greeting ("bon nochi"), not a question

@@ -242,10 +242,12 @@ const LANG_WORDS: Record<string, Lang> = {
   papiamento: "pap", papiamentu: "pap", "na papiamento": "pap", english: "en", ingles: "en", "inglés": "en",
   "español": "es", espanol: "es", spanish: "es", "en español": "es",
 };
-const HELP_WORDS = new Set(["help", "ayuda", "agent", "person", "persona", "human", "yudami", "yuda"]);
-const START_WORDS = new Set(["hasi", "start", "inicio", "hi", "hello", "hola", "bon dia", "bon tardi", "bon nochi", "hello?", "hola?", "hi?"]);
-const CANCEL_RE = /^(cancel|cancelar|stop|kanselá)\b/i;
-const THANKS_RE = /^(gracias|thanks|thank you|thx|danki|ok|okay|oki|perfect|perfecto|great|👍|🙏|🙂|😊)[.! ]*$/i;
+// Spellings people type in Aruba (Hasi Design, pap-aruba-theory-review.md): with and without spaces or accents.
+const HELP_WORDS = new Set(["help", "ayuda", "agent", "person", "persona", "human", "yudami", "yuda", "mi mester yuda", "yuda mi"]);
+const START_WORDS = new Set(["hasi", "start", "inicio", "hi", "hello", "hola", "bon dia", "bon tardi", "bon nochi", "bondia", "bontardi", "bonochi", "bon nochi?",
+  "hala", "halo", "hello?", "hola?", "hi?"]);
+const CANCEL_RE = /^(cancel|cancelar|cancela|stop|kanselá|kansela)\b/i;
+const THANKS_RE = /^(gracias|thanks|thank you|thx|danki|danki bo|masha danki|mashá danki|hopi danki|ok|okay|oki|oke|ta bon|tabon|perfect|perfecto|great|👍|🙏|🙂|😊)[.! ]*$/i;
 
 async function dispatch(c: Contact, m: WaInboundMessage): Promise<void> {
   const text = messageText(m).trim();

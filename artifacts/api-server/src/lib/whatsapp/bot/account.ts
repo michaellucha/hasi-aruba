@@ -14,7 +14,7 @@ import { langParam, publicUrl } from "./util";
 const strip = (s: string) => s.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase().replace(/[^\p{L}\p{N}: ]+/gu, " ").replace(/\s+/g, " ").trim();
 
 /** "account", "mi cuenta", "Hasi: my account" (the website's "Continue with WhatsApp" button sends the last form). */
-const ACCOUNT_RE = /^(hasi:? ?)?(account|my account|login|log in|sign in|my profile|cuenta|mi cuenta|iniciar sesion|entrar|acceder|mi perfil|bo cuenta|drenta|mi login|mi account)$/;
+const ACCOUNT_RE = /^(hasi:? ?)?(account|my account|login|log in|sign in|my profile|cuenta|mi cuenta|kuenta|mi kuenta|iniciar sesion|entrar|acceder|mi perfil|bo cuenta|drenta|mi login|mi account)$/;
 const CONNECT_RE = /^(?:hasi:? ?)?connect ([a-z0-9]{10})$/;
 
 const ES_WORDS = /\b(cuenta|iniciar sesion|entrar|acceder|perfil)\b/;

@@ -55,12 +55,12 @@ export const NEW_MESSAGES: Record<string, { en: string; es: string; pap: string 
   "intake.voice_failed": {
     en: "Sorry, we could not understand that voice message. Please try again, or type it.",
     es: "Lo siento, no entendimos ese mensaje de voz. Inténtalo otra vez o escríbelo.",
-    pap: "Sorry, nos no a compronde e mensahe di vos. Purba atrobe, of skirbi nos.",
+    pap: "Sorry, nos no a comprende e mensahe di vos. Purba atrobe, of skirbi nos.",
   },
   "intake.voice_too_long": {
     en: "That voice message is too long. Please keep it under 2 minutes.",
     es: "Ese mensaje de voz es muy largo. Por favor, que dure menos de 2 minutos.",
-    pap: "E mensahe di vos ta mucho largo. Por fabor, manda un di menos cu 2 minuut.",
+    pap: "E mensahe di vos ta demasiado largo. Por fabor, manda un di menos cu 2 minuut.",
   },
 
   // Sent when a number has sent more than 15 voice messages in a day.
@@ -87,7 +87,7 @@ export const NEW_MESSAGES: Record<string, { en: string; es: string; pap: string 
   "intake.failed": {
     en: "Sorry, it did not go through. Nothing is lost: tap *Send* to try again, or type *help*.",
     es: "Lo siento, no se envió. No se perdió nada: toca *Enviar* para intentarlo otra vez o escribe *ayuda*.",
-    pap: "Sorry, e no a bay. Nada no a perde: primi *Manda* pa purba atrobe, of skirbi *yuda*.",
+    pap: "Sorry, e no a bai. Nada no a perde: primi *Manda* pa purba atrobe, of skirbi *yuda*.",
   },
   "intake.btn_change": { en: "Change something", es: "Cambiar algo", pap: "Cambia algo" },
   "intake.ask_change": { en: "What do you want to change?", es: "Qué quieres cambiar?", pap: "Kico bo kier cambia?" },
@@ -211,20 +211,20 @@ export const MESSAGES_PAP: Record<string, string> = {
   "prov.btn_send_quote": "Manda prijs",
   "prov.btn_change": "Cambia",
   "prov.quote_sent": "✅ Prijs manda pa {requestNumber}. Nos ta bisa bo aki si e cliente scoge bo.",
-  "prov.quote_failed": "Sorry, e prijs no a bay ({reason}). Bo por contesta tambe den e portal di proveedor: {link}",
+  "prov.quote_failed": "Sorry, e prijs no a bai ({reason}). Bo por contesta tambe den e portal di proveedor: {link}",
   "prov.ask_insp_type": "Ki tipo di bishita di inspeccion?\n_Paga, ta resta_ = e costo ta sali for di bo prijs si e cliente sigui cu e trabou.",
   "prov.insp_free": "Gratis",
   "prov.insp_paid": "Paga",
   "prov.insp_deducted": "Paga, ta resta",
   "prov.ask_insp_fee": "Costo di e inspeccion na AWG? Solamente cifra, por ehempel *50*.",
-  "prov.ask_insp_note": "Kico bo mester bay mira na e sitio? Un of dos linea pa e cliente.",
-  "prov.insp_summary": "Mira bo oferta di inspeccion pa {requestNumber}:\nBishita: {fee}\nBo ta bay mira: “{note}”",
+  "prov.ask_insp_note": "Kico bo mester bai mira na e sitio? Un of dos linea pa e cliente.",
+  "prov.insp_summary": "Mira bo oferta di inspeccion pa {requestNumber}:\nBishita: {fee}\nBo ta bai mira: “{note}”",
   "prov.btn_send_inspection": "Manda oferta",
   "prov.insp_sent": "✅ Oferta di inspeccion manda pa {requestNumber}. Nos ta bisa bo aki si e cliente acepta.",
   "prov.ask_decline": "Pakico bo no ta tuma e trabou aki? E ta yuda nos manda bo trabou mas apto.",
   "prov.decline_busy": "No tin tempo",
   "prov.decline_scope": "No ta mi oficio",
-  "prov.decline_area": "Mucho leu",
+  "prov.decline_area": "Demasiado leu",
   "prov.declined": "Danki, nos a anota. Nos no ta manda bo e trabou aki atrobe.",
   "prov.update": "Hasi Aruba · {title}\n{body}{link}",
   "prov.section_jobs": "Bo trabounan",
@@ -257,7 +257,7 @@ export const MESSAGES_PAP: Record<string, string> = {
   "quotes.chosen": "✅ Cla! Bo a scoge {provider} pa {requestNumber}.\nE ta propone un ora pa bishita. Pa manda e un mensahe, skirbi aki mes: e ta pasa via Hasi.",
   "quotes.inspection_booked": "✅ Bishita di inspeccion cu {provider} pa {requestNumber} ta reserva. E ta propone un ora aki.",
   "quotes.already_chosen": "Bo a scoge un proveedor caba pa {requestNumber}.",
-  "quotes.failed": "Sorry, esey no a bay ({reason}). Bo por scoge tambe riba e website: {link}",
+  "quotes.failed": "Sorry, e no a bai ({reason}). Bo por scoge tambe riba e pagina di Hasi: {link}",
   "update.generic": "Hasi Aruba · {requestNumber}\n*{title}*\n{body}\n{link}",
 
   // ── Chat through Hasi ───────────────────────────────────────────────────────
@@ -275,7 +275,7 @@ export const MESSAGES_PAP: Record<string, string> = {
   "chat.who_hasi": "e ekipo di Hasi",
   "chat.who_provider": "bo proveedor",
   "chat.who_customer": "e cliente",
-  "chat.failed": "Sorry, e mensahe no a yega ({reason}). Purba atrobe, of usa e chat riba e website: {link}",
+  "chat.failed": "Sorry, e mensahe no a yega ({reason}). Purba atrobe, of usa e chat riba e pagina di Hasi: {link}",
   "chat.closed": "E chat di e trabou aki ta cera. Skirbi *menu* pa mira opcion.",
 
   // ── Booking and completion ──────────────────────────────────────────────────
@@ -284,7 +284,7 @@ export const MESSAGES_PAP: Record<string, string> = {
   "job.appt_line": "\nBishita: {when}",
   "job.btn_propose": "Propone un ora",
   "job.btn_done": "Trabou ta cla",
-  "job.ask_day": "Ki dia bo por bay?",
+  "job.ask_day": "Ki dia bo por bai?",
   "job.ask_time": "Ki ora {day}? Ora di Aruba, por ehempel *14:30*.",
   "job.btn_today": "Awe",
   "job.btn_tomorrow": "Mañan",
@@ -292,9 +292,9 @@ export const MESSAGES_PAP: Record<string, string> = {
   "job.proposed": "✅ Bo a propone {when} pa {ref}. Nos ta bisa bo ora e cliente confirma.",
   "job.ask_final_price": "Prijs final pa {ref}, na AWG? E total cu e cliente ta paga.",
   "job.ask_completion_note": "Algo pa anota? Kico bo a haci, garantia. Of primi *Sin nota*.",
-  "job.marked_done": "✅ Marca como cla: AWG {price}. Nos a pidi e cliente pa confirma. E tarifa di Hasi ta bay riba bo estado di cuenta mensual.",
+  "job.marked_done": "✅ Marca como cla: AWG {price}. Nos a pidi e cliente pa confirma. E tarifa di Hasi ta bai riba bo estado di cuenta mensual.",
   "job.invoice_hint": "Bo mester duna e cliente un factura? Bo por traha e den e portal di proveedor: {link}",
-  "job.failed": "Sorry, esey no a bay ({reason}). Bo por haci esaki tambe den e portal di proveedor: {link}",
+  "job.failed": "Sorry, e no a bai ({reason}). Bo por haci esaki tambe den e portal di proveedor: {link}",
   "job.not_yours": "E trabou ey no ta disponibel aki mas.",
   "appt.proposed": "Hasi Aruba · {ref}\n{provider} por bin *{when}*. Esey ta bon pa bo?",
   "appt.btn_ok": "Confirma bishita",
@@ -306,8 +306,8 @@ export const MESSAGES_PAP: Record<string, string> = {
   "done.btn_ok": "A paga AWG {price}",
   "done.btn_amount": "Otro suma",
   "done.btn_issue": "Tin un problema",
-  "done.ask_amount": "Cuanto bo a paga na total, na AWG?",
-  "done.ask_issue": "Sorry pa esey. Kico a bay robes? Skirbi nos aki y e ekipo di Hasi ta bay mira.",
+  "done.ask_amount": "Cuanto bo a paga tur hunto, na AWG?",
+  "done.ask_issue": "Sorry pa esey. Kico a bai robes? Skirbi nos aki y e ekipo di Hasi ta bai mira esaki.",
   "done.thanks": "✅ Danki! Trabou {ref} ta cla.",
   "done.issue_sent": "Danki pa bisa nos. E ekipo di Hasi tin e detayenan y lo contacta bo aki.",
   "done.already": "Trabou {ref} ta confirma caba. Danki!",
@@ -328,7 +328,7 @@ export const MESSAGES_PAP: Record<string, string> = {
   "help.body": "Bisa nos kico mester drecha, y nos ta pasa e pa tecniconan di Aruba. Pa otro pregunta, skirbi na support@hasiaruba.com.",
   "help.ask_message": "Skirbi bo pregunta y manda e. E ta yega na e ekipo di Hasi, y nan contesta ta yega aki.",
   "fallback.thanks": "Di nada! 🙂",
-  "fallback.not_understood": "Sorry, mi no a compronde. Primi un di e botonnan, of skirbi *menu* pa cuminsa di nobo.",
+  "fallback.not_understood": "Sorry, mi no a comprende. Primi un di e botonnan, of skirbi *menu* pa cuminsa di nobo.",
   "fallback.unsupported": NEW_MESSAGES["media.unsupported"].pap,
   "media.unsupported": NEW_MESSAGES["media.unsupported"].pap,
 };
@@ -380,7 +380,7 @@ export const TITLES_PAP: Record<string, string> = {
   "Inspection offer available": "Oferta nobo di inspeccion",
   // Customer link titles (118015c)
   "A question about your job": "Un pregunta tocante bo trabou",
-  "How did it go?": "Con e trabou a bay?",
+  "How did it go?": "Con e trabou a bai?",
 };
 
 /** Same keys as STATUS_LABELS in bot/index.ts ("My requests" list). Lower case, like en/es. */

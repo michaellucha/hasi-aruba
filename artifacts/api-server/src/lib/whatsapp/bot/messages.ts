@@ -37,9 +37,9 @@ export const MESSAGES = {
     en: "Hasi Aruba 🔧 is Sync Technologies' home-repair service. Tell us what needs fixing, local pros send you prices, and you choose.\n\nWhich language do you prefer? · Qué idioma prefieres?",
     es: "Hasi Aruba 🔧 es el servicio de reparaciones del hogar de Sync Technologies. Cuéntanos qué hay que arreglar, profesionales locales te envían precios y tú eliges.\n\nQué idioma prefieres? · Which language do you prefer?",
   },
-  "lang.btn_en": { en: "English", es: "English", pap: "English" },
-  "lang.btn_es": { en: "Español", es: "Español", pap: "Español" },
-  "lang.btn_pap": { en: "Papiamento", es: "Papiamento", pap: "Papiamento" },
+  "lang.btn_en": { en: "English", es: "English" },
+  "lang.btn_es": { en: "Español", es: "Español" },
+  "lang.btn_pap": { en: "Papiamento", es: "Papiamento" },
   "menu.body": {
     en: "Hasi Aruba 🔧\nWe find trusted local providers for your repair, put their prices side by side and keep everything in this chat.\n\nWhat would you like to do?",
     es: "Hasi Aruba 🔧\nBuscamos proveedores locales de confianza para tu reparación, comparamos sus precios y todo queda en este chat.\n\nQué te gustaría hacer?",
@@ -97,7 +97,6 @@ export const MESSAGES = {
   "intake.sent": {
     en: "✅ Request {requestNumber} received!\nYou don't need to do anything else now. When a provider sends a price, it arrives right here and you choose.\n\nFollow it online: {statusUrl}",
     es: "✅ ¡Solicitud {requestNumber} recibida!\nNo tienes que hacer nada más por ahora. Cuando un proveedor envíe su precio, te llega aquí mismo y tú eliges.\n\nSíguela en línea: {statusUrl}",
-    pap: "✅ Nos a ricibi bo trabou {requestNumber}!\nAwor bo no mester haci nada mas. Ora un tecnico manda su prijs, e ta yega aki mes y bo ta scoge.\n\nMira con e ta bayendo: {statusUrl}",
   },
   "intake.failed": {
     en: "Sorry, your request didn't go through. Nothing is lost: tap *Send request* to try again, or type *help*.",
@@ -124,7 +123,6 @@ export const MESSAGES = {
   "intake.voice_limit": {
     en: "You have sent many voice messages today. Please type your message.",
     es: "Hoy ya mandaste muchos mensajes de voz. Por favor, escribe tu mensaje.",
-    pap: "Bo a manda hopi mensahe di vos awe. Por fabor, skirbi bo mensahe.",
   },
   "intake.ask_urgency": { en: "Is it urgent?", es: "Es urgente?" },
   "intake.btn_urgent": { en: "Yes, urgent", es: "Sí, urgente" },
@@ -143,19 +141,16 @@ export const MESSAGES = {
   "cust.link_antibypass": {
     en: "Hasi Aruba · {requestNumber}\nWe would like to know how it went with your provider. Please answer one short question here:\n{link}",
     es: "Hasi Aruba · {requestNumber}\nNos gustaría saber cómo te fue con el proveedor. Responde una pregunta corta aquí:\n{link}",
-    pap: "Hasi Aruba · {requestNumber}\nNos ta gusta sa con e tabata cu bo tecnico. Por fabor contesta un pregunta cortico aki:\n{link}",
   },
   "cust.link_review": {
     en: "Hasi Aruba · {requestNumber}\nThank you! How did {provider} do? Leave a short review here:\n{link}",
     es: "Hasi Aruba · {requestNumber}\n¡Gracias! Qué tal lo hizo {provider}? Deja una reseña corta aquí:\n{link}",
-    pap: "Hasi Aruba · {requestNumber}\nDanki! Con {provider} a traha? Laga un opinion cortico aki:\n{link}",
   },
   "cust.link_confirm_reminder": {
     en: "Hasi Aruba · {requestNumber}\nReminder: is the job done? Please confirm it here:\n{link}",
     es: "Hasi Aruba · {requestNumber}\nRecordatorio: el trabajo está hecho? Confírmalo aquí:\n{link}",
-    pap: "Hasi Aruba · {requestNumber}\nRecordatorio: e trabou ta cla? Confirm'e aki:\n{link}",
   },
-  "cust.link_open": { en: "Here is your link:\n{link}", es: "Aquí está tu enlace:\n{link}", pap: "Aki ta bo link:\n{link}" },
+  "cust.link_open": { en: "Here is your link:\n{link}", es: "Aquí está tu enlace:\n{link}" },
 
   // Short words that used to be inline in the code (moved here so they get Papiamento too).
   "word.provider": { en: "provider", es: "proveedor" },
@@ -285,16 +280,16 @@ export const MESSAGES = {
 
   // ── Chat through Hasi ───────────────────────────────────────────────────────
   // Persona run (Hasi Check, 15 Nov): an older customer answers in his own words.
-  "intake.hint_urgency": { en: "Please tap one of the two buttons below, or write *yes* or *no*.", es: "Toca uno de los dos botones de abajo o escribe *sí* o *no*.", pap: "Primi un di e dos botonnan aki bou, of skirbi *si* of *no*." },
+  "intake.hint_urgency": { en: "Please tap one of the two buttons below, or write *yes* or *no*.", es: "Toca uno de los dos botones de abajo o escribe *sí* o *no*.", pap: "Primi un di e dos botonnan aki bao, of skirbi *si* of *no*." },
   "intake.hint_confirm": { en: "To send it, write *yes* or tap the first button above. Nothing is sent before that.", es: "Para enviarla, escribe *sí* o toca el primer botón de arriba. Antes de eso no se envía nada.", pap: "Pa manda e, skirbi *si* of primi e prome boton aki riba. Prome cu esey nos no ta manda nada." },
-  "card.tap_hint": { en: "Hasi Aruba: to answer, please tap one of the buttons below.", es: "Hasi Aruba: para responder, toca uno de los botones de abajo.", pap: "Hasi Aruba: pa contesta, primi un di e botonnan aki bou." },
+  "card.tap_hint": { en: "Hasi Aruba: to answer, please tap one of the buttons below.", es: "Hasi Aruba: para responder, toca uno de los botones de abajo.", pap: "Hasi Aruba: pa contesta, primi un di e botonnan aki bao." },
   "quotes.li_labour": { en: "Labour", es: "Mano de obra", pap: "Mano di obra" },
   "quotes.li_materials": { en: "Materials", es: "Materiales", pap: "Material" },
   "quotes.row_desc_new": { en: "Start: {when} · {rating}", es: "Inicio: {when} · {rating}", pap: "Cuminsa: {when} · {rating}" },
   "chat.masked": {
     en: "Hasi Aruba: we don’t pass on phone numbers or email addresses. Please arrange everything here in this chat, so Hasi can help if something goes wrong.",
     es: "Hasi Aruba: no pasamos números de teléfono ni correos. Por favor, acuerda todo aquí en este chat, así Hasi puede ayudar si algo sale mal.",
-    pap: "Hasi Aruba: nos no ta pasa number di telefon ni email. Por fabor, regla tur cos aki den e chat aki, asina Hasi por yuda si algo bay robes.",
+    pap: "Hasi Aruba: nos no ta pasa number di telefon ni email. Por fabor, regla tur cos aki den e chat aki, asina Hasi por yuda si algo bai robes.",
   },
   "chat.relay": { en: "Hasi Aruba\n*{sender} · {ref}:*\n{body}", es: "Hasi Aruba\n*{sender} · {ref}:*\n{body}" },
   "chat.sender_hasi": { en: "Hasi team", es: "Equipo Hasi" },
@@ -314,7 +309,7 @@ export const MESSAGES = {
     es: "✓ Tu mensaje llegó al equipo de Hasi ({ref}). Te responden aquí mismo.",
     pap: "✓ Bo mensahe a yega na e ekipo di Hasi ({ref}). Nan ta contesta bo aki mes.",
   },
-  "chat.btn_newjob": { en: "New problem", es: "Problema nuevo", pap: "Problema nobo" },
+  "chat.btn_newjob": { en: "New problem", es: "Problema nuevo" },
   "chat.who_hasi": { en: "the Hasi team", es: "el equipo de Hasi" },
   "chat.who_provider": { en: "your provider", es: "tu proveedor" },
   "chat.who_customer": { en: "the customer", es: "el cliente" },
@@ -371,9 +366,9 @@ export const MESSAGES = {
   "dj.b_change": { en: "Change", es: "Cambiar", pap: "Cambia" },
   "dj.decline_ask": { en: "Why can't you do {number}? Tap one, or write the reason.", es: "Por qué no puedes hacer {number}? Toca una opción o escribe el motivo.", pap: "Pakico bo no por haci {number}? Primi un opcion of skirbi e motibo." },
   "dj.r_busy": { en: "Too busy", es: "Sin tiempo", pap: "No tin tempo" },
-  "dj.r_far": { en: "Too far", es: "Muy lejos", pap: "Mucho leu" },
+  "dj.r_far": { en: "Too far", es: "Muy lejos", pap: "Demasiado leu" },
   "dj.r_other": { en: "Other reason", es: "Otro motivo", pap: "Otro motibo" },
-  "dj.reason_ask": { en: "Write the reason in one message.", es: "Escribe el motivo en un solo mensaje.", pap: "Skirbi e motibo den un solo mensahe." },
+  "dj.reason_ask": { en: "Write the reason in one message.", es: "Escribe el motivo en un solo mensaje.", pap: "Skirbi e motibo den un mensahe so." },
   "dj.declined": { en: "OK, {number} is declined. Thank you for answering.", es: "Listo, no tomas {number}. Gracias por responder.", pap: "Ta bon, bo no ta tuma {number}. Danki pa bo contesta." },
   "dj.started": { en: "✓ {number} started. Send photos while you work. When it is done, tap *Mark job done*.", es: "✓ {number} empezado. Envía fotos mientras trabajas. Cuando termines, toca *Trabajo terminado*.", pap: "✓ {number} a cuminsa. Manda foto mientras bo ta traha. Ora bo caba, primi *Trabou ta cla*." },
   "dj.photos_ask": { en: "Send the photos of {number} now, one or more. Tap *That's all* when you finish.", es: "Envía ahora las fotos de {number}, una o más. Toca *Eso es todo* cuando termines.", pap: "Manda e fotonan di {number} awor, un of mas. Primi *Esey ta tur* ora bo caba." },
@@ -384,8 +379,8 @@ export const MESSAGES = {
   "dj.photo_note": { en: "Photo sent on WhatsApp", es: "Foto enviada por WhatsApp", pap: "Foto manda via WhatsApp" },
   "dj.need_photo": { en: "{number}: send at least one photo of the finished work.", es: "{number}: envía al menos una foto del trabajo terminado.", pap: "{number}: manda por lo menos un foto di e trabou cla." },
   "dj.done_photos_have": { en: "{number}: you have {n} photos saved. Send more now, or tap *Continue*.", es: "{number}: tienes {n} fotos guardadas. Envía más ahora o toca *Continuar*.", pap: "{number}: bo tin {n} foto warda. Manda mas awor, of primi *Sigui*." },
-  "dj.desc_ask": { en: "What did you do? Write it in one message. Example: “Replaced the kitchen tap and checked that nothing leaks.”", es: "Qué hiciste? Escríbelo en un solo mensaje. Ejemplo: “Cambié la llave de la cocina y revisé que no gotee.”", pap: "Kico bo a haci? Skirbi e den un solo mensahe. Por ehempel: “Mi a cambia e cranchi di cushina y a mira cu nada no ta lek.”" },
-  "dj.desc_short": { en: "Please write a bit more: what you repaired or replaced (at least 6 words).", es: "Escribe un poco más: qué reparaste o cambiaste (mínimo 6 palabras).", pap: "Skirbi un tiki mas: kico bo a drecha of cambia (minimo 6 palabra)." },
+  "dj.desc_ask": { en: "What did you do? Write it in one message. Example: “Replaced the kitchen tap and checked that nothing leaks.”", es: "Qué hiciste? Escríbelo en un solo mensaje. Ejemplo: “Cambié la llave de la cocina y revisé que no gotee.”", pap: "Kico bo a haci? Skirbi e den un mensahe so. Por ehempel: “Mi a cambia e cranchi di cushina y a mira cu nada no ta lek.”" },
+  "dj.desc_short": { en: "Please write a bit more: what you repaired or replaced (at least 6 words).", es: "Escribe un poco más: qué reparaste o cambiaste (mínimo 6 palabras).", pap: "Skirbi un poco mas: kico bo a drecha of cambia (minimo 6 palabra)." },
   "dj.materials_ask": { en: "Did you buy materials for this job?", es: "Compraste materiales para este trabajo?", pap: "Bo a cumpra material pa e trabou aki?" },
   "dj.receipt_ask": { en: "Send a photo of the receipt.", es: "Envía una foto del recibo.", pap: "Manda un foto di e recibo." },
   "dj.receipt_amount": { en: "What is the total on this receipt? Write the amount in florins, for example 45.", es: "Cuál es el total de este recibo? Escribe el monto en florines, por ejemplo 45.", pap: "Cuanto ta e total di e recibo aki? Skirbi e suma na florin, por ehempel 45." },
@@ -394,12 +389,12 @@ export const MESSAGES = {
   "dj.sum_no_materials": { en: "none", es: "ninguno", pap: "nada" },
   "dj.summary": { en: "Check before sending {number}:\n• Photos: {photos}\n• Work: {desc}\n• Price: {price}\n• Materials: {materials}", es: "Revisa antes de enviar {number}:\n• Fotos: {photos}\n• Trabajo: {desc}\n• Precio: {price}\n• Materiales: {materials}", pap: "Revisa prome cu bo manda {number}:\n• Foto: {photos}\n• Trabou: {desc}\n• Prijs: {price}\n• Material: {materials}" },
   "dj.sent": { en: "✓ {number} sent for review. You get a message when it is approved.", es: "✓ {number} enviado para revisión. Te avisamos cuando esté aprobado.", pap: "✓ {number} a wordo manda pa revision. Nos ta avisa bo ora e ta aproba." },
-  "dj.problem_ask": { en: "What is the problem with {number}? Write it in one message. The Hasi team reads it.", es: "Cuál es el problema con {number}? Escríbelo en un solo mensaje. El equipo de Hasi lo lee.", pap: "Kico ta e problema cu {number}? Skirbi e den un solo mensahe. E ekipo di Hasi ta lesa esaki." },
+  "dj.problem_ask": { en: "What is the problem with {number}? Write it in one message. The Hasi team reads it.", es: "Cuál es el problema con {number}? Escríbelo en un solo mensaje. El equipo de Hasi lo lee.", pap: "Kico ta e problema cu {number}? Skirbi e den un mensahe so. E ekipo di Hasi ta lesa esaki." },
   "dj.problem_sent": { en: "✓ The Hasi team got your message about {number}. They answer here.", es: "✓ El equipo de Hasi recibió tu mensaje sobre {number}. Te responden aquí.", pap: "✓ E ekipo di Hasi a ricibi bo mensahe tocante {number}. Nan ta contesta bo aki." },
-  "dj.failed": { en: "That did not work{reason}.\nYou can also do it here: {link}", es: "No funcionó{reason}.\nTambién puedes hacerlo aquí: {link}", pap: "Esey no a traha{reason}.\nBo por haci e aki tambe: {link}" },
+  "dj.failed": { en: "That did not work{reason}.\nYou can also do it here: {link}", es: "No funcionó{reason}.\nTambién puedes hacerlo aquí: {link}", pap: "E no a bai{reason}.\nBo por haci e aki tambe: {link}" },
   "dj.no_price": { en: "{number} has no price yet, so it can't be sent. We've told the Hasi team. Once they fix it, you can finish the job.", es: "{number} todavía no tiene precio, así que no se puede enviar. Ya avisamos al equipo de Hasi; lo arreglan y después lo puedes terminar.", pap: "{number} no tin prijs ainda, y sin prijs nos no por manda e. Nos a avisa e ekipo di Hasi. Ora nan drecha esaki, bo por caba e trabou." },
   "dj.photos_again": { en: "{number}: sorry, the photos you sent earlier were not saved. Please send them again.", es: "{number}: lo sentimos, las fotos que enviaste antes no se guardaron. Envíalas otra vez, por favor.", pap: "{number}: sorry, e fotonan cu bo a manda prome no a keda warda. Por fabor, manda nan atrobe." },
-  "dj.pending_dropped": { en: "The photos for {number} were not saved, because you went to another job before sending it. When you finish {number}, send them again.", es: "Las fotos de {number} no se guardaron, porque pasaste a otro trabajo antes de enviarlo. Cuando termines {number}, envíalas otra vez.", pap: "E fotonan di {number} no a keda warda, pasobra bo a bay na otro trabou prome cu bo a manda e. Ora bo caba {number}, manda nan atrobe." },
+  "dj.pending_dropped": { en: "The photos for {number} were not saved, because you went to another job before sending it. When you finish {number}, send them again.", es: "Las fotos de {number} no se guardaron, porque pasaste a otro trabajo antes de enviarlo. Cuando termines {number}, envíalas otra vez.", pap: "E fotonan di {number} no a keda warda, pasobra bo a bai na otro trabou prome cu bo a manda e. Ora bo caba {number}, manda nan atrobe." },
   "dj.not_found": { en: "That job is not open for you anymore.", es: "Ese trabajo ya no está abierto para ti.", pap: "E trabou ey no ta habri pa bo mas." },
   "dj.type_please": { en: "Please write it as a text message.", es: "Escríbelo como mensaje de texto.", pap: "Por fabor, skirbi e den un mensahe di texto." },
   "job.failed": { en: "Sorry, that didn't work ({reason}). You can also do it in the provider portal: {link}", es: "Lo siento, no funcionó ({reason}). También puedes hacerlo en el portal de proveedores: {link}" },
@@ -506,17 +501,17 @@ export const MESSAGES = {
   "account.link": {
     en: "Your Hasi account is this WhatsApp number. Open it on the website here:\n{link}\n\nThe link works once, for 15 minutes. Don't share it.",
     es: "Tu cuenta de Hasi es este número de WhatsApp. Ábrela en la web aquí:\n{link}\n\nEl enlace funciona una vez, por 15 minutos. No lo compartas.",
-    pap: "Bo cuenta di Hasi ta e number di WhatsApp aki. Habri e riba e website aki:\n{link}\n\nE link ta traha un biaha so, pa 15 minuut. No comparti e cu ningun hende.",
+    pap: "Bo cuenta di Hasi ta e number di WhatsApp aki. Habri bo cuenta aki:\n{link}\n\nE link ta traha un biaha so, pa 15 minuut. No comparti e cu ningun hende.",
   },
   "account.connected": {
     en: "✓ This WhatsApp number is now connected to your Hasi account. All your requests and messages are in one place now.",
     es: "✓ Este número de WhatsApp ya está conectado a tu cuenta de Hasi. Ahora todas tus solicitudes y mensajes están en un solo lugar.",
-    pap: "✓ E number di WhatsApp aki ta conecta awor cu bo cuenta di Hasi. Awor tur bo trabounan y mensahenan ta den un solo luga.",
+    pap: "✓ E number di WhatsApp aki ta conecta awor cu bo cuenta di Hasi. Awor tur bo trabounan y mensahenan ta hunto den un luga.",
   },
   "account.connect_bad": {
     en: "That code doesn't work or has expired. Open your account on the website and tap *Connect WhatsApp* again.",
     es: "Ese código no funciona o ya venció. Abre tu cuenta en la web y toca *Conectar WhatsApp* otra vez.",
-    pap: "E codigo ey no ta traha, of e a vence caba. Habri bo cuenta riba e website y primi atrobe e *boton di WhatsApp*.",
+    pap: "E codigo ey no ta traha, of e a vence caba. Habri bo cuenta riba e pagina di Hasi y primi atrobe e *boton di WhatsApp*.",
   },
   "account.connect_in_use": {
     en: "This WhatsApp number already belongs to another Hasi account. Write to support@hasiaruba.com and we'll help.",
@@ -528,7 +523,6 @@ export const MESSAGES = {
   "help.body": {
     en: "Tell us what needs fixing and we'll pass it to local repair people. For any other question, write to support@hasiaruba.com.",
     es: "Cuéntanos qué hay que arreglar y se lo pasamos a técnicos de Aruba. Para otra pregunta, escribe a support@hasiaruba.com.",
-    pap: "Bisa nos kico mester drecha, y nos ta pasa e pa tecniconan di Aruba. Pa otro pregunta, skirbi na support@hasiaruba.com.",
   },
   "help.in_intake": {
     en: "Sure. First finish this request: it's only a few steps. Once it's sent, the Hasi team sees it and you can write to us right here.",
