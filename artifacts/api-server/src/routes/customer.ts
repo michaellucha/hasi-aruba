@@ -23,6 +23,15 @@ function cid(req: Express.Request): string {
   return (req as AuthenticatedRequest).auth.sub;
 }
 
+// A session whose account no longer exists (a phone-only account that was merged into an email
+// account) is signed out: the site's 401 handling sends the customer to sign in again.
+router.use(async (req, res, next) => {
+  const [account] = await db.select({ id: customerAccountsTable.id }).from(customerAccountsTable)
+    .where(eq(customerAccountsTable.id, cid(req))).limit(1);
+  if (!account) { res.status(401).json({ error: "This account no longer exists. Please sign in again." }); return; }
+  next();
+});
+
 // ── Profile ───────────────────────────────────────────────────────────────────
 
 // GET /api/customer/me

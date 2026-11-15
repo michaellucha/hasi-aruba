@@ -112,7 +112,9 @@ export default function AccountDashboardPage() {
   };
   const day = (iso: string) => format(new Date(iso), 'd MMM yyyy', { locale: dateLocale });
 
-  const activeRequests = requests.filter(r => !CLOSED.includes(r.status));
+  // Requests that wait for the customer come first; the rest stay newest first.
+  const activeRequests = requests.filter(r => !CLOSED.includes(r.status))
+    .map((r, i) => ({ r, i })).sort((a, b) => Number(!!YOUR_TURN[b.r.status]) - Number(!!YOUR_TURN[a.r.status]) || a.i - b.i).map(x => x.r);
   const pastRequests = requests.filter(r => CLOSED.includes(r.status));
   const yourTurn = activeRequests.filter(r => YOUR_TURN[r.status]).length;
   const firstName = account?.name?.trim().split(/\s+/)[0];
