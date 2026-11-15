@@ -363,7 +363,7 @@ export const MESSAGES = {
   "done.btn_issue": { en: "There's a problem", es: "Hay un problema" },
   "done.ask_amount": { en: "How much did you pay in total, in AWG?", es: "Cuánto pagaste en total, en AWG?" },
   "done.ask_issue": { en: "Sorry about that. What went wrong? Type it here and the Hasi team will look into it.", es: "Lo sentimos. Qué salió mal? Escríbelo aquí y el equipo de Hasi lo revisará." },
-  "done.thanks": { en: "✅ Thank you! Job {ref} is complete. A short review helps others in Aruba choose: {link}", es: "✅ ¡Gracias! El trabajo {ref} está completo. Una reseña corta ayuda a otros en Aruba a elegir: {link}" },
+  "done.thanks": { en: "✅ Thank you! Job {ref} is complete. You'll get a link to leave a short review.", es: "✅ Gracias. El trabajo {ref} está completo. Te llega un enlace para dejar una reseña corta." },
   "done.issue_sent": { en: "Thanks for telling us. The Hasi team has the details and will contact you here.", es: "Gracias por avisarnos. El equipo de Hasi tiene los detalles y te contactará aquí." },
 
   // ── Monthly statement (providers) ───────────────────────────────────────────

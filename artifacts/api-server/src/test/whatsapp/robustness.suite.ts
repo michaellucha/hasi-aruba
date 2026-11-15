@@ -291,16 +291,24 @@ describe("WhatsApp robustness (Hasi Check break scenarios)", () => {
       expect(typedChoice("urgency", yes), yes).toBe("urg:yes");
     for (const no of ["no", "No, e siman aki", "no ta urgente", "esta semana está bien", "this week is fine", "sin prisa"])
       expect(typedChoice("urgency", no), no).toBe("urg:no");
-    for (const neither of ["danki", "kiko mester haci awor??", "la casa y el patio", ""]) expect(typedChoice("urgency", neither), neither).toBe("");
+    for (const neither of ["danki", "kiko mester haci awor??", "la casa y el patio", "",
+      // Hasi Check on 312a688: unsure, a question, "si" meaning "if", a no after a yes word.
+      "mi no sa si e ta urgente", "hoy no puedo, mejor mañana", "is it urgent? not sure", "si e no por bin awe, mañan"]) expect(typedChoice("urgency", neither), neither).toBe("");
     for (const send of ["si ta bon", "ok manda", "Sí, enviar", "dale", "yes send it", "ta bon"]) expect(typedChoice("confirm", send), send).toBe("confirm:send");
-    for (const not of ["no", "pero warda un rato", "si pero cambia e area", "cancel", "mi no sa", "si, ta bon, pero mi kier agrega cu e ta den e kamber di mi yiu tambe"])
+    for (const not of ["no", "pero warda un rato", "si pero cambia e area", "cancel", "mi no sa", "si, ta bon, pero mi kier agrega cu e ta den e kamber di mi yiu tambe",
+      "bon dia, mi tin un pregunta", "ok un momento", "bon nochi", "esta bien, una pregunta: cuanto cuesta?", "listo?", "si y tambien kier pidi otro cos"])
       expect(typedChoice("confirm", not), not).toBe("");
     expect(titleFrom({ description: "bon dia mi yu. ami ta Andres, mi tin 79 aña. e airco den mi kamber ta gotia awa" } as never)).toBe("e airco den mi kamber ta gotia awa");
     expect(titleFrom({ description: "Hola, buenas tardes. El grifo del baño gotea toda la noche" } as never)).toBe("El grifo del baño gotea toda la noche");
     expect(titleFrom({ description: "The tap is leaking" } as never)).toBe("The tap is leaking");
     expect(titleFrom({ description: "hola", categoryName: "Plumbing", areaName: "Noord" } as never)).toBe("Plumbing – Noord");
     for (const yes of ["mi kier papia cu un hende por fabor", "Quiero hablar con una persona", "can I talk to someone?", "puedo hablar con alguien"]) expect(wantsPerson(yes), yes).toBe(true);
-    for (const no of ["mi airco ta papia", "necesito una persona para pintar la casa", "The person at the door has the key", "hablamos mañana"]) expect(wantsPerson(no), no).toBe(false);
+    for (const no of ["mi airco ta papia", "necesito una persona para pintar la casa", "The person at the door has the key", "hablamos mañana",
+      "el técnico habló con alguien del edificio", "mi yu ta papia cu un persona di Setar"]) expect(wantsPerson(no), no).toBe(false);
+    expect(titleFrom({ description: "Bon dia mi yu. Ami ta Andres, mi tin 79 aña. E airco ta gotia." } as never)).toBe("E airco ta gotia");
+    const { startsWithYes } = await import("../../lib/whatsapp/bot/jobs.js");
+    for (const no of ["Bon dia, a ki ora e ta bin?", "si e ta bin awe", "bon nochi", "ok?", "si pero mañana"]) expect(startsWithYes(no), no).toBe(false);
+    for (const yes of ["si ta bon mi ta na cas", "ok", "ta bon", "Sí, perfecto", "si mi a paga e 175 florin cash"]) expect(startsWithYes(yes), yes).toBe(true);
     expect(asksWhatNow("kiko mester haci awor??")).toBe(true);
     // What the bot's own provider flow saves for "Tomorrow" is shown with its date, in the reader's language.
     const sun = new Date("2026-11-15T14:00:00-04:00");

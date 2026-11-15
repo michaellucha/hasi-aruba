@@ -9,6 +9,7 @@ import {
 import app from "../../app.js";
 import { AGREEMENT_VERSION } from "../../lib/agreement.js";
 import { providerBearer } from "../../lib/whatsapp/internalApi.js";
+import { sendAppointmentCard } from "../../lib/whatsapp/bot/jobs.js";
 import { buttonIds, configure, h, linkRequest, person, textOf, uid, waitFor } from "./harness.js";
 
 const ROSA = "2975550501";   // customer
@@ -116,10 +117,14 @@ describe("WhatsApp phase 5: booking and completion", () => {
     const appt = await waitFor(() => lastFor(ROSA, (b) => buttonIds(b).includes(`ap:ok:${jobId}`)));
     expect(textOf(appt.body)).toContain("Tom Tecnico");
     // Persona run: an older customer types the answer instead of tapping.
-    // Not a clear yes: it goes to the chat as before, and the visit stays open.
-    await rosa.say("No puedo ese dia, mejor el viernes");
+    // A greeting with a question is not a yes (Hasi Check on 312a688): the visit stays open.
+    await rosa.say("Bon dia, a ki ora e ta bin?");
     expect((await db.select().from(jobsTable).where(eq(jobsTable.id, jobId)))[0].appointmentConfirmedAt).toBeNull();
-    // A typed yes is the answer to the card.
+    // The card must be the last thing the bot sent: after other messages a "si" is not taken as the card's answer.
+    await rosa.say("si");
+    expect((await db.select().from(jobsTable).where(eq(jobsTable.id, jobId)))[0].appointmentConfirmedAt).toBeNull();
+    // With the card as the last message, a typed yes is the answer to it.
+    await sendAppointmentCard(ROSA, "en", jobId);
     await rosa.say("si ta bon mi ta na cas");
     expect(textOf(rosa.last())).toMatch(/Visit confirmed/);
     const [confirmed] = await db.select().from(jobsTable).where(eq(jobsTable.id, jobId));
@@ -175,6 +180,11 @@ describe("WhatsApp phase 5: booking and completion", () => {
 
     const done = await waitFor(() => lastFor(ROSA, (b) => buttonIds(b).includes(`cd:ok:${jobId}`)));
     expect(textOf(done.body)).toContain("AWG 250");
+    // A yes with another amount than the card's does not confirm money (Hasi Check: "si pagué 175" on 150).
+    h.sent = [];
+    await rosa.say("si pagué 175");
+    expect(buttonIds(rosa.last())).toContain(`cd:ok:${jobId}`);
+    expect((await db.select().from(jobsTable).where(eq(jobsTable.id, jobId)))[0].status).toBe("completion_pending");
     // A long "yes" story without the amount does not confirm money: the card comes again with a hint.
     h.sent = [];
     await rosa.say("yes he came and he was very friendly and the airco is cold again thank you");

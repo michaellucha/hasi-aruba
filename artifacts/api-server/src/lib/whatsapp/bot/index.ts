@@ -417,7 +417,7 @@ async function dispatch(c: Contact, m: WaInboundMessage): Promise<void> {
 
   // A typed "yes" while a visit or the "is this what you paid?" card waits is the answer to that
   // card (older customers type instead of tapping), not a chat message for the provider.
-  if (!rid && !flow && !c.providerId && (await answerOpenCard(c, text))) return;
+  if (!rid && (!flow || flow === "menu") && !c.providerId && (await answerOpenCard(c, text))) return;
 
   // Free text, photos and voice notes from people with an open job go into that job's chat.
   if (!rid && (await handleChat(c, m, text, ""))) return;

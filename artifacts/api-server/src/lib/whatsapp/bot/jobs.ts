@@ -99,39 +99,71 @@ export async function sendCompletionCard(waId: string, lang: Lang, jobId: string
 }
 
 const YES_FIRST = new Set(["si", "yes", "ok", "okay", "bon", "correcto", "correct", "dale", "claro", "perfecto", "perfect", "confirmo", "confirm"]);
-const NOT_A_YES = /\b(no|pero|but|problema|problem|mal|falta|ainda|todavia|otro|otra|another|cambia|cambiar|change|despues|later|mas laat|not)\b/;
+const NOT_A_YES = /\b(no|pero|but|problema|problem|mal|falta|ainda|todavia|otro|otra|another|cambia|cambiar|change|despues|later|mas laat|not|pregunta|question|momento|rato|wait|warda|espera)\b/;
+/** "Bon dia", "buenas", "good morning": a greeting, not a yes. */
+export const GREETING_START = /^(bon (dia|tardi|nochi|bini)|buen(o|a)s?( (dias|tardes|noches))?|good (morning|afternoon|evening)|hello|hola|hi)\b/;
+/** "Si" also means "if" in Papiamento and Spanish: "si e no por bin…", "si el viene…". */
+// ("si mi a paga…" is "yes, I paid": "mi a" is the past tense.)
+const SI_AS_IF = /^si (e|bo|nan|el|ella|ellos|usted|tu|no)\b|^si mi (?!a\b)/;
+
+/** A yes at the very start of a short message that asks nothing. */
+export function startsWithYes(text: string): boolean {
+  if (/\?/.test(text)) return false;
+  const s = text.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+  const words = s.split(" ").filter(Boolean);
+  if (!s || words.length > 16 || GREETING_START.test(s) || SI_AS_IF.test(s) || NOT_A_YES.test(s)) return false;
+  return YES_FIRST.has(words[0]) || s.startsWith("ta bon") || s.startsWith("esta bien") || s.startsWith("all good");
+}
+
+/** Amounts named in a text ("175", "AWG 150.00", "150,-"), as whole florins. */
+function amountsIn(text: string): number[] {
+  return [...text.matchAll(/\d+(?:[.,]\d{1,2})?/g)].map((m) => Math.round(Number(m[0].replace(",", "."))));
+}
+
+/** The last message the bot sent this person (what a typed answer is most likely answering). */
+async function lastSent(waId: string): Promise<string> {
+  const r = await pool.query("SELECT body FROM wa_messages WHERE wa_id = $1 AND direction = 'out' ORDER BY id DESC LIMIT 1", [waId]);
+  return String(r.rows[0]?.body ?? "");
+}
 
 /**
  * The customer typed instead of tapping while a card waits for them: "si ta bon mi ta na cas" to a
  * proposed visit, "si mi a paga e 175 florin" to "is this what you paid?". A clear yes is taken as
- * the tap on the card's first button; anything else is left alone (it goes to the chat as before).
- * Only when exactly one card waits, so the yes cannot land on the wrong job.
+ * the tap on the card's first button, but only when
+ *  - it is a yes at the start of the message, with no greeting, question or "but" in it;
+ *  - exactly one card waits, and that card is the last thing the bot sent them (a "si" answering
+ *    the provider's chat question is the provider's answer, not the card's);
+ *  - for money: no amount named, or exactly the amount on the card. Another amount, or a long
+ *    story, gets the card again with "tap a button".
+ * Anything else is left alone (it goes to the chat as before).
  */
 export async function answerOpenCard(c: Contact, text: string): Promise<boolean> {
-  const s = text.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
-  const words = s.split(" ").filter(Boolean);
-  if (!s || words.length > 16) return false;
-  const yes = YES_FIRST.has(words[0]) || s.startsWith("ta bon") || s.startsWith("esta bien") || s.startsWith("all good");
-  if (!yes || NOT_A_YES.test(s)) return false;
+  if (!startsWithYes(text)) return false;
   const owned = await ownedRequestIds(c.waId);
   if (owned.length === 0) return false;
   const r = await pool.query(
-    `SELECT id, status, final_price, proposed_appointment_at, appointment_confirmed_at, appointment_change_requested_at
-       FROM jobs WHERE request_id = ANY($1) AND status <> 'cancelled'`, [owned]);
-  type Row = { id: string; status: string; final_price: number | null; proposed_appointment_at: Date | null; appointment_confirmed_at: Date | null; appointment_change_requested_at: Date | null };
+    `SELECT j.id, j.status, j.final_price, j.proposed_appointment_at, j.appointment_confirmed_at, j.appointment_change_requested_at, r.request_number
+       FROM jobs j JOIN customer_requests r ON r.id = j.request_id WHERE j.request_id = ANY($1) AND j.status <> 'cancelled'`, [owned]);
+  type Row = { id: string; status: string; final_price: number | null; proposed_appointment_at: Date | null; appointment_confirmed_at: Date | null; appointment_change_requested_at: Date | null; request_number: string };
   const rows = r.rows as Row[];
   const paid = rows.filter((j) => j.status === "completion_pending");
   const visits = rows.filter((j) => j.status !== "completion_pending" && j.proposed_appointment_at && !j.appointment_confirmed_at && !j.appointment_change_requested_at);
   if (paid.length + visits.length !== 1) return false;
+  const job = paid[0] ?? visits[0];
+  // The card must be the last thing they got: its reference and its first button are in it.
+  const last = await lastSent(c.waId);
+  const okTitle = paid.length ? t(c.language, "done.btn_amount") : t(c.language, "appt.btn_ok");
+  if (!last.includes(job.request_number) || !last.includes(`[${okTitle}]`)) return false;
   if (paid.length === 1) {
-    // Money: a short yes, or a yes that names the amount on the card. A longer story gets the card again.
-    const amount = String(Math.round(Number(paid[0].final_price ?? 0)));
-    if (words.length <= 5 || (amount !== "0" && words.includes(amount))) return handleJobs(c, "", `cd:ok:${paid[0].id}`);
+    const amount = Math.round(Number(job.final_price ?? 0));
+    const named = amountsIn(text);
+    const words = text.trim().split(/\s+/).length;
+    if ((named.length === 0 && words <= 5) || (named.length > 0 && named.every((n) => n === amount))) return handleJobs(c, "", `cd:ok:${job.id}`);
     await sendText(c.waId, t(c.language, "card.tap_hint"));
-    await sendCompletionCard(c.waId, c.language, paid[0].id);
+    await sendCompletionCard(c.waId, c.language, job.id);
     return true;
   }
-  return handleJobs(c, "", `ap:ok:${visits[0].id}`);
+  return handleJobs(c, "", `ap:ok:${job.id}`);
 }
 
 // ── Taps and steps ─────────────────────────────────────────────────────────────

@@ -8,6 +8,7 @@
  * comes from the WhatsApp profile, an inspection visit is allowed, AC jobs start at 1 unit, and no
  * email is asked: updates come on WhatsApp. Submitted through POST /api/requests like the website.
  */
+import { GREETING_START } from "./jobs";
 import { db, pool, serviceCategoriesTable, arubaAreasTable, platformSettingsTable } from "@workspace/db";
 import { and, asc, eq } from "drizzle-orm";
 import { logger } from "../../logger";
@@ -101,15 +102,20 @@ async function areaByName(text: string): Promise<string | null> {
   // A place name inside a sentence ("santa cruz, pariba di e misa"): the longest name that is in it.
   // Names of several places in one row ("Eagle Beach / Manchebo") count by each part.
   let best: { id: string; len: number } | null = null;
+  const found = new Set<string>();
   for (const r of rows) {
     for (const n of [r.name, r.nameEs]) {
       for (const part of (n ?? "").split("/")) {
         const p = plain(part);
-        if (p.length >= 5 && ` ${typed} `.includes(` ${p} `) && (!best || p.length > best.len)) best = { id: r.id, len: p.length };
+        if (p.length >= 5 && ` ${typed} `.includes(` ${p} `)) {
+          found.add(r.id);
+          if (!best || p.length > best.len) best = { id: r.id, len: p.length };
+        }
       }
     }
   }
-  return best?.id ?? null;
+  // Two places in one sentence ("el trabajo es en Noord, yo vivo en Oranjestad"): ask.
+  return found.size === 1 ? best?.id ?? null : null;
 }
 
 async function sendPagedList(waId: string, lang: Lang, body: string, all: ListRow[], page: number, morePrefix: string) {
@@ -250,7 +256,8 @@ async function afterProblem(c: Contact, d: IntakeData) {
 }
 
 const GREETING_RE = /^(?:(?:bon dia|bon tardi|bon nochi|hola|buenos d[ií]as|buen d[ií]a|buenas tardes|buenas noches|buenas|hello|hi|hey|good morning|good afternoon|good evening|saludos|danki|gracias|thanks|por fabor|por favor|please|con ta|kon ta)\b[\s,!.]*(?:mi yu|mi amigo|mi amiga|amigo|amiga|se[ñn]ora?|shon|dushi|hasi|mi hermano)?[\s,!.]*)+/i;
-const INTRO_RE = /^(?:ami ta|mi ta|mi nomber ta|me llamo|soy|mi nombre es|my name is|i am|i'm|this is)\s+\p{Lu}/u;
+// "Ami ta Andres", "me llamo Rosa": an introduction (any case for the first words; a capital name).
+const INTRO_RE = /^(?:[Aa]mi ta|[Mm]i ta|[Mm]i nomber ta|[Mm]e llamo|[Ss]oy|[Mm]i nombre es|[Mm]y name is|I am|I'm|[Tt]his is)\s+\p{Lu}/u;
 
 /** The job title providers see: the first sentence that says something about the problem (not "Bon dia mi yu"). */
 export function titleFrom(d: IntakeData): string {
@@ -344,13 +351,27 @@ export function typedChoice(step: string, text: string): string {
   const words = s.split(" ").filter(Boolean);
   if (!s || words.length > 14) return "";
   const has = (...w: string[]) => w.some((x) => (x.includes(" ") ? ` ${s} `.includes(` ${x} `) : words.includes(x)));
+  const asks = /\?/.test(text);
   if (step === "urgency") {
+    // Unsure, a question, or "si" meaning "if" ("si e no por bin awe"): ask again with the hint.
+    if (asks || has("no sa", "no se", "not sure", "unsure", "no ta sigur", "no estoy seguro", "no estoy segura", "depende", "depends")) return "";
+    const yesWords = words.filter((w, i) => !(w === "si" && /^(e|bo|nan|mi|el|ella|ellos|usted|tu|no)$/.test(words[i + 1] ?? "")));
+    const yesText = yesWords.join(" ");
+    // "hoy no puedo, mejor mañana": a "no" after a yes word makes it unclear.
+    if (words[0] !== "no" && words.slice(1).includes("no")) return "";
     if (words[0] === "no" || has("no urgente", "not urgent", "no ta urgente", "siman", "semana", "week", "no hurry", "sin prisa", "sin purei")) return "urg:no";
-    if (s === "y" || has("si", "yes", "urgent", "urgente", "hoy", "awe", "today", "awor mes", "awor aki", "ahora mismo", "right now", "mesora", "rapido", "pronto", "asap", "emergencia", "emergency")) return "urg:yes";
+    const hasYes = (...w: string[]) => w.some((x) => (x.includes(" ") ? ` ${yesText} `.includes(` ${x} `) : yesWords.includes(x)));
+    if (s === "y" || hasYes("si", "yes", "urgent", "urgente", "hoy", "awe", "today", "awor mes", "awor aki", "ahora mismo", "right now", "mesora", "rapido", "pronto", "asap", "emergencia", "emergency")) return "urg:yes";
   }
   if (step === "confirm") {
-    if (words.length > 8 || words[0] === "no" || has("cambia", "cambiar", "change", "pero", "but", "cancel", "cancela", "cancelar", "warda", "espera", "wait")) return "";
-    if (has("send", "yes", "ok", "okay", "si", "enviar", "envia", "envialo", "manda", "mande", "mand e", "confirm", "confirmar", "confirmo", "bon", "correcto", "correct", "dale", "listo", "ta bon", "esta bien")) return "confirm:send";
+    // Only a yes at the start of the answer sends: not a greeting ("bon nochi"), not a question
+    // ("listo?"), not "ok un momento" / "esta bien, una pregunta" / "si y tambien … otro".
+    if (asks || words.length > 8 || words[0] === "no" || GREETING_START.test(s)
+      || has("cambia", "cambiar", "change", "pero", "but", "cancel", "cancela", "cancelar", "warda", "espera", "wait",
+        "pregunta", "question", "momento", "moment", "rato", "otro", "otra", "another", "tambien", "also")) return "";
+    const first = words[0], two = words.slice(0, 2).join(" ");
+    if (["send", "yes", "ok", "okay", "si", "enviar", "envia", "envialo", "manda", "mande", "confirm", "confirmar", "confirmo", "bon", "correcto", "correct", "dale", "listo"].includes(first)
+      || ["mand e", "ta bon", "esta bien"].includes(two)) return "confirm:send";
   }
   return "";
 }
