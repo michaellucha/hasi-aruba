@@ -1058,7 +1058,16 @@ function OnCallResponseForm({ onSubmit, loading }: { onSubmit: (data: Record<str
 
 // ─── Main page ────────────────────────────────────────────────────────────────
 
+/**
+ * One instance per invite: everything typed or chosen (the price draft, the chosen answer,
+ * "submitted") belongs to that job and must never follow the provider to another one.
+ */
 export default function ProviderInviteDetailPage() {
+  const { token } = useParams<{ token: string }>();
+  return <InviteDetail key={token} />;
+}
+
+function InviteDetail() {
   const { token } = useParams<{ token: string }>();
   const { token: authToken } = useAuth();
   const { t, lang } = useI18n();

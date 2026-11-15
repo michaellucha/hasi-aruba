@@ -126,12 +126,23 @@ export function QuickQuote({ title, onSubmit, loading, submitLabel, onMore, init
   const { t, lang } = useI18n();
   const { token } = useAuth();
   const uid = useId();
+  // "Today" and "Tomorrow" are saved with their date (Aruba time), so the answer still reads right later.
+  const dayWithDate = (label: string, offset: number) => {
+    const d = new Date(Date.now() + offset * 86400e3);
+    return `${label}, ${d.toLocaleDateString(lang === 'es' ? 'es' : 'en-GB', { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'America/Aruba' })}`;
+  };
+  const days = [
+    { label: t('pw.q.today'), value: dayWithDate(t('pw.q.today'), 0) },
+    { label: t('pw.q.tomorrow'), value: dayWithDate(t('pw.q.tomorrow'), 1) },
+    { label: t('pw.q.week'), value: t('pw.q.week') },
+  ];
   const [labour, setLabour] = useState(initial?.labour ?? '');
   const [materials, setMaterials] = useState(initial?.materials ?? '');
   const [showMaterials, setShowMaterials] = useState(!!initial?.materials);
   const [when, setWhen] = useState(initial?.when ?? '');
-  // A restored value that is not one of the quick choices belongs to "Another day".
-  const [otherDay, setOtherDay] = useState(() => !!initial?.when && !/^(Today|Tomorrow|Hoy|Mañana|This week|Esta semana)/.test(initial.when));
+  // A restored value that is not exactly one of the quick choices belongs to "Another day"
+  // (free text such as "Tomorrow after 3pm", or "Tomorrow, …" restored on a later day).
+  const [otherDay, setOtherDay] = useState(() => !!initial?.when && !days.some(d => d.value === initial.when));
   const [note, setNote] = useState(initial?.note ?? '');
   const [showNote, setShowNote] = useState(!!initial?.note);
   const [tried, setTried] = useState(false);
@@ -154,16 +165,6 @@ export function QuickQuote({ title, onSubmit, loading, submitLabel, onMore, init
     return () => { clearTimeout(timer); controller.abort(); };
   }, [total, token]);
 
-  // "Today" and "Tomorrow" are saved with their date (Aruba time), so the answer still reads right later.
-  const dayWithDate = (label: string, offset: number) => {
-    const d = new Date(Date.now() + offset * 86400e3);
-    return `${label}, ${d.toLocaleDateString(lang === 'es' ? 'es' : 'en-GB', { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'America/Aruba' })}`;
-  };
-  const days = [
-    { label: t('pw.q.today'), value: dayWithDate(t('pw.q.today'), 0) },
-    { label: t('pw.q.tomorrow'), value: dayWithDate(t('pw.q.tomorrow'), 1) },
-    { label: t('pw.q.week'), value: t('pw.q.week') },
-  ];
   const draft = (): QuickQuoteDraft => ({ labour, materials: showMaterials ? materials : '', when, note: showNote ? note : '' });
   const formRef = useRef<HTMLFormElement>(null);
   const onDraftRef = useRef(onDraft);
