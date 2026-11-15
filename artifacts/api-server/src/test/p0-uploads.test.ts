@@ -18,7 +18,7 @@ import { tokenFresh, tokenUsableBy } from "../lib/uploadTokens.js";
 const tag = Math.random().toString(36).slice(2, 10);
 const P1 = `p0u-prov1-${tag}`, P2 = `p0u-prov2-${tag}`, P3 = `p0u-prov3-${tag}`;
 const ORG_A = `p0u-orgA-${tag}`, ORG_B = `p0u-orgB-${tag}`;
-const JOB_A = `p0u-jobA-${tag}`, JOB_B = `p0u-jobB-${tag}`, JOB_C = `p0u-jobC-${tag}`;
+const JOB_A = `p0u-jobA-${tag}`, JOB_B = `p0u-jobB-${tag}`, JOB_C = `p0u-jobC-${tag}`, JOB_D = `p0u-jobD-${tag}`;
 const tokenIds: string[] = [];
 const providerToken = (id: string) => signToken({ sub: id, role: "provider", email: `${id}@test.invalid`, providerId: id }, 300);
 const adminToken = () => signToken({ sub: `p0u-admin-${tag}`, role: "admin", email: `p0u-admin-${tag}@test.invalid` }, 300);
@@ -58,7 +58,7 @@ describe("Package 0: upload ownership and access", () => {
   });
 
   afterAll(async () => {
-    const jobs = [JOB_A, JOB_B, JOB_C];
+    const jobs = [JOB_A, JOB_B, JOB_C, JOB_D];
     await db.delete(jobPropertyAccessGrantsTable).where(inArray(jobPropertyAccessGrantsTable.jobId, jobs)).catch(() => {});
     await pool.query("DELETE FROM job_conversations WHERE direct_assignment_id = ANY($1)", [jobs]).catch(() => {});
     await db.delete(luchaPropertiesTable).where(eq(luchaPropertiesTable.id, `p0u-prop-${tag}`)).catch(() => {});
@@ -114,6 +114,28 @@ describe("Package 0: upload ownership and access", () => {
     const get = (p: string) => request(app).get(`/api/storage${file}`).set("authorization", `Bearer ${providerToken(p)}`);
     expect((await get(P2)).status).not.toBe(403); // the file itself is not in test storage; access was allowed
     expect((await get(P1)).status).toBe(403);
+  });
+
+  it("a provider who declines loses the property access shared while the job was offered", async () => {
+    const prop = `p0u-propd-${tag}`, conv = `p0u-convd-${tag}`, msg = `p0u-msgd-${tag}`, grant = `p0u-grantd-${tag}`;
+    await db.insert(directAssignmentsTable).values({
+      id: JOB_D, assignmentNumber: `HD-${JOB_D}`, clientOrgId: ORG_A, assignmentType: "direct", status: "invited", assignedProviderId: P1,
+      propertyName: "Villa Test", title: "Fix the tap", description: "Kitchen tap drips", labourPrice: 100, createdBy: "p0u@test.invalid",
+    });
+    await db.insert(directAssignmentInvitesTable).values({ id: `inv-${JOB_D}`, assignmentId: JOB_D, providerId: P1, status: "invited" });
+    await db.insert(luchaPropertiesTable).values({ id: prop, name: "Villa Test", address: "Test 2", createdBy: "p0u@test.invalid" });
+    await db.insert(jobConversationsTable).values({ id: conv, jobType: "direct", directAssignmentId: JOB_D, conversationSide: "provider", conversationStatus: "active" });
+    await db.insert(jobMessagesTable).values({ id: msg, conversationId: conv, senderType: "admin", messageType: "property_access", body: "{}" });
+    await db.insert(jobPropertyAccessGrantsTable).values({
+      id: grant, conversationId: conv, messageId: msg, jobId: JOB_D, propertyId: prop, sharedByAdminId: "p0u@test.invalid",
+      assignedProviderId: P1, expiresAt: new Date(Date.now() + 86400e3),
+    });
+    const res = await request(app).post(`/api/provider/direct/assignments/${JOB_D}/decline`)
+      .set("authorization", `Bearer ${providerToken(P1)}`).send({ reason: "busy" });
+    expect(res.status).toBe(200);
+    const [g] = await db.select().from(jobPropertyAccessGrantsTable).where(eq(jobPropertyAccessGrantsTable.id, grant));
+    expect(g.revokedAt).not.toBeNull();
+    await db.delete(luchaPropertiesTable).where(eq(luchaPropertiesTable.id, prop)).catch(() => {});
   });
 
   it("cancelling a job revokes its property access grants", async () => {

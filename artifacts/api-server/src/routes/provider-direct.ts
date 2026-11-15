@@ -10,6 +10,7 @@ import { eq, desc, and, isNull, inArray, sql, or, ne, gte, lt, lte, notInArray, 
 import { requireAuth, type AuthenticatedRequest } from "../lib/auth";
 import { generateId } from "../lib/tokens";
 import { tokenFresh, tokenUsableBy } from "../lib/uploadTokens";
+import { revokeJobAccessGrants } from "../lib/propertyAccess";
 import { notify, notifyAdmin, notifyOrgAssignmentParticipants } from "../lib/notify";
 import { openJobConversation, postSystemMessage, publishJobEvent } from "../lib/chatService";
 import { logger } from "../lib/logger";
@@ -1284,6 +1285,9 @@ router.post("/assignments/:id/decline", async (req, res) => {
     }
     throw e;
   }
+
+  // A provider who declines no longer gets the property's codes (a card may have been shared while invited).
+  await revokeJobAccessGrants(assignmentId, "provider declined", pid);
 
   notifyAdmin({
     eventKey: `direct:${assignmentId}:declined:${pid}`,
@@ -4208,8 +4212,10 @@ router.post("/receipts/upload-url", async (req, res) => {
   const objectPath = objectStorageService.normalizeObjectEntityPath(uploadURL);
   const tokenId = generateId();
   const expiresAt = new Date(Date.now() + 2 * 60 * 60 * 1000);
+  // Recorded as this provider's upload, so only they can have it read (receipts/parse) or attach it.
   await db.insert(mediaUploadTokensTable).values({
     id: tokenId, objectPath, contentType: mimeBase, sizeBytes: size, expiresAt,
+    issuerType: "provider", issuerId: providerId(req as unknown as AuthenticatedRequest) || null, purpose: "provider_direct_receipt",
   });
   res.json({ uploadURL, objectPath, uploadTokenId: tokenId });
 });

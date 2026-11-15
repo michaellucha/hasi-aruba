@@ -9,12 +9,22 @@ import { db, jobPropertyAccessGrantsTable } from "@workspace/db";
 import { fanOutSse } from "./chatService";
 import { logger } from "./logger";
 
-/** Revoke every active grant on the job. Never throws; returns how many were revoked. */
-export async function revokeJobAccessGrants(assignmentId: string, why: string): Promise<number> {
+/** Job statuses in which the provider no longer needs the property's codes. */
+export const ACCESS_ENDED_STATUSES = ["declined", "cancelled", "admin_approved", "ready_for_invoice", "invoiced"];
+
+/**
+ * Revoke the job's active grants (only those shared with `providerId` when given). Never throws;
+ * returns how many were revoked.
+ */
+export async function revokeJobAccessGrants(assignmentId: string, why: string, providerId?: string): Promise<number> {
   try {
     const revoked = await db.update(jobPropertyAccessGrantsTable)
       .set({ revokedAt: new Date() })
-      .where(and(eq(jobPropertyAccessGrantsTable.jobId, assignmentId), isNull(jobPropertyAccessGrantsTable.revokedAt)))
+      .where(and(
+        eq(jobPropertyAccessGrantsTable.jobId, assignmentId),
+        isNull(jobPropertyAccessGrantsTable.revokedAt),
+        providerId ? eq(jobPropertyAccessGrantsTable.assignedProviderId, providerId) : undefined,
+      ))
       .returning({ id: jobPropertyAccessGrantsTable.id, conversationId: jobPropertyAccessGrantsTable.conversationId });
     // Open chat sessions clear the codes at once.
     for (const g of revoked) fanOutSse(g.conversationId, "property_access_revoked", { grantId: g.id });
