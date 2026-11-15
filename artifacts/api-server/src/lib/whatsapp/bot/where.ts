@@ -56,13 +56,17 @@ const ANYONE_RE = /^(hello|hi|hey|hola|halo|alo|buenas)\s*\?+$/i;
 
 const PERSON_RE = /\b(papia|combersa|habla|hablar|hablo|talk|speak|chat|chatear|praat)\b.{0,30}\b(hende|persona|alguien|someone|somebody|person|human|humano|agente|agent|operador|operator|ekipo|equipo|team)\b/;
 
+const TEAM_RE = /\b(human|humano|agente|agent|operador|operator|ekipo|equipo|team|bo ekipo|tu equipo|your team)\b/;
 const WISH_RE = /\b(kier|ker|kiero|quiero|quisiera|kisas|want|wanna|would like|can i|could i|may i|puedo|podria|por fabor|por favor|please|pls|necesito|need|mester|deseo|kon mi por|unda mi por)\b/;
 
 /** "Mi kier papia cu un hende", "quiero hablar con una persona", "can I talk to someone": asking for a person. */
 export function wantsPerson(text: string): boolean {
   const s = strip(text).replace(/[^\p{L}\p{N} ]+/gu, " ").replace(/\s+/g, " ").trim();
   // A wish ("mi kier", "quiero", "can I", "por favor"), not a story ("el técnico habló con alguien").
-  return !!s && s.split(" ").length <= 15 && PERSON_RE.test(s) && WISH_RE.test(s);
+  if (!s || s.split(" ").length > 15 || !PERSON_RE.test(s)) return false;
+  // A wish ("mi kier", "quiero", "can I"), or a short request for Hasi's people ("talk to a human",
+  // "hablar con un agente", "papia cu bo ekipo"): those words are not used in a story about the job.
+  return WISH_RE.test(s) || (s.split(" ").length <= 6 && TEAM_RE.test(s));
 }
 
 /** A short question about waiting, who helps, or what happened to their request (not ordinary chat, not a repair). */

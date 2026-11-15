@@ -302,7 +302,9 @@ describe("WhatsApp robustness (Hasi Check break scenarios)", () => {
     expect(titleFrom({ description: "Hola, buenas tardes. El grifo del baño gotea toda la noche" } as never)).toBe("El grifo del baño gotea toda la noche");
     expect(titleFrom({ description: "The tap is leaking" } as never)).toBe("The tap is leaking");
     expect(titleFrom({ description: "hola", categoryName: "Plumbing", areaName: "Noord" } as never)).toBe("Plumbing – Noord");
-    for (const yes of ["mi kier papia cu un hende por fabor", "Quiero hablar con una persona", "can I talk to someone?", "puedo hablar con alguien"]) expect(wantsPerson(yes), yes).toBe(true);
+    for (const yes of ["mi kier papia cu un hende por fabor", "Quiero hablar con una persona", "can I talk to someone?", "puedo hablar con alguien",
+      // Hasi Check on bcc172a: short requests for Hasi's people, without a wish word.
+      "talk to a human", "hablar con un agente", "papia cu bo ekipo"]) expect(wantsPerson(yes), yes).toBe(true);
     for (const no of ["mi airco ta papia", "necesito una persona para pintar la casa", "The person at the door has the key", "hablamos mañana",
       "el técnico habló con alguien del edificio", "mi yu ta papia cu un persona di Setar"]) expect(wantsPerson(no), no).toBe(false);
     expect(titleFrom({ description: "Bon dia mi yu. Ami ta Andres, mi tin 79 aña. E airco ta gotia." } as never)).toBe("E airco ta gotia");

@@ -308,7 +308,7 @@ export const MESSAGES_PAP: Record<string, string> = {
   "done.btn_issue": "Tin un problema",
   "done.ask_amount": "Cuanto bo a paga na total, na AWG?",
   "done.ask_issue": "Sorry pa esey. Kico a bay robes? Skirbi nos aki y e ekipo di Hasi ta bay mira.",
-  "done.thanks": "✅ Danki! Trabou {ref} ta cla. Bo ta haya un link pa laga un opinion cortico.",
+  "done.thanks": "✅ Danki! Trabou {ref} ta cla.",
   "done.issue_sent": "Danki pa bisa nos. E ekipo di Hasi tin e detayenan y lo contacta bo aki.",
   "done.already": "Trabou {ref} ta confirma caba. Danki!",
 
