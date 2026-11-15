@@ -541,6 +541,15 @@ async function runSchemaMigrations(): Promise<void> {
     CREATE UNIQUE INDEX IF NOT EXISTS customer_accounts_google_id_unique
     ON customer_accounts(google_id) WHERE google_id IS NOT NULL
   `);
+  // Accounts by WhatsApp number: most customers only use WhatsApp, so an account can exist
+  // without an email and carry a number that was proven by a message from it. Additive only.
+  await db.execute(sql`ALTER TABLE customer_accounts ALTER COLUMN email DROP NOT NULL`);
+  await db.execute(sql`ALTER TABLE customer_accounts ADD COLUMN IF NOT EXISTS whatsapp_id text`);
+  await db.execute(sql`ALTER TABLE customer_accounts ADD COLUMN IF NOT EXISTS whatsapp_verified_at timestamptz`);
+  await db.execute(sql`
+    CREATE UNIQUE INDEX IF NOT EXISTS customer_accounts_whatsapp_id_unique
+    ON customer_accounts(whatsapp_id) WHERE whatsapp_id IS NOT NULL
+  `);
   await db.execute(sql`
     CREATE TABLE IF NOT EXISTS customer_properties (
       id text PRIMARY KEY,
