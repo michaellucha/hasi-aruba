@@ -47,8 +47,10 @@ export async function verifyProviderWhatsapp(code: string, rawWaId: string): Pro
   if (!p) return { result: "bad_code" };
   if (waDigits(p.whatsapp) !== waId) return { result: "number_mismatch", providerId };
   if (p.whatsapp_verified_number === waId) return { result: "already", providerId };
+  // Only a provider who still has this number on their profile holds it.
   const other = await pool.query(
-    "SELECT 1 FROM provider_profiles WHERE whatsapp_verified_number = $1 AND id <> $2 LIMIT 1", [waId, providerId]);
+    `SELECT 1 FROM provider_profiles WHERE whatsapp_verified_number = $1 AND id <> $2
+       AND regexp_replace(coalesce(whatsapp, ''), '\\D', '', 'g') IN ($1, substr($1, 4)) LIMIT 1`, [waId, providerId]);
   if ((other.rowCount ?? 0) > 0) return { result: "number_in_use", providerId };
   await pool.query(
     "UPDATE provider_profiles SET whatsapp_verified_number = $2, whatsapp_verified_at = now(), updated_at = now() WHERE id = $1",

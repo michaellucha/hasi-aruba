@@ -38,6 +38,10 @@ async function languageFromWords(c: Contact, s: string): Promise<void> {
   await saveState(c.waId, c.state);
 }
 
+export function isVerifyMessage(text: string): boolean {
+  return VERIFY_RE.test(strip(text));
+}
+
 export function asksForAccount(text: string): boolean {
   return ACCOUNT_RE.test(strip(text));
 }

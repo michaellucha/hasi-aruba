@@ -271,6 +271,9 @@ router.patch("/me/profile", async (req, res) => {
     // The WhatsApp number decides who acts as this provider on WhatsApp: log every change (last
     // digits only). A changed number is no longer the verified one until it is verified again.
     if (updates.whatsapp !== undefined && waDigits(updates.whatsapp as string) !== waDigits(beforeUpdate.whatsapp)) {
+      // The old number is no longer theirs to hold: free it, so its next owner can verify it.
+      await db.update(providerProfilesTable).set({ whatsappVerifiedNumber: null, whatsappVerifiedAt: null })
+        .where(eq(providerProfilesTable.id, pid));
       const tail = (n: string | null | undefined) => (waDigits(n) ? `…${waDigits(n).slice(-4)}` : "none");
       logAudit({
         actor: pid, actorRole: "provider", action: "update_provider_whatsapp", entityType: "provider", entityId: pid,

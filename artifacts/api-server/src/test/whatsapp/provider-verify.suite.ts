@@ -65,6 +65,27 @@ describe("WhatsApp: provider number verification", () => {
     expect(textOf(own.last())).toBe(t("en", "prov.verify_bad"));
   });
 
+  it("with verification required, an unverified linked number gets no alerts, statements or chat", async () => {
+    const { providerLinkSql } = await import("../../lib/whatsapp/providerLink.js");
+    // A contact linked to the provider before the switch, never verified.
+    await pool.query("UPDATE provider_profiles SET whatsapp_verified_number = NULL WHERE id = $1", [PID]);
+    await pool.query("INSERT INTO wa_contacts (wa_id, provider_id, provider_alerts_opt_in) VALUES ($1, $2, now()) ON CONFLICT (wa_id) DO UPDATE SET provider_id = $2, provider_alerts_opt_in = now()", [OWN, PID]);
+    const reachable = async () => (await pool.query(`SELECT wa_id FROM wa_contacts WHERE provider_id = $1 AND ${providerLinkSql()}`, [PID])).rows.length;
+    expect(await reachable()).toBe(1); // switch off: as before
+    process.env["PROVIDER_WHATSAPP_VERIFICATION_REQUIRED"] = "true";
+    expect(await reachable()).toBe(0);
+    await pool.query("UPDATE provider_profiles SET whatsapp_verified_number = $2 WHERE id = $1", [PID, OWN]);
+    expect(await reachable()).toBe(1);
+  });
+
+  it("'Hasi: verify CODE' works in the middle of a job step too", async () => {
+    await pool.query("UPDATE provider_profiles SET whatsapp_verified_number = NULL WHERE id = $1", [PID]);
+    await pool.query("UPDATE wa_contacts SET state = $2::jsonb WHERE wa_id = $1", [OWN, JSON.stringify({ flow: "help_msg", step: "write" })]);
+    const code = await newCode();
+    await own.say(`Hasi: verify ${code}`);
+    expect(textOf(own.last())).toBe(t("en", "prov.verify_ok"));
+  });
+
   it("with verification required, only the verified number acts as the provider", async () => {
     process.env["PROVIDER_WHATSAPP_VERIFICATION_REQUIRED"] = "true";
     expect(await findProviderByWaId(OWN)).toBe(PID);
@@ -75,6 +96,9 @@ describe("WhatsApp: provider number verification", () => {
     expect((await request(app).get("/api/provider/me/profile").set(auth)).body.whatsappVerified).toBe(false);
     const log = await pool.query("SELECT description FROM audit_logs WHERE entity_id = $1 AND action = 'update_provider_whatsapp'", [PID]);
     expect(log.rows[0]?.description).toContain("…0971");
+    // The old number is freed: its next owner could verify it.
+    const p = (await pool.query("SELECT whatsapp_verified_number FROM provider_profiles WHERE id = $1", [PID])).rows[0];
+    expect(p.whatsapp_verified_number).toBeNull();
     // Without the switch, behaviour is as before: the profile's number acts as the provider.
     delete process.env["PROVIDER_WHATSAPP_VERIFICATION_REQUIRED"];
     expect(await findProviderByWaId(OTHER)).toBe(PID);

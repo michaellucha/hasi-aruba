@@ -21,7 +21,7 @@ import { asLang, guessLang, pick, t, type Lang } from "./messages";
 import { STATUS_LABELS_PAP } from "./messages.pap";
 import { answerWhatNow, asksWhatNow, wantsPerson } from "./where";
 import { langParam } from "./util";
-import { ensureAccount, handleAccount, sendAccountLink } from "./account";
+import { ensureAccount, handleAccount, isVerifyMessage, sendAccountLink } from "./account";
 import { handleDirect } from "./direct";
 
 const STATUS_LABELS: Record<string, { en: string; es: string; pap?: string }> = {
@@ -261,6 +261,9 @@ async function dispatch(c: Contact, m: WaInboundMessage): Promise<void> {
   // "Hasi: link HA-1234 ABCD1234" from the status page: this number may now follow that request.
   const link = /\blink\s+([A-Z]{1,4}-\d+)\s+([A-F0-9]{8})\b/i.exec(text);
   if (link) return linkRequest(c, link[1].toUpperCase(), link[2].toUpperCase());
+
+  // "Hasi: verify CODE" (a provider proving this number) works in any step, like the link above.
+  if (!rid && isVerifyMessage(text) && (await handleAccount(c, text))) return;
 
   // "account" / "mi cuenta": the one-time link to their account; "connect CODE": connect this
   // number to their email account. Not while a job step waits for an answer.
