@@ -38,13 +38,17 @@ function rowToContact(r: Record<string, unknown>): Contact {
 /** Find a provider whose profile WhatsApp number is this number (digits compared, 297 added to local numbers). */
 export async function findProviderByWaId(waId: string): Promise<string | null> {
   const local = waId.startsWith("297") ? waId.slice(3) : waId;
+  // With verification required (PROVIDER_WHATSAPP_VERIFICATION_REQUIRED), only a number the
+  // provider proved by sending a code from it acts as that provider (lib/providerWhatsapp.ts).
+  const verifiedOnly = process.env["PROVIDER_WHATSAPP_VERIFICATION_REQUIRED"] === "true";
   const r = await pool.query(
     `SELECT id FROM provider_profiles
      WHERE whatsapp IS NOT NULL
        AND regexp_replace(whatsapp, '\\D', '', 'g') IN ($1, $2)
-     ORDER BY (status = 'active') DESC, updated_at DESC
+       AND ($3::boolean = false OR whatsapp_verified_number = $1)
+     ORDER BY (whatsapp_verified_number = $1) DESC NULLS LAST, (status = 'active') DESC, updated_at DESC
      LIMIT 1`,
-    [waId, local],
+    [waId, local, verifiedOnly],
   );
   return (r.rows[0]?.id as string | undefined) ?? null;
 }
@@ -92,9 +96,11 @@ export async function setLanguage(waId: string, lang: Lang): Promise<void> {
 
 export async function providerStillLinked(providerId: string, waId: string): Promise<boolean> {
   const local = waId.startsWith("297") ? waId.slice(3) : waId;
+  const verifiedOnly = process.env["PROVIDER_WHATSAPP_VERIFICATION_REQUIRED"] === "true";
   const r = await pool.query(
-    "SELECT 1 FROM provider_profiles WHERE id = $1 AND regexp_replace(coalesce(whatsapp, ''), '\\D', '', 'g') IN ($2, $3)",
-    [providerId, waId, local]);
+    `SELECT 1 FROM provider_profiles WHERE id = $1 AND regexp_replace(coalesce(whatsapp, ''), '\\D', '', 'g') IN ($2, $3)
+       AND ($4::boolean = false OR whatsapp_verified_number = $2)`,
+    [providerId, waId, local, verifiedOnly]);
   return (r.rowCount ?? 0) > 0;
 }
 

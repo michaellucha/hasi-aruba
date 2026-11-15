@@ -64,7 +64,7 @@ export async function attachOwnedRequests(accountId: string, waId: string): Prom
   return r.rowCount ?? 0;
 }
 
-async function createToken(entityType: string, entityId: string, raw: string, minutes: number): Promise<void> {
+export async function createToken(entityType: string, entityId: string, raw: string, minutes: number): Promise<void> {
   // Only the newest link or code of a kind works for an account.
   await pool.query("UPDATE secure_tokens SET used_at = now() WHERE entity_type = $1 AND entity_id = $2 AND used_at IS NULL", [entityType, entityId]);
   await db.insert(secureTokensTable).values({
@@ -73,7 +73,7 @@ async function createToken(entityType: string, entityId: string, raw: string, mi
 }
 
 /** Use a token once; returns the account id it was made for, or null (wrong, used or expired). */
-async function consumeToken(entityType: string, raw: string): Promise<string | null> {
+export async function consumeToken(entityType: string, raw: string): Promise<string | null> {
   if (!raw || raw.length > 200) return null;
   const r = await pool.query(
     `UPDATE secure_tokens SET used_at = now()
@@ -98,10 +98,15 @@ export async function consumeLoginToken(raw: string): Promise<PhoneAccount | nul
 
 const CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"; // no 0/O or 1/I
 
+/** A 10-character code that is easy to read and type (no 0/O, 1/I). */
+export function readableCode(): string {
+  const bytes = crypto.randomBytes(10);
+  return Array.from(bytes, (b) => CODE_ALPHABET[b % CODE_ALPHABET.length]).join("");
+}
+
 /** A code a signed-in customer sends from their WhatsApp to connect that number to their account. */
 export async function createConnectCode(accountId: string): Promise<string> {
-  const bytes = crypto.randomBytes(10);
-  const code = Array.from(bytes, (b) => CODE_ALPHABET[b % CODE_ALPHABET.length]).join("");
+  const code = readableCode();
   await createToken(CONNECT, accountId, code, CONNECT_MINUTES);
   return code;
 }

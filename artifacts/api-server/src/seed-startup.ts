@@ -1806,6 +1806,10 @@ export async function runSeed(): Promise<void> {
       AND (COALESCE(NULLIF(TRIM(legal_name), ''), display_name, '') <> '')
   `);
 
+  // Provider WhatsApp verification: the number a provider proved by sending a code from it.
+  await db.execute(sql`ALTER TABLE provider_profiles ADD COLUMN IF NOT EXISTS whatsapp_verified_number text`);
+  await db.execute(sql`ALTER TABLE provider_profiles ADD COLUMN IF NOT EXISTS whatsapp_verified_at timestamptz`);
+
   // Migration: provider identity snapshot columns on direct_invoices
   // Captured at finalization time so PDFs and records are stable even if the provider renames.
   await db.execute(sql`ALTER TABLE direct_invoices ADD COLUMN IF NOT EXISTS snapshot_company_name text`);

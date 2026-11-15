@@ -4,7 +4,9 @@
  * link that opens it on the website. A customer with an email account connects this number by
  * sending the code from their profile page.
  */
+import { pool } from "@workspace/db";
 import { logger } from "../../logger";
+import { verifyProviderWhatsapp } from "../../providerWhatsapp";
 import { sendText } from "../cloudApi";
 import { attachOwnedRequests, connectWhatsapp, createLoginToken, findOrCreateAccountForWa } from "../../customerPhone";
 import { saveState, setLanguage, type Contact } from "./contacts";
@@ -16,6 +18,8 @@ const strip = (s: string) => s.normalize("NFD").replace(/\p{M}/gu, "").toLowerCa
 /** "account", "mi cuenta", "Hasi: my account" (the website's "Continue with WhatsApp" button sends the last form). */
 const ACCOUNT_RE = /^(hasi:? ?)?(account|my account|login|log in|sign in|my profile|cuenta|mi cuenta|kuenta|mi kuenta|iniciar sesion|entrar|acceder|mi perfil|bo cuenta|drenta|mi login|mi account)$/;
 const CONNECT_RE = /^(?:hasi:? ?)?connect ([a-z0-9]{10})$/;
+/** "Hasi: verify CODE": a provider proving their WhatsApp number (code from the provider portal). */
+const VERIFY_RE = /^(?:hasi:? ?)?(?:verify|verifica|verificar|verifika) ([a-z0-9]{10})$/;
 
 const ES_WORDS = /\b(cuenta|iniciar sesion|entrar|acceder|perfil)\b/;
 const PAP_WORDS = /^(hasi:? ?)?(bo cuenta|drenta|mi login|mi account)$/;
@@ -63,6 +67,19 @@ export async function sendAccountLink(c: Contact): Promise<boolean> {
 /** Handle "account" and "connect CODE". False when the message is neither. */
 export async function handleAccount(c: Contact, text: string): Promise<boolean> {
   const s = strip(text);
+  const verify = VERIFY_RE.exec(s);
+  if (verify) {
+    const { result, providerId } = await verifyProviderWhatsapp(verify[1], c.waId);
+    if ((result === "verified" || result === "already") && providerId) {
+      // This number now acts as the provider (also when verification is required).
+      await pool.query("UPDATE wa_contacts SET provider_id = $2, updated_at = now() WHERE wa_id = $1", [c.waId, providerId]);
+      c.providerId = providerId;
+    }
+    await sendText(c.waId, t(c.language,
+      result === "verified" || result === "already" ? "prov.verify_ok"
+        : result === "number_mismatch" ? "prov.verify_mismatch" : result === "number_in_use" ? "prov.verify_in_use" : "prov.verify_bad"));
+    return true;
+  }
   const connect = CONNECT_RE.exec(s);
   if (connect && !c.providerId) {
     const { result } = await connectWhatsapp(connect[1], c.waId);
