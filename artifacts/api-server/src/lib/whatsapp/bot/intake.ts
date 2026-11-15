@@ -133,7 +133,8 @@ const FILLER = new Set([
   "how", "are", "doing", "what", "who", "this", "that", "night", "day", "fine", "kon", "bai", "ki", "nan", "esaki", "ken", "como", "estas", "quien", "es",
   "hola", "buenos", "buenas", "dias", "días", "tardes", "noches", "necesito", "ayuda", "por", "favor", "gracias", "alguien",
   "hay", "con", "un", "una", "tengo", "problema", "si", "sí",
-  "sir", "madam", "señor", "señora", "shon", "bon", "dia", "tardi", "nochi", "danki", "yudami", "mi", "tin", "mester", "yuda", "ku", "bo", "por", "fabor", "ta", "e",
+  "sir", "madam", "señor", "señora", "shon", "bon", "dia", "tardi", "nochi", "danki", "masha", "mashá", "hopi", "tabon", "oke",
+  "hala", "halo", "bondia", "bontardi", "bonochi", "yudami", "mi", "tin", "mester", "yuda", "ku", "bo", "por", "fabor", "ta", "e",
 ]);
 
 /** Repair words in Papiamento, English, Spanish and Dutch: a message with one of them describes a job. */
@@ -370,7 +371,7 @@ export function typedChoice(step: string, text: string): string {
       || has("cambia", "cambiar", "change", "pero", "but", "cancel", "cancela", "cancelar", "warda", "espera", "wait",
         "pregunta", "question", "momento", "moment", "rato", "otro", "otra", "another", "tambien", "also")) return "";
     const first = words[0], two = words.slice(0, 2).join(" ");
-    if (["send", "yes", "ok", "okay", "si", "enviar", "envia", "envialo", "manda", "mande", "confirm", "confirmar", "confirmo", "bon", "correcto", "correct", "dale", "listo"].includes(first)
+    if (["send", "yes", "ok", "okay", "si", "enviar", "envia", "envialo", "manda", "mande", "confirm", "confirmar", "confirmo", "bon", "correcto", "correct", "dale", "listo", "tabon", "oke"].includes(first)
       || ["mand e", "ta bon", "esta bien"].includes(two)) return "confirm:send";
   }
   return "";

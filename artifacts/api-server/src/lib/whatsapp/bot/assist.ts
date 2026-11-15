@@ -141,6 +141,7 @@ function editDistance(a: string, b: string): number {
 const RESPELLED: Record<string, string> = {
   djaluna: "dialuna", djamars: "diamars", djarason: "diaranson", djaweps: "diahuebs",
   djabierne: "diabierna", djasabra: "diasabra", djadumingu: "diadomingo", tambien: "tambe", semana: "siman",
+  bou: "bao", kere: "cree", yerra: "hera",
 };
 
 /** Fold the spellings that differ between Curaçao and Aruba (k/c, y/i, v/b, s/c) before comparing. */

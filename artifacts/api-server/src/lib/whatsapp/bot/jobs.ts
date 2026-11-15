@@ -98,7 +98,7 @@ export async function sendCompletionCard(waId: string, lang: Lang, jobId: string
   ]);
 }
 
-const YES_FIRST = new Set(["si", "yes", "ok", "okay", "bon", "correcto", "correct", "dale", "claro", "perfecto", "perfect", "confirmo", "confirm"]);
+const YES_FIRST = new Set(["si", "yes", "ok", "okay", "oke", "tabon", "bon", "correcto", "correct", "dale", "claro", "perfecto", "perfect", "confirmo", "confirm"]);
 const NOT_A_YES = /\b(no|pero|but|problema|problem|mal|falta|ainda|todavia|otro|otra|another|cambia|cambiar|change|despues|later|mas laat|not|pregunta|question|momento|rato|wait|warda|espera)\b/;
 /** "Bon dia", "buenas", "good morning": a greeting, not a yes. */
 export const GREETING_START = /^(bon (dia|tardi|nochi|bini)|buen(o|a)s?( (dias|tardes|noches))?|good (morning|afternoon|evening)|hello|hola|hi)\b/;

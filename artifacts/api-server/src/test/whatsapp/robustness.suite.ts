@@ -294,7 +294,10 @@ describe("WhatsApp robustness (Hasi Check break scenarios)", () => {
     for (const neither of ["danki", "kiko mester haci awor??", "la casa y el patio", "",
       // Hasi Check on 312a688: unsure, a question, "si" meaning "if", a no after a yes word.
       "mi no sa si e ta urgente", "hoy no puedo, mejor mañana", "is it urgent? not sure", "si e no por bin awe, mañan"]) expect(typedChoice("urgency", neither), neither).toBe("");
-    for (const send of ["si ta bon", "ok manda", "Sí, enviar", "dale", "yes send it", "ta bon"]) expect(typedChoice("confirm", send), send).toBe("confirm:send");
+    for (const send of ["si ta bon", "ok manda", "Sí, enviar", "dale", "yes send it", "ta bon", "tabon", "oke"]) expect(typedChoice("confirm", send), send).toBe("confirm:send");
+    // Hasi Check on 1005581: thanks and greetings after "Kico ta e problema?" are not the job.
+    const { problemWords } = await import("../../lib/whatsapp/bot/intake.js");
+    for (const filler of ["tabon", "oke", "masha danki", "Mashá danki", "hopi danki", "hala", "halo", "bondia"]) expect(problemWords(filler), filler).toEqual([]);
     for (const not of ["no", "pero warda un rato", "si pero cambia e area", "cancel", "mi no sa", "si, ta bon, pero mi kier agrega cu e ta den e kamber di mi yiu tambe",
       "bon dia, mi tin un pregunta", "ok un momento", "bon nochi", "esta bien, una pregunta: cuanto cuesta?", "listo?", "si y tambien kier pidi otro cos"])
       expect(typedChoice("confirm", not), not).toBe("");
@@ -310,7 +313,7 @@ describe("WhatsApp robustness (Hasi Check break scenarios)", () => {
     expect(titleFrom({ description: "Bon dia mi yu. Ami ta Andres, mi tin 79 aña. E airco ta gotia." } as never)).toBe("E airco ta gotia");
     const { startsWithYes } = await import("../../lib/whatsapp/bot/jobs.js");
     for (const no of ["Bon dia, a ki ora e ta bin?", "si e ta bin awe", "bon nochi", "ok?", "si pero mañana"]) expect(startsWithYes(no), no).toBe(false);
-    for (const yes of ["si ta bon mi ta na cas", "ok", "ta bon", "Sí, perfecto", "si mi a paga e 175 florin cash"]) expect(startsWithYes(yes), yes).toBe(true);
+    for (const yes of ["si ta bon mi ta na cas", "ok", "ta bon", "Sí, perfecto", "si mi a paga e 175 florin cash", "tabon", "oke"]) expect(startsWithYes(yes), yes).toBe(true);
     expect(asksWhatNow("kiko mester haci awor??")).toBe(true);
     // What the bot's own provider flow saves for "Tomorrow" is shown with its date, in the reader's language.
     const sun = new Date("2026-11-15T14:00:00-04:00");
@@ -715,6 +718,10 @@ describe("WhatsApp wording helpers", () => {
       .toBe("E cranchi di cushina ta lek. Kico mi mester haci?");
     expect(safeTidy("no tin koriente den kas, e trabao ta urgente", "No tin coriente den cas. E trabou ta urgente."))
       .toBe("No tin coriente den cas. E trabou ta urgente.");
+    // Aruba Theory spellings in short messages (bou→bao, kere→cree, yerra→hera).
+    expect(safeTidy("e tubo bou di laba", "E tubo bao di laba.")).toBe("E tubo bao di laba.");
+    expect(safeTidy("mi kere e ta lek", "Mi cree e ta lek.")).toBe("Mi cree e ta lek.");
+    expect(safeTidy("mi a yerra e area", "Mi a hera e area.")).toBe("Mi a hera e area.");
     const { describesRepair } = await import("../../lib/whatsapp/bot/intake.js");
     for (const no of ["Hola, ¿hay alguien cerca?", "Actually, who is this?", "Awaiting your answer", "Is the portal working?", "Ven acá", "hello how are you"]) {
       expect(describesRepair(no), no).toBe(false);
