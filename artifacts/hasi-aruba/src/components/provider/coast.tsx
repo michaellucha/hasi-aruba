@@ -48,7 +48,7 @@ export function CoastBand({ eyebrow, title, children }: { eyebrow?: ReactNode; t
 }
 
 export function BandPill({ children, href }: { children: ReactNode; href?: string }) {
-  const cls = 'inline-flex min-h-9 items-center gap-1.5 rounded-full bg-white/12 px-3.5 text-sm font-medium text-white transition-colors';
+  const cls = 'inline-flex min-h-9 items-center gap-1.5 rounded-full bg-white/12 px-3.5 text-sm font-medium text-white transition-[background-color,border-color,color]';
   return href
     ? <Link href={href} className={`${cls} hover:bg-white/20 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-hasi-warm-yellow`}>{children}</Link>
     : <span className={cls}>{children}</span>;
@@ -180,7 +180,7 @@ export function WorkCard({ item, showTrack = true }: { item: WorkItem; showTrack
       {!closed && (
         <span
           className={[
-            'mt-4 flex h-12 items-center justify-center gap-1 rounded-[14px] px-4 font-display text-base font-semibold transition-colors',
+            'mt-4 flex h-12 items-center justify-center gap-1 rounded-[14px] px-4 font-display text-base font-semibold transition-[background-color,border-color,color]',
             primary ? 'bg-hasi-navy text-white group-hover:bg-hasi-deep-blue' : 'bg-hasi-sand text-hasi-navy group-hover:bg-[#EDE5D6]',
           ].join(' ')}
         >
@@ -223,7 +223,7 @@ export function LinkRow({ href, icon: Icon, title, hint, value, onClick, externa
       <ChevronRight className="h-5 w-5 shrink-0 text-muted-foreground transition-transform duration-150 group-hover:translate-x-0.5 motion-reduce:transform-none" aria-hidden="true" />
     </>
   );
-  const cls = 'group flex min-h-[64px] w-full items-center gap-3 px-4 py-3 text-left transition-colors hover:bg-hasi-off-white focus-visible:outline-[3px] focus-visible:-outline-offset-[3px] focus-visible:outline-hasi-turquoise';
+  const cls = 'group flex min-h-[64px] w-full items-center gap-3 px-4 py-3 text-left transition-[background-color,border-color,color] hover:bg-hasi-off-white focus-visible:outline-[3px] focus-visible:-outline-offset-[3px] focus-visible:outline-hasi-turquoise';
   if (href && external) return <a href={href} target="_blank" rel="noopener noreferrer" className={cls}>{inner}</a>;
   if (href) return <Link href={href} className={cls}>{inner}</Link>;
   return <button type="button" onClick={onClick} className={cls}>{inner}</button>;

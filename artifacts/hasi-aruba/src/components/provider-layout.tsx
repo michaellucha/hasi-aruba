@@ -103,7 +103,7 @@ export function ProviderLayout({ children }: ProviderLayoutProps) {
                 href={tab.href}
                 aria-current={on ? 'page' : undefined}
                 className={[
-                  'flex min-h-12 items-center gap-3 rounded-[14px] px-3.5 text-[15px] font-semibold transition-colors duration-150',
+                  'flex min-h-12 items-center gap-3 rounded-[14px] px-3.5 text-[15px] font-semibold transition-[background-color,border-color,color] duration-150',
                   'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-hasi-warm-yellow',
                   on ? 'bg-white text-hasi-navy' : 'text-white/75 hover:bg-white/10 hover:text-white',
                 ].join(' ')}
@@ -120,7 +120,7 @@ export function ProviderLayout({ children }: ProviderLayoutProps) {
           <path d="M0 40 L0 22 C40 6 90 4 130 18 C170 32 210 30 240 14 L240 40 Z" fill="currentColor" />
         </svg>
         <div className="bg-hasi-deep-blue/60 px-3 pb-5">
-          <button onClick={signOut} className="flex min-h-11 w-full items-center gap-3 rounded-[14px] px-3.5 text-sm font-medium text-white/70 transition-colors hover:bg-white/10 hover:text-white focus-visible:outline-2 focus-visible:outline-hasi-warm-yellow">
+          <button onClick={signOut} className="flex min-h-11 w-full items-center gap-3 rounded-[14px] px-3.5 text-sm font-medium text-white/70 transition-[background-color,border-color,color] hover:bg-white/10 hover:text-white focus-visible:outline-2 focus-visible:outline-hasi-warm-yellow">
             <LogOut className="h-4 w-4" aria-hidden="true" />{t('pw.logout')}
           </button>
         </div>
@@ -148,12 +148,12 @@ export function ProviderLayout({ children }: ProviderLayoutProps) {
                   href={tab.href}
                   aria-current={on ? 'page' : undefined}
                   className={[
-                    'relative flex h-16 flex-col items-center justify-center gap-1 text-[12px] font-semibold transition-colors duration-150',
+                    'relative flex h-16 flex-col items-center justify-center gap-1 text-[12px] font-semibold transition-[background-color,border-color,color] duration-150',
                     'focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-hasi-turquoise',
                     on ? 'text-hasi-navy' : 'text-muted-foreground',
                   ].join(' ')}
                 >
-                  <span className={`relative flex h-8 w-12 items-center justify-center rounded-full transition-colors duration-150 ${on ? 'bg-hasi-light-aqua text-hasi-aqua-ink' : ''}`}>
+                  <span className={`relative flex h-8 w-12 items-center justify-center rounded-full transition-[background-color,border-color,color] duration-150 ${on ? 'bg-hasi-light-aqua text-hasi-aqua-ink' : ''}`}>
                     <Icon className="h-[22px] w-[22px]" aria-hidden="true" strokeWidth={on ? 2.4 : 2} />
                     {!!tab.badge && <span className="absolute -right-0.5 -top-1"><Badge n={tab.badge} /></span>}
                   </span>

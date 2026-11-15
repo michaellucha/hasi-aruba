@@ -37,14 +37,14 @@ export default function ProviderMePage() {
       </LinkList>
 
       <SectionLabel>{t('pw.me.language')}</SectionLabel>
-      <div role="radiogroup" aria-label={t('pw.me.language')} className="inline-flex rounded-full bg-white p-1 shadow-[0_1px_0_var(--hasi-line)]">
+      <div role="group" aria-label={t('pw.me.language')} className="inline-flex rounded-full bg-white p-1 shadow-[0_1px_0_var(--hasi-line)]">
         {(['en', 'es'] as const).map(l => (
           <button
             key={l}
-            role="radio"
-            aria-checked={lang === l}
+            type="button"
+            aria-pressed={lang === l}
             onClick={() => setLang(l)}
-            className={`inline-flex min-h-11 min-w-28 items-center justify-center gap-2 rounded-full px-4 font-semibold transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-hasi-turquoise ${lang === l ? 'bg-hasi-navy text-white' : 'text-[#3E546A] hover:bg-hasi-sand'}`}
+            className={`inline-flex min-h-11 min-w-28 items-center justify-center gap-2 rounded-full px-4 font-semibold transition-[background-color,border-color,color] duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-hasi-turquoise ${lang === l ? 'bg-hasi-navy text-white' : 'text-[#3E546A] hover:bg-hasi-sand'}`}
           >
             {lang === l && <Globe className="h-4 w-4" aria-hidden="true" />}{l === 'en' ? 'English' : 'Español'}
           </button>

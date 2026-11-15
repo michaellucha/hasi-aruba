@@ -66,6 +66,7 @@ interface RawJob {
   scheduledDate?: string | null;
   proposedAppointmentAt?: string | null;
   appointmentConfirmedAt?: string | null;
+  appointmentChangeRequestedAt?: string | null;
   createdAt?: string;
   updatedAt?: string;
   inviteToken?: string | null;
@@ -133,7 +134,10 @@ export function inviteToWork(inv: RawInvite, now = Date.now()): WorkItem | null 
   return { ...base, stage: 'closed', needsMe: false, tone: 'neutral', actionKey: 'pw.act.view', statusKey: declined ? 'pw.status.declined' : 'pw.status.closed' };
 }
 
-export function jobToWork(job: RawJob): WorkItem {
+/** A reported problem asks for the provider's attention for this long; after that it stays in the list, without the badge. */
+const DISPUTE_ATTENTION_MS = 14 * 24 * 3600e3;
+
+export function jobToWork(job: RawJob, now = Date.now()): WorkItem {
   const s = job.status;
   const finalQuoteHref = (mode?: string) =>
     job.inviteToken ? `/provider/invites/${job.inviteToken}?${mode ? `mode=${mode}&` : ''}jobId=${job.id}` : `/provider/jobs/${job.id}`;
@@ -146,7 +150,7 @@ export function jobToWork(job: RawJob): WorkItem {
     reference: job.requestNumber ?? job.jobNumber,
     urgent: false,
     amountAwg: job.finalPrice ?? job.finalQuoteTotalClientPrice ?? null,
-    when: job.appointmentConfirmedAt ? (job.proposedAppointmentAt ?? null) : (job.scheduledDate ?? null),
+    when: job.proposedAppointmentAt ?? job.scheduledDate ?? null,
     href: `/provider/jobs/${job.id}`,
     sortAt: ts(job.updatedAt, job.createdAt),
   };
@@ -161,7 +165,18 @@ export function jobToWork(job: RawJob): WorkItem {
     case 'inspection_in_progress':
       return { ...base, stage: 'doing', needsMe: false, tone: 'neutral', statusKey: 'pw.status.inspection', actionKey: 'pw.act.markVisit' };
     case 'selected':
-      return { ...base, stage: 'booked', needsMe: !job.proposedAppointmentAt, tone: job.proposedAppointmentAt ? 'neutral' : 'action', statusKey: job.proposedAppointmentAt ? 'pw.status.waitingConfirm' : 'pw.status.planTime', actionKey: job.proposedAppointmentAt ? 'pw.act.open' : 'pw.act.plan' };
+      // The job stays "selected" while the time is agreed: no time yet, the customer asked for
+      // another time, the customer confirmed, or the customer still has to answer.
+      if (!job.proposedAppointmentAt) {
+        return { ...base, stage: 'booked', needsMe: true, tone: 'action', statusKey: 'pw.status.planTime', actionKey: 'pw.act.plan' };
+      }
+      if (job.appointmentChangeRequestedAt) {
+        return { ...base, stage: 'booked', needsMe: true, tone: 'action', statusKey: 'pw.status.changeTime', actionKey: 'pw.act.plan' };
+      }
+      if (job.appointmentConfirmedAt) {
+        return { ...base, stage: 'booked', needsMe: false, tone: 'done', statusKey: 'pw.status.timeConfirmed', actionKey: 'pw.act.open' };
+      }
+      return { ...base, stage: 'booked', needsMe: false, tone: 'waiting', statusKey: 'pw.status.waitingConfirm', actionKey: 'pw.act.open' };
     case 'scheduled':
       return { ...base, stage: 'booked', needsMe: false, tone: 'neutral', statusKey: 'pw.stage.booked', actionKey: 'pw.act.open' };
     case 'in_progress':
@@ -171,9 +186,10 @@ export function jobToWork(job: RawJob): WorkItem {
       return { ...base, stage: 'done', needsMe: false, tone: 'waiting', statusKey: 'pw.status.waitingConfirm', actionKey: 'pw.act.view' };
     case 'completed':
       return { ...base, stage: 'done', needsMe: false, tone: 'done', statusKey: 'pw.status.completed', actionKey: 'pw.act.view' };
+    case 'dispute': // the customer said the job was not done right (set when they answer the completion question)
     case 'issue':
     case 'issue_reported':
-      return { ...base, stage: 'doing', needsMe: true, tone: 'problem', statusKey: 'pw.status.issue', actionKey: 'pw.act.open' };
+      return { ...base, stage: 'doing', needsMe: now - base.sortAt < DISPUTE_ATTENTION_MS, tone: 'problem', statusKey: 'pw.status.issue', actionKey: 'pw.act.open' };
     case 'cancelled':
     case 'provider_declined_by_customer':
       return { ...base, stage: 'closed', needsMe: false, tone: 'neutral', statusKey: 'pw.status.cancelled', actionKey: 'pw.act.view' };
@@ -210,6 +226,10 @@ export function assignmentToWork(a: RawAssignment): WorkItem {
       return { ...base, stage: 'booked', needsMe: false, tone: 'neutral', statusKey: a.requestedCompletionDate ? 'pw.status.dueBy' : 'pw.stage.booked', statusVars: a.requestedCompletionDate ? { date: a.requestedCompletionDate } : undefined, actionKey: 'pw.act.start' };
     case 'in_progress':
       return { ...base, stage: 'doing', needsMe: false, tone: 'neutral', statusKey: 'pw.stage.doing', actionKey: 'pw.act.finish' };
+    case 'changes_requested': // Hasi sent the completion back with notes
+      return { ...base, stage: 'doing', needsMe: true, tone: 'problem', statusKey: 'pw.status.changesRequested', actionKey: 'pw.act.fix' };
+    case 'completion_rejected':
+      return { ...base, stage: 'doing', needsMe: true, tone: 'problem', statusKey: 'pw.status.completionRejected', actionKey: 'pw.act.fix' };
     case 'provider_marked_complete':
       return { ...base, stage: 'done', needsMe: false, tone: 'waiting', statusKey: 'pw.status.waitingHasi', actionKey: 'pw.act.view' };
     case 'admin_approved':
@@ -269,7 +289,7 @@ export function useProviderWork() {
     // A responded invite that already became a job is shown as that job.
     if (w && !(inv.status === 'responded' && (jobsQ.data as RawJob[] | undefined)?.some(j => j.inviteToken === inv.inviteToken))) items.push(w);
   }
-  for (const j of (jobsQ.data as unknown as RawJob[] | undefined) ?? []) items.push(jobToWork(j));
+  for (const j of (jobsQ.data as unknown as RawJob[] | undefined) ?? []) items.push(jobToWork(j, now));
   for (const a of directQ.data ?? []) items.push(assignmentToWork(a));
 
   const agreementNeeded = (invitesQ.error as { status?: number } | null)?.status === 403;

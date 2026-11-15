@@ -51,18 +51,18 @@ export default function ProviderJobsPage() {
         ) : undefined}
       />
 
-      {/* Filter chips: a radio group so screen readers hear one choice */}
-      <div role="radiogroup" aria-label={t('pw.jobs.filterLabel')} className="-mx-4 mb-5 flex gap-2 overflow-x-auto px-4 pb-1 sm:mx-0 sm:px-0 [scrollbar-width:none]">
+      {/* Filter chips: toggle buttons in a labelled group; the pressed one is the filter in use */}
+      <div role="group" aria-label={t('pw.jobs.filterLabel')} className="-mx-4 mb-5 flex gap-2 overflow-x-auto px-4 pb-1 sm:mx-0 sm:px-0 [scrollbar-width:none]">
         {FILTERS.map(f => {
           const on = f === filter;
           return (
             <button
               key={f}
-              role="radio"
-              aria-checked={on}
+              type="button"
+              aria-pressed={on}
               onClick={() => setFilter(f)}
               className={[
-                'inline-flex min-h-11 shrink-0 items-center gap-2 rounded-full border px-4 text-[15px] font-semibold transition-colors duration-150',
+                'inline-flex min-h-11 shrink-0 items-center gap-2 rounded-full border px-4 text-[15px] font-semibold transition-[background-color,border-color,color] duration-150',
                 'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-hasi-turquoise',
                 on ? 'border-hasi-navy bg-hasi-navy text-white' : 'border-hasi-line bg-white text-[#3E546A] hover:border-[#CFC6B5]',
               ].join(' ')}
