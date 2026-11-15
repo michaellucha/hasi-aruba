@@ -119,6 +119,74 @@ describe("WhatsApp phase 3: quotes to the customer", () => {
     expect(textOf(ana.last())).toMatch(/already chosen/);
   });
 
+  it("a request made on WhatsApp has no email, and its customer still gets the price list (Hasi Check, live bug)", async () => {
+    const WA_ONLY = "2975550302";
+    const bea = person(WA_ONLY, "Bea Whatsapp");
+    await pool.query("DELETE FROM wa_contacts WHERE wa_id = $1", [WA_ONLY]);
+    await pool.query("UPDATE customer_requests SET status = 'cancelled' WHERE whatsapp = $1", [`+${WA_ONLY}`]);
+    try {
+      // The request is made in the chat: problem, area, not urgent, send.
+      await bea.say("Hola, necesito ayuda");
+      await bea.say("El aire acondicionado del cuarto gotea agua en el piso");
+      await bea.pick(`area:${AREA}`);
+      await bea.tap("urg:no");
+      await bea.tap("confirm:send");
+      const [req] = (await pool.query("SELECT id, email, status FROM customer_requests WHERE whatsapp = $1 AND status <> 'cancelled' ORDER BY created_at DESC LIMIT 1", [`+${WA_ONLY}`])).rows as Array<{ id: string; email: string | null }>;
+      expect(req).toBeTruthy();
+      requestIds.push(req.id);
+      expect(req.email ?? "").toBe(""); // WhatsApp intake never asks for an email
+      // Our test provider is invited (whatever category the intake chose).
+      let [inv] = await db.select().from(requestProviderInvitesTable)
+        .where(and(eq(requestProviderInvitesTable.requestId, req.id), eq(requestProviderInvitesTable.providerId, providerId)));
+      if (!inv) {
+        await db.insert(requestProviderInvitesTable).values({ id: `inv-wq-${uid()}`, requestId: req.id, providerId, inviteToken: `tok-wq-${uid()}${uid()}`, status: "pending", expiresAt: new Date(Date.now() + 86400e3) });
+        [inv] = await db.select().from(requestProviderInvitesTable)
+          .where(and(eq(requestProviderInvitesTable.requestId, req.id), eq(requestProviderInvitesTable.providerId, providerId)));
+      }
+      h.sent = [];
+      const bearer = providerBearer({ accountId, email: providerEmail, providerId });
+      const q = await request(app).post(`/api/provider/invites/${inv.inviteToken}/respond`).set("authorization", `Bearer ${bearer}`).send({
+        responseType: "quote", quoteTitle: "AC repair", earliestAvailability: "Tomorrow",
+        lineItemsJson: [{ type: "labour", description: "Labour", qty: 1, unitPrice: 90 }],
+      });
+      expect(q.status).toBeLessThan(300);
+      // The price list arrives in the chat, and the first notification is recorded.
+      const list = await waitFor(() => h.sent.find((x) => x.to === WA_ONLY && (x.body["interactive"] as { type?: string } | undefined)?.type === "list"));
+      expect(buttonIds(list.body)[0]).toMatch(new RegExp(`^cq:${req.id}:`));
+      const after = (await pool.query("SELECT first_quote_notified_at, status FROM customer_requests WHERE id = $1", [req.id])).rows[0];
+      expect(after.first_quote_notified_at).not.toBeNull();
+
+      // A later price from another provider reaches them too (the grouped job used to skip requests without an email).
+      const acc2 = `acct-wq2-${uid()}`, prov2 = `prov-wq2-${uid()}`;
+      await db.insert(providerAccountsTable).values({ id: acc2, email: `wa-quotes2-${uid()}@example.invalid` });
+      await db.insert(providerProfilesTable).values({ id: prov2, accountId: acc2, displayName: "Second Quote Provider", status: "active" });
+      await db.insert(providerAgreementsTable).values({ id: `pag-${prov2}`, providerId: prov2, agreementVersion: AGREEMENT_VERSION });
+      const tok2 = `tok-wq2-${uid()}${uid()}`;
+      await db.insert(requestProviderInvitesTable).values({ id: `inv-wq2-${uid()}`, requestId: req.id, providerId: prov2, inviteToken: tok2, status: "pending", expiresAt: new Date(Date.now() + 86400e3) });
+      // (the first notification was a while ago, so the new price counts as new)
+      await pool.query("UPDATE customer_requests SET first_quote_notified_at = now() - interval '1 hour' WHERE id = $1", [req.id]);
+      const q2 = await request(app).post(`/api/provider/invites/${tok2}/respond`).set("authorization", `Bearer ${providerBearer({ accountId: acc2, email: "x@example.invalid", providerId: prov2 })}`).send({
+        responseType: "quote", quoteTitle: "AC repair", earliestAvailability: "Today",
+        lineItemsJson: [{ type: "labour", description: "Labour", qty: 1, unitPrice: 80 }],
+      });
+      expect(q2.status).toBeLessThan(300);
+      h.sent = [];
+      const { sendGroupedOptionNotifications } = await import("../../lib/backgroundJobs.js");
+      await sendGroupedOptionNotifications();
+      const again = await waitFor(() => h.sent.find((x) => x.to === WA_ONLY && (x.body["interactive"] as { type?: string } | undefined)?.type === "list"));
+      expect(buttonIds(again.body)).toHaveLength(2);
+      // Within the half hour that follows, the job stays quiet.
+      h.sent = [];
+      await sendGroupedOptionNotifications();
+      await new Promise((r) => setTimeout(r, 300));
+      expect(h.sent.filter((x) => x.to === WA_ONLY)).toHaveLength(0);
+      await pool.query("UPDATE provider_profiles SET status = 'application_incomplete' WHERE id = $1", [prov2]);
+    } finally {
+      await pool.query("DELETE FROM wa_contacts WHERE wa_id = $1", [WA_ONLY]);
+      await pool.query("DELETE FROM wa_messages WHERE wa_id = $1", [WA_ONLY]);
+    }
+  });
+
   it("will not show another number's quotes", async () => {
     const [other] = await db.select({ id: customerRequestsTable.id }).from(customerRequestsTable)
       .where(eq(customerRequestsTable.whatsapp, "+2975550299")).limit(1);

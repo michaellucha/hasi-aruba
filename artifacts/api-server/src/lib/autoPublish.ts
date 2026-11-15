@@ -121,7 +121,9 @@ export async function autoPublishResponse(
     //    call per response type claims the slot and sends the email.
     //    Subsequent responses of the same type skip the email; the background
     //    grouped-notifications job handles those.
-    if (request.email) {
+    //    A request made on WhatsApp has no email: the claim and the WhatsApp/push notification
+    //    happen all the same, only the email is skipped (before, such a customer got nothing).
+    {
       const notifyField =
         responseType === "quote" ? "firstQuoteNotifiedAt" : "firstInspectionNotifiedAt";
       const notifyColumn =
@@ -142,15 +144,17 @@ export async function autoPublishResponse(
 
       if (claimed.length > 0) {
         // This is the first response of this type — send "options available" email
-        const html = quotesReadyEmail(lang, request.fullName, request.requestNumber, comparisonUrl);
-        await sendEmail({
-          to: request.email,
-          subject:
-            lang === "es"
-              ? `Opciones disponibles — ${request.requestNumber}`
-              : `Options available — ${request.requestNumber}`,
-          html,
-        }).catch(() => {});
+        if (request.email) {
+          const html = quotesReadyEmail(lang, request.fullName, request.requestNumber, comparisonUrl);
+          await sendEmail({
+            to: request.email,
+            subject:
+              lang === "es"
+                ? `Opciones disponibles — ${request.requestNumber}`
+                : `Options available — ${request.requestNumber}`,
+            html,
+          }).catch(() => {});
+        }
 
         // Notify customer via push (fire-and-forget)
         const pushTitle = responseType === "quote" ? "New quote available" : "Inspection offer available";

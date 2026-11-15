@@ -30,7 +30,7 @@ import {
 } from "./email";
 import type { SendEmailResult } from "./email";
 import { logger } from "./logger";
-import { notify } from "./notify";
+import { notify, notifyCustomersByRequest } from "./notify";
 import { emailOrWhatsapp } from "./customerContact";
 
 async function getPublicUrl(): Promise<string> {
@@ -463,7 +463,8 @@ export async function sendGroupedOptionNotifications(): Promise<void> {
 
   for (const req of candidates) {
     try {
-      if (!req.email || !req.comparisonToken) continue;
+      // A request made on WhatsApp has no email; its customer is told on WhatsApp (and push) below.
+      if (!req.comparisonToken) continue;
 
       // Skip if we sent a notification within the last 30 min (rate limit)
       if (req.lastOptionNotifiedAt && new Date(req.lastOptionNotifiedAt) > thirtyMinAgo) continue;
@@ -495,18 +496,19 @@ export async function sendGroupedOptionNotifications(): Promise<void> {
 
       const lang = (req.preferredLanguage as "en" | "es") ?? "en";
       const comparisonUrl = `${publicUrl}/comparison/${req.comparisonToken}`;
-      const html = newOptionAvailableEmail(lang, req.fullName, req.requestNumber, comparisonUrl);
-
-      await sendEmail({
-        to: req.email,
-        subject: lang === "es"
-          ? `Nueva opción disponible — ${req.requestNumber}`
-          : `New option available — ${req.requestNumber}`,
-        html,
-      });
+      if (req.email) {
+        const html = newOptionAvailableEmail(lang, req.fullName, req.requestNumber, comparisonUrl);
+        await sendEmail({
+          to: req.email,
+          subject: lang === "es"
+            ? `Nueva opción disponible — ${req.requestNumber}`
+            : `New option available — ${req.requestNumber}`,
+          html,
+        });
+      }
 
       // Record notification time AFTER send (atomic claim to avoid double-send)
-      await db.update(customerRequestsTable)
+      const claimed = await db.update(customerRequestsTable)
         .set({ lastOptionNotifiedAt: new Date() })
         .where(and(
           eq(customerRequestsTable.id, req.id),
@@ -514,7 +516,18 @@ export async function sendGroupedOptionNotifications(): Promise<void> {
             isNull(customerRequestsTable.lastOptionNotifiedAt),
             lt(customerRequestsTable.lastOptionNotifiedAt, thirtyMinAgo),
           ),
-        ));
+        ))
+        .returning({ id: customerRequestsTable.id });
+
+      // WhatsApp (the updated price list) and push, for the run that made the claim only.
+      if (claimed.length > 0) {
+        notifyCustomersByRequest(req.id, {
+          eventKey: `customer:${req.id}:new_option:${Date.now()}`,
+          title: "New option available",
+          body: "An additional provider option is available for your request.",
+          type: "quote",
+        }).catch(() => {});
+      }
 
       logger.info({ requestId: req.id }, "Grouped option notification sent");
     } catch (err) {
