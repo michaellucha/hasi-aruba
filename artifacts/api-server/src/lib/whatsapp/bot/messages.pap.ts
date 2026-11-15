@@ -9,7 +9,8 @@
  * and copy/whatsapp-messages.md.
  *
  * Tone (all languages): for older people. Short sentences, everyday words, one question per
- * message, emojis only as small markers. Keywords the bot must accept in pap: "menu", "yuda"
+ * message, emojis only as small markers. Spanish uses no opening ¿ (Michael, 2026-11-15);
+ * the closing ? stays. Keywords the bot must accept in pap: "menu", "yuda"
  * (help), "pausa" (already accepted for Spanish).
  *
  * Checked by script (tools/check_pap.py): every key in use has pap; same {placeholders} and
@@ -24,9 +25,9 @@
 export const NEW_MESSAGES: Record<string, { en: string; es: string; pap: string }> = {
   // Changed: three languages. Sent before the language is known, so each version names all three.
   "lang.ask": {
-    en: "Hasi Aruba 🔧 is Sync Technologies' home-repair service. Tell us what is broken. Local repair people send you a price, and you choose.\n\nWhich language? · Ki idioma? · ¿Qué idioma?",
-    es: "Hasi Aruba 🔧 es el servicio de reparaciones de casa de Sync Technologies. Dinos qué está roto. Técnicos de Aruba te mandan un precio y tú eliges.\n\n¿Qué idioma? · Ki idioma? · Which language?",
-    pap: "Hasi Aruba 🔧 ta e servicio di drecha cas di Sync Technologies. Bisa nos kico a daña. Tecniconan di Aruba ta manda bo un prijs, y bo ta scoge.\n\nKi idioma? · Which language? · ¿Qué idioma?",
+    en: "Hasi Aruba 🔧 is Sync Technologies' home-repair service. Tell us what is broken. Local repair people send you a price, and you choose.\n\nWhich language? · Ki idioma? · Qué idioma?",
+    es: "Hasi Aruba 🔧 es el servicio de reparaciones de casa de Sync Technologies. Dinos qué está roto. Técnicos de Aruba te mandan un precio y tú eliges.\n\nQué idioma? · Ki idioma? · Which language?",
+    pap: "Hasi Aruba 🔧 ta e servicio di drecha cas di Sync Technologies. Bisa nos kico a daña. Tecniconan di Aruba ta manda bo un prijs, y bo ta scoge.\n\nKi idioma? · Which language? · Qué idioma?",
   },
   "lang.btn_pap": { en: "Papiamento", es: "Papiamento", pap: "Papiamento" },
   "lang.btn_en": { en: "English", es: "English", pap: "English" },
@@ -35,7 +36,7 @@ export const NEW_MESSAGES: Record<string, { en: string; es: string; pap: string 
   // Step 1: the problem
   "intake.ask_problem": {
     en: "What is the problem? 🔧\nType it, send a photo 📷, or send a voice message 🎤",
-    es: "¿Cuál es el problema? 🔧\nEscríbelo, manda una foto 📷 o manda un mensaje de voz 🎤",
+    es: "Cuál es el problema? 🔧\nEscríbelo, manda una foto 📷 o manda un mensaje de voz 🎤",
     pap: "Kico ta e problema? 🔧\nSkirbi nos, manda un foto 📷, of manda un mensahe di vos 🎤",
   },
   "intake.ask_problem_after_photo": {
@@ -70,14 +71,14 @@ export const NEW_MESSAGES: Record<string, { en: string; es: string; pap: string 
   },
 
   // Step 3: urgent yes/no
-  "intake.ask_urgency": { en: "Is it urgent?", es: "¿Es urgente?", pap: "Ta urgente?" },
+  "intake.ask_urgency": { en: "Is it urgent?", es: "Es urgente?", pap: "Ta urgente?" },
   "intake.btn_urgent": { en: "Yes, urgent", es: "Sí, urgente", pap: "Si, urgente" },
   "intake.btn_not_urgent": { en: "No, this week", es: "No, esta semana", pap: "No, e siman aki" },
 
   // Step 4: check and send
   "intake.summary_simple": {
     en: "Is this right?\n\n🔧 {category}\n📍 {area}\n⏱ {timing}\n📝 {description}\n{photos}\nWhen you send it, you agree to Hasi's terms: {termsUrl}",
-    es: "¿Está bien así?\n\n🔧 {category}\n📍 {area}\n⏱ {timing}\n📝 {description}\n{photos}\nAl enviarlo, aceptas los términos de Hasi: {termsUrl}",
+    es: "Está bien así?\n\n🔧 {category}\n📍 {area}\n⏱ {timing}\n📝 {description}\n{photos}\nAl enviarlo, aceptas los términos de Hasi: {termsUrl}",
     pap: "Tur cos ta bon asina?\n\n🔧 {category}\n📍 {area}\n⏱ {timing}\n📝 {description}\n{photos}\nOra bo manda esaki, bo ta acepta e condicionnan di Hasi: {termsUrl}",
   },
   "intake.summary_photos": { en: "📷 Photos: {count}", es: "📷 Fotos: {count}", pap: "📷 Foto: {count}" },
@@ -89,7 +90,7 @@ export const NEW_MESSAGES: Record<string, { en: string; es: string; pap: string 
     pap: "Sorry, e no a bay. Nada no a perde: primi *Manda* pa purba atrobe, of skirbi *yuda*.",
   },
   "intake.btn_change": { en: "Change something", es: "Cambiar algo", pap: "Cambia algo" },
-  "intake.ask_change": { en: "What do you want to change?", es: "¿Qué quieres cambiar?", pap: "Kico bo kier cambia?" },
+  "intake.ask_change": { en: "What do you want to change?", es: "Qué quieres cambiar?", pap: "Kico bo kier cambia?" },
   "intake.btn_change_problem": { en: "The problem", es: "El problema", pap: "E problema" },
   "intake.btn_change_area": { en: "The place", es: "El lugar", pap: "E luga" },
   "intake.btn_change_type": { en: "Type of work", es: "Tipo de trabajo", pap: "Tipo di trabou" },
@@ -97,17 +98,17 @@ export const NEW_MESSAGES: Record<string, { en: string; es: string; pap: string 
   // Links for WhatsApp customers without email (118015c). One instruction each: tap the link.
   "cust.link_antibypass": {
     en: "Hasi Aruba · {requestNumber}\nHow did it go with your provider? Please tap the link and answer one short question:\n{link}",
-    es: "Hasi Aruba · {requestNumber}\n¿Cómo te fue con el proveedor? Toca el enlace y responde una pregunta corta:\n{link}",
+    es: "Hasi Aruba · {requestNumber}\nCómo te fue con el proveedor? Toca el enlace y responde una pregunta corta:\n{link}",
     pap: "Hasi Aruba · {requestNumber}\nCon e tabata cu bo proveedor? Por fabor primi e link y contesta un pregunta cortico:\n{link}",
   },
   "cust.link_review": {
     en: "Hasi Aruba · {requestNumber}\nThank you! How did {provider} do? Tap the link to leave a short review:\n{link}",
-    es: "Hasi Aruba · {requestNumber}\n¡Gracias! ¿Qué tal lo hizo {provider}? Toca el enlace para dejar una reseña corta:\n{link}",
+    es: "Hasi Aruba · {requestNumber}\n¡Gracias! Qué tal lo hizo {provider}? Toca el enlace para dejar una reseña corta:\n{link}",
     pap: "Hasi Aruba · {requestNumber}\nDanki! Con {provider} a haci e trabou? Primi e link pa duna un opinion cortico:\n{link}",
   },
   "cust.link_confirm_reminder": {
     en: "Hasi Aruba · {requestNumber}\nIs the job done? Please tap the link to confirm:\n{link}",
-    es: "Hasi Aruba · {requestNumber}\n¿Ya está hecho el trabajo? Toca el enlace para confirmarlo:\n{link}",
+    es: "Hasi Aruba · {requestNumber}\nYa está hecho el trabajo? Toca el enlace para confirmarlo:\n{link}",
     pap: "Hasi Aruba · {requestNumber}\nE trabou ta cla? Por fabor primi e link pa confirma:\n{link}",
   },
   "cust.link_open": {
@@ -270,6 +271,7 @@ export const MESSAGES_PAP: Record<string, string> = {
   "chat.not_for_job": "No ta pa un trabou",
   "chat.not_sent": "Ta bon, nos no a manda e mensahe na ningun hende. Skirbi *menu* pa mira opcion.",
   "chat.sent": "✓ Manda pa {who} ({ref}).",
+  "chat.btn_newjob": "Problema nobo",
   "chat.who_hasi": "e ekipo di Hasi",
   "chat.who_provider": "bo proveedor",
   "chat.who_customer": "e cliente",
