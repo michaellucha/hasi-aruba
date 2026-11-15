@@ -372,6 +372,10 @@ export async function handleDirect(ctx: Ctx): Promise<boolean> {
   // A tap on something else (the menu, another job's button of the Public flow, a chat button):
   // the Direct step is over and that tap is handled as usual. It is never taken as an answer.
   if (rid && !ownTap) {
+    // Photos that were only waiting in the chat (after a rejected completion) are gone: say so.
+    if (flow === "dj_done" && ((data["pending"] as Photo[] | undefined)?.length ?? 0) > 0) {
+      await sendText(c.waId, t(lang, "dj.pending_dropped", { number }));
+    }
     await setFlow(c, undefined);
     return false;
   }
@@ -405,7 +409,7 @@ export async function handleDirect(ctx: Ctx): Promise<boolean> {
   if (flow === "dj_photos") {
     if (rid === "djm:photos_ok") {
       await setFlow(c, undefined);
-      await sendButtons(c.waId, t(lang, "dj.photos_done", { number, n: Number(data["count"] ?? 0) }), [{ id: `dj:done:${flowId}`, title: t(lang, "dj.b_done") }]);
+      await sendButtons(c.waId, t(lang, Number(data["count"] ?? 0) === 1 ? "dj.photo_done_1" : "dj.photos_done", { number, n: Number(data["count"] ?? 0) }), [{ id: `dj:done:${flowId}`, title: t(lang, "dj.b_done") }]);
       return true;
     }
     if (rid) return false;
@@ -414,7 +418,7 @@ export async function handleDirect(ctx: Ctx): Promise<boolean> {
       // (to a job chat, after "which job?"). It is not swallowed.
       const n = Number(data["count"] ?? 0);
       await setFlow(c, undefined);
-      if (n > 0) await sendText(c.waId, t(lang, "dj.photos_done", { number, n }));
+      if (n > 0) await sendText(c.waId, t(lang, n === 1 ? "dj.photo_done_1" : "dj.photos_done", { number, n }));
       return false;
     }
     if (!(await takePhoto(c, flowId, m, data))) { await sendText(c.waId, t(lang, "dj.photo_failed")); return true; }

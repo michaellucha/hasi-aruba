@@ -256,7 +256,7 @@ describe("WhatsApp: Hasi Direct assignments for providers", () => {
     await dino.say("Hola, llego a las 3 a la otra casa");
     const state1 = (await pool.query("SELECT state FROM wa_contacts WHERE wa_id = $1", [DINO])).rows[0].state;
     expect(state1.flow).toBeUndefined();
-    expect(textsTo(DINO)).toContain(t("en", "dj.photos_done", { number: `HD-T5-${tag}`, n: 1 }));
+    expect(textsTo(DINO)).toContain(t("en", "dj.photo_done_1", { number: `HD-T5-${tag}` }));
     expect(textsTo(DINO)).not.toContain(t("en", "dj.photos_ask", { number: `HD-T5-${tag}` }));
     // Finish flow left open for more than two hours: the next text is not taken as the description.
     await dino.tap(`dj:done:${id}`);

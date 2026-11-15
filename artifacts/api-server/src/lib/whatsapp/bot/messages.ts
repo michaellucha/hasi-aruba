@@ -379,6 +379,7 @@ export const MESSAGES = {
   "dj.photos_ask": { en: "Send the photos of {number} now, one or more. Tap *That's all* when you finish.", es: "Envía ahora las fotos de {number}, una o más. Toca *Eso es todo* cuando termines.", pap: "Manda e fotonan di {number} awor, un of mas. Primi *Esey ta tur* ora bo caba." },
   "dj.photo_saved": { en: "✓ Photo saved for {number}. Send more, or tap the button.", es: "✓ Foto guardada para {number}. Envía más o toca el botón.", pap: "✓ Foto warda pa {number}. Manda mas, of primi e boton." },
   "dj.photos_done": { en: "{n} photos saved for {number}.", es: "{n} fotos guardadas para {number}.", pap: "{n} foto warda pa {number}." },
+  "dj.photo_done_1": { en: "1 photo saved for {number}.", es: "1 foto guardada para {number}.", pap: "1 foto warda pa {number}." },
   "dj.photo_failed": { en: "That file could not be saved. Please send it again.", es: "No se pudo guardar ese archivo. Envíalo otra vez.", pap: "Nos no por a warda esaki. Por fabor, manda e atrobe." },
   "dj.photo_note": { en: "Photo sent on WhatsApp", es: "Foto enviada por WhatsApp", pap: "Foto manda via WhatsApp" },
   "dj.need_photo": { en: "{number}: send at least one photo of the finished work.", es: "{number}: envía al menos una foto del trabajo terminado.", pap: "{number}: manda por lo menos un foto di e trabou cla." },
