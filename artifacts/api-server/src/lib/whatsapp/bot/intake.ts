@@ -353,9 +353,11 @@ export function typedChoice(step: string, text: string): string {
   if (!s || words.length > 14) return "";
   const has = (...w: string[]) => w.some((x) => (x.includes(" ") ? ` ${s} `.includes(` ${x} `) : words.includes(x)));
   const asks = /\?/.test(text);
+  // "mi no sa", "no estoy seguro", "depende": not a yes or a no, at any step.
+  const unsure = has("no sa", "no se", "not sure", "unsure", "no ta sigur", "no estoy seguro", "no estoy segura", "depende", "depends");
   if (step === "urgency") {
     // Unsure, a question, or "si" meaning "if" ("si e no por bin awe"): ask again with the hint.
-    if (asks || has("no sa", "no se", "not sure", "unsure", "no ta sigur", "no estoy seguro", "no estoy segura", "depende", "depends")) return "";
+    if (asks || unsure) return "";
     const yesWords = words.filter((w, i) => !(w === "si" && /^(e|bo|nan|mi|el|ella|ellos|usted|tu|no)$/.test(words[i + 1] ?? "")));
     const yesText = yesWords.join(" ");
     // "hoy no puedo, mejor mañana": a "no" after a yes word makes it unclear.
@@ -367,10 +369,9 @@ export function typedChoice(step: string, text: string): string {
   if (step === "confirm") {
     // Only a yes at the start of the answer sends: not a greeting ("bon nochi"), not a question
     // ("listo?"), not "ok un momento" / "esta bien, una pregunta" / "si y tambien … otro".
-    if (asks || words.length > 8 || words[0] === "no" || GREETING_START.test(s)
+    if (asks || unsure || words.length > 8 || words[0] === "no" || GREETING_START.test(s)
       || has("cambia", "cambiar", "change", "pero", "but", "cancel", "cancela", "cancelar", "warda", "espera", "wait",
-        "pregunta", "question", "momento", "moment", "rato", "otro", "otra", "another", "tambien", "also",
-        "no sa", "no se", "not sure", "unsure")) return "";
+        "pregunta", "question", "momento", "moment", "rato", "otro", "otra", "another", "tambien", "also")) return "";
     const first = words[0], two = words.slice(0, 2).join(" ");
     if (["send", "yes", "ok", "okay", "si", "enviar", "envia", "envialo", "manda", "mande", "confirm", "confirmar", "confirmo", "bon", "correcto", "correct", "dale", "listo", "tabon", "oke"].includes(first)
       || ["mand e", "ta bon", "esta bien"].includes(two)) return "confirm:send";

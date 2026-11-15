@@ -300,7 +300,7 @@ describe("WhatsApp robustness (Hasi Check break scenarios)", () => {
     for (const filler of ["tabon", "oke", "masha danki", "Mashá danki", "hopi danki", "hala", "halo", "bondia"]) expect(problemWords(filler), filler).toEqual([]);
     for (const not of ["no", "pero warda un rato", "si pero cambia e area", "cancel", "mi no sa", "si, ta bon, pero mi kier agrega cu e ta den e kamber di mi yiu tambe",
       "bon dia, mi tin un pregunta", "ok un momento", "bon nochi", "esta bien, una pregunta: cuanto cuesta?", "listo?", "si y tambien kier pidi otro cos",
-      "tabon mi no sa", "ta bon, no se", "ok not sure"])
+      "tabon mi no sa", "ta bon, no se", "ok not sure", "ta bon mi no ta sigur", "ok no estoy seguro", "si depende"])
       expect(typedChoice("confirm", not), not).toBe("");
     expect(titleFrom({ description: "bon dia mi yu. ami ta Andres, mi tin 79 aña. e airco den mi kamber ta gotia awa" } as never)).toBe("e airco den mi kamber ta gotia awa");
     expect(titleFrom({ description: "Hola, buenas tardes. El grifo del baño gotea toda la noche" } as never)).toBe("El grifo del baño gotea toda la noche");
