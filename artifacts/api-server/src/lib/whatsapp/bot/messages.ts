@@ -285,8 +285,8 @@ export const MESSAGES = {
 
   // ── Chat through Hasi ───────────────────────────────────────────────────────
   // Persona run (Hasi Check, 15 Nov): an older customer answers in his own words.
-  "intake.hint_urgency": { en: "Please tap one of the two buttons below, or write *yes* or *no*.", es: "Toca uno de los dos botones de abajo, o escribe *sí* o *no*.", pap: "Primi un di e dos botonnan aki bou, of skirbi *si* of *no*." },
-  "intake.hint_confirm": { en: "To send your request, write *yes* or tap the first button above. Nothing is sent before that.", es: "Para enviar tu solicitud, escribe *sí* o toca el primer botón de arriba. Antes de eso no se envía nada.", pap: "Pa manda bo peticion, skirbi *si* of primi e prome boton aki riba. Prome cu esey nos no ta manda nada." },
+  "intake.hint_urgency": { en: "Please tap one of the two buttons below, or write *yes* or *no*.", es: "Toca uno de los dos botones de abajo o escribe *sí* o *no*.", pap: "Primi un di e dos botonnan aki bou, of skirbi *si* of *no*." },
+  "intake.hint_confirm": { en: "To send it, write *yes* or tap the first button above. Nothing is sent before that.", es: "Para enviarla, escribe *sí* o toca el primer botón de arriba. Antes de eso no se envía nada.", pap: "Pa manda e, skirbi *si* of primi e prome boton aki riba. Prome cu esey nos no ta manda nada." },
   "card.tap_hint": { en: "Hasi Aruba: to answer, please tap one of the buttons below.", es: "Hasi Aruba: para responder, toca uno de los botones de abajo.", pap: "Hasi Aruba: pa contesta, primi un di e botonnan aki bou." },
   "quotes.li_labour": { en: "Labour", es: "Mano de obra", pap: "Mano di obra" },
   "quotes.li_materials": { en: "Materials", es: "Materiales", pap: "Material" },
