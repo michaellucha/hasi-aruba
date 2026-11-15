@@ -153,6 +153,16 @@ function sameWord(w: string, x: string): boolean {
   return editDistance(fold(w), fold(x)) <= Math.max(1, Math.floor(w.length / 3));
 }
 
+/** Number words in Papiamento, Spanish and English: like digits, they must not change ("dos airco" → "tres"). */
+const NUMBER_WORDS: Record<string, number> = {
+  dos: 2, two: 2, tres: 3, three: 3, cuater: 4, kuater: 4, cuatro: 4, four: 4, cinco: 5, sinku: 5, five: 5,
+  seis: 6, six: 6, shete: 7, siete: 7, seven: 7, ocho: 8, eight: 8, nuebe: 9, nueve: 9, nine: 9,
+  dies: 10, diez: 10, binti: 20, veinte: 20, twenty: 20, trinta: 30, treinta: 30, thirty: 30,
+  cuarenta: 40, forty: 40, cincuenta: 50, sincuenta: 50, fifty: 50, shen: 100, cien: 100, hundred: 100,
+  mil: 1000, thousand: 1000,
+};
+const numberWords = (words: string[]) => words.map(w => NUMBER_WORDS[w]).filter(n => n !== undefined).join(",");
+
 /** "no", "not", "nunca", "never", "nada", "ningun…", "niun", and "…n't": a lost one flips the meaning. */
 function negations(words: string[]): number {
   return words.filter(w => /^(no|not|nunca|never|nada|nothing|ningun|ninguno|ninguna|niun|nobody|none)$/.test(w) || w.endsWith("n't")).length;
@@ -174,6 +184,7 @@ export function safeTidy(original: string, cleaned: string | null | undefined): 
   const before = wordsOf(original);
   const after = wordsOf(c);
   if (negations(before) !== negations(after)) return original;
+  if (numberWords(before) !== numberWords(after)) return original;
   const longer = before.filter(w => w.length >= 3);
   if (longer.length) {
     const kept = longer.filter(w => after.some(x => sameWord(w, x))).length;

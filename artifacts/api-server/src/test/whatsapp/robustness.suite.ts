@@ -199,6 +199,9 @@ describe("WhatsApp wording helpers", () => {
     expect(safeTidy("E airco no ta traha", "E airco ta traha.")).toBe("E airco no ta traha");
     expect(safeTidy("the light doesn't work", "The light works.")).toBe("the light doesn't work");
     expect(safeTidy("e luz no ta cende den cuarto", "Ok, mi ta manda un tecnico awe.")).toBe("e luz no ta cende den cuarto");
+    // Number words are protected like digits; a respelled number word is the same number.
+    expect(safeTidy("mi tin dos airco cu ta lek", "Mi tin tres airco cu ta lek.")).toBe("mi tin dos airco cu ta lek");
+    expect(safeTidy("mi tin sinku bentana kibra", "Mi tin cinco bentana kibra.")).toBe("Mi tin cinco bentana kibra.");
     // Respelling to Aruban spelling is still accepted, weekdays included.
     expect(safeTidy("djaweps mi por, djasabra no", "Diahuebs mi por, diasabra no.")).toBe("Diahuebs mi por, diasabra no.");
     expect(safeTidy("bon dia mi airco ta kore awa i e no ta fria mas desde ayera", "Bon dia. Mi airco ta core awa y e no ta fria mas desde ayera."))
