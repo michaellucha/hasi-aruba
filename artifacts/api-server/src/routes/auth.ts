@@ -251,8 +251,20 @@ function frontendBase(): string {
 // ── Auth config (public) ──────────────────────────────────────────────────────
 
 // GET /api/auth/config
-router.get("/config", (_req, res) => {
-  res.json({ googleEnabled: !!process.env.GOOGLE_CLIENT_ID });
+router.get("/config", async (_req, res) => {
+  // The Hasi WhatsApp number, for "Continue with WhatsApp" on the customer sign-in page
+  // (only when WhatsApp is connected and a real number is set in admin settings).
+  let whatsappNumber: string | null = null;
+  try {
+    const { whatsappEnabled } = await import("../lib/whatsapp/config");
+    if (whatsappEnabled()) {
+      const { platformSettingsTable } = await import("@workspace/db");
+      const [s] = await db.select({ n: platformSettingsTable.hasiWhatsappNumber }).from(platformSettingsTable).where(eq(platformSettingsTable.id, "singleton")).limit(1);
+      const digits = String(s?.n ?? "").replace(/\D/g, "");
+      if (digits && digits !== "2975000000") whatsappNumber = digits;
+    }
+  } catch { /* the page then simply has no WhatsApp button */ }
+  res.json({ googleEnabled: !!process.env.GOOGLE_CLIENT_ID, whatsappNumber });
 });
 
 // ── Standard login ────────────────────────────────────────────────────────────
@@ -714,8 +726,8 @@ router.get("/google/callback", async (req, res) => {
       .where(eq(customerAccountsTable.googleId, googleUser.sub))
       .limit(1);
     if (custByGoogleId) {
-      const token = signToken({ sub: custByGoogleId.id, role: "customer", email: custByGoogleId.email });
-      const xcode = createExchangeCode({ token, isNew: false, name: custByGoogleId.name, email: custByGoogleId.email });
+      const token = signToken({ sub: custByGoogleId.id, role: "customer", email: custByGoogleId.email ?? "" });
+      const xcode = createExchangeCode({ token, isNew: false, name: custByGoogleId.name, email: custByGoogleId.email ?? "" });
       res.redirect(`${base}/account/google-callback?xcode=${xcode}`);
       return;
     }
@@ -727,8 +739,8 @@ router.get("/google/callback", async (req, res) => {
       .limit(1);
     if (custByEmail) {
       await db.update(customerAccountsTable).set({ googleId: googleUser.sub }).where(eq(customerAccountsTable.id, custByEmail.id));
-      const token = signToken({ sub: custByEmail.id, role: "customer", email: custByEmail.email });
-      const xcode = createExchangeCode({ token, isNew: false, name: custByEmail.name, email: custByEmail.email });
+      const token = signToken({ sub: custByEmail.id, role: "customer", email: custByEmail.email ?? "" });
+      const xcode = createExchangeCode({ token, isNew: false, name: custByEmail.name, email: custByEmail.email ?? "" });
       res.redirect(`${base}/account/google-callback?xcode=${xcode}`);
       return;
     }
@@ -980,8 +992,29 @@ router.post("/customer/login", async (req, res) => {
     res.status(401).json({ error: "Invalid email or password" }); return;
   }
 
-  const token = signToken({ sub: account.id, role: "customer", email: account.email });
+  const token = signToken({ sub: account.id, role: "customer", email: account.email ?? "" });
   res.json({ token, name: account.name, email: account.email });
+});
+
+// POST /api/auth/customer/whatsapp-link — open the account with the one-time link the Hasi bot
+// sent into the customer's own WhatsApp chat. The token works once, for 15 minutes; it is used
+// by this POST (from the page's script), so a link preview or scanner that only GETs the page
+// cannot spend it.
+router.post("/customer/whatsapp-link", async (req, res) => {
+  const { token } = req.body as { token?: string };
+  if (!token || typeof token !== "string") { res.status(400).json({ error: "token is required" }); return; }
+  const { consumeLoginToken, displayPhone } = await import("../lib/customerPhone");
+  const account = await consumeLoginToken(token.trim());
+  if (!account) {
+    res.status(401).json({ error: "This link has expired or was already used. Send \"account\" to Hasi on WhatsApp for a new one." });
+    return;
+  }
+  await logAudit({
+    actor: account.email ?? `whatsapp:${account.whatsappId ?? ""}`, actorRole: "customer", action: "customer_login_whatsapp_link",
+    entityType: "customer", entityId: account.id, description: "Customer signed in with a one-time WhatsApp link",
+  }).catch(() => {});
+  const session = signToken({ sub: account.id, role: "customer", email: account.email ?? "" });
+  res.json({ token: session, name: account.name, email: account.email, whatsapp: displayPhone(account.whatsappId) });
 });
 
 // GET /api/auth/customer/google — initiate Google OAuth for customer accounts

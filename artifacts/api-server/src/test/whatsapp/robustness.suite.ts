@@ -12,7 +12,7 @@ import { buttonIds, configure, h, person, textOf } from "./harness.js";
 import { t } from "../../lib/whatsapp/bot/messages.js";
 
 const N = ["2975550701", "2975550702", "2975550703", "2975550704", "2975550705", "2975550706", "2975550707", "2975550708",
-  "2975550709", "2975550710", "2975550711", "2975550712"];
+  "2975550709", "2975550710", "2975550711", "2975550712", "2975550713", "2975550714"];
 /** Button or list row titles of a sent menu. */
 function titles(b: Record<string, unknown>): string[] {
   const i = b["interactive"] as { action: { buttons?: Array<{ reply: { title: string } }>; sections?: Array<{ rows: Array<{ title: string }> }> } } | undefined;
@@ -22,6 +22,8 @@ const to = (wa: string) => h.sent.filter((s) => s.to === wa);
 const texts = (wa: string) => to(wa).map((s) => textOf(s.body));
 
 async function cleanup() {
+  await pool.query("UPDATE customer_requests SET customer_id = NULL WHERE customer_id IN (SELECT id FROM customer_accounts WHERE whatsapp_id = ANY($1) OR email LIKE 'wa-acct-%@example.invalid')", [N]);
+  await pool.query("DELETE FROM customer_accounts WHERE whatsapp_id = ANY($1) OR email LIKE 'wa-acct-%@example.invalid'", [N]);
   await pool.query("DELETE FROM wa_router_assignments WHERE wa_id = ANY($1)", [N]);
   await pool.query("DELETE FROM wa_router_menus WHERE wa_id = ANY($1)", [N]);
   await pool.query("DELETE FROM wa_router_held WHERE wa_id = ANY($1)", [N]);
@@ -307,6 +309,129 @@ describe("WhatsApp robustness (Hasi Check break scenarios)", () => {
     await p.say("Cuándo me mandan los precios?");
     expect(texts(N[11])).toHaveLength(1);
     expect(texts(N[11])[0]).toContain(`${req.requestNumber}: estamos pidiendo precios`);
+  });
+
+  // ── Customer accounts by WhatsApp number ──
+
+  /** A first-time customer sends a request in Spanish; returns the request row. */
+  async function sendRequest(p: ReturnType<typeof person>, wa: string) {
+    await p.say("Hola, necesito ayuda");
+    await p.say("La puerta del cuarto no cierra bien");
+    await p.pick("area:area-001");
+    await p.tap("urg:no");
+    await p.tap("confirm:send");
+    const r = await pool.query("SELECT id, request_number, customer_id FROM customer_requests WHERE whatsapp = $1 AND status <> 'cancelled' ORDER BY created_at DESC LIMIT 1", [`+${wa}`]);
+    return r.rows[0] as { id: string; request_number: string; customer_id: string | null };
+  }
+  const linkToken = (wa: string) => /\/account\/wa\/([a-f0-9]{48})/.exec(texts(wa).join(" "))?.[1];
+
+  it("a request on WhatsApp makes the number's account, and 'mi cuenta' opens it once", async () => {
+    const p = person(N[12]);
+    const req = await sendRequest(p, N[12]);
+    const acct = await pool.query("SELECT id, email, whatsapp_id, has_password, whatsapp_verified_at FROM customer_accounts WHERE whatsapp_id = $1", [N[12]]);
+    expect(acct.rows).toHaveLength(1);
+    expect(acct.rows[0].email).toBeNull();
+    expect(acct.rows[0].has_password).toBe(false);
+    expect(acct.rows[0].whatsapp_verified_at).not.toBeNull();
+    expect(req.customer_id).toBe(acct.rows[0].id); // the request is in the account
+
+    h.sent = [];
+    await p.say("Mi cuenta");
+    expect(texts(N[12])[0]).toContain(t("es", "account.link", { link: "" }).split("\n")[0]);
+    expect(texts(N[12])[0]).toMatch(/\/account\/wa\/[a-f0-9]{48}\?lang=es/);
+    const token = linkToken(N[12])!;
+    const login = await request(app).post("/api/auth/customer/whatsapp-link").send({ token });
+    expect(login.status).toBe(200);
+    expect(login.body.email).toBeNull();
+    expect(login.body.whatsapp).toBe(`+297 ${N[12].slice(3, 6)} ${N[12].slice(6)}`);
+    const mine = await request(app).get("/api/customer/requests").set("authorization", `Bearer ${login.body.token}`);
+    expect(mine.status).toBe(200);
+    expect(JSON.stringify(mine.body)).toContain(req.request_number);
+    const me = await request(app).get("/api/customer/me").set("authorization", `Bearer ${login.body.token}`);
+    expect(me.body.whatsapp).toBe(login.body.whatsapp);
+    expect(me.body.email).toBeNull();
+    // The link works once; a wrong or made-up token never works.
+    expect((await request(app).post("/api/auth/customer/whatsapp-link").send({ token })).status).toBe(401);
+    expect((await request(app).post("/api/auth/customer/whatsapp-link").send({ token: "0".repeat(48) })).status).toBe(401);
+    expect((await request(app).post("/api/auth/customer/whatsapp-link").send({})).status).toBe(400);
+    // A new link makes the one before it useless.
+    h.sent = [];
+    await p.say("account");
+    const first = linkToken(N[12])!;
+    h.sent = [];
+    await p.say("account");
+    const second = linkToken(N[12])!;
+    expect(second).not.toBe(first);
+    expect((await request(app).post("/api/auth/customer/whatsapp-link").send({ token: first })).status).toBe(401);
+    expect((await request(app).post("/api/auth/customer/whatsapp-link").send({ token: second })).status).toBe(200);
+    // Still one account for the number.
+    expect((await pool.query("SELECT count(*)::int AS n FROM customer_accounts WHERE whatsapp_id = $1", [N[12]])).rows[0].n).toBe(1);
+  });
+
+  it("a number typed on the website gets no account; an expired link does not open one", async () => {
+    const res = await request(app).post("/api/requests").send({
+      fullName: "Web Only", whatsapp: `+${N[13]}`, email: "wa-robust-web@example.invalid", categoryId: "cat-000", areaId: "area-001",
+      title: "Paint the fence", description: "The garden fence needs paint", agreeToTerms: true, timingType: "standard",
+      inspectionAccepted: true, preferredLanguage: "en",
+    });
+    expect(res.status).toBe(201);
+    expect((await pool.query("SELECT count(*)::int AS n FROM customer_accounts WHERE whatsapp_id = $1", [N[13]])).rows[0].n).toBe(0);
+    const p = person(N[12]);
+    h.sent = [];
+    await p.say("account");
+    const token = linkToken(N[12])!;
+    await pool.query("UPDATE secure_tokens SET expires_at = now() - interval '1 minute' WHERE entity_type = 'customer_login' AND used_at IS NULL");
+    expect((await request(app).post("/api/auth/customer/whatsapp-link").send({ token })).status).toBe(401);
+  });
+
+  it("an email account connects a WhatsApp number with a code sent from that number; the number's own account merges in", async () => {
+    const email = `wa-acct-${crypto.randomUUID().slice(0, 8)}@example.invalid`;
+    const reg = await request(app).post("/api/auth/customer/register").send({ name: "Ana Email", email, password: "long-enough-pw" });
+    expect(reg.status).toBe(201);
+    const auth = { authorization: `Bearer ${reg.body.token}` };
+    const before = await pool.query("SELECT id FROM customer_accounts WHERE whatsapp_id = $1", [N[12]]);
+    const phoneAccountId = before.rows[0].id as string;
+    const owned = await pool.query("SELECT id FROM customer_requests WHERE customer_id = $1", [phoneAccountId]);
+    expect(owned.rows.length).toBeGreaterThan(0);
+
+    const p = person(N[12]);
+    h.sent = [];
+    await p.say("Hasi: connect AAAAAAAAAA");
+    expect(texts(N[12])[0]).toBe(t("es", "account.connect_bad"));
+
+    const code = await request(app).post("/api/customer/whatsapp/connect-code").set(auth).send({});
+    expect(code.status).toBe(200);
+    expect(code.body.code).toMatch(/^[A-Z2-9]{10}$/);
+    h.sent = [];
+    await p.say(`Hasi: connect ${code.body.code}`);
+    expect(texts(N[12])[0]).toBe(t("es", "account.connected"));
+    const me = await request(app).get("/api/customer/me").set(auth);
+    expect(me.body.whatsapp).toBe(`+297 ${N[12].slice(3, 6)} ${N[12].slice(6)}`);
+    expect(me.body.email).toBe(email);
+    // The number's own account is gone and its requests moved to the email account.
+    expect((await pool.query("SELECT count(*)::int AS n FROM customer_accounts WHERE id = $1", [phoneAccountId])).rows[0].n).toBe(0);
+    const moved = await pool.query("SELECT customer_id FROM customer_requests WHERE id = $1", [owned.rows[0].id]);
+    expect(moved.rows[0].customer_id).toBe(me.body.id);
+    // The code works once.
+    h.sent = [];
+    await p.say(`Hasi: connect ${code.body.code}`);
+    expect(texts(N[12])[0]).toBe(t("es", "account.connect_bad"));
+    // "Mi cuenta" on WhatsApp now opens the email account.
+    h.sent = [];
+    await p.say("mi cuenta");
+    const login = await request(app).post("/api/auth/customer/whatsapp-link").send({ token: linkToken(N[12])! });
+    expect(login.body.email).toBe(email);
+
+    // Another full account cannot take the same number.
+    const email2 = `wa-acct-${crypto.randomUUID().slice(0, 8)}@example.invalid`;
+    const reg2 = await request(app).post("/api/auth/customer/register").send({ name: "Bea Email", email: email2, password: "long-enough-pw" });
+    const code2 = await request(app).post("/api/customer/whatsapp/connect-code").set({ authorization: `Bearer ${reg2.body.token}` }).send({});
+    h.sent = [];
+    await p.say(`Hasi: connect ${code2.body.code}`);
+    expect(texts(N[12])[0]).toBe(t("es", "account.connect_in_use"));
+    expect((await request(app).get("/api/customer/me").set({ authorization: `Bearer ${reg2.body.token}` })).body.whatsapp).toBeNull();
+    // The connect code needs a signed-in customer.
+    expect((await request(app).post("/api/customer/whatsapp/connect-code").send({})).status).toBe(401);
   });
 
   it("questions about waiting are recognised; a problem description is not", async () => {

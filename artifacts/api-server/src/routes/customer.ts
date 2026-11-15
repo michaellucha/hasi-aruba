@@ -8,10 +8,13 @@ import {
   arubaAreasTable,
   jobConversationsTable,
   jobConversationParticipantsTable,
+  platformSettingsTable,
 } from "@workspace/db";
 import { eq, and, desc, inArray, sql } from "drizzle-orm";
 import { requireAuth, type AuthenticatedRequest } from "../lib/auth";
 import { generateId } from "../lib/tokens";
+import { createConnectCode, displayPhone } from "../lib/customerPhone";
+import { whatsappEnabled } from "../lib/whatsapp/config";
 
 const router = Router();
 router.use(requireAuth("customer"));
@@ -34,12 +37,30 @@ router.get("/me", async (req, res) => {
       preferredLanguage: customerAccountsTable.preferredLanguage,
       hasPassword: customerAccountsTable.hasPassword,
       googleLinked: customerAccountsTable.googleId,
+      whatsappId: customerAccountsTable.whatsappId,
     })
     .from(customerAccountsTable)
     .where(eq(customerAccountsTable.id, id))
     .limit(1);
   if (!account) { res.status(404).json({ error: "Account not found" }); return; }
-  res.json({ ...account, googleLinked: !!account.googleLinked });
+  const { whatsappId, ...rest } = account;
+  // The connected WhatsApp number (proven by a message from it), shown as "+297 555 1234".
+  res.json({ ...rest, googleLinked: !!account.googleLinked, whatsapp: displayPhone(whatsappId) });
+});
+
+// POST /api/customer/whatsapp/connect-code — a one-time code this customer sends from their
+// WhatsApp to connect that number to this account (15 minutes). The number is taken from the
+// message Meta delivers, never from anything typed here.
+router.post("/whatsapp/connect-code", async (req, res) => {
+  const id = cid(req);
+  const code = await createConnectCode(id);
+  let waLink: string | null = null;
+  if (whatsappEnabled()) {
+    const [s] = await db.select({ n: platformSettingsTable.hasiWhatsappNumber }).from(platformSettingsTable).where(eq(platformSettingsTable.id, "singleton")).limit(1);
+    const digits = String(s?.n ?? "").replace(/\D/g, "");
+    if (digits && digits !== "2975000000") waLink = `https://wa.me/${digits}?text=${encodeURIComponent(`Hasi: connect ${code}`)}`;
+  }
+  res.json({ code, waLink, expiresInMinutes: 15 });
 });
 
 // PATCH /api/customer/me

@@ -147,8 +147,11 @@ describe("WhatsApp phases 0-1", () => {
       const all = await db.select().from(customerRequestsTable).where(eq(customerRequestsTable.requestNumber, req.requestNumber));
       expect(all).toHaveLength(1);
 
+      h.sent = [];
       await p.tap("menu:mine");
-      expect(textOf(p.last())).toContain(req.requestNumber);
+      const sentTexts = h.sent.filter((x) => x.to === CUSTOMER).map((x) => textOf(x.body));
+      expect(sentTexts[0]).toContain(req.requestNumber);
+      expect(sentTexts[1]).toMatch(/\/account\/wa\/[a-f0-9]{48}/); // and the way into their account
     });
 
     it("Papiamento with a voice message: language first, then the voice message is the problem", async () => {

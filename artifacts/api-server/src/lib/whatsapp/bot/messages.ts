@@ -431,6 +431,27 @@ export const MESSAGES = {
     es: "Síguela: {link}",
     pap: "Mira con e ta bayendo: {link}",
   },
+  // Customer account = this WhatsApp number.
+  "account.link": {
+    en: "Your Hasi account is this WhatsApp number. Open it on the website here:\n{link}\n\nThe link works once, for 15 minutes. Don't share it.",
+    es: "Tu cuenta de Hasi es este número de WhatsApp. Ábrela en la web aquí:\n{link}\n\nEl enlace funciona una vez, por 15 minutos. No lo compartas.",
+    pap: "Bo cuenta di Hasi ta e number di WhatsApp aki. Habri e riba e website aki:\n{link}\n\nE link ta traha un biaha so, pa 15 minuut. No comparti e cu ningun hende.",
+  },
+  "account.connected": {
+    en: "✓ This WhatsApp number is now connected to your Hasi account. All your requests and messages are in one place now.",
+    es: "✓ Este número de WhatsApp ya está conectado a tu cuenta de Hasi. Ahora todas tus solicitudes y mensajes están en un solo lugar.",
+    pap: "✓ E number di WhatsApp aki ta conecta awor cu bo cuenta di Hasi. Awor tur bo trabounan y mensahenan ta den un solo luga.",
+  },
+  "account.connect_bad": {
+    en: "That code doesn't work or has expired. Open your account on the website and tap *Connect WhatsApp* again.",
+    es: "Ese código no funciona o ya venció. Abre tu cuenta en la web y toca *Conectar WhatsApp* otra vez.",
+    pap: "E codigo ey no ta traha, of e a vence caba. Habri bo cuenta riba e website y primi atrobe e *boton di WhatsApp*.",
+  },
+  "account.connect_in_use": {
+    en: "This WhatsApp number already belongs to another Hasi account. Write to support@hasiaruba.com and we'll help.",
+    es: "Este número de WhatsApp ya pertenece a otra cuenta de Hasi. Escribe a support@hasiaruba.com y te ayudamos.",
+    pap: "E number di WhatsApp aki ta di otro cuenta di Hasi caba. Skirbi na support@hasiaruba.com y nos ta yuda bo.",
+  },
   "mine.none": { en: "You have no open requests with this number yet.", es: "Aún no tienes solicitudes abiertas con este número." },
   "mine.list": { en: "Your requests:\n{lines}", es: "Tus solicitudes:\n{lines}" },
   "help.body": {

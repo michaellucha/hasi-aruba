@@ -20,6 +20,7 @@ import { categoryShortName, dbName, siteLang, t, type Lang } from "./messages";
 import { guessCategory, MAX_VOICE_BYTES, tidyVoiceText, transcribeVoice } from "./assist";
 import { normalizeWaId as normalizeFrom } from "../config";
 import { langParam } from "./util";
+import { ensureAccount } from "./account";
 
 const AC_CATEGORY_ID = "cat-003"; // same rule as POST /api/requests: AC jobs need a unit count
 const GENERAL_CATEGORY_ID = "cat-000"; // when Hasi Assist can't tell
@@ -267,6 +268,8 @@ async function finishSubmit(c: Contact, requestId: string, requestNumber: string
   const state: BotState = { langSet: c.state.langSet };
   c.state = state;
   await saveState(c.waId, state);
+  // Their account is this WhatsApp number: this request (and earlier ones from this number) go into it.
+  await ensureAccount(c);
   // The link opens in the language they use here.
   const link = statusUrl && !statusUrl.includes("?") ? `${statusUrl}${langParam(c.language)}` : statusUrl;
   await sendText(c.waId, t(c.language, "intake.sent", { requestNumber, statusUrl: link }));

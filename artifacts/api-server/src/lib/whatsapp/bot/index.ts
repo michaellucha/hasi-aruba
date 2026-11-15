@@ -21,6 +21,7 @@ import { asLang, guessLang, pick, t, type Lang } from "./messages";
 import { STATUS_LABELS_PAP } from "./messages.pap";
 import { answerWhatNow, asksWhatNow } from "./where";
 import { langParam } from "./util";
+import { ensureAccount, handleAccount, sendAccountLink } from "./account";
 
 const STATUS_LABELS: Record<string, { en: string; es: string; pap?: string }> = {
   received: { en: "received", es: "recibida" },
@@ -132,6 +133,8 @@ async function linkRequest(c: Contact, requestNumber: string, code: string): Pro
   c.language = lang;
   c.state = { langSet: true };
   await saveState(c.waId, c.state);
+  // The linked request joins this number's account (unless it already belongs to one).
+  await ensureAccount(c);
   await sendText(c.waId, t(lang, "link.done", { requestNumber: req.requestNumber }));
 }
 
@@ -206,6 +209,8 @@ async function sendMyRequests(c: Contact): Promise<void> {
     return `• ${r.requestNumber} · ${r.title} · ${label}\n  ${base}/status/${r.statusToken}${langParam(c.language)}`;
   }).join("\n");
   await sendText(c.waId, t(c.language, "mine.list", { lines }));
+  // And the way to see them all on the website: their account, opened with a one-time link.
+  await sendAccountLink(c).catch(() => false);
 }
 
 async function askForPerson(c: Contact, text: string, m?: WaInboundMessage): Promise<void> {
@@ -253,6 +258,10 @@ async function dispatch(c: Contact, m: WaInboundMessage): Promise<void> {
   // "Hasi: link HA-1234 ABCD1234" from the status page: this number may now follow that request.
   const link = /\blink\s+([A-Z]{1,4}-\d+)\s+([A-F0-9]{8})\b/i.exec(text);
   if (link) return linkRequest(c, link[1].toUpperCase(), link[2].toUpperCase());
+
+  // "account" / "mi cuenta": the one-time link to their account; "connect CODE": connect this
+  // number to their email account. Not while a job step waits for an answer.
+  if (!rid && (!flow || ["menu", "lang", "provider_menu"].includes(flow)) && (await handleAccount(c, text))) return;
 
   menuMsgTs = Number(m.timestamp ?? 0) * 1000;
 

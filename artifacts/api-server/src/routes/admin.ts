@@ -1814,7 +1814,7 @@ router.get("/customers", async (req, res) => {
     .offset(offset);
 
   const filtered = search
-    ? rows.filter(r => r.email.includes(search) || r.name.toLowerCase().includes(search))
+    ? rows.filter(r => (r.email ?? "").includes(search) || r.name.toLowerCase().includes(search))
     : rows;
 
   const hasMore = filtered.length > limit;
