@@ -37,6 +37,12 @@ export function orgApiError(res: Response, status: number, error: string, messag
   res.status(status).json(details === undefined ? { error, message } : { error, message, details });
 }
 
+/** PostgreSQL unique_violation (23505); Drizzle wraps driver errors, so check err and err.cause. */
+export function isUniqueViolation(err: unknown): boolean {
+  const e = err as { code?: string; cause?: { code?: string } } | null;
+  return e?.code === "23505" || e?.cause?.code === "23505";
+}
+
 const sha256Hex = (data: string | Buffer) => createHash("sha256").update(data).digest("hex");
 
 export function canonicalString(timestamp: string, method: string, pathWithQuery: string, idempotencyKey: string, rawBody: Buffer | string): Buffer {

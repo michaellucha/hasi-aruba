@@ -26,7 +26,15 @@ const orgBells = async (job: string) => (await pool.query(
 )).rows.map((r: { title: string }) => r.title);
 
 /** notify() runs after the response; give it a moment. */
-const settle = () => new Promise((r) => setTimeout(r, 300));
+/** The bells are sent after the response; under a loaded test run wait until they land (max 5 s). */
+async function bellsWhen(job: string, n: number): Promise<string[]> {
+  for (let i = 0; i < 50; i++) {
+    const b = await orgBells(job);
+    if (b.length >= n) return b;
+    await new Promise((r) => setTimeout(r, 100));
+  }
+  return orgBells(job);
+}
 
 describe("organization bells for a Hasi Direct job", () => {
   beforeAll(async () => {
@@ -62,10 +70,9 @@ describe("organization bells for a Hasi Direct job", () => {
 
   it("accept and start each ring the organization's bell", async () => {
     expect((await request(app).post(`/api/provider/direct/assignments/${J.invited}/accept`).set(provider).send({})).status).toBe(200);
-    await settle(); // the bells are sent after the response: let the first land before the second
+    expect(await bellsWhen(J.invited, 1)).toEqual(["Provider accepted"]); // the first lands before the second
     expect((await request(app).post(`/api/provider/direct/assignments/${J.invited}/start`).set(provider).send({})).status).toBe(200);
-    await settle();
-    expect(await orgBells(J.invited)).toEqual(["Provider accepted", "Work started"]);
+    expect(await bellsWhen(J.invited, 2)).toEqual(["Provider accepted", "Work started"]);
   });
 
   it("the organization sees the provider's name but never their phone number (contact goes through Hasi)", async () => {
@@ -79,7 +86,6 @@ describe("organization bells for a Hasi Direct job", () => {
   it("approving the finished work rings the organization's bell", async () => {
     const res = await request(app).post(`/api/admin/direct/assignments/${J.review}/approve`).set(admin).send({});
     expect(res.status).toBe(200);
-    await settle();
-    expect(await orgBells(J.review)).toEqual(["Completion approved"]);
+    expect(await bellsWhen(J.review, 1)).toEqual(["Completion approved"]);
   });
 });

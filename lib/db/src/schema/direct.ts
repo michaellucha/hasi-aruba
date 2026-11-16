@@ -52,6 +52,8 @@ export const directClientOrganizationsTable = pgTable("direct_client_organizatio
   // organization's assignable property list after each sync. Admins can still
   // un-assign individual properties; that choice is preserved across syncs.
   autoEnableHostfullyProperties: boolean("auto_enable_hostfully_properties").notNull().default(false),
+  /** Version of the last staff list the organization's system sent (PUT /api/v1/org/staff). */
+  luchaStaffVersion: integer("lucha_staff_version").notNull().default(0),
   isActive: boolean("is_active").notNull().default(true),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow().$onUpdate(() => new Date()),
@@ -76,6 +78,8 @@ export const directClientOrgPropertiesTable = pgTable("direct_client_org_propert
   clientOrgId: text("client_org_id").notNull().references(() => directClientOrganizationsTable.id, { onDelete: "cascade" }),
   luchaPropertyId: text("lucha_property_id").notNull().references(() => luchaPropertiesTable.id, { onDelete: "cascade" }),
   enabled: boolean("enabled").notNull().default(true),
+  /** The organization's own id for this home (Lucha Portal property UUID), used by the server API. */
+  externalPropertyId: text("external_property_id"),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow().$onUpdate(() => new Date()),
 }, (table) => ({
@@ -194,6 +198,11 @@ export const directAssignmentsTable = pgTable("direct_assignments", {
   // Org portal submission fields
   /** Org user who submitted this assignment via the Property Operations portal */
   submittedByOrgUserId: text("submitted_by_org_user_id").references(() => orgAccountsTable.id, { onDelete: "set null" }),
+
+  // Lucha ↔ Hasi cases: this assignment is a visit of a case (direct_cases.id); null for jobs
+  // created any other way. 'normal' | 'corrective' (a return visit after "not fixed").
+  caseId: text("case_id"),
+  visitKind: text("visit_kind").notNull().default("normal"),
 
   // Audit
   createdBy: text("created_by").notNull(), // admin email

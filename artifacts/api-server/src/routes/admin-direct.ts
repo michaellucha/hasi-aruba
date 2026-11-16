@@ -32,7 +32,7 @@ import { requireAuth, type AuthenticatedRequest } from "../lib/auth";
 import { notify, notifyOrgAssignmentParticipants } from "../lib/notify";
 import { needsOrgPriceConfirmation, orgPriceChanged, orgPriceConfirmation, orgPriceToConfirm } from "../lib/directPriceConfirm";
 import { logger } from "../lib/logger";
-import { issueOrgKey, revokeOrgKey } from "../lib/orgApi";
+import { isUniqueViolation, issueOrgKey, revokeOrgKey } from "../lib/orgApi";
 import { publishJobEvent, fanOutSse } from "../lib/chatService";
 import { revokeJobAccessGrants } from "../lib/propertyAccess";
 import { NOT_ENABLED_ERROR, providerEnabledForOrg } from "../lib/directAccess";
@@ -183,6 +183,7 @@ router.get("/client-orgs/:id/properties", async (req, res) => {
     id: luchaPropertiesTable.id, name: luchaPropertiesTable.name, address: luchaPropertiesTable.address,
     mapLink: luchaPropertiesTable.mapLink, isActive: luchaPropertiesTable.isActive,
     relationshipId: directClientOrgPropertiesTable.id, enabled: directClientOrgPropertiesTable.enabled,
+    externalPropertyId: directClientOrgPropertiesTable.externalPropertyId,
     hostfullyPropertyUid: hostfullyPropertyLinksTable.hostfullyPropertyUid,
   }).from(luchaPropertiesTable).leftJoin(directClientOrgPropertiesTable, and(
     eq(directClientOrgPropertiesTable.luchaPropertyId, luchaPropertiesTable.id),
@@ -199,7 +200,26 @@ router.get("/client-orgs/:id/properties", async (req, res) => {
 router.patch("/client-orgs/:orgId/properties/:propertyId", async (req, res) => {
   const { orgId, propertyId } = req.params;
   const enabled = req.body?.enabled;
-  if (typeof enabled !== "boolean") { res.status(400).json({ error: "enabled must be a boolean" }); return; }
+  // The organization's own id for this home (Lucha Portal property id) for the server API; null clears it.
+  const ext = req.body?.externalPropertyId;
+  if (ext !== undefined && ext !== null && (typeof ext !== "string" || !ext.trim() || ext.length > 100)) {
+    res.status(400).json({ error: "externalPropertyId must be a non-empty string (max 100) or null" }); return;
+  }
+  if (typeof enabled !== "boolean" && ext === undefined) { res.status(400).json({ error: "enabled must be a boolean" }); return; }
+  if (typeof enabled !== "boolean") {
+    try {
+      const rows = await db.update(directClientOrgPropertiesTable).set({ externalPropertyId: ext ? ext.trim() : null, updatedAt: new Date() })
+        .where(and(eq(directClientOrgPropertiesTable.clientOrgId, orgId), eq(directClientOrgPropertiesTable.luchaPropertyId, propertyId)))
+        .returning({ id: directClientOrgPropertiesTable.id });
+      if (rows.length === 0) { res.status(404).json({ error: "Assign the property to the organization first" }); return; }
+    } catch (err) {
+      if (isUniqueViolation(err)) { res.status(409).json({ error: "Another home of this organization already has that id" }); return; }
+      throw err;
+    }
+    await logAudit({ actor: actorEmail(req), actorRole: "admin", action: "map_org_property", entityType: "direct_client_org_property", entityId: `${orgId}:${propertyId}`, description: `Organization's id for property ${propertyId}: ${ext ? ext.trim() : "(cleared)"}` });
+    res.json({ ok: true, externalPropertyId: ext ? ext.trim() : null });
+    return;
+  }
   const [[org], [property]] = await Promise.all([
     db.select({ id: directClientOrganizationsTable.id }).from(directClientOrganizationsTable).where(eq(directClientOrganizationsTable.id, orgId)).limit(1),
     db.select({ id: luchaPropertiesTable.id, isActive: luchaPropertiesTable.isActive }).from(luchaPropertiesTable).where(eq(luchaPropertiesTable.id, propertyId)).limit(1),

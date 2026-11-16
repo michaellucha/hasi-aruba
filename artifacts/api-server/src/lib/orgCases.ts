@@ -1,0 +1,281 @@
+/**
+ * Lucha ↔ Hasi cases (contract hasi-lucha-v1, events.md). A case is one Lucha issue; its visits are
+ * the existing Hasi Direct assignments (direct_assignments.case_id), so the provider side, approval,
+ * invoicing and fee settlement are unchanged. This file maps between the two and keeps the case
+ * history (direct_case_events), which is also the Hasi → Lucha outbox.
+ */
+import { randomBytes } from "crypto";
+import { and, asc, eq, gt, inArray, sql } from "drizzle-orm";
+import {
+  db, directAssignmentsTable, directCaseEventsTable, directCasesTable, directClientOrgPropertiesTable,
+  directJobReceiptsTable, luchaPropertiesTable, orgStaffMembersTable, providerProfilesTable,
+  type DirectCase, type OrgStaffMember,
+} from "@workspace/db";
+import { masked } from "./customerPrivacy";
+import { needsOrgPriceConfirmation, orgPriceConfirmation, orgPriceToConfirm } from "./directPriceConfirm";
+import { ObjectStorageService } from "./objectStorage";
+import { logger } from "./logger";
+import { isUniqueViolation } from "./orgApi";
+
+type Assignment = typeof directAssignmentsTable.$inferSelect;
+
+export const TRADES = ["general", "ac", "plumbing", "electrical", "appliance", "painting", "cleaning", "pool", "security", "other"] as const;
+export const AREAS = ["oranjestad", "noord", "eagle_beach", "palm_beach", "santa_cruz", "savaneta", "san_nicolas", "paradera", "tanki_leendert", "bubali", "piedra_plat", "anywhere"] as const;
+export const URGENCIES = ["routine", "priority", "urgent"] as const;
+
+/** Trade → Hasi Direct job type (dcat-001…010), in contract order. */
+export const tradeToDirectCategory = (t: string) => `dcat-${String(TRADES.indexOf(t as never) + 1).padStart(3, "0")}`;
+/** Area code → Hasi area (area-001…012), in contract order. */
+export const areaToAreaId = (a: string) => `area-${String(AREAS.indexOf(a as never) + 1).padStart(3, "0")}`;
+/** Urgency → existing assignment priority. */
+export const urgencyToPriority = (u: string) => (u === "urgent" ? "urgent" : u === "priority" ? "high" : "normal");
+
+export const newCaseId = () => `cs_${randomBytes(8).toString("hex")}`;
+const newEventId = () => `evt_${Date.now().toString(36)}${randomBytes(6).toString("hex")}`;
+
+// ─── Homes ───────────────────────────────────────────────────────────────────
+
+/** The organization's home for the id its own system uses; null when not mapped, disabled or inactive. */
+export async function homeForExternalId(orgId: string, externalPropertyId: string) {
+  const [row] = await db.select({
+    id: luchaPropertiesTable.id, name: luchaPropertiesTable.name, address: luchaPropertiesTable.address, mapLink: luchaPropertiesTable.mapLink,
+  })
+    .from(directClientOrgPropertiesTable)
+    .innerJoin(luchaPropertiesTable, eq(directClientOrgPropertiesTable.luchaPropertyId, luchaPropertiesTable.id))
+    .where(and(
+      eq(directClientOrgPropertiesTable.clientOrgId, orgId),
+      eq(directClientOrgPropertiesTable.externalPropertyId, externalPropertyId),
+      eq(directClientOrgPropertiesTable.enabled, true),
+      eq(luchaPropertiesTable.isActive, true),
+    )).limit(1);
+  return row ?? null;
+}
+
+// ─── Staff and actor checks ──────────────────────────────────────────────────
+
+export type StaffPermission = "canApproveEntry" | "canVerify" | "canConfirmPrice";
+
+/**
+ * Contract "Actor checks": the person is on the last staff list, the case's home is in their homes,
+ * and they hold the permission the action needs. Returns the staff row or null (→ 403 forbidden).
+ */
+export async function checkStaffActor(orgId: string, luchaUserId: string | undefined, externalPropertyId: string | null, opts: {
+  permission?: StaffPermission; roles?: OrgStaffMember["role"][];
+} = {}): Promise<OrgStaffMember | null> {
+  if (!luchaUserId) return null;
+  const [s] = await db.select().from(orgStaffMembersTable)
+    .where(and(eq(orgStaffMembersTable.orgId, orgId), eq(orgStaffMembersTable.luchaUserId, luchaUserId))).limit(1);
+  if (!s) return null;
+  if (externalPropertyId && !(Array.isArray(s.homes) && (s.homes as string[]).includes(externalPropertyId))) return null;
+  if (opts.permission && !s[opts.permission]) return null;
+  if (opts.roles && !opts.roles.includes(s.role)) return null;
+  return s;
+}
+
+// ─── Events (history + outbox) ───────────────────────────────────────────────
+
+export interface CaseEventInput {
+  type: string;
+  stateKind?: "stage" | "next_action" | "financial" | null;
+  data?: Record<string, unknown>;
+  actorKind?: "staff" | "provider" | "ai" | "system" | "hasi_admin";
+  actorId?: string | null;
+  /** Run-once key; a second event with the same key is skipped. */
+  uniqueKey?: string;
+}
+
+/** Adds an event with the case's next sequence. Returns null when uniqueKey was already used. */
+export async function appendCaseEvent(caseId: string, e: CaseEventInput): Promise<{ id: string; sequence: number } | null> {
+  try {
+    return await db.transaction(async (tx) => {
+      if (e.uniqueKey) {
+        const [seen] = await tx.select({ id: directCaseEventsTable.id }).from(directCaseEventsTable)
+          .where(eq(directCaseEventsTable.uniqueKey, e.uniqueKey)).limit(1);
+        if (seen) return null;
+      }
+      const [c] = await tx.update(directCasesTable)
+        .set({ lastSequence: sql`${directCasesTable.lastSequence} + 1`, updatedAt: new Date() })
+        .where(eq(directCasesTable.id, caseId))
+        .returning({ seq: directCasesTable.lastSequence });
+      if (!c) throw new Error(`case ${caseId} not found`);
+      const id = newEventId();
+      await tx.insert(directCaseEventsTable).values({
+        id, caseId, sequence: c.seq, type: e.type, stateKind: e.stateKind ?? null, data: e.data ?? {},
+        actorKind: e.actorKind ?? "system", actorId: e.actorId ?? null, uniqueKey: e.uniqueKey ?? null,
+      });
+      return { id, sequence: c.seq };
+    });
+  } catch (err) {
+    // Two writers with the same uniqueKey at once: the loser's transaction (and its sequence) rolls back.
+    if (e.uniqueKey && isUniqueViolation(err)) return null;
+    throw err;
+  }
+}
+
+export function eventView(c: Pick<DirectCase, "id" | "luchaCaseId">, e: typeof directCaseEventsTable.$inferSelect) {
+  return {
+    id: e.id, type: e.type, occurredAt: e.occurredAt.toISOString(), caseId: c.id, luchaCaseId: c.luchaCaseId,
+    sequence: e.sequence, stateKind: e.stateKind, data: e.data,
+  };
+}
+
+export async function caseEventsAfter(c: DirectCase, afterSequence: number, limit = 500) {
+  const rows = await db.select().from(directCaseEventsTable)
+    .where(and(eq(directCaseEventsTable.caseId, c.id), gt(directCaseEventsTable.sequence, afterSequence)))
+    .orderBy(asc(directCaseEventsTable.sequence)).limit(limit);
+  return rows.map((e) => eventView(c, e));
+}
+
+// ─── Status mapping (events.md "How Hasi's states map to the contract") ──────
+
+const STAGE: Record<string, string> = {
+  draft: "received", declined: "received", invited: "offered", accepted: "assigned", in_progress: "in_progress",
+  provider_marked_complete: "work_reported", changes_requested: "in_progress", completion_rejected: "in_progress",
+  admin_approved: "verifying", ready_for_invoice: "closed", invoiced: "closed", cancelled: "cancelled",
+};
+const VISIT_STATUS: Record<string, string> = {
+  accepted: "scheduled", in_progress: "in_progress", changes_requested: "in_progress", completion_rejected: "in_progress",
+  provider_marked_complete: "reported", admin_approved: "approved", ready_for_invoice: "approved", invoiced: "approved", cancelled: "cancelled",
+};
+const PROVIDER_VISIBLE = new Set(["accepted", "in_progress", "provider_marked_complete", "changes_requested", "completion_rejected", "admin_approved", "ready_for_invoice", "invoiced"]);
+const PRICE_VISIBLE = new Set(["provider_marked_complete", "changes_requested", "admin_approved", "ready_for_invoice", "invoiced"]);
+
+export function stageFor(c: Pick<DirectCase, "blockedReason" | "cancelledAt">, current: Assignment | undefined): string {
+  if (c.cancelledAt) return "cancelled";
+  if (c.blockedReason) return "blocked";
+  if (!current) return "received";
+  if (current.status === "accepted" && current.appointmentDatetime) return "scheduled";
+  return STAGE[current.status] ?? "received";
+}
+
+/** The visit the case is about now: the newest one that is not cancelled, else the newest. */
+export function currentVisit(visits: Assignment[]): Assignment | undefined {
+  const sorted = [...visits].sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime());
+  return sorted.find((v) => v.status !== "cancelled") ?? sorted[0];
+}
+
+function parseMedia(json: string | null | undefined): { url: string; mediaType?: string }[] {
+  try { const v = JSON.parse(json || "[]"); return Array.isArray(v) ? v : []; } catch { return []; }
+}
+
+const storage = () => new ObjectStorageService();
+/** A link valid ≥15 minutes (contract); private objects get a 20-minute signed URL. */
+async function shortLink(url: string): Promise<string | null> {
+  if (!url.startsWith("/objects/")) return url.startsWith("https://") ? url : null;
+  try { return await storage().getSignedDownloadURL(url, 1200); } catch { return null; }
+}
+
+async function priceToConfirmView(a: Assignment) {
+  if (!needsOrgPriceConfirmation(a) || !PRICE_VISIBLE.has(a.status)) return null;
+  const amounts = await orgPriceToConfirm(a);
+  if (!amounts) return null;
+  const confirmation = await orgPriceConfirmation(a);
+  const receipts = await db.select().from(directJobReceiptsTable)
+    .where(eq(directJobReceiptsTable.assignmentId, a.id)).orderBy(asc(directJobReceiptsTable.createdAt));
+  return {
+    work: amounts.labour, materials: amounts.materials, total: amounts.total, currency: "AWG" as const,
+    receipts: await Promise.all(receipts.map(async (r) => ({
+      receiptId: r.id, amount: r.amountLocal ?? 0, label: masked(r.supplier?.trim() || r.description?.trim() || null),
+      url: r.storageKey ? await shortLink(r.storageKey) : null,
+    }))),
+    confirmedAt: confirmation?.at.toISOString() ?? null,
+    // The audit row keeps who confirmed (an email for portal users, "lucha:<id> <name>" for the API).
+    confirmedBy: confirmation ? confirmation.by.replace(/^lucha:\S+\s*/, "") || null : null,
+  };
+}
+
+export async function caseVisits(caseId: string): Promise<Assignment[]> {
+  return db.select().from(directAssignmentsTable).where(eq(directAssignmentsTable.caseId, caseId)).orderBy(asc(directAssignmentsTable.createdAt));
+}
+
+/** The contract's `Case`. Never the provider's phone or email, Hasi's fee or admin notes. */
+export async function caseView(c: DirectCase, visitsIn?: Assignment[]) {
+  const visits = visitsIn ?? await caseVisits(c.id);
+  const cur = currentVisit(visits);
+  const providerId = cur && PROVIDER_VISIBLE.has(cur.status) ? cur.assignedProviderId : null;
+  const [provider] = providerId
+    ? await db.select({ id: providerProfilesTable.id, displayName: providerProfilesTable.displayName })
+        .from(providerProfilesTable).where(eq(providerProfilesTable.id, providerId)).limit(1)
+    : [];
+  const priceToConfirm = cur ? await priceToConfirmView(cur) : null;
+  let financialStatus = "none";
+  if (cur) {
+    if (cur.status === "provider_marked_complete" && priceToConfirm && !priceToConfirm.confirmedAt) financialStatus = "price_to_confirm";
+    else if (cur.status === "admin_approved" || cur.status === "ready_for_invoice") financialStatus = "approved";
+    else if (cur.status === "invoiced") financialStatus = "invoiced";
+  }
+  return {
+    caseId: c.id,
+    luchaCaseId: c.luchaCaseId,
+    number: (visits[0] ?? cur)?.assignmentNumber ?? null,
+    stage: stageFor(c, cur),
+    financialStatus,
+    nextAction: c.nextAction ?? null,
+    provider: provider ? { providerId: provider.id, displayName: masked(provider.displayName) } : null,
+    visits: await Promise.all(visits.filter((v) => Boolean(VISIT_STATUS[v.status]))
+      .map(async (v) => ({
+        visitId: v.id,
+        kind: v.visitKind === "corrective" ? "corrective" : "normal",
+        status: VISIT_STATUS[v.status],
+        reportedAt: v.completionSubmittedAt?.toISOString(),
+        description: v.completionSubmittedAt ? masked(v.completionDescription) ?? undefined : undefined,
+        media: v.completionSubmittedAt
+          ? (await Promise.all(parseMedia(v.completionImagesJson).map(async (m) => ({ url: await shortLink(m.url), mediaType: m.mediaType === "video" ? "video" : "photo" }))))
+              .filter((m): m is { url: string; mediaType: "photo" | "video" } => Boolean(m.url))
+          : [],
+      }))),
+    priceToConfirm,
+    sequence: c.lastSequence,
+    updatedAt: c.updatedAt.toISOString(),
+  };
+}
+
+export async function casesByIds(orgId: string, ids: string[]) {
+  if (ids.length === 0) return [];
+  return db.select().from(directCasesTable).where(and(eq(directCasesTable.orgId, orgId), inArray(directCasesTable.id, ids)));
+}
+
+// ─── Photos from Lucha ───────────────────────────────────────────────────────
+
+const PHOTO_MAX_BYTES = 15 * 1024 * 1024;
+const PHOTO_TYPES = /^(image\/(jpeg|png|webp|heic|heif)|video\/(mp4|quicktime|3gpp))$/;
+type Fetcher = typeof fetch;
+let fetcher: Fetcher = (...a) => fetch(...a);
+export function setCasePhotoFetcherForTests(f?: Fetcher) { fetcher = f ?? ((...a) => fetch(...a)); }
+
+/**
+ * Lucha's photo links are signed and valid ~1 hour, so Hasi copies the files at once. Only https
+ * links on hosts in LUCHA_MEDIA_HOSTS are fetched (no other server is ever called); others are skipped.
+ */
+export async function copyCasePhotos(assignmentId: string, photos: { url: string; mediaType?: string }[]): Promise<number> {
+  const hosts = (process.env.LUCHA_MEDIA_HOSTS ?? "").split(",").map((h) => h.trim().toLowerCase()).filter(Boolean);
+  const saved: { url: string; mediaType: string }[] = [];
+  for (const p of photos.slice(0, 10)) {
+    let u: URL;
+    try { u = new URL(p.url); } catch { continue; }
+    if (u.protocol !== "https:" || !hosts.includes(u.hostname.toLowerCase())) {
+      logger.warn({ assignmentId, host: u.hostname }, "case photo skipped: host not in LUCHA_MEDIA_HOSTS");
+      continue;
+    }
+    try {
+      const r = await fetcher(u.toString(), { redirect: "error", signal: AbortSignal.timeout(20_000) });
+      const type = (r.headers.get("content-type") ?? "").split(";")[0].trim().toLowerCase();
+      const len = Number(r.headers.get("content-length") ?? 0);
+      if (!r.ok || !PHOTO_TYPES.test(type) || len > PHOTO_MAX_BYTES) continue;
+      const buf = Buffer.from(await r.arrayBuffer());
+      if (buf.length === 0 || buf.length > PHOTO_MAX_BYTES) continue;
+      const ext = type.split("/")[1].replace("quicktime", "mov").replace("jpeg", "jpg");
+      const key = await storage().saveBufferAsPrivateObject(buf, `direct-cases/${assignmentId}/${randomBytes(8).toString("hex")}.${ext}`, type, 30_000);
+      saved.push({ url: key, mediaType: type.startsWith("video/") ? "video" : "photo" });
+    } catch (err) {
+      logger.warn({ err, assignmentId }, "case photo copy failed");
+    }
+  }
+  if (saved.length > 0) {
+    const { directAssignmentMediaTable } = await import("@workspace/db");
+    await db.insert(directAssignmentMediaTable).values(saved.map((m) => ({ id: `dam_${randomBytes(8).toString("hex")}`, assignmentId, url: m.url, mediaType: m.mediaType }))).onConflictDoNothing();
+    const [a] = await db.select({ mediaJson: directAssignmentsTable.mediaJson }).from(directAssignmentsTable).where(eq(directAssignmentsTable.id, assignmentId)).limit(1);
+    await db.update(directAssignmentsTable).set({ mediaJson: JSON.stringify([...parseMedia(a?.mediaJson), ...saved]) }).where(eq(directAssignmentsTable.id, assignmentId));
+  }
+  return saved.length;
+}

@@ -1,0 +1,100 @@
+import { pgTable, text, timestamp, integer, boolean, jsonb, index, uniqueIndex } from "drizzle-orm/pg-core";
+import { directClientOrganizationsTable } from "./direct";
+
+/**
+ * Lucha ↔ Hasi cases (plan §14, package 3; contract hasi-lucha-v1).
+ *
+ * A case is one Lucha issue. Its visits are the existing `direct_assignments` rows
+ * (`direct_assignments.case_id`), so providers, WhatsApp, completion, approval, invoicing and fee
+ * settlement keep working unchanged. Created at runtime in seed-startup.ts, declared here so
+ * drizzle-kit never proposes dropping them.
+ */
+
+export const directCasesTable = pgTable("direct_cases", {
+  id: text("id").primaryKey(),
+  orgId: text("org_id").notNull().references(() => directClientOrganizationsTable.id),
+  /** Lucha's issue id (maintenance_work_orders); one case per issue. */
+  luchaCaseId: text("lucha_case_id").notNull(),
+  /** Hasi home (lucha_properties.id) and the id Lucha sent for it. */
+  propertyId: text("property_id"),
+  externalPropertyId: text("external_property_id").notNull(),
+  trade: text("trade").notNull(),
+  area: text("area").notNull(),
+  urgency: text("urgency").notNull(),
+  reportedAt: timestamp("reported_at", { withTimezone: true }).notNull(),
+  workWindows: jsonb("work_windows").notNull().default([]),
+  instructions: text("instructions"),
+  /** Latest occupancy snapshot from Lucha (no guest names), with its as_of. */
+  occupancy: jsonb("occupancy"),
+  preferredProviderId: text("preferred_provider_id"),
+  createdByLuchaUserId: text("created_by_lucha_user_id"),
+  createdByName: text("created_by_name"),
+  nextAction: jsonb("next_action"),
+  /** Set when Hasi cannot move the case without a person (e.g. nobody accepted). */
+  blockedReason: text("blocked_reason"),
+  cancelledAt: timestamp("cancelled_at", { withTimezone: true }),
+  /** Last event sequence used for this case. */
+  lastSequence: integer("last_sequence").notNull().default(0),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow().$onUpdate(() => new Date()),
+}, (t) => [
+  uniqueIndex("direct_cases_org_lucha_case_idx").on(t.orgId, t.luchaCaseId),
+  index("direct_cases_org_updated_idx").on(t.orgId, t.updatedAt),
+]);
+
+/**
+ * Case history and the Hasi → Lucha outbox in one table (events.md): every event gets the next
+ * per-case sequence; delivery columns drive sending; rows stay readable 90 days.
+ */
+export const directCaseEventsTable = pgTable("direct_case_events", {
+  id: text("id").primaryKey(),
+  caseId: text("case_id").notNull().references(() => directCasesTable.id, { onDelete: "cascade" }),
+  sequence: integer("sequence").notNull(),
+  type: text("type").notNull(),
+  /** 'stage' | 'next_action' | 'financial' | null */
+  stateKind: text("state_kind"),
+  data: jsonb("data").notNull().default({}),
+  /** 'staff' | 'provider' | 'ai' | 'system' | 'hasi_admin' */
+  actorKind: text("actor_kind").notNull().default("system"),
+  actorId: text("actor_id"),
+  /** Run-once key: the same happening never makes two events. */
+  uniqueKey: text("unique_key"),
+  occurredAt: timestamp("occurred_at", { withTimezone: true }).notNull().defaultNow(),
+  deliveredAt: timestamp("delivered_at", { withTimezone: true }),
+  attempts: integer("attempts").notNull().default(0),
+  nextAttemptAt: timestamp("next_attempt_at", { withTimezone: true }),
+  lastError: text("last_error"),
+}, (t) => [
+  uniqueIndex("direct_case_events_case_seq_idx").on(t.caseId, t.sequence),
+  uniqueIndex("direct_case_events_unique_key_idx").on(t.uniqueKey),
+  index("direct_case_events_pending_idx").on(t.deliveredAt, t.nextAttemptAt),
+]);
+
+/** Lucha's staff list (PUT /staff). A person missing from the latest list is deleted. */
+export const orgStaffMembersTable = pgTable("org_staff_members", {
+  id: text("id").primaryKey(),
+  orgId: text("org_id").notNull().references(() => directClientOrganizationsTable.id),
+  luchaUserId: text("lucha_user_id").notNull(),
+  name: text("name").notNull(),
+  /** E.164, used only to recognise the sender and send case follow-ups. */
+  phone: text("phone").notNull(),
+  /** 'property_manager' | 'operations_manager' | 'agent' */
+  role: text("role").notNull(),
+  /** Lucha property ids (external ids) in this person's scope. */
+  homes: jsonb("homes").notNull().default([]),
+  canApproveEntry: boolean("can_approve_entry").notNull().default(false),
+  canVerify: boolean("can_verify").notNull().default(false),
+  canConfirmPrice: boolean("can_confirm_price").notNull().default(false),
+  /** 'en' | 'es' (Hasi uses en for nl and anything else) */
+  language: text("language").notNull().default("en"),
+  /** Set when the person proved the number from that phone; cleared when the phone changes. */
+  phoneVerifiedAt: timestamp("phone_verified_at", { withTimezone: true }),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow().$onUpdate(() => new Date()),
+}, (t) => [
+  uniqueIndex("org_staff_members_org_user_idx").on(t.orgId, t.luchaUserId),
+  index("org_staff_members_phone_idx").on(t.phone),
+]);
+
+export type DirectCase = typeof directCasesTable.$inferSelect;
+export type OrgStaffMember = typeof orgStaffMembersTable.$inferSelect;

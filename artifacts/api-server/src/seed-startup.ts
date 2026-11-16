@@ -1217,6 +1217,83 @@ async function runSchemaMigrations(): Promise<void> {
   `);
   await db.execute(sql`CREATE UNIQUE INDEX IF NOT EXISTS org_idempotency_keys_scope_idx ON org_idempotency_keys(org_id, method, path, key)`);
   await db.execute(sql`CREATE INDEX IF NOT EXISTS org_idempotency_keys_created_idx ON org_idempotency_keys(created_at)`);
+
+  // Lucha ↔ Hasi cases (plan §14 package 3). A case sits above the existing direct_assignments
+  // (its visits); four nullable/defaulted columns on existing tables, three new tables.
+  await db.execute(sql`ALTER TABLE direct_client_organizations ADD COLUMN IF NOT EXISTS lucha_staff_version integer NOT NULL DEFAULT 0`);
+  await db.execute(sql`ALTER TABLE direct_client_org_properties ADD COLUMN IF NOT EXISTS external_property_id text`);
+  await db.execute(sql`CREATE UNIQUE INDEX IF NOT EXISTS direct_client_org_properties_external_idx ON direct_client_org_properties(client_org_id, external_property_id) WHERE external_property_id IS NOT NULL`);
+  await db.execute(sql`ALTER TABLE direct_assignments ADD COLUMN IF NOT EXISTS case_id text`);
+  await db.execute(sql`ALTER TABLE direct_assignments ADD COLUMN IF NOT EXISTS visit_kind text NOT NULL DEFAULT 'normal'`);
+  await db.execute(sql`CREATE INDEX IF NOT EXISTS direct_assignments_case_idx ON direct_assignments(case_id) WHERE case_id IS NOT NULL`);
+  await db.execute(sql`
+    CREATE TABLE IF NOT EXISTS direct_cases (
+      id text PRIMARY KEY,
+      org_id text NOT NULL REFERENCES direct_client_organizations(id),
+      lucha_case_id text NOT NULL,
+      property_id text,
+      external_property_id text NOT NULL,
+      trade text NOT NULL,
+      area text NOT NULL,
+      urgency text NOT NULL,
+      reported_at timestamptz NOT NULL,
+      work_windows jsonb NOT NULL DEFAULT '[]'::jsonb,
+      instructions text,
+      occupancy jsonb,
+      preferred_provider_id text,
+      created_by_lucha_user_id text,
+      created_by_name text,
+      next_action jsonb,
+      blocked_reason text,
+      cancelled_at timestamptz,
+      last_sequence integer NOT NULL DEFAULT 0,
+      created_at timestamptz NOT NULL DEFAULT now(),
+      updated_at timestamptz NOT NULL DEFAULT now()
+    )
+  `);
+  await db.execute(sql`CREATE UNIQUE INDEX IF NOT EXISTS direct_cases_org_lucha_case_idx ON direct_cases(org_id, lucha_case_id)`);
+  await db.execute(sql`CREATE INDEX IF NOT EXISTS direct_cases_org_updated_idx ON direct_cases(org_id, updated_at)`);
+  await db.execute(sql`
+    CREATE TABLE IF NOT EXISTS direct_case_events (
+      id text PRIMARY KEY,
+      case_id text NOT NULL REFERENCES direct_cases(id) ON DELETE CASCADE,
+      sequence integer NOT NULL,
+      type text NOT NULL,
+      state_kind text,
+      data jsonb NOT NULL DEFAULT '{}'::jsonb,
+      actor_kind text NOT NULL DEFAULT 'system',
+      actor_id text,
+      unique_key text,
+      occurred_at timestamptz NOT NULL DEFAULT now(),
+      delivered_at timestamptz,
+      attempts integer NOT NULL DEFAULT 0,
+      next_attempt_at timestamptz,
+      last_error text
+    )
+  `);
+  await db.execute(sql`CREATE UNIQUE INDEX IF NOT EXISTS direct_case_events_case_seq_idx ON direct_case_events(case_id, sequence)`);
+  await db.execute(sql`CREATE UNIQUE INDEX IF NOT EXISTS direct_case_events_unique_key_idx ON direct_case_events(unique_key)`);
+  await db.execute(sql`CREATE INDEX IF NOT EXISTS direct_case_events_pending_idx ON direct_case_events(delivered_at, next_attempt_at)`);
+  await db.execute(sql`
+    CREATE TABLE IF NOT EXISTS org_staff_members (
+      id text PRIMARY KEY,
+      org_id text NOT NULL REFERENCES direct_client_organizations(id),
+      lucha_user_id text NOT NULL,
+      name text NOT NULL,
+      phone text NOT NULL,
+      role text NOT NULL,
+      homes jsonb NOT NULL DEFAULT '[]'::jsonb,
+      can_approve_entry boolean NOT NULL DEFAULT false,
+      can_verify boolean NOT NULL DEFAULT false,
+      can_confirm_price boolean NOT NULL DEFAULT false,
+      language text NOT NULL DEFAULT 'en',
+      phone_verified_at timestamptz,
+      created_at timestamptz NOT NULL DEFAULT now(),
+      updated_at timestamptz NOT NULL DEFAULT now()
+    )
+  `);
+  await db.execute(sql`CREATE UNIQUE INDEX IF NOT EXISTS org_staff_members_org_user_idx ON org_staff_members(org_id, lucha_user_id)`);
+  await db.execute(sql`CREATE INDEX IF NOT EXISTS org_staff_members_phone_idx ON org_staff_members(phone)`);
 }
 
 const SALT = process.env.PASSWORD_SALT ?? "hasi-aruba-salt";
