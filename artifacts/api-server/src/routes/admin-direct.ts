@@ -412,6 +412,17 @@ router.patch("/client-orgs/:id", async (req, res) => {
   const allowed = ["name","financeEmail","generalContactEmail","contactPhone","billingAddress","defaultCurrency","preferredInvoiceLanguage","invoiceCutoffDay","invoiceSchedule","paymentProcessingNotes","invoiceRequirements","adminNotes","isActive","autoEnableHostfullyProperties"];
   const updates: Record<string, unknown> = {};
   for (const k of allowed) { if (req.body[k] !== undefined) updates[k] = req.body[k]; }
+  // Where case updates are sent (the organization's own system). Admins only, https only; null stops sending.
+  if (req.body.integrationBaseUrl !== undefined) {
+    if ((req as unknown as AuthenticatedRequest).auth.role !== "admin") { res.status(403).json({ error: "Admins only" }); return; }
+    const v = req.body.integrationBaseUrl;
+    if (v !== null) {
+      let ok = false;
+      try { const u = new URL(String(v)); ok = u.protocol === "https:" && !u.username && !u.password; } catch { ok = false; }
+      if (!ok) { res.status(400).json({ error: "integrationBaseUrl must be an https address or null" }); return; }
+    }
+    updates.integrationBaseUrl = v === null ? null : String(v).replace(/\/+$/, "");
+  }
   if (Object.keys(updates).length === 0) { res.status(400).json({ error: "No fields to update" }); return; }
   if (updates.autoEnableHostfullyProperties !== undefined && typeof updates.autoEnableHostfullyProperties !== "boolean") {
     res.status(400).json({ error: "autoEnableHostfullyProperties must be a boolean" }); return;

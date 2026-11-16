@@ -33,6 +33,9 @@ export const directCasesTable = pgTable("direct_cases", {
   /** Set when Hasi cannot move the case without a person (e.g. nobody accepted). */
   blockedReason: text("blocked_reason"),
   cancelledAt: timestamp("cancelled_at", { withTimezone: true }),
+  /** What Lucha was last told (stage, money, provider, visit states); see lib/orgCaseSync. */
+  syncState: jsonb("sync_state"),
+  syncedAt: timestamp("synced_at", { withTimezone: true }),
   /** Last event sequence used for this case. */
   lastSequence: integer("last_sequence").notNull().default(0),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),

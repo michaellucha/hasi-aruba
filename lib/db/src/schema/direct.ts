@@ -54,6 +54,8 @@ export const directClientOrganizationsTable = pgTable("direct_client_organizatio
   autoEnableHostfullyProperties: boolean("auto_enable_hostfully_properties").notNull().default(false),
   /** Version of the last staff list the organization's system sent (PUT /api/v1/org/staff). */
   luchaStaffVersion: integer("lucha_staff_version").notNull().default(0),
+  /** The organization's own system (Lucha Portal) base URL; case events go to {url}/api/integrations/hasi/events. */
+  integrationBaseUrl: text("integration_base_url"),
   isActive: boolean("is_active").notNull().default(true),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow().$onUpdate(() => new Date()),

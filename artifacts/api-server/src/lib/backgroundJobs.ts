@@ -924,4 +924,18 @@ export function startBackgroundJobs(): void {
   };
   run();
   setInterval(run, 5 * 60 * 1000);
+
+  // Lucha ↔ Hasi cases: record visit changes as case events, then send them to the organization.
+  let caseRunning = false;
+  const caseLoop = async () => {
+    if (caseRunning) return;
+    caseRunning = true;
+    try {
+      await import("./orgCaseSync").then(m => m.syncOpenCases()).catch(err => logger.error({ err }, "Case sync job failed"));
+      await import("./orgEventDelivery").then(m => m.deliverPendingEvents()).catch(err => logger.error({ err }, "Case event delivery job failed"));
+    } finally {
+      caseRunning = false;
+    }
+  };
+  setInterval(caseLoop, 15 * 1000);
 }

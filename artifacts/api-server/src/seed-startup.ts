@@ -1294,6 +1294,9 @@ async function runSchemaMigrations(): Promise<void> {
   `);
   await db.execute(sql`CREATE UNIQUE INDEX IF NOT EXISTS org_staff_members_org_user_idx ON org_staff_members(org_id, lucha_user_id)`);
   await db.execute(sql`CREATE INDEX IF NOT EXISTS org_staff_members_phone_idx ON org_staff_members(phone)`);
+  await db.execute(sql`ALTER TABLE direct_cases ADD COLUMN IF NOT EXISTS sync_state jsonb`);
+  await db.execute(sql`ALTER TABLE direct_cases ADD COLUMN IF NOT EXISTS synced_at timestamptz`);
+  await db.execute(sql`ALTER TABLE direct_client_organizations ADD COLUMN IF NOT EXISTS integration_base_url text`);
 }
 
 const SALT = process.env.PASSWORD_SALT ?? "hasi-aruba-salt";
