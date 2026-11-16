@@ -172,7 +172,7 @@ function OrgAttachmentLink({
     return (
       <span className="flex items-center gap-2 text-xs bg-muted rounded-lg px-3 py-2 border text-muted-foreground">
         <FileText className="h-3.5 w-3.5" />
-        {thumb ? 'Photo could not be loaded' : 'Attachment unavailable'}
+        {thumb ? "This photo can't be shown right now" : 'Attachment unavailable'}
       </span>
     );
   }

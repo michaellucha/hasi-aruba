@@ -539,7 +539,7 @@ function OrgHomeContent() {
               <CardContent className="p-4 sm:p-5">
                 <div className="flex items-center justify-between">
                   <span className="text-xs font-bold uppercase tracking-wider text-slate-500">
-                    Homes to watch today
+                    Homes with something today
                   </span>
                   <div className="h-8 w-8 rounded-lg bg-blue-50 text-blue-700 flex items-center justify-center">
                     <Calendar className="h-4 w-4" />

@@ -851,8 +851,8 @@ export default function OrgNewRequestPage() {
                       <p role="alert" className="flex items-start gap-2 text-sm text-destructive">
                         <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" />
                         {uploadedFiles.filter(f => f.error).length === 1
-                          ? '1 file could not be uploaded and will not be sent with this request. Remove it and add it again.'
-                          : `${uploadedFiles.filter(f => f.error).length} files could not be uploaded and will not be sent with this request. Remove them and add them again.`}
+                          ? "1 file didn't upload and won't be sent with this request. Remove it and add it again."
+                          : `${uploadedFiles.filter(f => f.error).length} files didn't upload and won't be sent with this request. Remove them and add them again.`}
                       </p>
                     )}
                   </div>
