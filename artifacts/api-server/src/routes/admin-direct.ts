@@ -32,6 +32,7 @@ import { requireAuth, type AuthenticatedRequest } from "../lib/auth";
 import { notify, notifyOrgAssignmentParticipants } from "../lib/notify";
 import { logger } from "../lib/logger";
 import { publishJobEvent, fanOutSse } from "../lib/chatService";
+import { revokeJobAccessGrants } from "../lib/propertyAccess";
 import { sendEmail, directAssignmentInviteEmail, directChangesRequestedEmail, directCompletionApprovedEmail, directCompletionRejectedEmail, directAssignmentCancelledEmail } from "../lib/email";
 import type { Request } from "express";
 import { randomBytes } from "crypto";
@@ -1211,6 +1212,7 @@ router.patch("/assignments/:id", async (req, res) => {
 
     if (!txResult) { res.status(409).json({ error: "Assignment is already cancelled" }); return; }
     assignment = txResult[0];
+    await revokeJobAccessGrants(assignmentId, "job cancelled");
 
     // ── Post-commit notifications (fire-and-forget, outside transaction) ──────
     const ts = Date.now();
@@ -1343,40 +1345,7 @@ router.patch("/assignments/:id", async (req, res) => {
       updates.assignedProviderId !== undefined &&
       updates.assignedProviderId !== current.assignedProviderId
     ) {
-      try {
-        // Fetch active grants before revoking so we have their conversationIds for SSE fan-out
-        const activeGrants = await db
-          .select({
-            id: jobPropertyAccessGrantsTable.id,
-            conversationId: jobPropertyAccessGrantsTable.conversationId,
-          })
-          .from(jobPropertyAccessGrantsTable)
-          .where(
-            and(
-              eq(jobPropertyAccessGrantsTable.jobId, assignmentId),
-              isNull(jobPropertyAccessGrantsTable.revokedAt),
-            ),
-          );
-
-        if (activeGrants.length > 0) {
-          await db
-            .update(jobPropertyAccessGrantsTable)
-            .set({ revokedAt: new Date() })
-            .where(
-              and(
-                eq(jobPropertyAccessGrantsTable.jobId, assignmentId),
-                isNull(jobPropertyAccessGrantsTable.revokedAt),
-              ),
-            );
-
-          // Fan out SSE so open provider chat sessions immediately clear credentials
-          for (const grant of activeGrants) {
-            fanOutSse(grant.conversationId, "property_access_revoked", { grantId: grant.id });
-          }
-        }
-      } catch (err: unknown) {
-        logger.warn({ err }, "Failed to revoke property access grants on provider reassignment");
-      }
+      await revokeJobAccessGrants(assignmentId, "provider reassigned");
     }
 
     // Register any new/updated brief media photos so the storage auth route can serve them
@@ -2177,6 +2146,9 @@ router.post("/assignments/:id/approve", async (req, res) => {
     }
     throw e;
   }
+
+  // The work is accepted: the provider no longer needs the property's codes.
+  await revokeJobAccessGrants(assignmentId, "completion approved");
 
   // ── Notify provider (best-effort, outside transaction) ───────────────────────
   publishJobEvent({

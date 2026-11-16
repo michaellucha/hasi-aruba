@@ -54,6 +54,7 @@ import {
 import { eq, desc, and, sql, ilike, or, inArray, sum, count, isNotNull, isNull, lte, gte } from "drizzle-orm";
 import { requireOrgAuth, type AuthenticatedRequest } from "../lib/auth";
 import { generateId } from "../lib/tokens";
+import { tokenUsableBy } from "../lib/uploadTokens";
 import { addOrgUserToExistingConversations, fanOutSse, serializeMessage } from "../lib/chatService";
 import { logAudit } from "../lib/audit";
 import { logger } from "../lib/logger";
@@ -678,6 +679,8 @@ router.post("/assignments", requireOrgAuth(), async (req, res) => {
         .where(eq(mediaUploadTokensTable.id, tokenId))
         .limit(1);
       if (!token || token.expiresAt < now) continue;
+      // A token issued to someone else (a provider's or another user's upload) is not this user's file.
+      if (!tokenUsableBy(token, { type: "org_user", id: auth.sub })) continue;
 
       // Verify the GCS object actually exists and check its MIME type
       let actualContentType: string;

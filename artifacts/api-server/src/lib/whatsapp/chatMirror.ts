@@ -140,7 +140,8 @@ export async function mirrorJobMessage(conversationId: string, senderParticipant
   if (!whatsappEnabled()) return;
   try {
     const [msg] = await db.select().from(jobMessagesTable).where(eq(jobMessagesTable.id, messageId)).limit(1);
-    if (!msg || msg.removedAt || msg.messageType === "internal_note" || msg.senderType === "system") return;
+    // Property access cards stay in the portal: their codes are fetched there, per view, while the grant lasts.
+    if (!msg || msg.removedAt || msg.messageType === "internal_note" || msg.messageType === "property_access" || msg.senderType === "system") return;
     const [conv] = await db.select().from(jobConversationsTable).where(eq(jobConversationsTable.id, conversationId)).limit(1);
     if (!conv) return;
     const participants = await db.select().from(jobConversationParticipantsTable).where(and(
@@ -192,9 +193,9 @@ export async function sendMissedMessages(waId: string, conversationId: string, s
   const rows = await db.select().from(jobMessagesTable).where(and(
     eq(jobMessagesTable.conversationId, conversationId),
     sql`${jobMessagesTable.removedAt} IS NULL`,
-    sql`${jobMessagesTable.messageType} <> 'internal_note'`,
+    sql`${jobMessagesTable.messageType} NOT IN ('internal_note', 'property_access')`,
     sql`${jobMessagesTable.senderType} <> 'system'`,
-    since ? sql`${jobMessagesTable.createdAt} > ${since}` : sql`TRUE`,
+    since ?sql`${jobMessagesTable.createdAt} > ${since}` : sql`TRUE`,
   )).orderBy(jobMessagesTable.createdAt).limit(10);
   const r = await pool.query("SELECT language FROM wa_contacts WHERE wa_id = $1", [waId]);
   const lang: Lang = asLang(r.rows[0]?.language);
