@@ -6,14 +6,20 @@
  * The organization sees only what it pays: labour plus materials, worked out exactly as on the
  * invoice (calculateDirectInvoiceJobFinancials). Never Hasi's fee or the provider's earnings.
  *
- * The confirmation is an audit row (no schema change). It counts only for the completion it was
- * given for: a new completion (after "changes requested") needs a new confirmation.
+ * The confirmation is an audit row (no schema change) whose action carries the confirmed total
+ * ("org_price_confirmed:155.00"). It counts only for the completion it was given for (a new
+ * completion after "changes requested" needs a new one) AND only while the total is unchanged:
+ * a receipt added, changed or removed afterwards needs a new confirmation (orgPriceChanged).
  */
 import { db, directAssignmentAuditTable, directJobReceiptsTable, directAssignmentsTable } from "@workspace/db";
-import { and, desc, eq, gte } from "drizzle-orm";
+import { and, desc, eq, gte, like } from "drizzle-orm";
 import { calculateDirectInvoiceJobFinancials } from "./directInvoiceReconciliation";
+import { notifyOrgAssignmentParticipants } from "./notify";
+import { logger } from "./logger";
 
 export const ORG_PRICE_CONFIRMED = "org_price_confirmed";
+/** The audit action for a confirmation of this total. */
+export const orgPriceConfirmedAction = (total: number) => `${ORG_PRICE_CONFIRMED}:${total.toFixed(2)}`;
 
 type Assignment = Pick<typeof directAssignmentsTable.$inferSelect,
   "id" | "clientOrgId" | "labourPrice" | "approvedLabourPrice" | "completionFinalAmount" | "completionBreakdownJson" | "completionSubmittedAt">;
@@ -23,19 +29,51 @@ export function needsOrgPriceConfirmation(a: Pick<Assignment, "clientOrgId" | "l
   return !!a.clientOrgId && !(Number(a.approvedLabourPrice ?? 0) > 0) && !(Number(a.labourPrice ?? 0) > 0);
 }
 
-/** The confirmation of the current completion, if given. */
-export async function orgPriceConfirmation(a: Pick<Assignment, "id" | "completionSubmittedAt">, executor: Pick<typeof db, "select"> = db): Promise<{ at: Date; by: string } | null> {
+/** The latest confirmation given for the current completion, with the total it confirmed (whatever the total is now). */
+export async function latestOrgPriceConfirmation(a: Pick<Assignment, "id" | "completionSubmittedAt">, executor: Pick<typeof db, "select"> = db): Promise<{ at: Date; by: string; total: number } | null> {
   if (!a.completionSubmittedAt) return null;
-  const [row] = await executor.select({ at: directAssignmentAuditTable.createdAt, by: directAssignmentAuditTable.actor })
+  const [row] = await executor.select({ at: directAssignmentAuditTable.createdAt, by: directAssignmentAuditTable.actor, action: directAssignmentAuditTable.action })
     .from(directAssignmentAuditTable)
     .where(and(
       eq(directAssignmentAuditTable.assignmentId, a.id),
-      eq(directAssignmentAuditTable.action, ORG_PRICE_CONFIRMED),
+      like(directAssignmentAuditTable.action, `${ORG_PRICE_CONFIRMED}:%`),
       gte(directAssignmentAuditTable.createdAt, a.completionSubmittedAt),
     ))
     .orderBy(desc(directAssignmentAuditTable.createdAt))
     .limit(1);
-  return row ? { at: row.at, by: row.by } : null;
+  if (!row) return null;
+  const total = Number(row.action.slice(ORG_PRICE_CONFIRMED.length + 1));
+  return Number.isFinite(total) ? { at: row.at, by: row.by, total } : null;
+}
+
+/** The confirmation of the current completion AND its current total; null when none, or when the total changed since. */
+export async function orgPriceConfirmation(a: Assignment, executor: Pick<typeof db, "select"> = db): Promise<{ at: Date; by: string; total: number } | null> {
+  const confirmation = await latestOrgPriceConfirmation(a, executor);
+  if (!confirmation) return null;
+  const now = await orgPriceToConfirm(a);
+  return now && Math.abs(now.total - confirmation.total) < 0.005 ? confirmation : null;
+}
+
+/**
+ * After a receipt was added, changed or removed: when the organization had confirmed a different
+ * total for this completion, its team is told to confirm the new price (Hasi cannot approve until then).
+ */
+export async function orgPriceChanged(assignmentId: string): Promise<void> {
+  try {
+    const [a] = await db.select().from(directAssignmentsTable).where(eq(directAssignmentsTable.id, assignmentId)).limit(1);
+    if (!a || a.status !== "provider_marked_complete" || !needsOrgPriceConfirmation(a)) return;
+    const before = await latestOrgPriceConfirmation(a);
+    const now = await orgPriceToConfirm(a);
+    if (!before || !now || Math.abs(now.total - before.total) < 0.005) return;
+    await notifyOrgAssignmentParticipants(assignmentId, {
+      eventKey: `direct:${assignmentId}:price-changed:${now.total.toFixed(2)}:${Date.now()}`,
+      title: "Price to confirm again",
+      body: `${a.assignmentNumber}: the price changed to AWG ${now.total.toFixed(2)}. A manager needs to confirm it again.`,
+      type: "quote",
+    });
+  } catch (err) {
+    logger.warn({ err, assignmentId }, "price-changed check failed");
+  }
 }
 
 /** What the organization pays for this job, as the invoice will show it. */

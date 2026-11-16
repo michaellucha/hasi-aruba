@@ -30,7 +30,7 @@ import { logAudit } from "../lib/audit";
 import { findQuickLink, issueQuickLink, revokeQuickLink } from "../lib/direct-quick-link";
 import { requireAuth, type AuthenticatedRequest } from "../lib/auth";
 import { notify, notifyOrgAssignmentParticipants } from "../lib/notify";
-import { needsOrgPriceConfirmation, orgPriceConfirmation, orgPriceToConfirm } from "../lib/directPriceConfirm";
+import { needsOrgPriceConfirmation, orgPriceChanged, orgPriceConfirmation, orgPriceToConfirm } from "../lib/directPriceConfirm";
 import { logger } from "../lib/logger";
 import { publishJobEvent, fanOutSse } from "../lib/chatService";
 import { revokeJobAccessGrants } from "../lib/propertyAccess";
@@ -5243,6 +5243,7 @@ router.post("/jobs/:assignmentId/receipts", async (req, res) => {
     if (err.httpStatus === 400) { res.status(400).json({ error: "Upload token was already used" }); return; }
     throw e;
   }
+  await orgPriceChanged(req.params.assignmentId);
   res.status(201).json(receipt);
 });
 
@@ -5376,6 +5377,7 @@ router.patch("/receipts/:id", async (req, res) => {
       eq(directInvoicesTable.status, "draft"),
     ));
   await Promise.all(draftInvoiceRows.map(row => refreshAdminDraftInvoiceTotal(row.invoiceId)));
+  await orgPriceChanged(result.assignmentId);
   res.json(result.updated);
 });
 
@@ -5396,6 +5398,7 @@ router.delete("/receipts/:id", async (req, res) => {
     res.status(409).json({ error: "Receipt cannot be deleted after the job is approved or invoiced" }); return;
   }
   await db.delete(directJobReceiptsTable).where(eq(directJobReceiptsTable.id, req.params.id));
+  await orgPriceChanged(receipt.assignmentId);
   res.json({ ok: true });
 });
 

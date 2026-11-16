@@ -72,7 +72,7 @@ import {
 } from "../lib/hostfully-reviews";
 import { organizationHasPropertyAccess, organizationPropertyIds } from "../lib/direct-property-access";
 import { directChatBody, keepHiddenOriginal } from "../lib/chatRelay";
-import { needsOrgPriceConfirmation, orgPriceConfirmation, orgPriceToConfirm, ORG_PRICE_CONFIRMED } from "../lib/directPriceConfirm";
+import { needsOrgPriceConfirmation, orgPriceConfirmation, orgPriceConfirmedAction, orgPriceToConfirm } from "../lib/directPriceConfirm";
 
 const router = Router();
 
@@ -1016,11 +1016,11 @@ router.post("/assignments/:id/confirm-price", requireOrgAuth("manager"), async (
   if (!amounts) { res.status(409).json({ error: "The provider has not given a price yet." }); return; }
   if (!(await orgPriceConfirmation(a))) {
     await db.insert(directAssignmentAuditTable).values({
-      id: generateId(), assignmentId: a.id, actor: auth.email, actorRole: "org_user", action: ORG_PRICE_CONFIRMED,
+      id: generateId(), assignmentId: a.id, actor: auth.email, actorRole: "org_user", action: orgPriceConfirmedAction(amounts.total),
       description: `Organization confirmed the price: AWG ${amounts.total.toFixed(2)} (labour ${amounts.labour.toFixed(2)}, materials ${amounts.materials.toFixed(2)})`,
     });
     notifyAdmin({
-      eventKey: `direct:${a.id}:org-price-confirmed:${a.completionSubmittedAt?.getTime() ?? 0}`,
+      eventKey: `direct:${a.id}:org-price-confirmed:${a.completionSubmittedAt?.getTime() ?? 0}:${amounts.total.toFixed(2)}`,
       title: "Price confirmed by the organization",
       body: `${a.assignmentNumber}: AWG ${amounts.total.toFixed(2)} confirmed. Ready for your review.`,
       linkPath: `/admin/direct/assignments/${a.id}`,

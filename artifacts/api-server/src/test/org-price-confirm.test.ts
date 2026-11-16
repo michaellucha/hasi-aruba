@@ -13,10 +13,11 @@ import {
 } from "@workspace/db/schema";
 import app from "../app.js";
 import { signToken } from "../lib/auth.js";
+import { orgPriceChanged } from "../lib/directPriceConfirm.js";
 
 const tag = Math.random().toString(36).slice(2, 10);
 const PROV = `opc-prov-${tag}`, ORG = `opc-org-${tag}`, COLIN = `opc-colin-${tag}`, VERA = `opc-vera-${tag}`;
-const J = { open: `opc-open-${tag}`, override: `opc-ovr-${tag}`, agreed: `opc-agreed-${tag}` };
+const J = { open: `opc-open-${tag}`, override: `opc-ovr-${tag}`, agreed: `opc-agreed-${tag}`, changed: `opc-chg-${tag}` };
 const jobs = Object.values(J);
 const admin = { authorization: `Bearer ${signToken({ sub: `opc-admin-${tag}`, role: "admin", email: `opc-admin-${tag}@test.invalid` }, 300)}` };
 const orgUser = (id: string, orgRole: string) => ({ authorization: `Bearer ${signToken({ sub: id, role: "org_user", email: `${id}@test.invalid`, orgId: ORG, orgRole }, 300)}` });
@@ -43,6 +44,7 @@ describe("price after the work: the organization's manager confirms it", () => {
     await job(J.open, null);
     await job(J.override, null);
     await job(J.agreed, 150);
+    await job(J.changed, null);
     await db.insert(directJobReceiptsTable).values({ id: `rc-${tag}`, assignmentId: J.open, amountLocal: 35, storageKey: `/objects/rc-${tag}`, mimeType: "image/jpeg" });
   });
 
@@ -93,6 +95,23 @@ describe("price after the work: the organization's manager confirms it", () => {
     const res = await request(app).post(`/api/admin/direct/assignments/${J.override}/approve`).set(admin).send({ adjustedLabourAmount: 90, adjustmentReason: "too high" });
     expect(res.status).toBe(409);
     expect(res.body.code).toBe("org_price_override");
+  });
+
+  it("the confirmation is for that total: a receipt added afterwards needs a new confirmation", async () => {
+    expect((await request(app).post(`/api/org/assignments/${J.changed}/confirm-price`).set(colin)).body.total).toBe(120);
+    // The provider adds a AWG 40 receipt after Colin confirmed AWG 120.
+    await db.insert(directJobReceiptsTable).values({ id: `rc2-${tag}`, assignmentId: J.changed, amountLocal: 40, storageKey: `/objects/rc2-${tag}`, mimeType: "image/jpeg" });
+    await orgPriceChanged(J.changed); // what the receipt routes call after a change
+    const card = (await request(app).get(`/api/org/assignments/${J.changed}`).set(colin)).body.priceToConfirm;
+    expect(card).toMatchObject({ total: 160, confirmedAt: null, confirmedBy: null, canConfirm: true });
+    const bells = (await pool.query("SELECT title FROM notifications WHERE recipient_id = $1 AND link_path = $2", [COLIN, `/org/requests/${J.changed}`])).rows.map((r: { title: string }) => r.title);
+    expect(bells).toContain("Price to confirm again");
+    const blocked = await request(app).post(`/api/admin/direct/assignments/${J.changed}/approve`).set(admin).send({});
+    expect(blocked.status).toBe(409);
+    expect(blocked.body.code).toBe("org_price_unconfirmed");
+    // Confirmed again at 160: approval goes through.
+    expect((await request(app).post(`/api/org/assignments/${J.changed}/confirm-price`).set(colin)).body.total).toBe(160);
+    expect((await request(app).post(`/api/admin/direct/assignments/${J.changed}/approve`).set(admin).send({})).status).toBe(200);
   });
 
   it("a job with an agreed price is approved as before, without a confirmation", async () => {

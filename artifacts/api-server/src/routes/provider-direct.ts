@@ -14,7 +14,7 @@ import { revokeJobAccessGrants } from "../lib/propertyAccess";
 import { NOT_ENABLED_ERROR, providerEnabledForOrg } from "../lib/directAccess";
 import { allocateDirectInvoiceNumber, issuedDetailsSnapshot, templateForIssuedInvoice } from "../lib/directInvoiceIssue";
 import { notify, notifyAdmin, notifyOrgAssignmentParticipants } from "../lib/notify";
-import { needsOrgPriceConfirmation } from "../lib/directPriceConfirm";
+import { needsOrgPriceConfirmation, orgPriceChanged } from "../lib/directPriceConfirm";
 import { openJobConversation, postSystemMessage, publishJobEvent } from "../lib/chatService";
 import { logger } from "../lib/logger";
 import { logAudit } from "../lib/audit";
@@ -4359,6 +4359,7 @@ router.post("/jobs/:assignmentId/receipts", async (req, res) => {
     if (err.httpStatus === 400) { res.status(400).json({ error: "Upload token was already used" }); return; }
     throw e;
   }
+  await orgPriceChanged(req.params.assignmentId);
   res.status(201).json(receipt);
 });
 
@@ -4397,6 +4398,7 @@ router.delete("/receipts/:id", async (req, res) => {
     res.status(409).json({ error: "Receipt cannot be deleted after the job is approved or invoiced" }); return;
   }
   await db.delete(directJobReceiptsTable).where(eq(directJobReceiptsTable.id, req.params.id));
+  await orgPriceChanged(receipt.assignmentId);
   res.json({ ok: true });
 });
 
