@@ -71,6 +71,7 @@ import {
   type HostfullyReviewHandledFilter,
 } from "../lib/hostfully-reviews";
 import { organizationHasPropertyAccess, organizationPropertyIds } from "../lib/direct-property-access";
+import { directChatBody, keepHiddenOriginal } from "../lib/chatRelay";
 
 const router = Router();
 
@@ -1053,7 +1054,8 @@ router.get("/conversations/:conversationId/messages", requireOrgAuth(), async (r
   );
   if (!conversation) return;
 
-  const conditions = [eq(jobMessagesTable.conversationId, conversationId)];
+  // Hasi's internal notes are for Hasi only (as in routes/chat.ts for every non-admin caller).
+  const conditions = [eq(jobMessagesTable.conversationId, conversationId), sql`${jobMessagesTable.messageType} <> 'internal_note'`];
   if (before) {
     conditions.push(sql`${jobMessagesTable.createdAt} < ${new Date(before)}`);
   }
@@ -1143,6 +1145,8 @@ router.post("/conversations/:conversationId/messages", requireOrgAuth(), async (
   }
 
   const messageId = generateId();
+  // Hasi Direct: contact details are hidden from the provider (contact goes through Hasi).
+  const guarded = directChatBody(conversation, "org_user", messageBody.trim());
 
   // Insert message — idempotent via clientMessageId unique index
   const [message] = await db
@@ -1154,7 +1158,7 @@ router.post("/conversations/:conversationId/messages", requireOrgAuth(), async (
       senderUserId: auth.sub,
       clientMessageId: clientMessageId ?? null,
       messageType: messageType === "text" ? "text" : "text", // org users can only send text for now
-      body: messageBody.trim(),
+      body: guarded.body ?? messageBody.trim(),
       notificationLevel: "normal",
     })
     .onConflictDoNothing()
@@ -1179,6 +1183,7 @@ router.post("/conversations/:conversationId/messages", requireOrgAuth(), async (
     }
     return;
   }
+  if (guarded.original) await keepHiddenOriginal(conversationId, message, guarded.original);
 
   // Increment unread count for all other active participants (not system, not this user)
   await db.execute(sql`

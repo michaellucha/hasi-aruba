@@ -37,13 +37,49 @@ async function contactHidden(conversationId: string, messageId: string, clientMe
   await notifyAdmin({
     eventKey: `chat:contact-hidden:${messageId}`,
     title: "Contact details hidden in a chat",
-    body: "A customer or provider wrote a phone number or email address to the other side. It was hidden in the copy; the original is in the conversation.",
+    body: "Someone wrote a phone number or email address in a job chat. It was hidden from the other side; Hasi can read the original in the conversation.",
     linkPath: `/admin/conversations/${conversationId}`,
   });
   const wa = /^wa:(\d+):/.exec(clientMessageId ?? "");
   if (wa) {
     const { tellContactHidden } = await import("./whatsapp/chatMirror");
     await tellContactHidden(wa[1], conversationId);
+  }
+}
+
+/**
+ * Hasi Direct jobs use ONE chat shared by the provider, the organization (e.g. Lucha) and Hasi,
+ * so the relay above (which masks the copy) never runs there. Contact goes through Hasi
+ * (Michael, 16 Nov 2026): a phone number, email address or WhatsApp link that the provider or an
+ * organization user types is hidden in the stored message itself. The original is kept for Hasi
+ * as an admin-only internal note (keepHiddenOriginal). Call before saving the message.
+ */
+export function directChatBody(
+  conv: { conversationType: string | null; directAssignmentId: string | null },
+  senderType: string, body: string | null | undefined, messageType?: string | null,
+): { body: string | null | undefined; original: string | null } {
+  if (!body || messageType === "internal_note") return { body, original: null };
+  if (!conv.directAssignmentId || conv.conversationType !== "direct") return { body, original: null };
+  if (senderType !== "provider" && senderType !== "org_user") return { body, original: null };
+  const m = maskContact(body);
+  return m.hidden ? { body: m.text, original: body } : { body, original: null };
+}
+
+/** After saving a Direct message whose contact details were hidden: the original for Hasi only, and the usual notices. */
+export async function keepHiddenOriginal(
+  conversationId: string,
+  msg: { id: string; senderType: string; senderUserId: string | null; clientMessageId: string | null },
+  original: string,
+): Promise<void> {
+  try {
+    await db.insert(jobMessagesTable).values({
+      id: generateId(), conversationId, senderType: msg.senderType, senderUserId: msg.senderUserId, senderGuestAccessId: null,
+      clientMessageId: `hidden:${msg.id}`, messageType: "internal_note",
+      body: `Contact details were hidden from the others in this chat. Original message: ${original}`,
+    }).onConflictDoNothing();
+    await contactHidden(conversationId, msg.id, msg.clientMessageId);
+  } catch (err) {
+    logger.warn({ err, conversationId, messageId: msg.id }, "keeping a hidden original failed");
   }
 }
 

@@ -63,7 +63,7 @@ import { logAudit } from "../lib/audit";
 import { deactivateCustomerPushSubscriptions } from "../lib/notify";
 import { logger } from "../lib/logger";
 import { ObjectStorageService } from "../lib/objectStorage";
-import { relayAcrossSides } from "../lib/chatRelay";
+import { directChatBody, keepHiddenOriginal, relayAcrossSides } from "../lib/chatRelay";
 import { isInternalCall } from "../lib/whatsapp/internalApi";
 import { emailOrWhatsapp } from "../lib/customerContact";
 
@@ -827,6 +827,8 @@ router.post("/:jobId/messages", async (req: Request, res: Response) => {
       : "customer";
 
   const msgId = generateId();
+  // Hasi Direct: contact details the provider or the organization types are hidden from the others.
+  const guarded = directChatBody(ctx.conversation, senderType, body, messageType);
 
   // Idempotent insert via ON CONFLICT DO NOTHING on (conversation_id, client_message_id)
   if (clientMessageId) {
@@ -840,7 +842,7 @@ router.post("/:jobId/messages", async (req: Request, res: Response) => {
         senderGuestAccessId: null,
         clientMessageId,
         messageType: messageType ?? "text",
-        body: body ?? null,
+        body: guarded.body ?? null,
       })
       .onConflictDoNothing();
   } else {
@@ -852,7 +854,7 @@ router.post("/:jobId/messages", async (req: Request, res: Response) => {
       senderGuestAccessId: null,
       clientMessageId: null,
       messageType: messageType ?? "text",
-      body: body ?? null,
+      body: guarded.body ?? null,
     });
   }
 
@@ -975,6 +977,7 @@ router.post("/:jobId/messages", async (req: Request, res: Response) => {
   }
 
   const isInternalNote = (savedMsg.messageType ?? messageType) === "internal_note";
+  if (guarded.original) await keepHiddenOriginal(conversationId, savedMsg, guarded.original);
 
   // Increment unread_count for other participants.
   // Internal notes only count as unread for admin/staff — never for customers or providers.
