@@ -118,6 +118,19 @@ describe("price after the work: the organization's manager confirms it", () => {
     expect((await request(app).post(`/api/admin/direct/assignments/${J.changed}/approve`).set(admin).send({})).status).toBe(200);
   });
 
+  it("text the provider typed (receipt, progress note, work description) reaches the organization with contact details hidden", async () => {
+    await db.insert(directJobReceiptsTable).values({ id: `rc3-${tag}`, assignmentId: J.agreed, amountLocal: 12, description: "Bought it myself, call me 564-3480", storageKey: `/objects/rc3-${tag}`, mimeType: "image/jpeg" });
+    await pool.query(
+      "UPDATE direct_assignments SET completion_description = $2, progress_notes_json = $3 WHERE id = $1",
+      [J.agreed, "Replaced the valve. Questions: mark.cooling@example.invalid", JSON.stringify([{ id: "n1", text: "On site, WhatsApp me at +297 564 3480", imagesJson: [], createdAt: new Date().toISOString() }])],
+    );
+    const body = JSON.stringify((await request(app).get(`/api/org/assignments/${J.agreed}`).set(colin)).body);
+    expect(body).not.toMatch(/564[- ]?3480|mark\.cooling/);
+    expect(body).toContain("Bought it myself");
+    expect(body).toContain("Replaced the valve.");
+    expect(body).toContain("On site");
+  });
+
   it("a job with an agreed price is approved as before, without a confirmation", async () => {
     expect((await request(app).post(`/api/admin/direct/assignments/${J.agreed}/approve`).set(admin).send({})).status).toBe(200);
   });

@@ -73,6 +73,7 @@ import {
 } from "../lib/hostfully-reviews";
 import { organizationHasPropertyAccess, organizationPropertyIds } from "../lib/direct-property-access";
 import { directChatBody, keepHiddenOriginal } from "../lib/chatRelay";
+import { masked } from "../lib/customerPrivacy";
 import { needsOrgPriceConfirmation, orgPriceConfirmation, orgPriceConfirmedAction, orgPriceToConfirm } from "../lib/directPriceConfirm";
 
 const router = Router();
@@ -89,6 +90,18 @@ const router = Router();
 //
 // This function is the single source of truth for org-visible assignment fields.
 // It is called for EVERY assignment response returned to org users.
+
+/** Progress notes as the organization sees them: the provider's text with contact details hidden. */
+function maskProgressNotes(json: string | null): string | null {
+  if (!json) return json;
+  try {
+    const notes = JSON.parse(json) as Array<Record<string, unknown>>;
+    if (!Array.isArray(notes)) return null;
+    return JSON.stringify(notes.map((n) => (typeof n?.["text"] === "string" ? { ...n, text: masked(n["text"] as string) } : n)));
+  } catch {
+    return null;
+  }
+}
 
 function toOrgSafeAssignment(row: typeof directAssignmentsTable.$inferSelect, categoryName: string | null = null) {
   // Location fields (mapLink, locationNote) are only revealed after acceptance
@@ -125,10 +138,11 @@ function toOrgSafeAssignment(row: typeof directAssignmentsTable.$inferSelect, ca
     // Brief media (assignment photos/documents uploaded by admin or org)
     mediaJson: row.mediaJson,
     // Progress (provider-submitted updates — org-visible)
-    progressNotesJson: row.progressNotesJson,
+    // Text the provider typed: phone numbers and emails hidden (contact goes through Hasi).
+    progressNotesJson: maskProgressNotes(row.progressNotesJson),
     // Completion fields — visible once the job reaches a post-completion status
     completionDate: row.completionDate,
-    completionDescription: row.completionDescription,
+    completionDescription: masked(row.completionDescription),
     completionImagesJson: row.completionImagesJson,
     completionReceiptUrl: row.completionReceiptUrl,
     completionSubmittedAt: row.completionSubmittedAt,
@@ -992,7 +1006,7 @@ async function orgReceipts(assignmentId: string) {
     description: directJobReceiptsTable.description, mimeType: directJobReceiptsTable.mimeType, createdAt: directJobReceiptsTable.createdAt,
   }).from(directJobReceiptsTable).where(eq(directJobReceiptsTable.assignmentId, assignmentId)).orderBy(directJobReceiptsTable.createdAt);
   return rows.map((r) => ({
-    id: r.id, amount: r.amount ?? 0, label: r.supplier?.trim() || r.description?.trim() || null,
+    id: r.id, amount: r.amount ?? 0, label: masked(r.supplier?.trim() || r.description?.trim() || null),
     isImage: (r.mimeType ?? "").startsWith("image/"), createdAt: r.createdAt,
   }));
 }
@@ -1725,7 +1739,7 @@ router.get("/invoices/:id", requireOrgAuth(), async (req, res) => {
       title: j.title,
       categoryId: j.categoryId,
       completionDate: j.completionDate,
-      completionDescription: j.completionDescription,
+      completionDescription: masked(j.completionDescription),
       amount: j.approvedAmount,
     })),
   });
