@@ -18,6 +18,7 @@ import { callApi, providerBearer } from "../internalApi";
 import { sendMissedMessages } from "../chatMirror";
 import { ownedRequestIds, ownsRequest, saveState, type Contact } from "./contacts";
 import { t } from "./messages";
+import { masked } from "../../customerPrivacy";
 import { langParam, publicUrl } from "./util";
 
 type Conv = typeof jobConversationsTable.$inferSelect;
@@ -72,14 +73,25 @@ async function authFor(c: Contact, conv: Conv): Promise<Auth | null> {
   return null;
 }
 
-/** A Hasi Direct job's chat in a "Which job?" list: "Safir 4 · AC leaking" (not "the customer"). */
+/**
+ * A job's chat in a "Which job?" list, so the person can tell the jobs apart:
+ * Hasi Direct "Safir 4 · AC leaking", Hasi Public "Noord · Kitchen tap drips" (not "the customer").
+ */
 async function directLabel(conv: Conv): Promise<string | null> {
-  if (!conv.directAssignmentId) return null;
-  const r = await pool.query("SELECT property_name, title FROM direct_assignments WHERE id = $1", [conv.directAssignmentId]);
-  const row = r.rows[0] as { property_name: string | null; title: string | null } | undefined;
-  if (!row) return null;
   const { jobLabel } = await import("./direct");
-  return jobLabel(row.property_name, row.title) || null;
+  if (conv.directAssignmentId) {
+    const r = await pool.query("SELECT property_name, title FROM direct_assignments WHERE id = $1", [conv.directAssignmentId]);
+    const row = r.rows[0] as { property_name: string | null; title: string | null } | undefined;
+    return row ? jobLabel(row.property_name, row.title) || null : null;
+  }
+  if (conv.requestId) {
+    const r = await pool.query(
+      "SELECT r.title, a.name AS area FROM customer_requests r LEFT JOIN aruba_areas a ON a.id = r.area_id WHERE r.id = $1", [conv.requestId]);
+    const row = r.rows[0] as { title: string | null; area: string | null } | undefined;
+    // The title is the customer's own words: phone numbers and emails in it stay hidden.
+    return row ? jobLabel(row.area, row.title ? masked(row.title) : null) || null : null;
+  }
+  return null;
 }
 
 async function refOf(conv: Conv): Promise<string> {

@@ -137,6 +137,10 @@ describe("WhatsApp phase 5: booking and completion", () => {
     const pick = buttonIds(tom.last());
     expect(pick).toContain("chat:pick:none");
     expect(pick.some((id) => id.startsWith("chat:pick:") && id !== "chat:pick:none")).toBe(true);
+    // The job row says which job it is (area · title), not just "the customer".
+    const rows = ((tom.last()["interactive"] as { action: { sections: Array<{ rows: Array<{ id: string; description?: string }> }> } })
+      .action.sections.flatMap((s) => s.rows)).filter((r) => r.id !== "chat:pick:none");
+    expect(rows.every((r) => !!r.description && r.description.includes(" · "))).toBe(true);
     await tom.tap("chat:pick:none");
     expect(textOf(tom.last())).toMatch(/wasn't sent/);
     // The next stray text is asked about again, even with recent chat activity.
