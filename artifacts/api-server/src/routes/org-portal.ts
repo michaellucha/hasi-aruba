@@ -55,6 +55,7 @@ import { eq, desc, and, sql, ilike, or, inArray, sum, count, isNotNull, isNull, 
 import { requireOrgAuth, type AuthenticatedRequest } from "../lib/auth";
 import { generateId } from "../lib/tokens";
 import { tokenUsableBy } from "../lib/uploadTokens";
+import { providerEnabledForOrg } from "../lib/directAccess";
 import { addOrgUserToExistingConversations, fanOutSse, serializeMessage } from "../lib/chatService";
 import { logAudit } from "../lib/audit";
 import { logger } from "../lib/logger";
@@ -618,7 +619,7 @@ router.post("/assignments", requireOrgAuth(), async (req, res) => {
   const assignmentNumber = await nextAssignmentNumber();
   const assignmentId = generateId();
   const today = new Date().toISOString().slice(0, 10);
-  const [routingRule] = categoryId ? await db.select({ providerId: providerFeeRulesTable.providerId })
+  const [routingRuleRaw] = categoryId ? await db.select({ providerId: providerFeeRulesTable.providerId })
     .from(providerFeeRulesTable)
     .innerJoin(providerProfilesTable, eq(providerFeeRulesTable.providerId, providerProfilesTable.id))
     .where(and(
@@ -629,6 +630,8 @@ router.post("/assignments", requireOrgAuth(), async (req, res) => {
       or(isNull(providerFeeRulesTable.effectiveFrom), lte(providerFeeRulesTable.effectiveFrom, today)),
       or(isNull(providerFeeRulesTable.effectiveTo), gte(providerFeeRulesTable.effectiveTo, today)),
     )).orderBy(desc(providerFeeRulesTable.createdAt)).limit(1) : [];
+  // The fee rule's provider is pre-set only while they are on the organization's enabled list.
+  const routingRule = routingRuleRaw && (await providerEnabledForOrg(routingRuleRaw.providerId, auth.orgId!)) ? routingRuleRaw : undefined;
 
   const [assignment] = await db
     .insert(directAssignmentsTable)

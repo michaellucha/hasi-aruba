@@ -33,6 +33,7 @@ import { notify, notifyOrgAssignmentParticipants } from "../lib/notify";
 import { logger } from "../lib/logger";
 import { publishJobEvent, fanOutSse } from "../lib/chatService";
 import { revokeJobAccessGrants } from "../lib/propertyAccess";
+import { NOT_ENABLED_ERROR, providerEnabledForOrg } from "../lib/directAccess";
 import { sendEmail, directAssignmentInviteEmail, directChangesRequestedEmail, directCompletionApprovedEmail, directCompletionRejectedEmail, directAssignmentCancelledEmail } from "../lib/email";
 import type { Request } from "express";
 import { randomBytes } from "crypto";
@@ -503,11 +504,24 @@ router.post("/assignments", async (req, res) => {
   const type = sendToAll ? "private_opportunity" : (assignmentType ?? "direct");
   let ids = Array.isArray(providerIds) ? providerIds as string[] : [];
   if (sendToAll) {
+    // "Send to all" means all approved providers on this organization's enabled list.
     const allApproved = await db
       .select({ id: providerProfilesTable.id })
       .from(providerProfilesTable)
+      .innerJoin(directClientOrgProvidersTable, and(
+        eq(directClientOrgProvidersTable.providerId, providerProfilesTable.id),
+        eq(directClientOrgProvidersTable.clientOrgId, String(clientOrgId)),
+        eq(directClientOrgProvidersTable.enabled, true),
+      ))
       .where(eq(providerProfilesTable.hasDirectApproved, true));
     ids = allApproved.map(p => p.id);
+  } else if (ids.length > 0) {
+    // Explicitly chosen providers must be on the organization's enabled list.
+    const notEnabled: string[] = [];
+    for (const p of ids) if (!(await providerEnabledForOrg(p, String(clientOrgId)))) notEnabled.push(p);
+    if (notEnabled.length > 0) {
+      res.status(400).json({ error: `${NOT_ENABLED_ERROR}. Enable them for the organization first.`, code: "provider_not_enabled", providerIds: notEnabled }); return;
+    }
   }
 
   const [org] = await db.select({ id: directClientOrganizationsTable.id, name: directClientOrganizationsTable.name }).from(directClientOrganizationsTable).where(eq(directClientOrganizationsTable.id, clientOrgId)).limit(1);
@@ -527,7 +541,8 @@ router.post("/assignments", async (req, res) => {
         or(isNull(providerFeeRulesTable.effectiveFrom), lte(providerFeeRulesTable.effectiveFrom, today)),
         or(isNull(providerFeeRulesTable.effectiveTo), gte(providerFeeRulesTable.effectiveTo, today)),
       )).orderBy(desc(providerFeeRulesTable.createdAt)).limit(1);
-    if (routeRule) ids = [routeRule.providerId];
+    // The fee rule's provider is the default only while on the organization's enabled list.
+    if (routeRule && (await providerEnabledForOrg(routeRule.providerId, clientOrgId))) ids = [routeRule.providerId];
   }
 
   const assignmentNumber = await nextAssignmentNumber();
@@ -1077,6 +1092,9 @@ router.patch("/assignments/:id", async (req, res) => {
     if (!["draft","invited"].includes(current.status)) {
       res.status(409).json({ error: "assignedProviderId cannot be changed after the assignment has been accepted" }); return;
     }
+    if (req.body.assignedProviderId && !(await providerEnabledForOrg(String(req.body.assignedProviderId), current.clientOrgId))) {
+      res.status(400).json({ error: `${NOT_ENABLED_ERROR}. Enable them for the organization first.`, code: "provider_not_enabled" }); return;
+    }
   }
 
   // ── Validate labourPrice changes ─────────────────────────────────────────
@@ -1434,6 +1452,13 @@ router.post("/assignments/:id/invite", async (req, res) => {
   const INVITE_ALLOWED_STATES = ["draft", "invited"];
   if (!INVITE_ALLOWED_STATES.includes(assignment.status)) {
     res.status(409).json({ error: `Cannot add providers to an assignment in '${assignment.status}' state` }); return;
+  }
+
+  // Only providers on the organization's enabled list can be offered its jobs.
+  const notEnabled: string[] = [];
+  for (const p of providerIds) if (!(await providerEnabledForOrg(p, assignment.clientOrgId))) notEnabled.push(p);
+  if (notEnabled.length > 0) {
+    res.status(400).json({ error: `${NOT_ENABLED_ERROR}. Enable them for the organization first.`, code: "provider_not_enabled", providerIds: notEnabled }); return;
   }
 
   // Check which providers are already invited

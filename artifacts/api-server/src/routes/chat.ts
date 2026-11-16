@@ -57,6 +57,7 @@ import {
 import { notifyChatMessage, notify } from "../lib/notify";
 import { generateId, generateSecureToken } from "../lib/tokens";
 import { ACCESS_ENDED_STATUSES } from "../lib/propertyAccess";
+import { providerEnabledForOrg } from "../lib/directAccess";
 import { sendEmail, completionConfirmationEmail, reviewInvitationEmail } from "../lib/email";
 import { logAudit } from "../lib/audit";
 import { deactivateCustomerPushSubscriptions } from "../lib/notify";
@@ -2591,7 +2592,7 @@ router.get("/:jobId/chat/property-access/:grantId/credentials", async (req: Requ
 
   // Check the provider is still the current assignee (reassignment invalidation)
   const [assignment] = await db
-    .select({ assignedProviderId: directAssignmentsTable.assignedProviderId, status: directAssignmentsTable.status })
+    .select({ assignedProviderId: directAssignmentsTable.assignedProviderId, status: directAssignmentsTable.status, clientOrgId: directAssignmentsTable.clientOrgId })
     .from(directAssignmentsTable)
     .where(eq(directAssignmentsTable.id, grant.jobId))
     .limit(1);
@@ -2603,6 +2604,11 @@ router.get("/:jobId/chat/property-access/:grantId/credentials", async (req: Requ
   // Declined, cancelled or approved work: the provider no longer needs the codes.
   if (ACCESS_ENDED_STATUSES.includes(assignment.status)) {
     res.status(403).json({ error: "This job no longer needs property access", reason: "revoked" });
+    return;
+  }
+  // A provider taken off the organization's list no longer gets the property's codes.
+  if (!(await providerEnabledForOrg(providerId, assignment.clientOrgId))) {
+    res.status(403).json({ error: "You are no longer enabled for this organization's jobs", reason: "unauthorized" });
     return;
   }
 

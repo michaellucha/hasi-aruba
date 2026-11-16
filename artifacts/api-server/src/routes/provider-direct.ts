@@ -11,6 +11,7 @@ import { requireAuth, type AuthenticatedRequest } from "../lib/auth";
 import { generateId } from "../lib/tokens";
 import { tokenFresh, tokenUsableBy } from "../lib/uploadTokens";
 import { revokeJobAccessGrants } from "../lib/propertyAccess";
+import { NOT_ENABLED_ERROR, providerEnabledForOrg } from "../lib/directAccess";
 import { notify, notifyAdmin, notifyOrgAssignmentParticipants } from "../lib/notify";
 import { openJobConversation, postSystemMessage, publishJobEvent } from "../lib/chatService";
 import { logger } from "../lib/logger";
@@ -205,15 +206,7 @@ function providerId(req: AuthenticatedRequest): string {
 }
 
 async function providerHasOrganizationAccess(providerId: string, organizationId: string): Promise<boolean> {
-  const [access] = await db.select({ id: directClientOrgProvidersTable.id })
-    .from(directClientOrgProvidersTable)
-    .where(and(
-      eq(directClientOrgProvidersTable.providerId, providerId),
-      eq(directClientOrgProvidersTable.clientOrgId, organizationId),
-      eq(directClientOrgProvidersTable.enabled, true),
-    ))
-    .limit(1);
-  return !!access;
+  return providerEnabledForOrg(providerId, organizationId);
 }
 
 async function nextDirectAssignmentNumber(): Promise<string> {
@@ -1084,6 +1077,9 @@ router.post("/assignments/:id/accept", async (req, res) => {
   if (row.invite.status !== "invited") {
     res.status(409).json({ error: "Invite is no longer in invited state" }); return;
   }
+  if (!(await providerEnabledForOrg(pid, row.assignment.clientOrgId))) {
+    res.status(403).json({ error: NOT_ENABLED_ERROR, code: "provider_not_enabled" }); return;
+  }
 
   const now = new Date();
   const assignmentId = req.params.id;
@@ -1310,6 +1306,10 @@ router.post("/assignments/:id/start", async (req, res) => {
   }
   if (row.assignment.assignedProviderId !== pid) {
     res.status(403).json({ error: "You are not the assigned provider for this assignment" }); return;
+  }
+  // A provider taken off the organization's list may not start (attend) its work any more.
+  if (!(await providerEnabledForOrg(pid, row.assignment.clientOrgId))) {
+    res.status(403).json({ error: NOT_ENABLED_ERROR, code: "provider_not_enabled" }); return;
   }
 
   const operationalContext = row.assignment.luchaPropertyId
@@ -1821,17 +1821,21 @@ router.post("/assignments/:id/complete", async (req, res) => {
 
   if (!assignmentUpdated) { res.status(409).json({ error: "Assignment status has changed" }); return; }
 
+  // Work already done by a provider who was since taken off the organization's list is still
+  // accepted, so their report and charge are not lost, but the admin is told to review it.
+  const stillEnabled = await providerEnabledForOrg(pid, row.assignment.clientOrgId);
   await db.insert(directAssignmentAuditTable).values({
     id: generateId(), assignmentId: req.params.id, actor: pid, actorRole: "provider",
     action: "submit_completion",
-    description: `Completion submitted. Amount: ${finalAmount}. Photos: ${imageUrls.length}${normalizedReceiptUrl ? ". Receipt: yes" : ""}`,
+    description: `Completion submitted. Amount: ${finalAmount}. Photos: ${imageUrls.length}${normalizedReceiptUrl ? ". Receipt: yes" : ""}`
+      + (stillEnabled ? "" : ". Submitted by a provider no longer enabled for this organization: review before approving"),
   });
 
   // Notify admin
   notifyAdmin({
     eventKey: `direct:${req.params.id}:completion_submitted:${now.getTime()}`,
-    title: "Hasi Direct — Completion Submitted",
-    body: `${row.assignment.assignmentNumber} — completion submitted`,
+    title: stillEnabled ? "Hasi Direct — Completion Submitted" : "Hasi Direct — Completion from a removed provider",
+    body: `${row.assignment.assignmentNumber} — completion submitted${stillEnabled ? "" : " by a provider no longer enabled for this organization"}`,
     linkPath: `/admin/direct/assignments/${req.params.id}`,
   }).catch(() => {});
   notifyOrgAssignmentParticipants(req.params.id, {
