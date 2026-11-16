@@ -14,7 +14,8 @@ export function langParam(lang: string): string {
 
 /** "150", "150.5", "AWG 1,250", "ƒ 99,50" → number; null when it is not a sensible amount. */
 export function parseAwg(text: string): number | null {
-  let s = text.trim().replace(/^(awg|afl\.?|ƒ|fl\.?)\s*/i, "").replace(/\s*(awg|florin|fl)$/i, "").replace(/\s/g, "");
+  // "AWG 150", "Afl. 150", "ƒ150", "150 florins", "150 fl.", "150,-" (the Aruban way of writing a round amount)
+  let s = text.trim().replace(/^(awg|afl\.?|ƒ|fl\.?)\s*/i, "").replace(/\s*(awg|florins?|fl\.?)$/i, "").replace(/[.,]-$/, "").replace(/\s/g, "");
   if (/^\d{1,3}(\.\d{3})+(,\d{1,2})?$/.test(s)) s = s.replace(/\./g, "").replace(",", ".");
   else if (/^\d+(,\d{1,2})$/.test(s)) s = s.replace(",", ".");
   else s = s.replace(/,/g, "");
