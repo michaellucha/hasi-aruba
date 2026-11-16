@@ -219,12 +219,13 @@ describe("WhatsApp phase 3: quotes to the customer", () => {
       const cmp = await request(app).get(`/api/requests/comparison/${req.comparisonToken}`);
       expect(cmp.status).toBe(200);
       const body = JSON.stringify(cmp.body);
-      expect(body).not.toMatch(/564|rudy@|wa\.me|@rudyfix/);
+      // The number in any of its written forms (not just "564", which a request number can contain).
+      expect(body).not.toMatch(/564[\s.-]?34\s?80|rudy@|wa\.me|@rudyfix/);
       expect(body).toContain("[🔒 tel.]");
       // Choose it: the name on the status page and in WhatsApp has no number either.
       await request(app).post(`/api/requests/comparison/${req.comparisonToken}/select`).send({ responseId: cmp.body.options[0].responseId });
       const status = await request(app).get(`/api/requests/status/${req.statusToken}`);
-      expect(String(status.body.selectedProviderName)).not.toMatch(/564/);
+      expect(String(status.body.selectedProviderName)).not.toMatch(/564[\s.-]?34\s?80/);
       expect(String(status.body.selectedProviderName)).toContain("Quote Test Provider");
       // A visit note with a number: hidden on the status page.
       const [job] = await db.select().from(jobsTable).where(eq(jobsTable.requestId, requestId));
