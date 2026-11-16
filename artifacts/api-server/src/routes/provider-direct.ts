@@ -14,6 +14,7 @@ import { revokeJobAccessGrants } from "../lib/propertyAccess";
 import { NOT_ENABLED_ERROR, providerEnabledForOrg } from "../lib/directAccess";
 import { allocateDirectInvoiceNumber, issuedDetailsSnapshot, templateForIssuedInvoice } from "../lib/directInvoiceIssue";
 import { notify, notifyAdmin, notifyOrgAssignmentParticipants } from "../lib/notify";
+import { needsOrgPriceConfirmation } from "../lib/directPriceConfirm";
 import { openJobConversation, postSystemMessage, publishJobEvent } from "../lib/chatService";
 import { logger } from "../lib/logger";
 import { logAudit } from "../lib/audit";
@@ -1858,10 +1859,14 @@ router.post("/assignments/:id/complete", async (req, res) => {
     body: `${row.assignment.assignmentNumber} — completion submitted${stillEnabled ? "" : " by a provider no longer enabled for this organization"}`,
     linkPath: `/admin/direct/assignments/${req.params.id}`,
   }).catch(() => {});
+  // Price after the work: the organization's manager confirms the provider's price first.
+  const priceToConfirm = needsOrgPriceConfirmation(row.assignment);
   notifyOrgAssignmentParticipants(req.params.id, {
     eventKey: `direct:${req.params.id}:completion_submitted:${now.getTime()}`,
-    title: "Completion submitted",
-    body: `${row.assignment.assignmentNumber} has been submitted for review`,
+    title: priceToConfirm ? "Price to confirm" : "Completion submitted",
+    body: priceToConfirm
+      ? `${row.assignment.assignmentNumber}: the work is done. A manager needs to confirm the price.`
+      : `${row.assignment.assignmentNumber} has been submitted for review`,
     type: "quote",
   }).catch(() => {});
 

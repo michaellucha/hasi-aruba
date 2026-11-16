@@ -119,6 +119,12 @@ interface Detail {
   proofToken: ProofToken | null;
   // Whether a direct_eligible_jobs record exists for this assignment
   hasEligibleJob: boolean;
+  /** Price after the work: the organization's manager confirms the provider's price before approval. */
+  orgPrice?: {
+    needed: boolean;
+    confirmation: { at: string; by: string } | null;
+    toConfirm: { labour: number; materials: number; total: number } | null;
+  };
   directFeePreview: {
     clientPrice: number;
     hasiFee: number;
@@ -2054,12 +2060,28 @@ export default function AdminDirectAssignmentDetailPage() {
                     )}
                   </div>
 
+                  {/* Price after the work: the organization confirms the provider's price first */}
+                  {data.orgPrice?.needed && (
+                    data.orgPrice.confirmation ? (
+                      <p className="text-sm text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-md px-3 py-2">
+                        Price confirmed by the organization ({data.orgPrice.confirmation.by}, {new Date(data.orgPrice.confirmation.at).toLocaleDateString()})
+                        {data.orgPrice.toConfirm ? `: ${currency} ${data.orgPrice.toConfirm.total.toFixed(2)}` : ''}.
+                      </p>
+                    ) : (
+                      <p className="text-sm text-amber-900 bg-amber-50 border border-amber-200 rounded-md px-3 py-2">
+                        Waiting for the organization's manager to confirm the provider's price
+                        {data.orgPrice.toConfirm ? ` (${currency} ${data.orgPrice.toConfirm.total.toFixed(2)})` : ''}. You can approve after that. To change the price, request changes from the provider.
+                      </p>
+                    )
+                  )}
+
                   {/* Review action selector */}
                   {!reviewAction && (
                     <div className="flex gap-3 flex-wrap">
                       <Button
                         className="bg-emerald-600 hover:bg-emerald-700 text-white"
                         onClick={() => setReviewAction('approve')}
+                        disabled={!!data.orgPrice?.needed && !data.orgPrice.confirmation}
                       >
                         <CheckCircle2 className="h-4 w-4 mr-1.5" />
                         Approve

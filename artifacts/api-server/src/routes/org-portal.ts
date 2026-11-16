@@ -72,6 +72,7 @@ import {
 } from "../lib/hostfully-reviews";
 import { organizationHasPropertyAccess, organizationPropertyIds } from "../lib/direct-property-access";
 import { directChatBody, keepHiddenOriginal } from "../lib/chatRelay";
+import { needsOrgPriceConfirmation, orgPriceConfirmation, orgPriceToConfirm, ORG_PRICE_CONFIRMED } from "../lib/directPriceConfirm";
 
 const router = Router();
 
@@ -976,7 +977,48 @@ router.get("/assignments/:id", requireOrgAuth(), async (req, res) => {
     proofPageUrl,
     operations,
     guestInHouseAuthorized: Boolean(guestAuthorization),
+    // Price after the work: what the organization pays (labour + materials, as on the invoice),
+    // and whether a manager confirmed it. Never Hasi's fee or the provider's earnings.
+    priceToConfirm: await orgPriceView(row.assignment),
   });
+});
+
+const PRICE_VISIBLE_STATUSES = new Set(["provider_marked_complete", "changes_requested", "admin_approved", "ready_for_invoice", "invoiced"]);
+
+async function orgPriceView(a: typeof directAssignmentsTable.$inferSelect) {
+  if (!needsOrgPriceConfirmation(a) || !PRICE_VISIBLE_STATUSES.has(a.status)) return null;
+  const amounts = await orgPriceToConfirm(a);
+  if (!amounts) return null;
+  const confirmation = await orgPriceConfirmation(a);
+  return { ...amounts, currency: "AWG", confirmedAt: confirmation?.at ?? null, canConfirm: a.status === "provider_marked_complete" && !confirmation };
+}
+
+// ─── POST /api/org/assignments/:id/confirm-price ──────────────────────────────
+// A manager confirms the provider's price for a job that was reported without one. Hasi approves
+// (and the job is invoiced) only after this. To question the price, the manager writes in the job chat.
+router.post("/assignments/:id/confirm-price", requireOrgAuth("manager"), async (req, res) => {
+  const auth = (req as unknown as AuthenticatedRequest).auth;
+  const [a] = await db.select().from(directAssignmentsTable)
+    .where(and(eq(directAssignmentsTable.id, String(req.params.id)), eq(directAssignmentsTable.clientOrgId, auth.orgId!)))
+    .limit(1);
+  if (!a) { res.status(404).json({ error: "Assignment not found" }); return; }
+  if (!needsOrgPriceConfirmation(a)) { res.status(409).json({ error: "This job has an agreed price; there is nothing to confirm." }); return; }
+  if (a.status !== "provider_marked_complete") { res.status(409).json({ error: "There is no price waiting for confirmation." }); return; }
+  const amounts = await orgPriceToConfirm(a);
+  if (!amounts) { res.status(409).json({ error: "The provider has not given a price yet." }); return; }
+  if (!(await orgPriceConfirmation(a))) {
+    await db.insert(directAssignmentAuditTable).values({
+      id: generateId(), assignmentId: a.id, actor: auth.email, actorRole: "org_user", action: ORG_PRICE_CONFIRMED,
+      description: `Organization confirmed the price: AWG ${amounts.total.toFixed(2)} (labour ${amounts.labour.toFixed(2)}, materials ${amounts.materials.toFixed(2)})`,
+    });
+    notifyAdmin({
+      eventKey: `direct:${a.id}:org-price-confirmed:${a.completionSubmittedAt?.getTime() ?? 0}`,
+      title: "Price confirmed by the organization",
+      body: `${a.assignmentNumber}: AWG ${amounts.total.toFixed(2)} confirmed. Ready for your review.`,
+      linkPath: `/admin/direct/assignments/${a.id}`,
+    }).catch(() => {});
+  }
+  res.json({ ok: true, ...amounts });
 });
 
 // ─── GET /api/org/conversations ───────────────────────────────────────────────

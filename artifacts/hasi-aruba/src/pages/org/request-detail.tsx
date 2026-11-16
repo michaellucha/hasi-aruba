@@ -64,6 +64,15 @@ interface OrgAssignment {
     source: string;
   } | null;
   guestInHouseAuthorized: boolean;
+  /** Price after the work: what the organization pays (labour + materials, as invoiced). Never Hasi's fee. */
+  priceToConfirm: {
+    labour: number;
+    materials: number;
+    total: number;
+    currency: string;
+    confirmedAt: string | null;
+    canConfirm: boolean;
+  } | null;
 }
 
 /** Shape from serializeMessage — no senderName field */
@@ -295,6 +304,31 @@ export default function OrgRequestDetailPage() {
     } finally {
       setSending(false);
     }
+  };
+
+  const [confirmingPrice, setConfirmingPrice] = useState(false);
+  const [priceError, setPriceError] = useState<string | null>(null);
+  const confirmPrice = async () => {
+    if (!assignment) return;
+    setConfirmingPrice(true);
+    setPriceError(null);
+    try {
+      const response = await fetch(`${API}/api/org/assignments/${assignment.id}/confirm-price`, { method: 'POST', headers: authHeaders });
+      const body = await response.json().catch(() => ({})) as { error?: string };
+      if (!response.ok) throw new Error(body.error ?? 'The price could not be confirmed. Please try again.');
+      await fetchAssignment();
+    } catch (error) {
+      setPriceError(error instanceof Error ? error.message : 'The price could not be confirmed. Please try again.');
+    } finally {
+      setConfirmingPrice(false);
+    }
+  };
+  const askAboutPrice = () => {
+    if (!assignment) return;
+    setMessageText(`About the price for ${assignment.assignmentNumber}: `);
+    const input = document.getElementById('org-message-input') as HTMLInputElement | null;
+    input?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    input?.focus();
   };
 
   const authorizeGuestWork = async () => {
@@ -654,6 +688,49 @@ export default function OrgRequestDetailPage() {
           </Card>
         )}
 
+        {/* Price after the work: a manager confirms it before Hasi approves and invoices the job */}
+        {assignment.priceToConfirm && (
+          <Card className={assignment.priceToConfirm.confirmedAt ? '' : 'border-amber-200 bg-amber-50/50'}>
+            <CardHeader className="pb-3 border-b">
+              <CardTitle className="text-sm flex items-center gap-2">
+                <Banknote className="h-4 w-4 text-primary" /> Price for this job
+              </CardTitle>
+            </CardHeader>
+            <CardContent className="pt-4 space-y-3 text-sm">
+              <dl className="space-y-1.5">
+                <div className="flex justify-between gap-4"><dt className="text-muted-foreground">Work</dt><dd className="font-mono">AWG {assignment.priceToConfirm.labour.toFixed(2)}</dd></div>
+                <div className="flex justify-between gap-4"><dt className="text-muted-foreground">Materials</dt><dd className="font-mono">AWG {assignment.priceToConfirm.materials.toFixed(2)}</dd></div>
+                <div className="flex justify-between gap-4 border-t pt-1.5 font-semibold"><dt>Total</dt><dd className="font-mono">AWG {assignment.priceToConfirm.total.toFixed(2)}</dd></div>
+              </dl>
+              {assignment.priceToConfirm.confirmedAt ? (
+                <p className="flex items-center gap-1.5 text-xs font-medium text-emerald-700">
+                  <CheckCircle2 className="h-3.5 w-3.5" /> Confirmed on {format(new Date(assignment.priceToConfirm.confirmedAt), 'MMM d, yyyy')}
+                </p>
+              ) : assignment.priceToConfirm.canConfirm ? (
+                orgRole === 'manager' ? (
+                  <div className="space-y-2">
+                    <p className="text-xs text-amber-900">The provider set this price after the work. Hasi approves the job and sends the invoice after you confirm it.</p>
+                    <div className="flex flex-wrap gap-2">
+                      <Button className="min-h-11" onClick={() => void confirmPrice()} disabled={confirmingPrice}>
+                        {confirmingPrice && <Loader2 className="h-4 w-4 mr-1.5 animate-spin" />}
+                        Confirm price
+                      </Button>
+                      {assignment.conversationId && (
+                        <Button variant="outline" className="min-h-11" onClick={askAboutPrice}>
+                          <MessageSquare className="h-4 w-4 mr-1.5" /> Ask about the price
+                        </Button>
+                      )}
+                    </div>
+                    {priceError && <p role="alert" className="text-xs text-destructive">{priceError}</p>}
+                  </div>
+                ) : (
+                  <p className="text-xs text-amber-900">A manager from your team confirms this price. Hasi approves the job after that.</p>
+                )
+              ) : null}
+            </CardContent>
+          </Card>
+        )}
+
         {/* Photos of the finished work (also while it waits for review) */}
         {completionMedia.length > 0 && (
           <Card>
@@ -738,6 +815,7 @@ export default function OrgRequestDetailPage() {
               {/* Message input */}
               <div className="border-t px-4 py-3 flex gap-2 bg-white rounded-b-lg">
                 <Input
+                  id="org-message-input"
                   value={messageText}
                   onChange={e => setMessageText(e.target.value)}
                   onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); void sendMessage(); } }}

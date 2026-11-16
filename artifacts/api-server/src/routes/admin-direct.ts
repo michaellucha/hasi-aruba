@@ -30,6 +30,7 @@ import { logAudit } from "../lib/audit";
 import { findQuickLink, issueQuickLink, revokeQuickLink } from "../lib/direct-quick-link";
 import { requireAuth, type AuthenticatedRequest } from "../lib/auth";
 import { notify, notifyOrgAssignmentParticipants } from "../lib/notify";
+import { needsOrgPriceConfirmation, orgPriceConfirmation, orgPriceToConfirm } from "../lib/directPriceConfirm";
 import { logger } from "../lib/logger";
 import { publishJobEvent, fanOutSse } from "../lib/chatService";
 import { revokeJobAccessGrants } from "../lib/propertyAccess";
@@ -806,9 +807,14 @@ router.get("/assignments/:id", async (req, res) => {
     })
     : null;
   const publicAppUrl = process.env.PUBLIC_APP_URL ?? "https://hasiaruba.com";
+  // Price after the work: has the organization's manager confirmed the provider's price?
+  const orgPrice = needsOrgPriceConfirmation(row.assignment)
+    ? { needed: true, confirmation: await orgPriceConfirmation(row.assignment), toConfirm: await orgPriceToConfirm(row.assignment) }
+    : { needed: false, confirmation: null, toConfirm: null };
 
   res.json({
     ...row.assignment,
+    orgPrice,
     categoryName: row.directCategoryName ?? row.legacyCategoryName ?? null,
     clientOrg: row.org,
     assignedProvider: row.provider?.id ? row.provider : null,
@@ -1997,6 +2003,8 @@ router.post("/assignments/:id/approve", async (req, res) => {
   class PendingPcrConflictError extends Error {}
   class OverrideBlockedError extends Error {}
   class NoPriceDataError extends Error {}
+  class OrgPriceUnconfirmedError extends Error {}
+  class OrgPriceOverrideError extends Error {}
 
   // Declared in outer scope; assigned inside the tx callback for post-tx use.
   let finalApprovedAmount: number | null = null;
@@ -2039,6 +2047,14 @@ router.post("/assignments/:id/approve", async (req, res) => {
         ))
         .limit(1);
       if (pendingPcr) throw new PendingPcrConflictError();
+
+      // ── Step 1c: Price after the work — the organization's manager confirms it first ─
+      // (lib/directPriceConfirm.ts). Hasi does not replace a price the organization confirms:
+      // a wrong price goes back to the provider (request changes), then gets confirmed again.
+      if (needsOrgPriceConfirmation(current)) {
+        if (parsedAdjustedLabour !== null) throw new OrgPriceOverrideError();
+        if (!(await orgPriceConfirmation(current, tx))) throw new OrgPriceUnconfirmedError();
+      }
 
       // ── Step 2: Compute financial values from the freshly-read assignment ──────
       // Materials from the provider's completion breakdown — always added on top of labour.
@@ -2173,6 +2189,12 @@ router.post("/assignments/:id/approve", async (req, res) => {
     }
     if (e instanceof ApprovalConflictError) {
       res.status(409).json({ error: "Assignment is no longer awaiting completion review" }); return;
+    }
+    if (e instanceof OrgPriceUnconfirmedError) {
+      res.status(409).json({ code: "org_price_unconfirmed", error: "This job had no agreed price. The organization's manager has to confirm the provider's price before you approve it. They were notified when the work was sent." }); return;
+    }
+    if (e instanceof OrgPriceOverrideError) {
+      res.status(409).json({ code: "org_price_override", error: "This job had no agreed price, so the organization confirms the provider's price. To change it, request changes from the provider; the organization then confirms the new price." }); return;
     }
     if (e instanceof NoPriceDataError) {
       res.status(422).json({ error: "Cannot approve: no labour price is set on this assignment. Set a labour price before approving the completion." }); return;
