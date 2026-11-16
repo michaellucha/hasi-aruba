@@ -61,7 +61,8 @@ export async function sendDirectDigest(providerId: string, items: DigestItem[]):
           id: `dj:view:${i.assignmentId}`, title: i.number,
           description: [t(c.language, `dj.k_${i.kind}` as Parameters<typeof t>[1]), jobLabel(i.propertyName, i.title)].filter(Boolean).join(" · ").slice(0, 72),
         }));
-        await sendList(c.waId, t(c.language, "dj.digest", { count: items.length }), t(c.language, "intake.list_button"), [{ rows }], { header: "Hasi Aruba" });
+        // The list shows at most 10 rows; the count matches what is shown.
+        await sendList(c.waId, t(c.language, "dj.digest", { count: rows.length }), t(c.language, "intake.list_button"), [{ rows }], { header: "Hasi Aruba" });
       } else {
         await sendTemplate(c.waId, TEMPLATES.update, templateLang(c.language), [titleFor(templateLang(c.language), DIGEST_TITLE)], { quickReplyPayloads: ["prov:invites"] });
       }

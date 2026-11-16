@@ -345,9 +345,9 @@ export const MESSAGES = {
   "dj.l_overdue": { en: "⚠️ Was due: {date}", es: "⚠️ Venció el: {date}", pap: "⚠️ E fecha a pasa: {date}" },
   "dj.l_price": { en: "💰 Price: {price}", es: "💰 Precio: {price}", pap: "💰 Prijs: {price}" },
   "dj.digest": {
-    en: "{count} jobs need you today. Pick one to see its card and buttons.",
-    es: "{count} trabajos te necesitan hoy. Elige uno para ver su tarjeta y sus botones.",
-    pap: "{count} trabou ta warda bo awe. Scoge un pa mira su tarheta y su botonnan.",
+    en: "Jobs that need you today: {count}. Pick one to see what to do.",
+    es: "Trabajos que te necesitan hoy: {count}. Elige uno para ver qué hacer.",
+    pap: "Trabou cu ta warda bo awe: {count}. Scoge un pa mira kico bo mester haci.",
   },
   "dj.k_answer": { en: "Answer: accept or decline", es: "Responde: aceptar o rechazar", pap: "Contesta: acepta of rechasa" },
   "dj.k_start": { en: "Due today: start", es: "Para hoy: empezar", pap: "Pa awe: cuminsa" },
@@ -357,8 +357,8 @@ export const MESSAGES = {
   "dj.l_map": { en: "🗺️ Map: {link}", es: "🗺️ Mapa: {link}", pap: "🗺️ Mapa: {link}" },
   "dj.l_guests": {
     en: "👥 Guests are staying. Go in only at the time agreed with {org}.",
-    es: "👥 Hay huéspedes hospedados. Entra solo a la hora acordada con {org}.",
-    pap: "👥 Tin huesped ta keda. Drenta so na e ora cu bo a palabra cu {org}.",
+    es: "👥 Hay huéspedes en la casa. Entra solo a la hora acordada con {org}.",
+    pap: "👥 Tin huesped den cas. Drenta solamente na e ora cu bo a regla cu {org}.",
   },
   "dj.l_window": { en: "🕑 Free to work: {window}", es: "🕑 Libre para trabajar: {window}", pap: "🕑 Liber pa traha: {window}" },
   "dj.s_invited": { en: "New Hasi Direct job for you. Can you do it?", es: "Nuevo trabajo de Hasi Direct para ti. Puedes hacerlo?", pap: "Trabou nobo di Hasi Direct pa bo. Bo por haci e?" },

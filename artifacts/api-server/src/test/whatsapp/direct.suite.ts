@@ -372,7 +372,7 @@ describe("WhatsApp: Hasi Direct assignments for providers", () => {
     const lists = sentTo(DINO).filter((b) => rowIds(b).length > 0);
     expect(lists).toHaveLength(1);
     expect(rowIds(lists[0])).toEqual(expect.arrayContaining([`dj:view:${A.twoA}`, `dj:view:${A.twoB}`]));
-    expect(textOf(lists[0])).toMatch(/^\d+ jobs need you today/);
+    expect(textOf(lists[0])).toMatch(/^Jobs that need you today: \d+\./);
     // No separate job card for either job in this run.
     expect(sentTo(DINO).filter((b) => buttonIds(b).some((id) => id.endsWith(A.twoA) || id.endsWith(A.twoB)) && rowIds(b).length === 0)).toHaveLength(0);
     await pool.query("UPDATE direct_assignments SET status = 'cancelled' WHERE id = ANY($1)", [[A.twoA, A.twoB]]);
