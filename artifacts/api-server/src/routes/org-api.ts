@@ -20,6 +20,7 @@ import { providerEnabledForOrg } from "../lib/directAccess";
 import { generateId } from "../lib/tokens";
 import { notifyAdmin } from "../lib/notify";
 import { logger } from "../lib/logger";
+import orgApiMoneyRouter from "./org-api-money";
 
 const router = Router();
 router.use(requireOrgApi(), orgIdempotency());
@@ -370,6 +371,9 @@ router.put("/staff", async (req, res) => {
   if (!result) return orgApiError(res, 409, "stale_state", "A newer staff list version is already stored.");
   res.json(result);
 });
+
+// Money and verification (price confirmation, verification, charge flag, invoices, disputes, providers).
+router.use(orgApiMoneyRouter);
 
 router.use((_req, res) => orgApiError(res, 404, "not_found", "No such endpoint."));
 

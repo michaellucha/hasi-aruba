@@ -5,10 +5,10 @@
  * history (direct_case_events), which is also the Hasi → Lucha outbox.
  */
 import { randomBytes } from "crypto";
-import { and, asc, eq, gt, inArray, sql } from "drizzle-orm";
+import { and, asc, eq, gt, inArray, isNull, sql } from "drizzle-orm";
 import {
   db, directAssignmentsTable, directCaseEventsTable, directCasesTable, directClientOrgPropertiesTable,
-  directJobReceiptsTable, hostfullyPropertyLinksTable, luchaPropertiesTable, orgStaffMembersTable, providerProfilesTable,
+  directJobReceiptsTable, hostfullyPropertyLinksTable, luchaPropertiesTable, orgInvoiceLineDisputesTable, orgStaffMembersTable, providerProfilesTable,
   type DirectCase, type OrgStaffMember,
 } from "@workspace/db";
 import { masked } from "./customerPrivacy";
@@ -148,6 +148,9 @@ export function stageFor(c: Pick<DirectCase, "blockedReason" | "cancelledAt">, c
   if (c.blockedReason) return "blocked";
   if (!current) return "received";
   if (current.status === "accepted" && current.appointmentDatetime) return "scheduled";
+  // Hasi approved the work: the case waits for the property manager's verification, then closes.
+  // ready_for_invoice / invoiced stay closed as before, so invoicing never waits on verification.
+  if (current.status === "admin_approved" && current.orgVerification === "confirmed") return "closed";
   return STAGE[current.status] ?? "received";
 }
 
@@ -168,7 +171,7 @@ async function shortLink(url: string): Promise<string | null> {
   try { return await storage().getSignedDownloadURL(url, 1200); } catch { return null; }
 }
 
-async function priceToConfirmView(a: Assignment) {
+export async function priceToConfirmView(a: Assignment) {
   if (!needsOrgPriceConfirmation(a) || !PRICE_VISIBLE.has(a.status)) return null;
   const amounts = await orgPriceToConfirm(a);
   if (!amounts) return null;
@@ -206,6 +209,13 @@ export async function caseView(c: DirectCase, visitsIn?: Assignment[]) {
     if (cur.status === "provider_marked_complete" && priceToConfirm && !priceToConfirm.confirmedAt) financialStatus = "price_to_confirm";
     else if (cur.status === "admin_approved" || cur.status === "ready_for_invoice") financialStatus = "approved";
     else if (cur.status === "invoiced") financialStatus = "invoiced";
+  }
+  // events.md: a flagged charge → held, a disputed invoice line → disputed (any visit of the case).
+  if (visits.some((v) => v.chargeFlaggedAt && v.status !== "cancelled")) financialStatus = "held";
+  if (visits.length > 0) {
+    const [open] = await db.select({ id: orgInvoiceLineDisputesTable.id }).from(orgInvoiceLineDisputesTable)
+      .where(and(inArray(orgInvoiceLineDisputesTable.assignmentId, visits.map((v) => v.id)), isNull(orgInvoiceLineDisputesTable.resolvedAt))).limit(1);
+    if (open) financialStatus = "disputed";
   }
   return {
     caseId: c.id,

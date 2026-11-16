@@ -74,7 +74,8 @@ import {
 import { organizationHasPropertyAccess, organizationPropertyIds } from "../lib/direct-property-access";
 import { directChatBody, keepHiddenOriginal } from "../lib/chatRelay";
 import { masked } from "../lib/customerPrivacy";
-import { needsOrgPriceConfirmation, orgPriceConfirmation, orgPriceConfirmedAction, orgPriceToConfirm } from "../lib/directPriceConfirm";
+import { DIRECT_INVOICE_ORG_VISIBLE_STATUSES } from "../lib/directInvoiceReconciliation";
+import { needsOrgPriceConfirmation, orgPriceConfirmation, orgPriceToConfirm, recordOrgPriceConfirmation } from "../lib/directPriceConfirm";
 
 const router = Router();
 
@@ -1060,16 +1061,7 @@ router.post("/assignments/:id/confirm-price", requireOrgAuth("manager"), async (
   const amounts = await orgPriceToConfirm(a);
   if (!amounts) { res.status(409).json({ error: "The provider has not given a price yet." }); return; }
   if (!(await orgPriceConfirmation(a))) {
-    await db.insert(directAssignmentAuditTable).values({
-      id: generateId(), assignmentId: a.id, actor: auth.email, actorRole: "org_user", action: orgPriceConfirmedAction(amounts.total),
-      description: `Organization confirmed the price: AWG ${amounts.total.toFixed(2)} (labour ${amounts.labour.toFixed(2)}, materials ${amounts.materials.toFixed(2)})`,
-    });
-    notifyAdmin({
-      eventKey: `direct:${a.id}:org-price-confirmed:${a.completionSubmittedAt?.getTime() ?? 0}:${amounts.total.toFixed(2)}`,
-      title: "Price confirmed by the organization",
-      body: `${a.assignmentNumber}: AWG ${amounts.total.toFixed(2)} confirmed. Ready for your review.`,
-      linkPath: `/admin/direct/assignments/${a.id}`,
-    }).catch(() => {});
+    await recordOrgPriceConfirmation(a, amounts, auth.email, "org_user");
   }
   res.json({ ok: true, ...amounts });
 });
@@ -1514,7 +1506,7 @@ function toOrgSafeInvoice(inv: typeof directInvoicesTable.$inferSelect) {
 }
 
 /** Statuses that are visible to the org (finalized and beyond, excludes draft/finalizing). */
-const ORG_VISIBLE_INVOICE_STATUSES = ["finalized", "downloaded", "provider_marked_sent", "paid", "corrected"];
+const ORG_VISIBLE_INVOICE_STATUSES = DIRECT_INVOICE_ORG_VISIBLE_STATUSES;
 
 // ─── GET /api/org/invoices/summary ───────────────────────────────────────────
 // Returns monthly financial summary for the org dashboard.

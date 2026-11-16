@@ -14,7 +14,8 @@
 import { db, directAssignmentAuditTable, directJobReceiptsTable, directAssignmentsTable } from "@workspace/db";
 import { and, desc, eq, gte, like } from "drizzle-orm";
 import { calculateDirectInvoiceJobFinancials } from "./directInvoiceReconciliation";
-import { notifyOrgAssignmentParticipants } from "./notify";
+import { notifyAdmin, notifyOrgAssignmentParticipants } from "./notify";
+import { generateId } from "./tokens";
 import { logger } from "./logger";
 
 export const ORG_PRICE_CONFIRMED = "org_price_confirmed";
@@ -74,6 +75,30 @@ export async function orgPriceChanged(assignmentId: string): Promise<void> {
   } catch (err) {
     logger.warn({ err, assignmentId }, "price-changed check failed");
   }
+}
+
+/**
+ * Records the organization's confirmation of `amounts.total` (audit row) and tells Hasi admins the job
+ * is ready for review. Used by the org portal (actor = the manager's email) and the Lucha server API
+ * (actor = "lucha:<luchaUserId> <displayName>"). Callers check the job first (needs confirmation,
+ * provider_marked_complete, a price given, not already confirmed).
+ */
+export async function recordOrgPriceConfirmation(
+  a: Pick<typeof directAssignmentsTable.$inferSelect, "id" | "assignmentNumber" | "completionSubmittedAt">,
+  amounts: { labour: number; materials: number; total: number },
+  actor: string,
+  actorRole: string,
+): Promise<void> {
+  await db.insert(directAssignmentAuditTable).values({
+    id: generateId(), assignmentId: a.id, actor, actorRole, action: orgPriceConfirmedAction(amounts.total),
+    description: `Organization confirmed the price: AWG ${amounts.total.toFixed(2)} (labour ${amounts.labour.toFixed(2)}, materials ${amounts.materials.toFixed(2)})`,
+  });
+  notifyAdmin({
+    eventKey: `direct:${a.id}:org-price-confirmed:${a.completionSubmittedAt?.getTime() ?? 0}:${amounts.total.toFixed(2)}`,
+    title: "Price confirmed by the organization",
+    body: `${a.assignmentNumber}: AWG ${amounts.total.toFixed(2)} confirmed. Ready for your review.`,
+    linkPath: `/admin/direct/assignments/${a.id}`,
+  }).catch(() => {});
 }
 
 /** What the organization pays for this job, as the invoice will show it. */

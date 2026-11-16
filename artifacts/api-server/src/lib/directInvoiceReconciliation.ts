@@ -15,6 +15,8 @@ export const DIRECT_INVOICE_OPEN_STATUSES = [
 ] as const;
 
 export const DIRECT_INVOICE_TERMINAL_STATUSES = ["paid", "corrected"] as const;
+/** Invoice statuses the organization may see (finalized and beyond; never draft/finalizing/cancelled). */
+export const DIRECT_INVOICE_ORG_VISIBLE_STATUSES: string[] = ["finalized", "downloaded", "provider_marked_sent", "paid", "corrected"];
 export const DIRECT_INVOICE_DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
 
 export function isValidDirectInvoiceDateRange(

@@ -1299,6 +1299,33 @@ async function runSchemaMigrations(): Promise<void> {
   await db.execute(sql`ALTER TABLE direct_client_organizations ADD COLUMN IF NOT EXISTS integration_base_url text`);
   await db.execute(sql`ALTER TABLE direct_client_organizations ADD COLUMN IF NOT EXISTS lucha_homes_version integer NOT NULL DEFAULT 0`);
   await db.execute(sql`ALTER TABLE direct_client_org_properties ADD COLUMN IF NOT EXISTS external_active boolean NOT NULL DEFAULT true`);
+
+  // Lucha API money and verification (slice B): five nullable columns on direct_assignments
+  // (corrective-visit link, property-manager verification, charge flag) and one small table for
+  // disputed invoice lines. No amount, fee, invoice or settlement column changes.
+  await db.execute(sql`ALTER TABLE direct_assignments ADD COLUMN IF NOT EXISTS follows_assignment_id text`);
+  await db.execute(sql`ALTER TABLE direct_assignments ADD COLUMN IF NOT EXISTS org_verification text`);
+  await db.execute(sql`ALTER TABLE direct_assignments ADD COLUMN IF NOT EXISTS org_verified_at timestamptz`);
+  await db.execute(sql`ALTER TABLE direct_assignments ADD COLUMN IF NOT EXISTS charge_flagged_at timestamptz`);
+  await db.execute(sql`ALTER TABLE direct_assignments ADD COLUMN IF NOT EXISTS charge_flag_reason text`);
+  await db.execute(sql`
+    CREATE TABLE IF NOT EXISTS org_invoice_line_disputes (
+      id text PRIMARY KEY,
+      org_id text NOT NULL REFERENCES direct_client_organizations(id),
+      line_id text NOT NULL,
+      invoice_id text NOT NULL,
+      assignment_id text NOT NULL,
+      case_id text,
+      reason text NOT NULL,
+      lucha_user_id text NOT NULL,
+      display_name text NOT NULL,
+      created_at timestamptz NOT NULL DEFAULT now(),
+      resolved_at timestamptz,
+      resolved_by text
+    )
+  `);
+  await db.execute(sql`CREATE UNIQUE INDEX IF NOT EXISTS org_invoice_line_disputes_open_idx ON org_invoice_line_disputes(line_id) WHERE resolved_at IS NULL`);
+  await db.execute(sql`CREATE INDEX IF NOT EXISTS org_invoice_line_disputes_assignment_idx ON org_invoice_line_disputes(assignment_id)`);
 }
 
 const SALT = process.env.PASSWORD_SALT ?? "hasi-aruba-salt";

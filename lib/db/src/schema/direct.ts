@@ -209,6 +209,14 @@ export const directAssignmentsTable = pgTable("direct_assignments", {
   // created any other way. 'normal' | 'corrective' (a return visit after "not fixed").
   caseId: text("case_id"),
   visitKind: text("visit_kind").notNull().default("normal"),
+  /** A corrective visit: the visit the property manager reported as not fixed. */
+  followsAssignmentId: text("follows_assignment_id"),
+  /** Property manager verification after Hasi approved the work: 'confirmed' | 'not_fixed' (null = not yet). */
+  orgVerification: text("org_verification"),
+  orgVerifiedAt: timestamp("org_verified_at", { withTimezone: true }),
+  /** The organization questioned this charge (Lucha charge flag); null = not flagged. No amount changes. */
+  chargeFlaggedAt: timestamp("charge_flagged_at", { withTimezone: true }),
+  chargeFlagReason: text("charge_flag_reason"),
 
   // Audit
   createdBy: text("created_by").notNull(), // admin email

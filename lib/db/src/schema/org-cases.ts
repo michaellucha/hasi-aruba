@@ -1,3 +1,4 @@
+import { sql } from "drizzle-orm";
 import { pgTable, text, timestamp, integer, boolean, jsonb, index, uniqueIndex } from "drizzle-orm/pg-core";
 import { directClientOrganizationsTable } from "./direct";
 
@@ -97,6 +98,30 @@ export const orgStaffMembersTable = pgTable("org_staff_members", {
 }, (t) => [
   uniqueIndex("org_staff_members_org_user_idx").on(t.orgId, t.luchaUserId),
   index("org_staff_members_phone_idx").on(t.phone),
+]);
+
+/**
+ * An invoice line the organization disputes (POST /invoice-lines/{id}/dispute). Kept apart from
+ * direct_invoice_jobs because a replaced invoice's job rows are deleted; the dispute must outlive
+ * that. Nothing is recalculated: a Hasi admin resolves it (correction or credit note).
+ */
+export const orgInvoiceLineDisputesTable = pgTable("org_invoice_line_disputes", {
+  id: text("id").primaryKey(),
+  orgId: text("org_id").notNull().references(() => directClientOrganizationsTable.id),
+  /** direct_invoice_jobs.id */
+  lineId: text("line_id").notNull(),
+  invoiceId: text("invoice_id").notNull(),
+  assignmentId: text("assignment_id").notNull(),
+  caseId: text("case_id"),
+  reason: text("reason").notNull(),
+  luchaUserId: text("lucha_user_id").notNull(),
+  displayName: text("display_name").notNull(),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  resolvedAt: timestamp("resolved_at", { withTimezone: true }),
+  resolvedBy: text("resolved_by"),
+}, (t) => [
+  uniqueIndex("org_invoice_line_disputes_open_idx").on(t.lineId).where(sql`resolved_at IS NULL`),
+  index("org_invoice_line_disputes_assignment_idx").on(t.assignmentId),
 ]);
 
 export type DirectCase = typeof directCasesTable.$inferSelect;
