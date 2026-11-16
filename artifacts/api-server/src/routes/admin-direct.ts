@@ -3,7 +3,7 @@
  * Mounted at /api/admin/direct (inside the admin router which already guards admin/staff)
  */
 import { Router } from "express";
-import { db, directClientOrganizationsTable, directClientOrgProvidersTable, directClientOrgPropertiesTable, directAssignmentsTable, directAssignmentInvitesTable, directAssignmentAuditTable, directAssignmentSequenceTable, directAssignmentMediaTable, providerProfilesTable, providerAccountsTable, providerFeeEntriesTable, providerFeeRulesTable, pricingTiersTable, platformSettingsTable, directEligibleJobsTable, directInvoicesTable, directInvoiceJobsTable, providerInvoiceTemplatesTable, reviewsTable, directLabourPriceRequestsTable, directJobReceiptsTable, mediaUploadTokensTable, serviceCategoriesTable, directCategoriesTable, luchaPropertiesTable, jobPropertyAccessGrantsTable, directProofTokensTable, directInvoiceProofTokensTable , hostfullyPropertyLinksTable } from "@workspace/db";
+import { db, directClientOrganizationsTable, directClientOrgProvidersTable, directClientOrgPropertiesTable, directAssignmentsTable, directAssignmentInvitesTable, directAssignmentAuditTable, directAssignmentSequenceTable, directAssignmentMediaTable, providerProfilesTable, providerAccountsTable, providerFeeEntriesTable, providerFeeRulesTable, pricingTiersTable, platformSettingsTable, directEligibleJobsTable, directInvoicesTable, directInvoiceJobsTable, providerInvoiceTemplatesTable, reviewsTable, directLabourPriceRequestsTable, directJobReceiptsTable, mediaUploadTokensTable, serviceCategoriesTable, directCategoriesTable, luchaPropertiesTable, jobPropertyAccessGrantsTable, directProofTokensTable, directInvoiceProofTokensTable , hostfullyPropertyLinksTable, orgApiKeysTable } from "@workspace/db";
 import { eq, desc, and, or, inArray, not, sql, isNull, count, avg, sum, ne, gte, lt, lte, notInArray } from "drizzle-orm";
 import { ObjectStorageService, ObjectNotFoundError } from "../lib/objectStorage";
 import { generateProofOfWorkPdf, generateInvoicePdf, generateWorkReportPdf } from "../lib/directInvoicePdf";
@@ -32,6 +32,7 @@ import { requireAuth, type AuthenticatedRequest } from "../lib/auth";
 import { notify, notifyOrgAssignmentParticipants } from "../lib/notify";
 import { needsOrgPriceConfirmation, orgPriceChanged, orgPriceConfirmation, orgPriceToConfirm } from "../lib/directPriceConfirm";
 import { logger } from "../lib/logger";
+import { issueOrgKey, revokeOrgKey } from "../lib/orgApi";
 import { publishJobEvent, fanOutSse } from "../lib/chatService";
 import { revokeJobAccessGrants } from "../lib/propertyAccess";
 import { NOT_ENABLED_ERROR, providerEnabledForOrg } from "../lib/directAccess";
@@ -352,6 +353,41 @@ router.delete("/client-orgs/:id/providers/:providerId/quick-link", async (req, r
 });
 
 // PATCH /api/admin/direct/client-orgs/:id
+// ─── Organization API keys (Lucha ↔ Hasi server API, contract hasi-lucha-v1) ───
+// Admin only (not staff). A secret is shown once at issue; Hasi keeps a hash (API key) or an
+// encrypted copy (signing secrets). Rotation keeps the old signing secret working for 7 days.
+const ORG_KEY_KINDS = ["api_key", "lucha_signing", "hasi_signing"] as const;
+
+router.get("/client-orgs/:id/api-keys", async (req, res) => {
+  if ((req as unknown as AuthenticatedRequest).auth.role !== "admin") { res.status(403).json({ error: "Admins only" }); return; }
+  const rows = await db.select({
+    id: orgApiKeysTable.id, kind: orgApiKeysTable.kind, prefix: orgApiKeysTable.prefix, createdBy: orgApiKeysTable.createdBy,
+    createdAt: orgApiKeysTable.createdAt, expiresAt: orgApiKeysTable.expiresAt, revokedAt: orgApiKeysTable.revokedAt, lastUsedAt: orgApiKeysTable.lastUsedAt,
+  }).from(orgApiKeysTable).where(eq(orgApiKeysTable.orgId, req.params.id)).orderBy(desc(orgApiKeysTable.createdAt));
+  res.json(rows);
+});
+
+router.post("/client-orgs/:id/api-keys", async (req, res) => {
+  if ((req as unknown as AuthenticatedRequest).auth.role !== "admin") { res.status(403).json({ error: "Admins only" }); return; }
+  const kind = req.body?.kind;
+  const rotate = req.body?.rotate === "now" ? "now" : req.body?.rotate ? "overlap" : false;
+  if (!ORG_KEY_KINDS.includes(kind)) { res.status(400).json({ error: "kind must be api_key, lucha_signing or hasi_signing" }); return; }
+  const [org] = await db.select({ id: directClientOrganizationsTable.id }).from(directClientOrganizationsTable).where(eq(directClientOrganizationsTable.id, req.params.id)).limit(1);
+  if (!org) { res.status(404).json({ error: "Organization not found" }); return; }
+  // An API key is replaced at once (a leaked key must stop working); signing secrets overlap 7 days.
+  const issued = await issueOrgKey(org.id, kind, actorEmail(req), kind === "api_key" && rotate ? "now" : rotate);
+  await logAudit({ actor: actorEmail(req), actorRole: "admin", action: "issue_org_api_key", entityType: "direct_client_org", entityId: org.id, description: `Issued ${kind} ${issued.id}${rotate ? ` (rotation: ${kind === "api_key" ? "now" : rotate})` : ""}` });
+  res.status(201).json({ id: issued.id, kind, prefix: issued.prefix, secret: issued.secret, shownOnce: true });
+});
+
+router.post("/client-orgs/:id/api-keys/:keyId/revoke", async (req, res) => {
+  if ((req as unknown as AuthenticatedRequest).auth.role !== "admin") { res.status(403).json({ error: "Admins only" }); return; }
+  const ok = await revokeOrgKey(req.params.id, req.params.keyId);
+  if (!ok) { res.status(404).json({ error: "Key not found or already revoked" }); return; }
+  await logAudit({ actor: actorEmail(req), actorRole: "admin", action: "revoke_org_api_key", entityType: "direct_client_org", entityId: req.params.id, description: `Revoked ${req.params.keyId}` });
+  res.json({ revoked: true });
+});
+
 router.patch("/client-orgs/:id", async (req, res) => {
   const allowed = ["name","financeEmail","generalContactEmail","contactPhone","billingAddress","defaultCurrency","preferredInvoiceLanguage","invoiceCutoffDay","invoiceSchedule","paymentProcessingNotes","invoiceRequirements","adminNotes","isActive","autoEnableHostfullyProperties"];
   const updates: Record<string, unknown> = {};

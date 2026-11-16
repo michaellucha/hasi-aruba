@@ -26,6 +26,7 @@ import statementShareRouter from "./statement-share";
 import adminHostfullyRouter from "./admin-hostfully";
 import hostfullyWebhookRouter from "./hostfully-webhook";
 import whatsappRouter from "./whatsapp";
+import orgApiRouter from "./org-api";
 import { requireAuth } from "../lib/auth";
 
 const router: IRouter = Router();
@@ -56,6 +57,8 @@ router.use("/customer", customerRouter);
 router.use("/admin/org/users", adminOrgUsersRouter);
 router.use("/admin/hostfully", adminHostfullyRouter);
 router.use("/org", orgPortalRouter);
+// Lucha ↔ Hasi server API (API key + HMAC signature; contract hasi-lucha-v1)
+router.use("/v1/org", orgApiRouter);
 router.use("/hostfully/webhook", hostfullyWebhookRouter);
 // WhatsApp (shared Sync Technologies number): Meta webhook, front door, Hasi bot
 router.use("/whatsapp", whatsappRouter);

@@ -1171,6 +1171,52 @@ async function runSchemaMigrations(): Promise<void> {
     CREATE UNIQUE INDEX IF NOT EXISTS direct_conduct_ack_assignment_provider_idx
     ON direct_conduct_acknowledgments(assignment_id, provider_id)
   `);
+
+  // Lucha ↔ Hasi API (contract hasi-lucha-v1, plan §14): a server key per organization, signing
+  // secrets with key ids, a 600 s replay memory and the Idempotency-Key store. New tables only;
+  // nothing existing changes.
+  await db.execute(sql`
+    CREATE TABLE IF NOT EXISTS org_api_keys (
+      id text PRIMARY KEY,
+      org_id text NOT NULL REFERENCES direct_client_organizations(id),
+      kind text NOT NULL,
+      prefix text NOT NULL,
+      key_hash text,
+      secret_enc text,
+      created_by text NOT NULL,
+      created_at timestamptz NOT NULL DEFAULT now(),
+      expires_at timestamptz,
+      revoked_at timestamptz,
+      last_used_at timestamptz
+    )
+  `);
+  await db.execute(sql`CREATE INDEX IF NOT EXISTS org_api_keys_org_kind_idx ON org_api_keys(org_id, kind)`);
+  await db.execute(sql`CREATE UNIQUE INDEX IF NOT EXISTS org_api_keys_key_hash_idx ON org_api_keys(key_hash)`);
+  await db.execute(sql`
+    CREATE TABLE IF NOT EXISTS org_request_signatures (
+      signature text PRIMARY KEY,
+      org_id text NOT NULL,
+      seen_at timestamptz NOT NULL DEFAULT now()
+    )
+  `);
+  await db.execute(sql`CREATE INDEX IF NOT EXISTS org_request_signatures_seen_idx ON org_request_signatures(seen_at)`);
+  await db.execute(sql`
+    CREATE TABLE IF NOT EXISTS org_idempotency_keys (
+      id bigserial PRIMARY KEY,
+      org_id text NOT NULL,
+      method text NOT NULL,
+      path text NOT NULL,
+      key text NOT NULL,
+      request_hash text NOT NULL,
+      state text NOT NULL DEFAULT 'in_progress',
+      response_status integer,
+      response_body jsonb,
+      created_at timestamptz NOT NULL DEFAULT now(),
+      completed_at timestamptz
+    )
+  `);
+  await db.execute(sql`CREATE UNIQUE INDEX IF NOT EXISTS org_idempotency_keys_scope_idx ON org_idempotency_keys(org_id, method, path, key)`);
+  await db.execute(sql`CREATE INDEX IF NOT EXISTS org_idempotency_keys_created_idx ON org_idempotency_keys(created_at)`);
 }
 
 const SALT = process.env.PASSWORD_SALT ?? "hasi-aruba-salt";
