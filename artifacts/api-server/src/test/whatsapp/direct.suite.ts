@@ -48,7 +48,8 @@ function fakes(url: string, init: RequestInit): Promise<Response> | null {
     const id = `tok-dj-${uid()}`;
     tokens.push(id);
     return db.insert(mediaUploadTokensTable).values({
-      id, objectPath: `/objects/uploads/${id}`, contentType: "image/jpeg", sizeBytes: 3, expiresAt: new Date(Date.now() + 3600e3),
+      // Like the real endpoint: the token keeps the content type the bot asked for (photo or video).
+      id, objectPath: `/objects/uploads/${id}`, contentType: String((JSON.parse(String(init.body ?? "{}")) as { contentType?: string }).contentType ?? "image/jpeg"), sizeBytes: 3, expiresAt: new Date(Date.now() + 3600e3),
       issuerType: "provider", issuerId: providerId, purpose: "provider_direct_create",
     }).then(() => new Response(JSON.stringify({ uploadURL: `https://storage.test/put/${id}`, objectPath: `/objects/uploads/${id}`, uploadTokenId: id }), { status: 200 }));
   }
@@ -57,11 +58,14 @@ function fakes(url: string, init: RequestInit): Promise<Response> | null {
     return json({ id: `rc-${uid()}` }, 201);
   }
   if (url.startsWith("https://storage.test/put/")) return Promise.resolve(new Response("", { status: 200 }));
+  if (url.includes("graph.facebook.com") && /\/media-dj-v\d+$/.test(url)) return json({ url: "https://lookaside.test/media-dj-video", mime_type: "video/mp4", file_size: 3 });
   if (url.includes("graph.facebook.com") && /\/media-dj-\d+$/.test(url)) return json({ url: "https://lookaside.test/media-dj", mime_type: "image/jpeg", file_size: 3 });
+  if (url.startsWith("https://lookaside.test/media-dj-video")) return Promise.resolve(new Response(new Uint8Array([1, 2, 3]), { status: 200, headers: { "content-type": "video/mp4" } }));
   if (url.startsWith("https://lookaside.test/")) return Promise.resolve(new Response(new Uint8Array([1, 2, 3]), { status: 200, headers: { "content-type": "image/jpeg" } }));
   return null;
 }
 const photo = (n: number, caption?: string) => ({ type: "image", image: { id: `media-dj-${n}`, mime_type: "image/jpeg", ...(caption ? { caption } : {}) } });
+const video = (n: number, caption?: string) => ({ type: "video", video: { id: `media-dj-v${n}`, mime_type: "video/mp4", ...(caption ? { caption } : {}) } });
 
 describe("WhatsApp: Hasi Direct assignments for providers", () => {
   beforeAll(async () => {
@@ -322,6 +326,11 @@ describe("WhatsApp: Hasi Direct assignments for providers", () => {
     expect(textsTo(DINO).join(" ")).not.toContain(t("en", "chat.which_job"));
     const notes = (await pool.query("SELECT progress_notes_json FROM direct_assignments WHERE id = $1", [id])).rows[0].progress_notes_json as string;
     expect(notes).toContain("Old pipe, before");
+    // A video of the work is saved the same way, as a video.
+    await dino.send(video(1, "Water running again"));
+    const withVideo = JSON.parse((await pool.query("SELECT progress_notes_json FROM direct_assignments WHERE id = $1", [id])).rows[0].progress_notes_json as string) as Array<{ text: string; imagesJson: Array<{ mediaType: string }> }>;
+    expect(withVideo.find((n) => n.text === "Water running again")?.imagesJson[0]?.mediaType).toBe("video");
+    expect(textsTo(DINO).join(" ")).not.toContain(t("en", "chat.which_job"));
     // Words after that end the photo step and go their normal way.
     await dino.say("On my way to get the part");
     expect((await pool.query("SELECT state FROM wa_contacts WHERE wa_id = $1", [DINO])).rows[0].state.flow).toBeUndefined();
