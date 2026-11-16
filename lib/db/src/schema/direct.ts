@@ -54,6 +54,8 @@ export const directClientOrganizationsTable = pgTable("direct_client_organizatio
   autoEnableHostfullyProperties: boolean("auto_enable_hostfully_properties").notNull().default(false),
   /** Version of the last staff list the organization's system sent (PUT /api/v1/org/staff). */
   luchaStaffVersion: integer("lucha_staff_version").notNull().default(0),
+  /** Version of the last home list the organization's system sent (PUT /api/v1/org/homes). */
+  luchaHomesVersion: integer("lucha_homes_version").notNull().default(0),
   /** The organization's own system (Lucha Portal) base URL; case events go to {url}/api/integrations/hasi/events. */
   integrationBaseUrl: text("integration_base_url"),
   isActive: boolean("is_active").notNull().default(true),
@@ -82,6 +84,8 @@ export const directClientOrgPropertiesTable = pgTable("direct_client_org_propert
   enabled: boolean("enabled").notNull().default(true),
   /** The organization's own id for this home (Lucha Portal property UUID), used by the server API. */
   externalPropertyId: text("external_property_id"),
+  /** The organization's own system marks the home active; false stops new cases (nothing is deleted). */
+  externalActive: boolean("external_active").notNull().default(true),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow().$onUpdate(() => new Date()),
 }, (table) => ({

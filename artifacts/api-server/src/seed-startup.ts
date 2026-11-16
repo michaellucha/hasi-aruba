@@ -1297,6 +1297,8 @@ async function runSchemaMigrations(): Promise<void> {
   await db.execute(sql`ALTER TABLE direct_cases ADD COLUMN IF NOT EXISTS sync_state jsonb`);
   await db.execute(sql`ALTER TABLE direct_cases ADD COLUMN IF NOT EXISTS synced_at timestamptz`);
   await db.execute(sql`ALTER TABLE direct_client_organizations ADD COLUMN IF NOT EXISTS integration_base_url text`);
+  await db.execute(sql`ALTER TABLE direct_client_organizations ADD COLUMN IF NOT EXISTS lucha_homes_version integer NOT NULL DEFAULT 0`);
+  await db.execute(sql`ALTER TABLE direct_client_org_properties ADD COLUMN IF NOT EXISTS external_active boolean NOT NULL DEFAULT true`);
 }
 
 const SALT = process.env.PASSWORD_SALT ?? "hasi-aruba-salt";

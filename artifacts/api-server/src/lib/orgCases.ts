@@ -8,7 +8,7 @@ import { randomBytes } from "crypto";
 import { and, asc, eq, gt, inArray, sql } from "drizzle-orm";
 import {
   db, directAssignmentsTable, directCaseEventsTable, directCasesTable, directClientOrgPropertiesTable,
-  directJobReceiptsTable, luchaPropertiesTable, orgStaffMembersTable, providerProfilesTable,
+  directJobReceiptsTable, hostfullyPropertyLinksTable, luchaPropertiesTable, orgStaffMembersTable, providerProfilesTable,
   type DirectCase, type OrgStaffMember,
 } from "@workspace/db";
 import { masked } from "./customerPrivacy";
@@ -39,13 +39,16 @@ const newEventId = () => `evt_${Date.now().toString(36)}${randomBytes(6).toStrin
 export async function homeForExternalId(orgId: string, externalPropertyId: string) {
   const [row] = await db.select({
     id: luchaPropertiesTable.id, name: luchaPropertiesTable.name, address: luchaPropertiesTable.address, mapLink: luchaPropertiesTable.mapLink,
+    hostfullyPropertyUid: hostfullyPropertyLinksTable.hostfullyPropertyUid,
   })
     .from(directClientOrgPropertiesTable)
     .innerJoin(luchaPropertiesTable, eq(directClientOrgPropertiesTable.luchaPropertyId, luchaPropertiesTable.id))
+    .leftJoin(hostfullyPropertyLinksTable, eq(hostfullyPropertyLinksTable.luchaPropertyId, luchaPropertiesTable.id))
     .where(and(
       eq(directClientOrgPropertiesTable.clientOrgId, orgId),
       eq(directClientOrgPropertiesTable.externalPropertyId, externalPropertyId),
       eq(directClientOrgPropertiesTable.enabled, true),
+      eq(directClientOrgPropertiesTable.externalActive, true),
       eq(luchaPropertiesTable.isActive, true),
     )).limit(1);
   return row ?? null;

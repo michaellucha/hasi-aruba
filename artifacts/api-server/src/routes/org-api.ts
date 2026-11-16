@@ -90,6 +90,9 @@ router.post("/cases", async (req, res) => {
 
   const home = await homeForExternalId(orgId, b.luchaPropertyId.trim());
   if (!home) return orgApiError(res, 403, "forbidden", "This home is not one of the organization's homes in Hasi.");
+  if (b.hostfullyPropertyUid !== undefined && b.hostfullyPropertyUid !== null && b.hostfullyPropertyUid !== home.hostfullyPropertyUid) {
+    return orgApiError(res, 409, "conflict", "hostfullyPropertyUid does not match the Hostfully listing Hasi has for this home.");
+  }
   if (actor && !(await checkStaffActor(orgId, actor.luchaUserId, b.luchaPropertyId.trim()))) {
     return orgApiError(res, 403, "forbidden", "createdBy is not on the staff list for this home.");
   }
@@ -242,6 +245,72 @@ router.get("/cases/:caseId/events", async (req, res) => {
   const after = Number(req.query.after_sequence);
   if (!Number.isInteger(after) || after < 0) return bad(res, "after_sequence must be a whole number ≥ 0.");
   res.json({ events: await caseEventsAfter(c, after) });
+});
+
+// ─── PUT /homes ──────────────────────────────────────────────────────────────
+// Links Lucha property ids to Hasi homes on an exact Hostfully UID match only (never by name),
+// never overwrites a link, never deletes; conflicts are refused per entry and Hasi admins alerted.
+
+router.put("/homes", async (req, res) => {
+  const orgId = orgOf(req);
+  const { version, homes } = (req.body ?? {}) as { version?: unknown; homes?: unknown };
+  if (!Number.isInteger(version) || (version as number) < 1) return bad(res, "version must be a whole number ≥ 1.");
+  if (!Array.isArray(homes) || homes.length > 2000) return bad(res, "homes must be a list of at most 2000 homes.");
+  const seen = new Set<string>(), seenUid = new Set<string>();
+  for (const [i, h] of homes.entries()) {
+    const uidOk = h?.hostfullyPropertyUid === undefined || h.hostfullyPropertyUid === null || str(h.hostfullyPropertyUid, 100);
+    if (!h || !str(h.luchaPropertyId, 100) || !str(h.name, 200) || typeof h.active !== "boolean" || !uidOk
+        || (h.area !== undefined && !AREAS.includes(h.area))) {
+      return bad(res, `homes[${i}] is not valid (luchaPropertyId, name, active, optional hostfullyPropertyUid and area).`);
+    }
+    if (seen.has(h.luchaPropertyId)) return bad(res, `homes[${i}]: luchaPropertyId listed twice.`);
+    if (h.hostfullyPropertyUid && seenUid.has(h.hostfullyPropertyUid)) return bad(res, `homes[${i}]: hostfullyPropertyUid listed twice.`);
+    seen.add(h.luchaPropertyId);
+    if (h.hostfullyPropertyUid) seenUid.add(h.hostfullyPropertyUid);
+  }
+
+  const result = await db.transaction(async (tx) => {
+    const [org] = await tx.execute(sql`SELECT lucha_homes_version FROM direct_client_organizations WHERE id = ${orgId} FOR UPDATE`)
+      .then((r) => r.rows as { lucha_homes_version: number }[]);
+    if ((version as number) < (org?.lucha_homes_version ?? 0)) return null;
+    const rels = await tx.execute(sql`
+      SELECT r.id, r.external_property_id, l.hostfully_property_uid
+      FROM direct_client_org_properties r
+      LEFT JOIN hostfully_property_links l ON l.lucha_property_id = r.lucha_property_id
+      WHERE r.client_org_id = ${orgId}`).then((r) => r.rows as { id: string; external_property_id: string | null; hostfully_property_uid: string | null }[]);
+    const byExt = new Map(rels.filter((r) => r.external_property_id).map((r) => [r.external_property_id!, r]));
+    const byUid = new Map(rels.filter((r) => r.hostfully_property_uid).map((r) => [r.hostfully_property_uid!, r]));
+    let linked = 0, unchanged = 0;
+    const unmatched: string[] = [], conflicts: { luchaPropertyId: string; reason: string }[] = [];
+    for (const h of homes as { luchaPropertyId: string; hostfullyPropertyUid?: string | null; name: string; active: boolean }[]) {
+      const id = h.luchaPropertyId.trim();
+      const already = byExt.get(id);
+      const target = h.hostfullyPropertyUid ? byUid.get(h.hostfullyPropertyUid) : undefined;
+      if (already && target && already.id !== target.id) { conflicts.push({ luchaPropertyId: id, reason: "lucha_id_linked_to_another_home" }); continue; }
+      if (already && h.hostfullyPropertyUid && already.hostfully_property_uid && already.hostfully_property_uid !== h.hostfullyPropertyUid) {
+        conflicts.push({ luchaPropertyId: id, reason: "hostfully_uid_differs_from_link" }); continue;
+      }
+      if (!already && target?.external_property_id && target.external_property_id !== id) {
+        conflicts.push({ luchaPropertyId: id, reason: "home_linked_to_another_lucha_id" }); continue;
+      }
+      const row = already ?? target;
+      if (!row) { unmatched.push(id); continue; }
+      await tx.execute(sql`UPDATE direct_client_org_properties SET external_property_id = ${id}, external_active = ${h.active}, updated_at = now() WHERE id = ${row.id}`);
+      if (already) unchanged++; else { linked++; byExt.set(id, { ...row, external_property_id: id }); row.external_property_id = id; }
+    }
+    await tx.update(directClientOrganizationsTable).set({ luchaHomesVersion: version as number }).where(eq(directClientOrganizationsTable.id, orgId));
+    return { linked, unchanged, unmatched, conflicts };
+  });
+  if (!result) return orgApiError(res, 409, "stale_state", "A newer home list version is already stored.");
+  for (const c of result.conflicts) {
+    notifyAdmin({
+      eventKey: `org-home-conflict:${orgId}:${c.luchaPropertyId}:${c.reason}`,
+      title: "Home link refused",
+      body: `Lucha home ${c.luchaPropertyId} was not linked (${c.reason.replace(/_/g, " ")}). Check the organization's homes.`,
+      linkPath: `/admin/direct/client-orgs/${orgId}`,
+    }).catch(() => {});
+  }
+  res.json(result);
 });
 
 // ─── PUT /staff ──────────────────────────────────────────────────────────────
