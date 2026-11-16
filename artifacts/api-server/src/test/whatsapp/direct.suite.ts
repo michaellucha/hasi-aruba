@@ -3,11 +3,11 @@ import { describe, it, expect, beforeAll, afterAll, beforeEach } from "vitest";
 import { eq, inArray } from "drizzle-orm";
 import {
   db, pool, providerProfilesTable, providerAccountsTable, directClientOrganizationsTable, directAssignmentsTable,
-  directAssignmentInvitesTable, mediaUploadTokensTable, directClientOrgProvidersTable,
+  directAssignmentInvitesTable, mediaUploadTokensTable, directClientOrgProvidersTable, luchaPropertiesTable,
 } from "@workspace/db";
 import { notify } from "../../lib/notify.js";
 import { nudgeKind, sendDirectNudges } from "../../lib/directNudges.js";
-import { arubaToday, tooVague } from "../../lib/whatsapp/bot/direct.js";
+import { arubaToday, jobLabel, tooVague } from "../../lib/whatsapp/bot/direct.js";
 import { t } from "../../lib/whatsapp/bot/messages.js";
 import { buttonIds, configure, h, person, textOf, uid, waitFor } from "./harness.js";
 
@@ -18,7 +18,10 @@ const accountId = `acct-dj-${tag}`;
 const providerId = `prov-dj-${tag}`;
 const orgId = `org-dj-${tag}`;
 const dino = person(DINO, "Dino Direct");
-const A = { main: `asg-dj1-${tag}`, decline: `asg-dj2-${tag}`, due: `asg-dj3-${tag}`, rejected: `asg-dj4-${tag}` };
+const A = {
+  main: `asg-dj1-${tag}`, decline: `asg-dj2-${tag}`, due: `asg-dj3-${tag}`, rejected: `asg-dj4-${tag}`,
+  place: `asg-dj11-${tag}`, offer: `asg-dj12-${tag}`, twoA: `asg-dj13-${tag}`, twoB: `asg-dj14-${tag}`,
+};
 const ids = Object.values(A);
 const tokens: string[] = [];
 const receipts: Array<Record<string, unknown>> = [];
@@ -333,6 +336,52 @@ describe("WhatsApp: Hasi Direct assignments for providers", () => {
     expect(sentTo(DINO)).toHaveLength(0);
     await sendDirectNudges(at("19:00")); // evening: nothing
     expect(await mine()).toHaveLength(1);
+  });
+
+  it("after accepting, the card shows the address, map and location note; before, only the home's name", async () => {
+    const prop = `lp-dj-${tag}`;
+    await db.insert(luchaPropertiesTable).values({ id: prop, name: "Villa Palma 12", address: "Palm Beach 12, Noord", createdBy: "test@test.invalid" });
+    const extra = { luchaPropertyId: prop, mapLink: "https://maps.example/palma12", locationNote: "Gate on the left side" };
+    await assignment(A.place, `HD-T15-${tag}`, "accepted", { ...extra, requestedCompletionDate: "2099-01-01" });
+    await assignment(A.offer, `HD-T16-${tag}`, "invited", { ...extra, requestedCompletionDate: "2099-01-01" });
+    h.sent = [];
+    await dino.pick(`dj:view:${A.place}`);
+    const card = textOf(dino.last());
+    expect(card).toContain("🏠 Palm Beach 12, Noord");
+    expect(card).toContain("https://maps.example/palma12");
+    expect(card).toContain("📝 Gate on the left side");
+    h.sent = [];
+    await dino.pick(`dj:view:${A.offer}`);
+    const offer = textOf(dino.last());
+    expect(offer).toContain("📍 Villa Palma 12");
+    expect(offer).not.toContain("Palm Beach 12");
+    expect(offer).not.toContain("maps.example");
+    await pool.query("UPDATE direct_assignments SET status = 'cancelled' WHERE id = ANY($1)", [[A.place, A.offer]]);
+  });
+
+  it("two jobs due the same day: one WhatsApp list instead of a card per job (the bell still gets each)", async () => {
+    const today = arubaToday();
+    await assignment(A.twoA, `HD-T17-${tag}`, "accepted", { requestedCompletionDate: today, propertyName: "Safir 4", title: "AC leaking" });
+    await assignment(A.twoB, `HD-T18-${tag}`, "accepted", { requestedCompletionDate: today, propertyName: "Gold Coast 148", title: "Pool pump" });
+    await pool.query("UPDATE wa_contacts SET last_inbound_at = now() WHERE wa_id = $1", [DINO]);
+    h.sent = [];
+    await sendDirectNudges(new Date(`${today}T12:00:00-04:00`));
+    const bells = (await pool.query("SELECT event_key FROM notifications WHERE event_key LIKE ANY($1)", [[`direct:nudge:%:${A.twoA}:%`, `direct:nudge:%:${A.twoB}:%`]])).rows;
+    expect(bells).toHaveLength(2);
+    await new Promise((r) => setTimeout(r, 300));
+    const lists = sentTo(DINO).filter((b) => rowIds(b).length > 0);
+    expect(lists).toHaveLength(1);
+    expect(rowIds(lists[0])).toEqual(expect.arrayContaining([`dj:view:${A.twoA}`, `dj:view:${A.twoB}`]));
+    expect(textOf(lists[0])).toMatch(/^\d+ jobs need you today/);
+    // No separate job card for either job in this run.
+    expect(sentTo(DINO).filter((b) => buttonIds(b).some((id) => id.endsWith(A.twoA) || id.endsWith(A.twoB)) && rowIds(b).length === 0)).toHaveLength(0);
+    await pool.query("UPDATE direct_assignments SET status = 'cancelled' WHERE id = ANY($1)", [[A.twoA, A.twoB]]);
+  });
+
+  it("job labels in lists: home and issue, short enough for WhatsApp", () => {
+    expect(jobLabel("Safir 4", "AC leaking")).toBe("Safir 4 · AC leaking");
+    expect(jobLabel(null, "AC leaking")).toBe("AC leaking");
+    expect(jobLabel("Villa", "x".repeat(100)).length).toBeLessThanOrEqual(72);
   });
 
   it("a stock phrase or a few words is not a description", () => {

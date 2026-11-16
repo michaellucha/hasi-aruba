@@ -120,7 +120,9 @@ async function sendOpenInvites(c: Contact) {
   if (jobRows.length) sections.push({ title: t(c.language, "prov.section_jobs"), rows: jobRows.map((j: { id: string; request_number: string; title: string }) => ({ id: `pj:view:${j.id}`, title: j.request_number, description: masked(j.title) })) });
   const room = 10 - direct.length - jobRows.length;
   if (views.length && room > 0) sections.push({ title: t(c.language, "prov.section_quote"), rows: views.slice(0, room).map((v) => ({ id: `pv:${v.inviteId}`, title: `${v.requestNumber} ${v.categoryName}`, description: `${v.areaName} · ${v.title}` })) });
-  await sendList(c.waId, t(c.language, "prov.invites_list"), t(c.language, "intake.list_button"), sections, { header: "Hasi Aruba" });
+  // "…and send a price" only when the list has jobs that ask for a price.
+  const quoting = views.length > 0 && room > 0;
+  await sendList(c.waId, t(c.language, quoting ? "prov.invites_list" : "prov.open_list"), t(c.language, "intake.list_button"), sections, { header: "Hasi Aruba" });
 }
 
 async function respond(c: Contact, inv: InviteView, body: Record<string, unknown>): Promise<{ ok: boolean; reason?: string }> {

@@ -10,7 +10,7 @@ import { and, eq } from "drizzle-orm";
 import type { NotifyOptions } from "../notify";
 import { logger } from "../logger";
 import { whatsappEnabled } from "./config";
-import { sendTemplate, sendText, windowOpen, templateLang } from "./cloudApi";
+import { sendList, sendTemplate, sendText, windowOpen, templateLang } from "./cloudApi";
 import { providerLinkSql } from "./providerLink";
 import { claimForHasi } from "./service";
 import { pool } from "@workspace/db";
@@ -40,6 +40,35 @@ async function optedInContacts(providerId: string): Promise<ProviderContact[]> {
   return r.rows.map((x: { wa_id: string; language: string; last_inbound_at: string | null }) => ({
     waId: x.wa_id, language: asLang(x.language), lastInboundAt: x.last_inbound_at ? new Date(x.last_inbound_at) : null,
   }));
+}
+
+export type DigestItem = { assignmentId: string; number: string; kind: "answer" | "start" | "finish" | "overdue" | "fix"; propertyName: string | null; title: string | null };
+export const DIGEST_TITLE = "Direct jobs need you";
+
+/**
+ * Several Hasi Direct jobs need the provider on the same day: one WhatsApp message listing them
+ * (each row opens that job's card with its buttons) instead of one message per job. Outside the
+ * 24-hour window the update template; its "Show me" opens the list of open jobs.
+ */
+export async function sendDirectDigest(providerId: string, items: DigestItem[]): Promise<void> {
+  if (!whatsappEnabled() || items.length === 0) return;
+  const { jobLabel } = await import("./bot/direct");
+  for (const c of await optedInContacts(providerId)) {
+    try {
+      await claimForHasi(c.waId);
+      if (windowOpen(c.lastInboundAt)) {
+        const rows = items.slice(0, 10).map((i) => ({
+          id: `dj:view:${i.assignmentId}`, title: i.number,
+          description: [t(c.language, `dj.k_${i.kind}` as Parameters<typeof t>[1]), jobLabel(i.propertyName, i.title)].filter(Boolean).join(" · ").slice(0, 72),
+        }));
+        await sendList(c.waId, t(c.language, "dj.digest", { count: items.length }), t(c.language, "intake.list_button"), [{ rows }], { header: "Hasi Aruba" });
+      } else {
+        await sendTemplate(c.waId, TEMPLATES.update, templateLang(c.language), [titleFor(templateLang(c.language), DIGEST_TITLE)], { quickReplyPayloads: ["prov:invites"] });
+      }
+    } catch (err) {
+      logger.warn({ err: String(err), providerId }, "WhatsApp: Direct reminder digest failed");
+    }
+  }
 }
 
 export async function mirrorProviderNotification(opts: NotifyOptions): Promise<void> {

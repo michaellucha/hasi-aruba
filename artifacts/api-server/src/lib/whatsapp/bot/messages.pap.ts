@@ -371,6 +371,7 @@ export const TITLES_PAP: Record<string, string> = {
   "Direct job due: time to start": "Ta ora pa cuminsa bo trabou Direct",
   "Direct job due today": "Bo trabou Direct mester ta cla awe",
   "Direct job is overdue": "Bo trabou Direct ta atrasa",
+  "Direct jobs need you": "Bo trabounan Direct ta warda bo",
   "Changes still needed": "Ainda tin cambio pa haci",
   "Property Access Shared": "Nan a comparti acceso na e propiedad",
   "📬 Direct booking request": "📬 Peticion directo",

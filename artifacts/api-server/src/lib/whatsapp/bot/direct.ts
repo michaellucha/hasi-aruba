@@ -29,6 +29,9 @@ type Assignment = {
   id: string; inviteStatus: string; status?: string; assignmentNumber: string; title?: string; propertyName?: string;
   labourPrice?: number | null; approvedLabourPrice?: number | null; requestedCompletionDate?: string | null;
   clientOrg?: { name?: string } | null;
+  // Given by the server only once the job is theirs (accepted and later):
+  address?: string | null; mapLink?: string | null; locationNote?: string | null;
+  operations?: { guestInHouse?: boolean; occupancy?: string; serviceWindow?: string | null; isStale?: boolean } | null;
   progressNotes?: Array<{ imagesJson?: Array<{ url: string }> }>;
   completionImagesJson?: string | null;
   changesRequestedNotes?: string | null; rejectionNotes?: string | null;
@@ -99,11 +102,26 @@ function dueLine(lang: Lang, a: Assignment): string {
   return t(lang, !closed && a.requestedCompletionDate < arubaToday() ? "dj.l_overdue" : "dj.l_due", { date });
 }
 
+/** Where to go and whether guests are staying: shown once the job is theirs (the server sends these fields only then). */
+export function placeLines(lang: Lang, a: Assignment): string[] {
+  const open = DIRECT_ACTIVE.includes(a.status ?? "");
+  if (!open) return [];
+  const ops = a.operations;
+  const guests = ops?.guestInHouse || ops?.occupancy === "occupied";
+  return [
+    a.address ? `🏠 ${a.address}` : "",
+    a.mapLink ? t(lang, "dj.l_map", { link: a.mapLink }) : "",
+    a.locationNote ? `📝 ${a.locationNote}` : "",
+    guests ? t(lang, "dj.l_guests", { org: a.clientOrg?.name ?? "Hasi" }) : ops?.serviceWindow ? t(lang, "dj.l_window", { window: ops.serviceWindow }) : "",
+  ];
+}
+
 function header(lang: Lang, a: Assignment): string {
   return [
     `*${a.assignmentNumber}*${a.clientOrg?.name ? ` · ${a.clientOrg.name}` : ""}`,
     a.title ?? "",
     a.propertyName ? `📍 ${a.propertyName}` : "",
+    ...placeLines(lang, a),
     dueLine(lang, a),
     price(a) > 0 ? t(lang, "dj.l_price", { price: `AWG ${money(price(a))}` }) : "",
   ].filter(Boolean).join("\n");
@@ -158,14 +176,22 @@ export async function sendDirectCard(waId: string, lang: Lang, providerId: strin
 /** Open Direct jobs of a provider, most urgent first, for the "Open jobs" list. */
 export async function directRows(providerId: string, limit = 4): Promise<Array<{ id: string; title: string; description: string }>> {
   const r = await pool.query(
-    `SELECT a.id, a.assignment_number, a.title, a.status
+    `SELECT a.id, a.assignment_number, a.title, a.status, a.property_name
        FROM direct_assignment_invites i JOIN direct_assignments a ON a.id = i.assignment_id
       WHERE i.provider_id = $1
         AND ((i.status = 'invited' AND a.status = 'invited')
           OR (i.status = 'accepted' AND a.assigned_provider_id = $1 AND a.status = ANY($2)))
       ORDER BY (a.status IN ('changes_requested', 'completion_rejected')) DESC, a.requested_completion_date ASC NULLS LAST, a.created_at ASC
       LIMIT $3`, [providerId, DIRECT_ACTIVE, limit]);
-  return r.rows.map((x: { id: string; assignment_number: string; title: string }) => ({ id: `dj:view:${x.id}`, title: x.assignment_number, description: x.title ?? "" }));
+  return r.rows.map((x: { id: string; assignment_number: string; title: string; property_name: string | null }) => ({
+    id: `dj:view:${x.id}`, title: x.assignment_number, description: jobLabel(x.property_name, x.title),
+  }));
+}
+
+/** "Safir 4 · AC leaking in the bedroom", short enough for a WhatsApp list row (72 characters). */
+export function jobLabel(propertyName: string | null | undefined, title: string | null | undefined): string {
+  const s = [propertyName, title].map((v) => (v ?? "").trim()).filter(Boolean).join(" · ");
+  return s.length > 72 ? `${s.slice(0, 71)}…` : s;
 }
 
 /**

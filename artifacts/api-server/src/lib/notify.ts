@@ -33,6 +33,8 @@ if (VAPID_PUBLIC && VAPID_PRIVATE) {
 
 export interface NotifyOptions {
   recipientType: "provider" | "admin" | "org_user";
+  /** false: bell and push only, no WhatsApp copy (the caller sends one combined WhatsApp message itself). */
+  whatsapp?: boolean;
   /** Provider UUID for provider notifications. Null/undefined = all admins. */
   recipientId?: string | null;
   /**
@@ -75,7 +77,7 @@ export async function notify(opts: NotifyOptions): Promise<void> {
 
     // Mirror provider notifications to WhatsApp for providers who opted in (no-op when
     // WhatsApp is not configured). Fire-and-forget, like the push fan-out below.
-    if (opts.recipientType === "provider" && opts.recipientId) {
+    if (opts.recipientType === "provider" && opts.recipientId && opts.whatsapp !== false) {
       import("./whatsapp/providerNotify")
         .then((m) => m.mirrorProviderNotification(opts))
         .catch((err) => logger.warn({ err, eventKey: opts.eventKey }, "WhatsApp mirror of provider notification failed"));

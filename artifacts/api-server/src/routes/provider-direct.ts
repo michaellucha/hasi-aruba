@@ -938,6 +938,11 @@ router.get("/assignments/:id", async (req, res) => {
   const operationalContext = isAssigned && a.luchaPropertyId
     ? (await getOperationalContexts([a.luchaPropertyId])).get(a.luchaPropertyId) ?? null
     : null;
+  // The street address, like the map link and location note, only once the job is theirs.
+  const [propertyRow] = showAccess && a.luchaPropertyId
+    ? await db.select({ address: luchaPropertiesTable.address }).from(luchaPropertiesTable)
+      .where(eq(luchaPropertiesTable.id, a.luchaPropertyId)).limit(1)
+    : [];
   const authorizationAction = operationalContext?.contextVersion
     ? guestInHouseAuthorizationAction(operationalContext.contextVersion)
     : "__no_current_guest_context__";
@@ -984,6 +989,7 @@ router.get("/assignments/:id", async (req, res) => {
     appointmentDatetime: a.appointmentDatetime,
     mapLink: showAccess ? a.mapLink : null,
     locationNote: showAccess ? a.locationNote : null,
+    address: showAccess ? propertyRow?.address ?? null : null,
     mediaJson: a.mediaJson,
     clientOrg: { id: row.org?.id, name: row.org?.name },
     // Completion/progress/review data — only visible to the assigned provider

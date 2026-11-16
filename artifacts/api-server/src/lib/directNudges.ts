@@ -44,6 +44,7 @@ const BODY: Record<Kind, string> = {
 type Row = {
   id: string; assignment_number: string; status: string; due: string | null; provider_id: string;
   invited_at: Date | null; changes_requested_at: Date | null; rejection_at: Date | null; due_reminder_at: Date | null;
+  property_name: string | null; title: string | null;
 };
 
 /** Which reminder a job needs right now, if any. */
@@ -69,14 +70,17 @@ export async function sendDirectNudges(now = new Date()): Promise<number> {
   const today = dayOf(now);
   const rows = await pool.query(
     `SELECT a.id, a.assignment_number, a.status, a.requested_completion_date AS due, i.provider_id,
-            i.invited_at, a.changes_requested_at, a.rejection_at, a.due_date_reminder_sent_at AS due_reminder_at
+            i.invited_at, a.changes_requested_at, a.rejection_at, a.due_date_reminder_sent_at AS due_reminder_at,
+            a.property_name, a.title
        FROM direct_assignments a JOIN direct_assignment_invites i ON i.assignment_id = a.id
       WHERE (a.status = 'invited' AND i.status = 'invited')
          OR (a.status IN ('accepted', 'in_progress', 'changes_requested', 'completion_rejected')
              AND i.status = 'accepted' AND a.assigned_provider_id = i.provider_id)
       ORDER BY a.requested_completion_date ASC NULLS LAST, a.created_at ASC
       LIMIT 500`);
-  let sent = 0;
+  // First decide which reminders are due, then send: a provider with two or more due today gets
+  // the bell for each job but one combined WhatsApp message listing them.
+  const due: Array<{ r: Row; kind: Kind; eventKey: string }> = [];
   for (const r of rows.rows as Row[]) {
     try {
       const kind = nudgeKind(r, now);
@@ -96,13 +100,39 @@ export async function sendDirectNudges(now = new Date()): Promise<number> {
         });
         continue;
       }
-      await notify({
-        recipientType: "provider", recipientId: r.provider_id, eventKey,
-        title: TITLE[kind], body: `${r.assignment_number} ${BODY[kind]}`, linkPath: `/provider/direct/${r.id}`,
-      });
-      sent++;
+      due.push({ r, kind, eventKey });
     } catch (err) {
       logger.warn({ err: String(err), assignmentId: r.id }, "Direct reminder failed");
+    }
+  }
+
+  const byProvider = new Map<string, typeof due>();
+  for (const d of due) byProvider.set(d.r.provider_id, [...(byProvider.get(d.r.provider_id) ?? []), d]);
+
+  let sent = 0;
+  for (const [providerId, list] of byProvider) {
+    const combined = list.length > 1;
+    for (const { r, kind, eventKey } of list) {
+      try {
+        await notify({
+          recipientType: "provider", recipientId: providerId, eventKey,
+          title: TITLE[kind], body: `${r.assignment_number} ${BODY[kind]}`, linkPath: `/provider/direct/${r.id}`,
+          whatsapp: !combined,
+        });
+        sent++;
+      } catch (err) {
+        logger.warn({ err: String(err), assignmentId: r.id }, "Direct reminder failed");
+      }
+    }
+    if (combined) {
+      try {
+        const { sendDirectDigest } = await import("./whatsapp/providerNotify");
+        await sendDirectDigest(providerId, list.map(({ r, kind }) => ({
+          assignmentId: r.id, number: r.assignment_number, kind, propertyName: r.property_name, title: r.title,
+        })));
+      } catch (err) {
+        logger.warn({ err: String(err), providerId }, "Direct reminder digest failed");
+      }
     }
   }
   return sent;

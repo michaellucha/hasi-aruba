@@ -72,6 +72,16 @@ async function authFor(c: Contact, conv: Conv): Promise<Auth | null> {
   return null;
 }
 
+/** A Hasi Direct job's chat in a "Which job?" list: "Safir 4 · AC leaking" (not "the customer"). */
+async function directLabel(conv: Conv): Promise<string | null> {
+  if (!conv.directAssignmentId) return null;
+  const r = await pool.query("SELECT property_name, title FROM direct_assignments WHERE id = $1", [conv.directAssignmentId]);
+  const row = r.rows[0] as { property_name: string | null; title: string | null } | undefined;
+  if (!row) return null;
+  const { jobLabel } = await import("./direct");
+  return jobLabel(row.property_name, row.title) || null;
+}
+
 async function refOf(conv: Conv): Promise<string> {
   if (conv.requestId) {
     const [r] = await db.select({ n: customerRequestsTable.requestNumber, title: customerRequestsTable.title }).from(customerRequestsTable).where(eq(customerRequestsTable.id, conv.requestId)).limit(1);
@@ -250,7 +260,8 @@ export async function handleChat(c: Contact, m: WaInboundMessage, text: string, 
   // 4. Ask which job (or none).
   const rows = await Promise.all(open.slice(0, 9).map(async (x) => ({
     id: `chat:pick:${x.id}`, title: await refOf(x),
-    description: x.conversationSide === "provider" ? t(c.language, "chat.who_customer") : t(c.language, "chat.who_provider"),
+    description: (await directLabel(x))
+      ?? (x.conversationSide === "provider" ? t(c.language, "chat.who_customer") : t(c.language, "chat.who_provider")),
   })));
   rows.push({ id: "chat:pick:none", title: t(c.language, "chat.not_for_job"), description: "" });
   // Keep every text sent while the question is open (up to 5), not only the last one.
