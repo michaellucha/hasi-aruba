@@ -1181,6 +1181,13 @@ router.post("/assignments/:id/accept", async (req, res) => {
     body: `${row.assignment.assignmentNumber} — accepted`,
     linkPath: `/admin/direct/assignments/${assignmentId}`,
   }).catch(() => {});
+  // The organization that reported the job hears it too (bell and push), not only a chat line.
+  notifyOrgAssignmentParticipants(assignmentId, {
+    eventKey: `direct:${assignmentId}:accepted:${pid}`,
+    title: "Provider accepted",
+    body: `${row.assignment.assignmentNumber}: the provider accepted the job`,
+    type: "quote",
+  }).catch(() => {});
 
   // Open (or reactivate) the chat conversation for this direct assignment — awaited so
   // conversationId is returned in the response. Non-fatal: failure is logged but does not block accept.
@@ -1399,6 +1406,12 @@ router.post("/assignments/:id/start", async (req, res) => {
     title: "Hasi Direct — Work Started",
     body: `${row.assignment.assignmentNumber} — work started`,
     linkPath: `/admin/direct/assignments/${req.params.id}`,
+  }).catch(() => {});
+  notifyOrgAssignmentParticipants(req.params.id, {
+    eventKey: `direct:${req.params.id}:started`,
+    title: "Work started",
+    body: `${row.assignment.assignmentNumber}: the provider started the work`,
+    type: "quote",
   }).catch(() => {});
 
   publishJobEvent({

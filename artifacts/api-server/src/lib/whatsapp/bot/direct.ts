@@ -8,12 +8,11 @@
  * audit rows and notifications of the portal apply unchanged.
  *
  * Reply ids: dj:<action>:<assignmentId>, djr:<reason>, djm:<yes|no|more>, djs:<send|change>.
- * Flows: dj_decline, dj_problem, dj_photos, dj_done (steps photos → desc → materials → receipt →
- * receipt_amount → confirm). One flow at a time, always tied to one assignment id in the state.
+ * Flows: dj_decline, dj_problem, dj_photos (also right after Start), dj_done (steps photos → desc →
+ * price (only when no price was agreed) → materials → receipt → receipt_amount → confirm). One flow at a time, always tied to one assignment id in the state.
  */
 import { pool } from "@workspace/db";
 import { logger } from "../../logger";
-import { notifyAdmin } from "../../notify";
 import { downloadMedia, sendButtons, sendText, whatsappFetch } from "../cloudApi";
 import { callApi } from "../internalApi";
 import type { WaInboundMessage } from "../frontDoor";
@@ -93,6 +92,12 @@ function savedPhotos(a: Assignment): string[] {
 }
 
 const price = (a: Assignment) => Number(a.approvedLabourPrice ?? a.labourPrice ?? 0);
+/**
+ * The labour amount sent with the completion: the agreed price, or (a job reported without a
+ * price: the price comes after the work) what the provider typed in the finish step. The server
+ * uses the provider's amount only when no price was agreed (routes/admin-direct.ts approval).
+ */
+const finishPrice = (a: Assignment, data: Record<string, unknown>) => (price(a) > 0 ? price(a) : Number(data["price"] ?? 0));
 
 function dueLine(lang: Lang, a: Assignment): string {
   if (!a.requestedCompletionDate) return "";
@@ -277,7 +282,7 @@ async function sendSummary(c: Contact, a: Assignment, data: Record<string, unkno
     ? t(c.language, "dj.sum_receipts", { n: receipts.length, amount: `AWG ${money(receipts.reduce((s, x) => s + x, 0))}` })
     : t(c.language, "dj.sum_no_materials");
   await sendButtons(c.waId, t(c.language, "dj.summary", {
-    number: a.assignmentNumber, photos, desc: String(data["desc"] ?? "").slice(0, 400), price: `AWG ${money(price(a))}`, materials,
+    number: a.assignmentNumber, photos, desc: String(data["desc"] ?? "").slice(0, 400), price: `AWG ${money(finishPrice(a, data))}`, materials,
   }), [
     { id: "djs:send", title: t(c.language, "dj.b_send") }, { id: "djs:change", title: t(c.language, "dj.b_change") },
     { id: "djs:cancel", title: t(c.language, "intake.btn_cancel") },
@@ -294,16 +299,15 @@ async function startFinish(c: Contact, id: string) {
     a = (await load(c.providerId!, id)) ?? a;
   }
   if (!CAN_FINISH.includes(a.status ?? "")) return void sendDirectCard(c.waId, c.language, c.providerId!, id);
-  if (!(price(a) > 0)) {
-    // No agreed price on the job: the completion would be refused. The Hasi team has to set it.
-    await notifyAdmin({
-      eventKey: `direct:no-price:${id}:${arubaToday()}`, title: "Direct job has no price",
-      body: `${a.assignmentNumber}: the provider wants to finish it on WhatsApp, but the job has no labour price. Please set it.`,
-      linkPath: `/admin/direct/assignments/${id}`,
-    }).catch(() => {});
-    return void sendText(c.waId, t(c.language, "dj.no_price", { number: a.assignmentNumber }));
-  }
+  // No agreed price (price after the work): the provider gives it after the description.
   await askPhotos(c, a, { id, number: a.assignmentNumber });
+}
+
+/** After the description: the price when none was agreed, then materials. */
+async function afterDesc(c: Contact, a: Assignment, data: Record<string, unknown>) {
+  if (price(a) > 0) return askMaterials(c, data);
+  await setFlow(c, "dj_done", "price", data);
+  await sendText(c.waId, t(c.language, "dj.price_ask", { number: a.assignmentNumber }));
 }
 
 async function submit(c: Contact, id: string, data: Record<string, unknown>) {
@@ -311,7 +315,7 @@ async function submit(c: Contact, id: string, data: Record<string, unknown>) {
   if (!a?.status) return void sendText(c.waId, t(c.language, "dj.not_found"));
   const pending = (data["pending"] as Photo[] | undefined) ?? [];
   const res = await api(c.providerId!, "POST", path(id, "complete"), {
-    finalAmount: price(a), completionDate: arubaToday(), description: String(data["desc"] ?? ""),
+    finalAmount: finishPrice(a, data), completionDate: arubaToday(), description: String(data["desc"] ?? ""),
     imageUrls: [...savedPhotos(a), ...pending.map((p) => p.objectPath)], imageUploadTokenIds: pending.map((p) => p.tokenId),
   });
   if (!res.ok) {
@@ -369,7 +373,9 @@ export async function handleDirect(ctx: Ctx): Promise<boolean> {
     if (action === "start") {
       const res = await api(c.providerId, "POST", path(id, "start"));
       if (!res.ok) { await fail(c, id, res.data.error, res.status); return true; }
-      await setFlow(c, undefined);
+      // "Send photos while you work": a photo sent right away is saved on this job without
+      // tapping 📷 first. Words end this step and go their normal way.
+      await setFlow(c, "dj_photos", "send", { id, number: a.assignmentNumber, count: 0 });
       await sendButtons(c.waId, t(lang, "dj.started", { number: a.assignmentNumber }), [
         { id: `dj:photo:${id}`, title: t(lang, "dj.b_photos") }, { id: `dj:done:${id}`, title: t(lang, "dj.b_done") },
       ]);
@@ -481,6 +487,17 @@ export async function handleDirect(ctx: Ctx): Promise<boolean> {
       if (!text.trim()) { await sendText(c.waId, t(lang, "dj.type_please")); return true; }
       if (tooVague(text)) { await sendText(c.waId, t(lang, "dj.desc_short")); return true; }
       data["desc"] = text.trim().slice(0, 2000);
+      const a = await load(c.providerId, flowId);
+      if (!a) { await sendText(c.waId, t(lang, "dj.not_found")); return true; }
+      await afterDesc(c, a, data);
+      return true;
+    }
+    if (step === "price") {
+      if (rid) return false;
+      const amount = parseAwg(text);
+      // Same limits as the portal and the server (a positive amount, at most AWG 100,000).
+      if (amount === null || amount <= 0 || amount > 100000) { await sendText(c.waId, t(lang, "dj.price_ask", { number })); return true; }
+      data["price"] = amount;
       await askMaterials(c, data);
       return true;
     }

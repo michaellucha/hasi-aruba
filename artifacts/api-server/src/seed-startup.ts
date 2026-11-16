@@ -885,6 +885,27 @@ async function runSchemaMigrations(): Promise<void> {
   // Prevents duplicate participant rows for (conversation, type, user) where not removed.
   // This makes the onConflictDoNothing() in chatService.ts truly idempotent under concurrency.
   // The partial WHERE (removed_at IS NULL) allows re-adding a previously removed participant.
+  // A database built from an older schema file can have a plain (non-unique) index under this
+  // name, so CREATE ... IF NOT EXISTS below would keep it and duplicates get in (the same job
+  // twice in Messages). Only then: remove the duplicates and drop it, so the unique one is made.
+  // Production already has the unique index, so nothing happens there.
+  await db.execute(sql`
+    DO $$
+    BEGIN
+      IF EXISTS (
+        SELECT 1 FROM pg_index i JOIN pg_class c ON c.oid = i.indexrelid
+        WHERE c.relname = 'jcp_active_participant_unique_idx' AND NOT i.indisunique
+      ) THEN
+        DELETE FROM job_conversation_participants WHERE id IN (
+          SELECT id FROM (
+            SELECT id, ROW_NUMBER() OVER (PARTITION BY conversation_id, participant_type, user_id ORDER BY joined_at ASC) AS rn
+            FROM job_conversation_participants WHERE removed_at IS NULL AND user_id IS NOT NULL
+          ) ranked WHERE rn > 1
+        );
+        DROP INDEX jcp_active_participant_unique_idx;
+      END IF;
+    END $$;
+  `);
   await db.execute(sql`
     CREATE UNIQUE INDEX IF NOT EXISTS jcp_active_participant_unique_idx
     ON job_conversation_participants(conversation_id, participant_type, user_id)

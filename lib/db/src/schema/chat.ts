@@ -80,13 +80,14 @@ export const jobConversationParticipantsTable = pgTable("job_conversation_partic
   index("jcp_conversation_id_user_id_idx").on(t.conversationId, t.userId),
   index("jcp_conversation_id_guest_access_id_idx").on(t.conversationId, t.guestAccessId),
   index("jcp_organization_id_idx").on(t.organizationId),
-  // Unique partial index: one active participant row per (conversation, type, user).
-  // Drizzle represents this with a regular uniqueIndex; the partial WHERE clause
-  // (removed_at IS NULL) is applied as a DDL migration in seed-startup.ts because
-  // Drizzle Core does not yet support partial index declarations.
+  // Unique partial index: one active participant row per (conversation, type, user), the same
+  // definition seed-startup.ts creates (production has exactly this). Declared unique here too,
+  // so a database built from this schema does not get a plain index under this name (which made
+  // seed-startup's CREATE UNIQUE INDEX IF NOT EXISTS a no-op and let duplicates in).
   // This index is targeted by onConflictDoNothing() in chatService.ts to prevent
   // duplicate org_user participant rows from concurrent syncs.
-  index("jcp_active_participant_unique_idx").on(t.conversationId, t.participantType, t.userId),
+  uniqueIndex("jcp_active_participant_unique_idx").on(t.conversationId, t.participantType, t.userId)
+    .where(sql`removed_at IS NULL AND user_id IS NOT NULL`),
 ]);
 
 // job_messages — individual messages in a conversation

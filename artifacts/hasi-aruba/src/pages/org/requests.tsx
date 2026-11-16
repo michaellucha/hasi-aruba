@@ -25,6 +25,7 @@ import {
   Wrench,
 } from 'lucide-react';
 import { format } from 'date-fns';
+import { calendarDate } from '@/lib/utils';
 
 const API = import.meta.env.BASE_URL.replace(/\/$/, '');
 
@@ -63,7 +64,7 @@ const STATUS_COLORS: Record<string, string> = {
 
 function statusLabel(s: string) {
   const map: Record<string, string> = {
-    draft: 'Draft',
+    draft: 'Sent to Hasi',
     invited: 'Provider Invited',
     accepted: 'Accepted',
     inspection_scheduled: 'Inspection Scheduled',
@@ -302,7 +303,7 @@ export default function OrgRequestsPage() {
               <p className="text-xs text-muted-foreground mb-5 max-w-sm mx-auto">
                 {tab || q || priorityFilter !== 'all'
                   ? 'No assignments match the selected filters. Try clearing your search.'
-                  : 'Submit your first service brief to dispatch a verified provider.'}
+                  : 'Report your first problem and Hasi sends a checked provider.'}
               </p>
               <Link href="/org/requests/new">
                 <Button
@@ -378,7 +379,7 @@ export default function OrgRequestsPage() {
 
                             {a.requestedCompletionDate && (
                               <span>
-                                Target completion: {format(new Date(a.requestedCompletionDate), 'MMM d, yyyy')}
+                                Target completion: {format(calendarDate(a.requestedCompletionDate), 'MMM d, yyyy')}
                               </span>
                             )}
                           </div>

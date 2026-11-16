@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Link, useParams } from 'wouter';
 import { format } from 'date-fns';
+import { calendarDate } from '@/lib/utils';
 import { ArrowLeft, Building2, Calendar, ExternalLink, FileText, Image as ImageIcon, Loader2, MapPin, Receipt, User, Wrench } from 'lucide-react';
 import { OrgLayout } from '@/components/org/org-layout';
 import { useOrgAuth } from '@/contexts/org-auth-context';
@@ -92,7 +93,7 @@ function HistoryCard({ job, token }: { job: PassportJob; token: string | null })
         </div>
         <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground">
           <span className="inline-flex items-center gap-1"><Wrench className="h-3.5 w-3.5" />{job.categoryName ?? 'Uncategorized'}</span>
-          <span className="inline-flex items-center gap-1"><Calendar className="h-3.5 w-3.5" />{format(new Date(date), 'MMM d, yyyy')}</span>
+          <span className="inline-flex items-center gap-1"><Calendar className="h-3.5 w-3.5" />{format(calendarDate(date), 'MMM d, yyyy')}</span>
           <span className="inline-flex items-center gap-1"><User className="h-3.5 w-3.5" />{job.assignedProvider?.name ?? 'Not assigned'}</span>
         </div>
         {job.description && <div><p className="text-xs font-medium text-muted-foreground">Work description</p><p className="text-sm whitespace-pre-wrap mt-1">{job.description}</p></div>}

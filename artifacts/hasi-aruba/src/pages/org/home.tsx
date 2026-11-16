@@ -51,6 +51,7 @@ import {
   UserCheck,
 } from 'lucide-react';
 import { format } from 'date-fns';
+import { calendarDate } from '@/lib/utils';
 
 const API = import.meta.env.BASE_URL.replace(/\/$/, '');
 
@@ -106,7 +107,7 @@ const PMS_STATUS_BADGES: Record<string, { label: string; style: string }> = {
 
 function statusLabel(s: string) {
   const map: Record<string, string> = {
-    draft: 'Draft',
+    draft: 'Sent to Hasi',
     invited: 'Provider Invited',
     accepted: 'Accepted',
     inspection_scheduled: 'Inspection Scheduled',
@@ -447,7 +448,7 @@ function OrgHomeContent() {
               <div className="flex items-center gap-2">
                 <span className="h-2.5 w-2.5 rounded-full bg-emerald-500 ring-4 ring-emerald-100" />
                 <span className="text-xs font-bold tracking-wider uppercase text-slate-500">
-                  Live Operations
+                  Today
                 </span>
                 <span className="text-xs text-slate-400">•</span>
                 <span className="text-xs text-slate-500 font-medium">
@@ -459,8 +460,8 @@ function OrgHomeContent() {
               </h1>
               <p className="text-xs sm:text-sm text-slate-600 mt-0.5">
                 {properties.length > 0
-                  ? `${properties.length} properties under management · ${totalActiveJobs} active work order${totalActiveJobs !== 1 ? 's' : ''}`
-                  : 'Welcome to your Hasi Property Operations Control Center.'}
+                  ? `${properties.length} homes · ${totalActiveJobs} open request${totalActiveJobs !== 1 ? 's' : ''}`
+                  : 'Here is what is happening at your homes.'}
               </p>
             </div>
 
@@ -538,7 +539,7 @@ function OrgHomeContent() {
               <CardContent className="p-4 sm:p-5">
                 <div className="flex items-center justify-between">
                   <span className="text-xs font-bold uppercase tracking-wider text-slate-500">
-                    Today's Operations
+                    Homes to watch today
                   </span>
                   <div className="h-8 w-8 rounded-lg bg-blue-50 text-blue-700 flex items-center justify-center">
                     <Calendar className="h-4 w-4" />
@@ -563,7 +564,7 @@ function OrgHomeContent() {
               <CardContent className="p-4 sm:p-5">
                 <div className="flex items-center justify-between">
                   <span className="text-xs font-bold uppercase tracking-wider text-slate-500">
-                    Active In Field
+                    Work underway
                   </span>
                   <div
                     className="h-8 w-8 rounded-lg flex items-center justify-center text-white"
@@ -591,7 +592,7 @@ function OrgHomeContent() {
               <CardContent className="p-4 sm:p-5">
                 <div className="flex items-center justify-between">
                   <span className="text-xs font-bold uppercase tracking-wider text-slate-500">
-                    Completed & Ledger
+                    Done & invoices
                   </span>
                   <div className="h-8 w-8 rounded-lg bg-emerald-50 text-emerald-700 flex items-center justify-center">
                     <Receipt className="h-4 w-4" />
@@ -725,7 +726,7 @@ function OrgHomeContent() {
                         </span>
                         <Link href={`/org/requests/${a.id}`}>
                           <Button size="sm" variant="outline" className="h-8 text-xs font-bold bg-white text-red-700 border-red-200 hover:bg-red-50">
-                            Triage Ticket <ArrowUpRight className="h-3.5 w-3.5 ml-1" />
+                            Open request <ArrowUpRight className="h-3.5 w-3.5 ml-1" />
                           </Button>
                         </Link>
                       </div>
@@ -934,7 +935,7 @@ function OrgHomeContent() {
                         No active requests in this view
                       </p>
                       <p className="text-xs text-muted-foreground mt-0.5 mb-4">
-                        Submit a new service brief to dispatch a verified provider.
+                        Report a problem and Hasi sends a checked provider.
                       </p>
                       <Link href="/org/requests/new">
                         <Button
@@ -1003,7 +1004,7 @@ function OrgHomeContent() {
 
                                   {a.requestedCompletionDate && (
                                     <span>
-                                      Due: {format(new Date(a.requestedCompletionDate), 'MMM d')}
+                                      Due: {format(calendarDate(a.requestedCompletionDate), 'MMM d')}
                                     </span>
                                   )}
                                 </div>

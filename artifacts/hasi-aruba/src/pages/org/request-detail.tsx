@@ -17,6 +17,7 @@ import {
   Banknote
 } from 'lucide-react';
 import { format, formatDistanceToNow } from 'date-fns';
+import { calendarDate } from '@/lib/utils';
 import {
   normalizeOrgMedia,
   orgMediaProxyPath,
@@ -97,7 +98,7 @@ const STATUS_COLORS: Record<string, string> = {
 
 function statusLabel(s: string) {
   const map: Record<string, string> = {
-    draft: 'Draft', invited: 'Provider Invited', accepted: 'Provider Accepted',
+    draft: 'Sent to Hasi', invited: 'Provider Invited', accepted: 'Provider Accepted',
     inspection_scheduled: 'Inspection Scheduled', inspection_done: 'Inspection Done',
     quoted: 'Quote Sent', quote_accepted: 'Quote Accepted', quote_declined: 'Quote Declined',
     in_progress: 'In Progress', provider_marked_complete: 'Work Complete — Awaiting Review',
@@ -114,12 +115,26 @@ const STATUS_TIMELINE = [
   { key: 'completed', label: 'Completed', statuses: ['admin_approved', 'ready_for_invoice', 'invoiced', 'completed'] },
 ];
 
+/** Photo thumbnails (opened full size on tap), for progress updates and the finished work. */
+function OrgPhotoStrip({ media, token }: { media: OrgMediaAttachment[]; token: string | null }) {
+  if (media.length === 0) return null;
+  return (
+    <div className="flex flex-wrap gap-2 mt-2">
+      {media.map((attachment, index) => (
+        <OrgAttachmentLink key={`${attachment.url}:${index}`} attachment={attachment} token={token} thumb />
+      ))}
+    </div>
+  );
+}
+
 function OrgAttachmentLink({
   attachment,
   token,
+  thumb = false,
 }: {
   attachment: OrgMediaAttachment;
   token: string | null;
+  thumb?: boolean;
 }) {
   const proxyPath = orgMediaProxyPath(attachment.url);
   const [blobUrl, setBlobUrl] = useState<string | null>(
@@ -157,8 +172,25 @@ function OrgAttachmentLink({
     return (
       <span className="flex items-center gap-2 text-xs bg-muted rounded-lg px-3 py-2 border text-muted-foreground">
         <FileText className="h-3.5 w-3.5" />
-        Attachment unavailable
+        {thumb ? 'Photo could not be loaded' : 'Attachment unavailable'}
       </span>
+    );
+  }
+
+  if (thumb && attachment.mediaType === 'photo') {
+    return (
+      <a
+        href={blobUrl ?? undefined}
+        target="_blank"
+        rel="noreferrer"
+        aria-label={`Open ${attachment.name}`}
+        aria-disabled={!blobUrl}
+        className={`h-20 w-20 rounded-lg border bg-muted overflow-hidden flex items-center justify-center focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary ${blobUrl ? 'hover:opacity-90 transition-opacity' : 'pointer-events-none'}`}
+      >
+        {blobUrl
+          ? <img src={blobUrl} alt={attachment.name} className="h-full w-full object-cover" />
+          : <Loader2 className="h-4 w-4 animate-spin text-muted-foreground" />}
+      </a>
     );
   }
 
@@ -336,13 +368,18 @@ export default function OrgRequestDetailPage() {
     );
   }
 
-  const currentStepIdx = STATUS_TIMELINE.findIndex(s => s.statuses.includes(assignment.status));
+  // The furthest step reached (step 1 lists every status, so the first match would always be step 1).
+  const currentStepIdx = STATUS_TIMELINE.reduce((reached, s, idx) => (s.statuses.includes(assignment.status) ? idx : reached), -1);
   const isCancelled = assignment.status === 'cancelled';
   const isCompleted = ['admin_approved', 'ready_for_invoice', 'invoiced', 'completed'].includes(assignment.status);
 
   const mediaFiles = normalizeOrgMedia(assignment.mediaJson);
+  // Photos of the finished work: shown from the moment the provider sends the job for review.
+  const completionMedia = ['provider_marked_complete', 'changes_requested', 'admin_approved', 'ready_for_invoice', 'invoiced', 'completed'].includes(assignment.status)
+    ? normalizeOrgMedia(assignment.completionImagesJson)
+    : [];
 
-  const progressNotes: { text: string; createdAt: string }[] = (() => {
+  const progressNotes: { text: string; createdAt: string; imagesJson?: unknown }[] = (() => {
     try {
       if (!assignment.progressNotesJson) return [];
       if (Array.isArray(assignment.progressNotesJson)) return assignment.progressNotesJson as { text: string; createdAt: string }[];
@@ -470,7 +507,7 @@ export default function OrgRequestDetailPage() {
                 {assignment.requestedCompletionDate && (
                   <div>
                     <div className="text-[11px] font-medium text-muted-foreground uppercase tracking-wider mb-1">Requested by</div>
-                    <div className="font-medium text-foreground">{format(new Date(assignment.requestedCompletionDate), 'MMM d, yyyy')}</div>
+                    <div className="font-medium text-foreground">{format(calendarDate(assignment.requestedCompletionDate), 'MMM d, yyyy')}</div>
                   </div>
                 )}
                 {assignment.categoryName && (
@@ -575,6 +612,7 @@ export default function OrgRequestDetailPage() {
                   <div className="h-2 w-2 rounded-full mt-1.5 shrink-0 bg-primary" />
                   <div>
                     <p className="text-sm text-foreground">{note.text}</p>
+                    <OrgPhotoStrip media={normalizeOrgMedia(note.imagesJson)} token={token} />
                     <p className="text-xs text-muted-foreground mt-1">
                       {formatDistanceToNow(new Date(note.createdAt), { addSuffix: true })}
                     </p>
@@ -595,7 +633,7 @@ export default function OrgRequestDetailPage() {
                   <div className="font-semibold text-sm text-green-800">Work Completed</div>
                   {assignment.completionDate && (
                     <p className="text-[11px] font-medium text-green-700 mt-0.5 uppercase tracking-wider">
-                      {format(new Date(assignment.completionDate), 'MMM d, yyyy')}
+                      {format(calendarDate(assignment.completionDate), 'MMM d, yyyy')}
                     </p>
                   )}
                   {assignment.completionDescription && (
@@ -617,6 +655,18 @@ export default function OrgRequestDetailPage() {
                   <span className="text-xs font-medium opacity-70">Before &amp; after photos →</span>
                 </a>
               )}
+            </CardContent>
+          </Card>
+        )}
+
+        {/* Photos of the finished work (also while it waits for review) */}
+        {completionMedia.length > 0 && (
+          <Card>
+            <CardHeader className="pb-3 border-b">
+              <CardTitle className="text-sm">Photos of the finished work</CardTitle>
+            </CardHeader>
+            <CardContent className="pt-2">
+              <OrgPhotoStrip media={completionMedia} token={token} />
             </CardContent>
           </Card>
         )}

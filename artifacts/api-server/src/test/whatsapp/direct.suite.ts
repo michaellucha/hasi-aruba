@@ -287,13 +287,44 @@ describe("WhatsApp: Hasi Direct assignments for providers", () => {
     expect(textsTo(DINO).join(" ")).not.toMatch(/Assignment must be|That did not work/);
     expect(textsTo(DINO).join(" ")).toContain(t("en", "dj.s_closed"));
     expect((await pool.query("SELECT state FROM wa_contacts WHERE wa_id = $1", [DINO])).rows[0].state.flow).toBeUndefined();
-    // A job without a price cannot be finished here: the provider is told, and the Hasi team too.
+    // A job reported without a price (price after the work): the provider gives it after the
+    // description, and it is sent as the completion amount. No message to the Hasi team.
     const noPrice = `asg-dj6-${tag}`;
     ids.push(noPrice);
     await assignment(noPrice, `HD-T6-${tag}`, "in_progress", { labourPrice: null });
     await dino.tap(`dj:done:${noPrice}`);
-    expect(textOf(dino.last())).toBe(t("en", "dj.no_price", { number: `HD-T6-${tag}` }));
-    expect((await pool.query("SELECT count(*)::int AS n FROM notifications WHERE event_key LIKE $1", [`direct:no-price:${noPrice}:%`])).rows[0].n).toBe(1);
+    expect(textOf(dino.last())).toBe(t("en", "dj.need_photo", { number: `HD-T6-${tag}` }));
+    await dino.send(photo(7));
+    await dino.tap("djm:photos_ok");
+    await dino.say("Cleared the blocked AC drain and checked that the water runs off outside.");
+    expect(textOf(dino.last())).toBe(t("en", "dj.price_ask", { number: `HD-T6-${tag}` }));
+    await dino.say("a fair price");
+    expect(textOf(dino.last())).toBe(t("en", "dj.price_ask", { number: `HD-T6-${tag}` }));
+    await dino.say("120");
+    expect(buttonIds(dino.last())).toEqual(["djm:no", "djm:yes"]);
+    await dino.tap("djm:no");
+    expect(textOf(dino.last())).toContain("AWG 120");
+    await dino.tap("djs:send");
+    const priced = (await pool.query("SELECT status, completion_final_amount FROM direct_assignments WHERE id = $1", [noPrice])).rows[0];
+    expect(priced.status).toBe("provider_marked_complete");
+    expect(Number(priced.completion_final_amount)).toBe(120);
+    expect((await pool.query("SELECT count(*)::int AS n FROM notifications WHERE event_key LIKE $1", [`direct:no-price:${noPrice}:%`])).rows[0].n).toBe(0);
+  });
+
+  it("a photo sent right after Start is saved on that job, without tapping 📷 first", async () => {
+    const id = `asg-dj15-${tag}`;
+    ids.push(id);
+    await assignment(id, `HD-T19-${tag}`, "accepted");
+    await dino.tap(`dj:start:${id}`);
+    expect(await statusOf(id)).toBe("in_progress");
+    h.sent = [];
+    await dino.send(photo(8, "Old pipe, before"));
+    expect(textsTo(DINO).join(" ")).not.toContain(t("en", "chat.which_job"));
+    const notes = (await pool.query("SELECT progress_notes_json FROM direct_assignments WHERE id = $1", [id])).rows[0].progress_notes_json as string;
+    expect(notes).toContain("Old pipe, before");
+    // Words after that end the photo step and go their normal way.
+    await dino.say("On my way to get the part");
+    expect((await pool.query("SELECT state FROM wa_contacts WHERE wa_id = $1", [DINO])).rows[0].state.flow).toBeUndefined();
   });
 
   it("someone who is not the provider cannot open or change a Direct job", async () => {

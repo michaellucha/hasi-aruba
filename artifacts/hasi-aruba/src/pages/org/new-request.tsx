@@ -422,7 +422,7 @@ export default function OrgNewRequestPage() {
             New Service Request
           </h1>
           <p className="text-xs sm:text-sm text-slate-600 mt-0.5">
-            Submit a maintenance or repair brief for verified provider dispatch.
+            Tell us what needs fixing. Hasi sends a checked provider.
           </p>
         </div>
 
@@ -746,6 +746,7 @@ export default function OrgNewRequestPage() {
                     type="button"
                     variant="outline"
                     size="sm"
+                    className="min-h-11 px-4"
                     onClick={() => photoInputRef.current?.click()}
                   >
                     <ImageIcon className="h-4 w-4 mr-1.5" />
@@ -755,6 +756,7 @@ export default function OrgNewRequestPage() {
                     type="button"
                     variant="outline"
                     size="sm"
+                    className="min-h-11 px-4"
                     onClick={() => videoInputRef.current?.click()}
                   >
                     <Video className="h-4 w-4 mr-1.5" />
@@ -793,14 +795,16 @@ export default function OrgNewRequestPage() {
                               </div>
                             )}
                             {f.error && (
-                              <div className="absolute inset-0 bg-destructive/80 flex items-center justify-center p-1">
-                                <AlertCircle className="h-5 w-5 text-white" />
+                              <div className="absolute inset-0 bg-destructive/85 flex flex-col items-center justify-center gap-0.5 p-1 text-center">
+                                <AlertCircle className="h-4 w-4 text-white" />
+                                <span className="text-[11px] font-semibold leading-tight text-white">Not uploaded</span>
                               </div>
                             )}
                             {!f.uploading && (
                               <button
                                 type="button"
-                                className="absolute top-0.5 right-0.5 bg-black/60 rounded-full p-0.5 opacity-0 group-hover:opacity-100 transition-opacity"
+                                aria-label={`Remove ${f.file.name}`}
+                                className={`absolute top-0.5 right-0.5 bg-black/60 rounded-full p-0.5 transition-opacity ${f.error ? 'opacity-100' : 'opacity-0 group-hover:opacity-100 focus-visible:opacity-100'}`}
                                 onClick={() => removeFile(f.uploadTokenId)}
                               >
                                 <X className="h-3 w-3 text-white" />
@@ -825,7 +829,12 @@ export default function OrgNewRequestPage() {
                         {f.uploading ? (
                           <Loader2 className="h-4 w-4 animate-spin text-muted-foreground shrink-0" />
                         ) : f.error ? (
-                          <span title={f.error}><AlertCircle className="h-4 w-4 text-destructive shrink-0" /></span>
+                          <span className="flex items-center gap-1 text-xs font-semibold text-destructive shrink-0">
+                            <AlertCircle className="h-4 w-4" /> Not uploaded
+                            <button type="button" aria-label={`Remove ${f.file.name}`} onClick={() => removeFile(f.uploadTokenId)} className="ml-1 text-muted-foreground hover:text-foreground">
+                              <X className="h-4 w-4" />
+                            </button>
+                          </span>
                         ) : (
                           <button
                             type="button"
@@ -837,6 +846,15 @@ export default function OrgNewRequestPage() {
                         )}
                       </div>
                     ))}
+
+                    {uploadedFiles.some(f => f.error) && (
+                      <p role="alert" className="flex items-start gap-2 text-sm text-destructive">
+                        <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" />
+                        {uploadedFiles.filter(f => f.error).length === 1
+                          ? '1 file could not be uploaded and will not be sent with this request. Remove it and add it again.'
+                          : `${uploadedFiles.filter(f => f.error).length} files could not be uploaded and will not be sent with this request. Remove them and add them again.`}
+                      </p>
+                    )}
                   </div>
                 )}
 
