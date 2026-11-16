@@ -12,7 +12,7 @@ import { Input } from '@/components/ui/input';
 import {
   Loader2, ArrowLeft, Clock, AlertCircle, RefreshCcw,
   MessageSquare, Send, CheckCircle2, MapPin, Calendar,
-  User, Phone, FileText, Image as ImageIcon, ExternalLink,
+  User, FileText, Image as ImageIcon, ExternalLink,
   Wrench, Building2,
   Banknote
 } from 'lucide-react';
@@ -43,7 +43,7 @@ interface OrgAssignment {
   acDetails: string | null;
   categoryName?: string;
   agreedAmount?: number;
-  assignedProvider?: { name: string; phone?: string; } | null;
+  assignedProvider?: { name: string } | null;
   /** Flat JSON string from DB, normalized below */
   mediaJson: unknown;
   progressNotesJson: string | { text: string; createdAt: string }[] | null;
@@ -556,11 +556,6 @@ export default function OrgRequestDetailPage() {
                     <div>
                       <div className="text-[11px] font-medium text-muted-foreground uppercase tracking-wider mb-0.5">Assigned Provider</div>
                       <div className="font-medium text-foreground">{assignment.assignedProvider.name}</div>
-                      {assignment.assignedProvider.phone && (
-                        <a href={`tel:${assignment.assignedProvider.phone}`} className="text-xs text-primary hover:underline flex items-center gap-1 mt-0.5">
-                          <Phone className="h-3 w-3" /> {assignment.assignedProvider.phone}
-                        </a>
-                      )}
                     </div>
                   </div>
                 )}

@@ -893,7 +893,6 @@ router.get("/assignments/:id", requireOrgAuth(), async (req, res) => {
       legacyCategoryName: serviceCategoriesTable.name,
       providerDisplayName: providerProfilesTable.displayName,
       providerCompanyName: providerProfilesTable.companyName,
-      providerPhone: providerProfilesTable.whatsapp,
     })
     .from(directAssignmentsTable)
     .leftJoin(
@@ -968,8 +967,9 @@ router.get("/assignments/:id", requireOrgAuth(), async (req, res) => {
     luchaProperty,
     assignedProvider: row.assignment.assignedProviderId
       ? {
+          // No phone number: the organization reaches the provider through the job chat, so
+          // everything goes through Hasi and is logged (Michael, 16 Nov 2026).
           name: row.providerCompanyName || row.providerDisplayName || "Assigned provider",
-          phone: row.providerPhone ?? null,
         }
       : null,
     proofPageUrl,

@@ -30,7 +30,7 @@ const settle = () => new Promise((r) => setTimeout(r, 300));
 
 describe("organization bells for a Hasi Direct job", () => {
   beforeAll(async () => {
-    await db.insert(providerProfilesTable).values({ id: PROV, displayName: PROV, email: `${PROV}@test.invalid`, status: "active", hasDirectApproved: true });
+    await db.insert(providerProfilesTable).values({ id: PROV, displayName: PROV, email: `${PROV}@test.invalid`, status: "active", hasDirectApproved: true, whatsapp: "2975550999" });
     await db.insert(directClientOrganizationsTable).values({ id: ORG, name: "Lucha Test", financeEmail: `${ORG}@test.invalid` });
     await db.insert(directClientOrgProvidersTable).values({ id: `cop-${tag}`, clientOrgId: ORG, providerId: PROV, enabled: true });
     await db.insert(orgAccountsTable).values({ id: COLIN, orgId: ORG, email: `${COLIN}@test.invalid`, name: "Colin", role: "manager" });
@@ -65,6 +65,14 @@ describe("organization bells for a Hasi Direct job", () => {
     expect((await request(app).post(`/api/provider/direct/assignments/${J.invited}/start`).set(provider).send({})).status).toBe(200);
     await settle();
     expect(await orgBells(J.invited)).toEqual(["Provider accepted", "Work started"]);
+  });
+
+  it("the organization sees the provider's name but never their phone number (contact goes through Hasi)", async () => {
+    const org = { authorization: `Bearer ${signToken({ sub: COLIN, role: "org_user", email: `${COLIN}@test.invalid`, orgId: ORG, orgRole: "manager" }, 300)}` };
+    const res = await request(app).get(`/api/org/assignments/${J.invited}`).set(org);
+    expect(res.status).toBe(200);
+    expect(res.body.assignedProvider?.name).toBeTruthy();
+    expect(JSON.stringify(res.body)).not.toContain("5550999");
   });
 
   it("approving the finished work rings the organization's bell", async () => {
