@@ -40,6 +40,18 @@ export async function ensureWhatsappTables(): Promise<void> {
   `);
   await db.execute(sql`CREATE UNIQUE INDEX IF NOT EXISTS wa_messages_wamid_uq ON wa_messages (wamid)`);
   await db.execute(sql`CREATE INDEX IF NOT EXISTS wa_messages_wa_id_idx ON wa_messages (wa_id, created_at)`);
+  // Incoming messages: when handling started (claimed_at) and finished (handled_at), so a delivery
+  // retried after a crash is handled instead of dropped as a duplicate. Added once; every message
+  // logged before then counts as handled (it was, under the old rule).
+  await db.execute(sql`
+    DO $$
+    BEGIN
+      IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name = 'wa_messages' AND column_name = 'handled_at') THEN
+        ALTER TABLE wa_messages ADD COLUMN handled_at timestamptz, ADD COLUMN claimed_at timestamptz;
+        UPDATE wa_messages SET handled_at = created_at WHERE direction = 'in';
+      END IF;
+    END $$;
+  `);
   await db.execute(sql`
     CREATE TABLE IF NOT EXISTS wa_router_assignments (
       wa_id text PRIMARY KEY, service_id text NOT NULL, updated_at timestamptz NOT NULL)

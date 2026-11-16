@@ -48,6 +48,9 @@ export const waMessagesTable = pgTable("wa_messages", {
   /** Link to the job chat message this mirrors, when relayed. */
   jobMessageId: text("job_message_id"),
   conversationId: text("conversation_id"),
+  /** Incoming: when handling started and finished, so a retried delivery after a crash is handled once. */
+  claimedAt: timestamp("claimed_at", { withTimezone: true }),
+  handledAt: timestamp("handled_at", { withTimezone: true }),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 }, (t) => [
   uniqueIndex("wa_messages_wamid_uq").on(t.wamid),
