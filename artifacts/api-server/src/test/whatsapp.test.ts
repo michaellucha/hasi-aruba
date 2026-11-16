@@ -22,3 +22,4 @@ import "./whatsapp/statements.suite.js";
 import "./whatsapp/direct.suite.js";
 import "./whatsapp/robustness.suite.js";
 import "./whatsapp/inbound-retry.suite.js";
+import "./whatsapp/provider-verify.suite.js";

@@ -513,6 +513,26 @@ export const MESSAGES = {
     es: "Ese código no funciona o ya venció. Abre tu cuenta en la web y toca *Conectar WhatsApp* otra vez.",
     pap: "E codigo ey no ta traha, of e a vence caba. Habri bo cuenta riba e pagina di Hasi y primi atrobe e *boton di WhatsApp*.",
   },
+  "prov.verify_ok": {
+    en: "✓ Done. This WhatsApp number is now verified for your Hasi provider account.",
+    es: "✓ Listo. Este número de WhatsApp quedó verificado para tu cuenta de proveedor de Hasi.",
+    pap: "✓ Cla. E number di WhatsApp aki ta verifica awor pa bo cuenta di proveedor di Hasi.",
+  },
+  "prov.verify_bad": {
+    en: "That code doesn't work or has expired. Get a new code on your profile in the provider portal and send it again.",
+    es: "Ese código no funciona o ya venció. Pide un código nuevo en tu perfil del portal de proveedores y envíalo otra vez.",
+    pap: "E codigo ey no ta traha, of e a vence caba. Pidi un codigo nobo riba bo perfil den e portal di proveedor y manda e atrobe.",
+  },
+  "prov.verify_mismatch": {
+    en: "This code is for a provider account with a different WhatsApp number. First put this number on your profile in the provider portal, then get a new code.",
+    es: "Este código es de una cuenta de proveedor con otro número de WhatsApp. Primero pon este número en tu perfil del portal de proveedores y luego pide un código nuevo.",
+    pap: "E codigo aki ta pa un cuenta di proveedor cu otro number di WhatsApp. Prome pone e number aki riba bo perfil den e portal di proveedor, y despues pidi un codigo nobo.",
+  },
+  "prov.verify_in_use": {
+    en: "This WhatsApp number is already verified for another provider account. Write to support@hasiaruba.com and we'll help.",
+    es: "Este número de WhatsApp ya está verificado para otra cuenta de proveedor. Escribe a support@hasiaruba.com y te ayudamos.",
+    pap: "E number di WhatsApp aki ta verifica caba pa otro cuenta di proveedor. Skirbi na support@hasiaruba.com y nos ta yuda bo.",
+  },
   "account.connect_in_use": {
     en: "This WhatsApp number already belongs to another Hasi account. Write to support@hasiaruba.com and we'll help.",
     es: "Este número de WhatsApp ya pertenece a otra cuenta de Hasi. Escribe a support@hasiaruba.com y te ayudamos.",

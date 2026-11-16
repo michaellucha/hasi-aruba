@@ -39,6 +39,9 @@ export const providerProfilesTable = pgTable("provider_profiles", {
   bio: text("bio"),
   logoUrl: text("logo_url"),
   whatsapp: text("whatsapp"),
+  /** Proven by a code sent from this number on WhatsApp; valid only while `whatsapp` still has these digits. */
+  whatsappVerifiedNumber: text("whatsapp_verified_number"),
+  whatsappVerifiedAt: timestamp("whatsapp_verified_at", { withTimezone: true }),
   email: text("email"),
   address: text("address"),
   languages: text("languages").notNull().default("en"), // comma-separated

@@ -45,6 +45,58 @@ function useWorkPhotos(token: string | null) {
   return { photos, reload: load };
 }
 
+/**
+ * Prove the WhatsApp number on the profile: get a one-time code here (signed in) and send it from
+ * that WhatsApp to Hasi. Only a verified number can act for the provider on WhatsApp once Hasi
+ * switches verification on.
+ */
+function WhatsappVerify({ token, verified, hasNumber, onDone }: { token: string | null; verified: boolean; hasNumber: boolean; onDone: () => void }) {
+  const { t } = useI18n();
+  const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const [code, setCode] = useState<{ message: string; waLink: string | null } | null>(null);
+  if (!hasNumber) return null;
+  if (verified) return <div className="text-xs text-emerald-700 mt-1">✓ {t('profile.wa.verified')}</div>;
+  const getCode = async () => {
+    if (!token) return;
+    setBusy(true); setFailed(false);
+    try {
+      const r = await fetch('/api/provider/me/whatsapp/verify-code', { method: 'POST', headers: { Authorization: `Bearer ${token}` } });
+      if (!r.ok) throw new Error('failed');
+      const d = await r.json() as { message: string; waLink: string | null };
+      setCode({ message: d.message, waLink: d.waLink });
+    } catch {
+      setFailed(true);
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div className="mt-2 rounded-md border border-amber-200 bg-amber-50 p-3 text-xs space-y-2">
+      <div className="font-medium text-amber-900">{t('profile.wa.notVerified')}</div>
+      {!code ? (
+        <Button size="sm" variant="outline" className="min-h-[44px]" onClick={getCode} disabled={busy}>
+          {busy ? t('profile.wa.getting') : t('profile.wa.getCode')}
+        </Button>
+      ) : (
+        <div className="space-y-2">
+          <div className="text-amber-900">{t('profile.wa.sendHint')}</div>
+          <div className="font-mono text-sm bg-white border rounded px-2 py-1 select-all break-all">{code.message}</div>
+          {code.waLink && (
+            <a href={code.waLink} target="_blank" rel="noreferrer"
+              className="inline-flex min-h-[44px] items-center rounded-md bg-emerald-600 px-3 text-white font-medium">
+              {t('profile.wa.open')}
+            </a>
+          )}
+          <div className="text-muted-foreground">{t('profile.wa.expires')}</div>
+          <button type="button" className="underline min-h-[44px]" onClick={onDone}>{t('profile.wa.check')}</button>
+        </div>
+      )}
+      {failed && <div className="text-red-700">{t('profile.error')}</div>}
+    </div>
+  );
+}
+
 export default function ProviderProfilePage() {
   const { data: profile, isLoading, refetch } = useGetMyProviderProfile();
   const { token } = useAuth();
@@ -597,6 +649,12 @@ export default function ProviderProfilePage() {
                   <div>
                     <div className="font-semibold mb-0.5">{t('profile.field.whatsapp')}</div>
                     <div className="text-muted-foreground">{profile.whatsapp || '—'}</div>
+                    <WhatsappVerify
+                      token={token}
+                      hasNumber={!!profile.whatsapp}
+                      verified={!!(profile as unknown as { whatsappVerified?: boolean }).whatsappVerified}
+                      onDone={() => { refetch(); }}
+                    />
                   </div>
                   {profile.minimumCallout != null && (
                     <div>

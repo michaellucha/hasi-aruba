@@ -10,6 +10,7 @@ import { autoPublishResponse } from "../lib/autoPublish";
 import { triggerGeneralRelease } from "../lib/autoRelease";
 import { sendEmail, completionConfirmationEmail, antiBypassQuestionEmail, inspectionCompletedEmail, onCallProviderFirstResponseEmail, onCallProviderAdditionalResponseEmail, adminOnCallResponseEmail, appointmentProposedEmail } from "../lib/email";
 import { logAudit } from "../lib/audit";
+import { createProviderVerifyCode, waDigits, whatsappVerified } from "../lib/providerWhatsapp";
 import { notify, notifyAdmin, notifyCustomersByRequest } from "../lib/notify";
 import { submitToIndexNow, providerProfileUrl } from "../lib/indexnow";
 import { openJobConversation, publishJobEvent } from "../lib/chatService";
@@ -158,6 +159,7 @@ router.get("/me", async (req, res) => {
     bio: profile.bio,
     logoUrl: profile.logoUrl,
     whatsapp: profile.whatsapp,
+    whatsappVerified: whatsappVerified(profile),
     email: profile.email ?? account?.email ?? null,
     minimumCallout: profile.minimumCallout,
     quotesFromPhotos: profile.quotesFromPhotos,
@@ -190,7 +192,30 @@ router.get("/me/profile", async (req, res) => {
   const services = await db.select().from(providerServicesTable).where(eq(providerServicesTable.providerId, pid));
   const areas = await db.select().from(providerAreasTable).where(eq(providerAreasTable.providerId, pid));
   const legalFullName = [profile.legalFirstName, profile.legalLastName].filter(Boolean).join(" ") || null;
-  res.json({ ...profile, legalFullName, categoriesServed: services.map(s => s.categoryId), areasServed: areas.map(a => a.areaId) });
+  res.json({
+    ...profile, legalFullName, whatsappVerified: whatsappVerified(profile),
+    categoriesServed: services.map(s => s.categoryId), areasServed: areas.map(a => a.areaId),
+  });
+});
+
+// POST /api/provider/me/whatsapp/verify-code
+// A one-time code (15 minutes) the provider sends from their WhatsApp to prove the number on their
+// profile is theirs: the portal login proves the account, Meta proves the sender's number.
+router.post("/me/whatsapp/verify-code", async (req, res) => {
+  const pid = providerId(req);
+  const [profile] = await db.select({ whatsapp: providerProfilesTable.whatsapp }).from(providerProfilesTable)
+    .where(eq(providerProfilesTable.id, pid)).limit(1);
+  if (!profile) { res.status(404).json({ error: "Profile not found" }); return; }
+  if (!waDigits(profile.whatsapp)) { res.status(400).json({ error: "Add your WhatsApp number to your profile first" }); return; }
+  const code = await createProviderVerifyCode(pid);
+  const [s] = await db.select({ n: platformSettingsTable.hasiWhatsappNumber }).from(platformSettingsTable)
+    .where(eq(platformSettingsTable.id, "singleton")).limit(1);
+  const sendTo = (s?.n ?? "").replace(/\D/g, "") || null;
+  const message = `Hasi: verify ${code}`;
+  res.json({
+    code, message, expiresInMinutes: 15, sendTo,
+    waLink: sendTo ? `https://wa.me/${sendTo}?text=${encodeURIComponent(message)}` : null,
+  });
 });
 
 // PATCH /api/provider/me/profile
@@ -206,6 +231,7 @@ router.patch("/me/profile", async (req, res) => {
     companyName: providerProfilesTable.companyName,
     legalFirstName: providerProfilesTable.legalFirstName,
     legalLastName: providerProfilesTable.legalLastName,
+    whatsapp: providerProfilesTable.whatsapp,
   }).from(providerProfilesTable).where(eq(providerProfilesTable.id, pid)).limit(1);
 
   // Validate required identity fields when any of them are being updated.
@@ -241,6 +267,18 @@ router.patch("/me/profile", async (req, res) => {
     }
     if (identityChanges.length > 0) {
       logAudit({ actor: pid, actorRole: "provider", action: "update_provider_identity", entityType: "provider", entityId: pid, description: identityChanges.join("; ") }).catch(() => {});
+    }
+    // The WhatsApp number decides who acts as this provider on WhatsApp: log every change (last
+    // digits only). A changed number is no longer the verified one until it is verified again.
+    if (updates.whatsapp !== undefined && waDigits(updates.whatsapp as string) !== waDigits(beforeUpdate.whatsapp)) {
+      // The old number is no longer theirs to hold: free it, so its next owner can verify it.
+      await db.update(providerProfilesTable).set({ whatsappVerifiedNumber: null, whatsappVerifiedAt: null })
+        .where(eq(providerProfilesTable.id, pid));
+      const tail = (n: string | null | undefined) => (waDigits(n) ? `…${waDigits(n).slice(-4)}` : "none");
+      logAudit({
+        actor: pid, actorRole: "provider", action: "update_provider_whatsapp", entityType: "provider", entityId: pid,
+        description: `WhatsApp number changed: ${tail(beforeUpdate.whatsapp)} → ${tail(updates.whatsapp as string)}`,
+      }).catch(() => {});
     }
   }
   if (Array.isArray(categoriesServed)) {
