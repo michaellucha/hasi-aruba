@@ -65,6 +65,10 @@ describe("price after the work: the organization's manager confirms it", () => {
     expect(res.status).toBe(200);
     expect(res.body.priceToConfirm).toMatchObject({ labour: 120, materials: 35, total: 155, confirmedAt: null, canConfirm: true });
     expect(JSON.stringify(res.body)).not.toMatch(/hasiFee|providerEarnings|amountDueToHasi|completionFinalAmount/);
+    // The receipts behind the materials, listed separately (the photo opens through a short-lived link).
+    expect(res.body.receipts).toEqual([expect.objectContaining({ id: `rc-${tag}`, amount: 35, isImage: true })]);
+    const other = { authorization: `Bearer ${signToken({ sub: `opc-x-${tag}`, role: "org_user", email: `opc-x-${tag}@test.invalid`, orgId: `opc-other-${tag}`, orgRole: "manager" }, 300)}` };
+    expect((await request(app).get(`/api/org/receipts/rc-${tag}/download-url`).set(other)).status).not.toBe(200);
     // A job with an agreed price has nothing to confirm.
     expect((await request(app).get(`/api/org/assignments/${J.agreed}`).set(colin)).body.priceToConfirm).toBeNull();
   });

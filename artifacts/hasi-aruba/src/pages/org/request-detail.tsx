@@ -74,6 +74,8 @@ interface OrgAssignment {
     confirmedBy: string | null;
     canConfirm: boolean;
   } | null;
+  /** Material receipts the provider sent (shown once the work is sent). */
+  receipts?: { id: string; amount: number; label: string | null; isImage: boolean; createdAt: string }[];
 }
 
 /** Shape from serializeMessage — no senderName field */
@@ -133,6 +135,48 @@ function OrgPhotoStrip({ media, token }: { media: OrgMediaAttachment[]; token: s
       {media.map((attachment, index) => (
         <OrgAttachmentLink key={`${attachment.url}:${index}`} attachment={attachment} token={token} thumb />
       ))}
+    </div>
+  );
+}
+
+/** One material receipt: its photo (opened full size on tap) or a link to the file, with its amount. */
+function OrgReceipt({ receipt, token }: { receipt: NonNullable<OrgAssignment['receipts']>[number]; token: string | null }) {
+  const [url, setUrl] = useState<string | null>(null);
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    if (!token) return;
+    let cancelled = false;
+    fetch(`${API}/api/org/receipts/${receipt.id}/download-url`, { headers: { Authorization: `Bearer ${token}` } })
+      .then((r) => (r.ok ? r.json() : Promise.reject(new Error('unavailable'))))
+      .then((body: { url?: string }) => { if (!cancelled) { if (body.url) setUrl(body.url); else setFailed(true); } })
+      .catch(() => { if (!cancelled) setFailed(true); });
+    return () => { cancelled = true; };
+  }, [receipt.id, token]);
+  const name = receipt.label ?? 'Receipt';
+  return (
+    <div className="flex items-center gap-3">
+      {failed ? (
+        <span className="h-20 w-20 shrink-0 rounded-lg border bg-muted flex items-center justify-center p-1 text-center text-[11px] text-muted-foreground">
+          This receipt can't be shown right now
+        </span>
+      ) : (
+        <a
+          href={url ?? undefined}
+          target="_blank"
+          rel="noreferrer"
+          aria-label={`Open receipt: ${name}`}
+          aria-disabled={!url}
+          className={`h-20 w-20 shrink-0 rounded-lg border bg-muted overflow-hidden flex items-center justify-center focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary ${url ? 'hover:opacity-90 transition-opacity' : 'pointer-events-none'}`}
+        >
+          {!url ? <Loader2 className="h-4 w-4 animate-spin text-muted-foreground" />
+            : receipt.isImage ? <img src={url} alt={`Receipt: ${name}`} className="h-full w-full object-cover" />
+            : <FileText className="h-6 w-6 text-muted-foreground" />}
+        </a>
+      )}
+      <div className="min-w-0 text-sm">
+        <p className="font-medium truncate">{name}</p>
+        <p className="font-mono text-muted-foreground">AWG {receipt.amount.toFixed(2)}</p>
+      </div>
     </div>
   );
 }
@@ -740,6 +784,20 @@ export default function OrgRequestDetailPage() {
             </CardHeader>
             <CardContent className="pt-2">
               <OrgPhotoStrip media={completionMedia} token={token} />
+            </CardContent>
+          </Card>
+        )}
+
+        {/* Material receipts, separate from the photos of the work */}
+        {(assignment.receipts?.length ?? 0) > 0 && (
+          <Card>
+            <CardHeader className="pb-3 border-b">
+              <CardTitle className="text-sm flex items-center gap-2">
+                <FileText className="h-4 w-4 text-primary" /> Receipts for materials
+              </CardTitle>
+            </CardHeader>
+            <CardContent className="pt-4 grid grid-cols-1 sm:grid-cols-2 gap-3">
+              {assignment.receipts!.map((receipt) => <OrgReceipt key={receipt.id} receipt={receipt} token={token} />)}
             </CardContent>
           </Card>
         )}

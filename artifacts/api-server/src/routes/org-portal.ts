@@ -50,6 +50,7 @@ import {
   providerFeeRulesTable,
   providerProfilesTable,
   directClientOrgPropertiesTable,
+  directJobReceiptsTable,
 } from "@workspace/db";
 import { eq, desc, and, sql, ilike, or, inArray, sum, count, isNotNull, isNull, lte, gte } from "drizzle-orm";
 import { requireOrgAuth, type AuthenticatedRequest } from "../lib/auth";
@@ -980,7 +981,37 @@ router.get("/assignments/:id", requireOrgAuth(), async (req, res) => {
     // Price after the work: what the organization pays (labour + materials, as on the invoice),
     // and whether a manager confirmed it. Never Hasi's fee or the provider's earnings.
     priceToConfirm: await orgPriceView(row.assignment),
+    // Material receipts (what the organization pays for materials), once the work is sent.
+    receipts: PRICE_VISIBLE_STATUSES.has(row.assignment.status) ? await orgReceipts(row.assignment.id) : [],
   });
+});
+
+async function orgReceipts(assignmentId: string) {
+  const rows = await db.select({
+    id: directJobReceiptsTable.id, amount: directJobReceiptsTable.amountLocal, supplier: directJobReceiptsTable.supplier,
+    description: directJobReceiptsTable.description, mimeType: directJobReceiptsTable.mimeType, createdAt: directJobReceiptsTable.createdAt,
+  }).from(directJobReceiptsTable).where(eq(directJobReceiptsTable.assignmentId, assignmentId)).orderBy(directJobReceiptsTable.createdAt);
+  return rows.map((r) => ({
+    id: r.id, amount: r.amount ?? 0, label: r.supplier?.trim() || r.description?.trim() || null,
+    isImage: (r.mimeType ?? "").startsWith("image/"), createdAt: r.createdAt,
+  }));
+}
+
+// ─── GET /api/org/receipts/:id/download-url ───────────────────────────────────
+// A short-lived link to one material receipt of this organization's job (as the provider has).
+router.get("/receipts/:id/download-url", requireOrgAuth(), async (req, res) => {
+  const auth = (req as unknown as AuthenticatedRequest).auth;
+  const [row] = await db.select({ storageKey: directJobReceiptsTable.storageKey, status: directAssignmentsTable.status })
+    .from(directJobReceiptsTable)
+    .innerJoin(directAssignmentsTable, eq(directJobReceiptsTable.assignmentId, directAssignmentsTable.id))
+    .where(and(eq(directJobReceiptsTable.id, String(req.params.id)), eq(directAssignmentsTable.clientOrgId, auth.orgId!)))
+    .limit(1);
+  if (!row || !PRICE_VISIBLE_STATUSES.has(row.status)) { res.status(404).json({ error: "Receipt not found" }); return; }
+  try {
+    res.json({ url: await new ObjectStorageService().getSignedDownloadURL(row.storageKey, 600) });
+  } catch {
+    res.status(500).json({ error: "The receipt could not be opened right now" });
+  }
 });
 
 const PRICE_VISIBLE_STATUSES = new Set(["provider_marked_complete", "changes_requested", "admin_approved", "ready_for_invoice", "invoiced"]);
