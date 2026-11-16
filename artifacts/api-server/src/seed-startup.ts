@@ -1832,6 +1832,37 @@ export async function runSeed(): Promise<void> {
   await db.execute(sql`ALTER TABLE direct_invoices ADD COLUMN IF NOT EXISTS snapshot_company_name text`);
   await db.execute(sql`ALTER TABLE direct_invoices ADD COLUMN IF NOT EXISTS snapshot_legal_first_name text`);
   await db.execute(sql`ALTER TABLE direct_invoices ADD COLUMN IF NOT EXISTS snapshot_legal_last_name text`);
+  // Provider invoice details (legal ids, address, bank, logo…) as printed at issue, so a later PDF
+  // regeneration of an issued invoice prints the same details.
+  await db.execute(sql`ALTER TABLE direct_invoices ADD COLUMN IF NOT EXISTS snapshot_invoice_details_json text`);
+  // One invoice number per provider. Created only when no duplicates exist yet (admin and provider
+  // finalize used different counters before); otherwise logged so an admin can resolve them first.
+  await db.execute(sql`
+    DO $$
+    BEGIN
+      IF NOT EXISTS (
+        SELECT 1 FROM direct_invoices WHERE invoice_number IS NOT NULL
+        GROUP BY provider_id, invoice_number HAVING count(*) > 1
+      ) THEN
+        CREATE UNIQUE INDEX IF NOT EXISTS direct_invoices_provider_number_unique
+          ON direct_invoices (provider_id, invoice_number) WHERE invoice_number IS NOT NULL;
+      ELSE
+        RAISE NOTICE 'direct_invoices has duplicate invoice numbers per provider; unique index not created';
+      END IF;
+    END $$;
+  `);
+  // RAISE NOTICE does not reach the app logs: say it there too, so a missing index gets noticed.
+  const dupNumbers = await db.execute(sql`
+    SELECT count(*)::int AS n FROM (
+      SELECT 1 FROM direct_invoices WHERE invoice_number IS NOT NULL
+      GROUP BY provider_id, invoice_number HAVING count(*) > 1
+    ) d
+  `);
+  const dupCount = Number((dupNumbers.rows[0] as { n?: number } | undefined)?.n ?? 0);
+  if (dupCount > 0) {
+    logger.warn({ duplicateInvoiceNumbers: dupCount },
+      "direct_invoices: some providers have duplicate invoice numbers; the unique index was not created. Resolve them, then restart.");
+  }
 
   // Migration: Labour price change request workflow
   // Adds two columns on direct_assignments and a new tracking table.

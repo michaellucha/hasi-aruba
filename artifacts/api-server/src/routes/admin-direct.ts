@@ -34,6 +34,7 @@ import { logger } from "../lib/logger";
 import { publishJobEvent, fanOutSse } from "../lib/chatService";
 import { revokeJobAccessGrants } from "../lib/propertyAccess";
 import { NOT_ENABLED_ERROR, providerEnabledForOrg } from "../lib/directAccess";
+import { allocateDirectInvoiceNumber, issuedDetailsSnapshot, templateForIssuedInvoice } from "../lib/directInvoiceIssue";
 import { sendEmail, directAssignmentInviteEmail, directChangesRequestedEmail, directCompletionApprovedEmail, directCompletionRejectedEmail, directAssignmentCancelledEmail } from "../lib/email";
 import type { Request } from "express";
 import { randomBytes } from "crypto";
@@ -1176,6 +1177,13 @@ router.patch("/assignments/:id", async (req, res) => {
 
   let assignment: typeof current;
 
+  if (isCancellation && ["admin_approved", "ready_for_invoice"].includes(current.status)) {
+    // An approved job already has an invoiceable line and a Hasi fee entry. Undoing the approval
+    // removes both correctly (only while not invoiced or billed); cancelling directly would leave them.
+    res.status(409).json({ error: "This job's completion is approved. Undo the approval first (that removes its invoice line and Hasi fee), then cancel.", code: "undo_approval_first" });
+    return;
+  }
+
   if (isCancellation) {
     // ── Cancellation: single transaction (assignment-then-invites lock order) ──
     // Conditional predicate prevents racing against an accept that is in flight.
@@ -1191,7 +1199,7 @@ router.patch("/assignments/:id", async (req, res) => {
           // Guard: only cancel from a non-terminal, non-workflow-terminal state
           // (invoiced is terminal too; admin_approved/ready_for_invoice are near-terminal but
           // the admin may still need to cancel, so we allow it from those states)
-          not(inArray(directAssignmentsTable.status, ["cancelled", "invoiced"] as string[])),
+          not(inArray(directAssignmentsTable.status, ["cancelled", "invoiced", "admin_approved", "ready_for_invoice"] as string[])),
         ))
         .returning();
       if (updated.length === 0) {
@@ -3473,6 +3481,15 @@ router.post("/invoices/:id/finalize", async (req, res) => {
 
   const [template] = await db.select().from(providerInvoiceTemplatesTable)
     .where(eq(providerInvoiceTemplatesTable.providerId, inv.providerId)).limit(1);
+  // Same requirements as the provider's own finalize: an invoice needs the provider's legal id and bank.
+  if (!template || (!template.kvkNumber && !template.persoonsnummer)) {
+    res.status(422).json({ error: "The provider's invoice details are incomplete: add a KVK number or Persoonsnummer before finalizing." });
+    return;
+  }
+  if (!template.bankAccountNumber || !template.accountHolderName) {
+    res.status(422).json({ error: "The provider's invoice details are missing bank account details." });
+    return;
+  }
 
   const [org] = await db.select().from(directClientOrganizationsTable)
     .where(eq(directClientOrganizationsTable.id, inv.clientOrgId)).limit(1);
@@ -3596,15 +3613,8 @@ router.post("/invoices/:id/finalize", async (req, res) => {
   // ── Allocate invoice number ────────────────────────────────────────────────
   let invoiceNumber: string;
   try {
-    invoiceNumber = await db.transaction(async tx => {
-      const locked = await tx.execute(
-        sql`INSERT INTO invoice_sequence (id, last_number) VALUES ('global', 1)
-            ON CONFLICT (id) DO UPDATE SET last_number = invoice_sequence.last_number + 1
-            RETURNING last_number`
-      );
-      const nextNum = (locked.rows[0] as { last_number: number }).last_number;
-      return `${prefix}-${String(nextNum).padStart(4, "0")}`;
-    });
+    // The provider's own counter (shared with the provider's finalize), so numbers never collide.
+    invoiceNumber = await db.transaction(tx => allocateDirectInvoiceNumber(tx, inv.providerId, prefix));
   } catch (err) {
     await failFinalization("Could not allocate an invoice number. Please retry.", err);
     return;
@@ -3964,6 +3974,7 @@ router.post("/invoices/:id/finalize", async (req, res) => {
         snapshotCompanyName,
         snapshotLegalFirstName: profile?.legalFirstName || null,
         snapshotLegalLastName: profile?.legalLastName || null,
+        snapshotInvoiceDetailsJson: issuedDetailsSnapshot(template as unknown as Record<string, unknown>),
         taxAmount: 0,
         subtotal: adminFinalizeTotalAmount,
         totalAmount: adminFinalizeTotalAmount,
@@ -4027,9 +4038,10 @@ router.post("/invoices/:id/regenerate-pdf", async (req, res) => {
     return;
   }
 
-  // Load provider template and validate completeness
-  const [template] = await db.select().from(providerInvoiceTemplatesTable)
+  // Issued invoices print the details saved when they were issued; older ones use the current template.
+  const [currentTemplate] = await db.select().from(providerInvoiceTemplatesTable)
     .where(eq(providerInvoiceTemplatesTable.providerId, inv.providerId)).limit(1);
+  const template = templateForIssuedInvoice(inv.snapshotInvoiceDetailsJson, currentTemplate);
   if (!template || (!template.kvkNumber && !template.persoonsnummer)) {
     res.status(422).json({ error: "Invoice template is incomplete — provider must add KVK number or Persoonsnummer before regenerating." });
     return;

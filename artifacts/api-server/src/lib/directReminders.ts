@@ -17,19 +17,34 @@ import { logger } from "./logger";
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
+/**
+ * "Now" on Aruba's calendar (UTC-4 all year, no daylight saving), read with the getUTC* methods.
+ * The server runs in UTC, so its own calendar day turns over at 20:00 Aruba time.
+ */
+export function arubaNow(at = Date.now()): Date {
+  return new Date(at - 4 * 3600e3);
+}
+
+/** Reminders go out from 08:00 Aruba time, not in the night. */
+export function reminderHour(at = Date.now()): boolean {
+  return arubaNow(at).getUTCHours() >= 8;
+}
+
+function lastDayOfMonth(now: Date): number {
+  return new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 0)).getUTCDate();
+}
+
 function todayDay(): number {
-  return new Date().getDate();
+  return arubaNow().getUTCDate();
 }
 
 function isTuesday(): boolean {
-  return new Date().getDay() === 2;
+  return arubaNow().getUTCDay() === 2;
 }
 
 /** True when today is dayNumber (of current month), accounting for short months */
 function isCutoffDay(cutoffDay: number): boolean {
-  const now = new Date();
-  const lastDayOfMonth = new Date(now.getFullYear(), now.getMonth() + 1, 0).getDate();
-  return todayDay() === Math.min(cutoffDay, lastDayOfMonth);
+  return todayDay() === Math.min(cutoffDay, lastDayOfMonth(arubaNow()));
 }
 
 /**
@@ -39,9 +54,7 @@ function isCutoffDay(cutoffDay: number): boolean {
  * in that month, so we skip it and rely only on the cutoff-day reminder).
  */
 function isDaysBeforeCutoff(cutoffDay: number, daysBeforeCutoff: number): boolean {
-  const now = new Date();
-  const lastDayOfMonth = new Date(now.getFullYear(), now.getMonth() + 1, 0).getDate();
-  const effectiveCutoff = Math.min(cutoffDay, lastDayOfMonth);
+  const effectiveCutoff = Math.min(cutoffDay, lastDayOfMonth(arubaNow()));
   const reminderDay = effectiveCutoff - daysBeforeCutoff;
   // Guard: if reminderDay is non-positive there is no valid calendar day
   if (reminderDay <= 0) return false;
@@ -56,21 +69,23 @@ function isDaysBeforeCutoff(cutoffDay: number, daysBeforeCutoff: number): boolea
  * regardless of month boundary.
  */
 function cycleKey(reminderType: string): string {
-  const now = new Date();
+  const now = arubaNow();
   if (reminderType === "weekly_tuesday") {
     // ISO week number: days from the start of the ISO week year
-    const jan4 = new Date(now.getFullYear(), 0, 4);
-    const weekNumber = Math.ceil(((now.getTime() - jan4.getTime()) / 86400000 + jan4.getDay() + 1) / 7);
-    const isoYear = now.getFullYear();
+    const jan4 = new Date(Date.UTC(now.getUTCFullYear(), 0, 4));
+    const weekNumber = Math.ceil(((now.getTime() - jan4.getTime()) / 86400000 + jan4.getUTCDay() + 1) / 7);
+    const isoYear = now.getUTCFullYear();
     return `${isoYear}-W${String(weekNumber).padStart(2, "0")}`;
   }
   // Monthly cycle
-  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`;
+  return `${now.getUTCFullYear()}-${String(now.getUTCMonth() + 1).padStart(2, "0")}`;
 }
 
 // ─── Core check ───────────────────────────────────────────────────────────────
 
 export async function checkAndSendDirectInvoiceReminders(): Promise<void> {
+  // The job runs hourly; reminders wait for the Aruba morning.
+  if (!reminderHour()) return;
   try {
     const orgs = await db.select().from(directClientOrganizationsTable)
       .where(eq(directClientOrganizationsTable.isActive, true));
@@ -223,7 +238,10 @@ async function sendReminderToProvider(
           </p>
           <p style="font-family:sans-serif;color:#6b7280;font-size:12px">Hasi Aruba</p>
         `;
-        await sendEmail({ to: acct.email, subject, html });
+        // sendEmail reports a failure in its result instead of throwing: treat it as a failure so
+        // the claim is released and a later run (same day) tries again.
+        const sent = await sendEmail({ to: acct.email, subject, html });
+        if (sent.status === "failed") throw new Error("email send failed");
       }
     }
   } catch (err) {
@@ -244,16 +262,16 @@ export function startDirectRemindersJob(): void {
     logger.error({ err }, "directReminders: startup check error"),
   );
 
-  // Run once per day (86400 s). Using 24 h interval is sufficient because the
-  // scheduler checks "is today the cutoff day?" rather than scheduling at a
-  // specific wall-clock time.
+  // Check every hour. A reminder fires only on its day and is claimed once per cycle (unique row),
+  // so running more often never sends twice; it lets a failed email be retried the same day
+  // (the claim is released on failure) and catches a day the server was down at its usual time.
   setInterval(async () => {
     try {
       await checkAndSendDirectInvoiceReminders();
     } catch (err) {
-      logger.error({ err }, "directReminders: daily job error");
+      logger.error({ err }, "directReminders: hourly job error");
     }
-  }, 24 * 60 * 60 * 1000);
+  }, 60 * 60 * 1000);
 
-  logger.info("Direct invoice reminders job started (24h interval, immediate startup check)");
+  logger.info("Direct invoice reminders job started (1h interval, immediate startup check)");
 }

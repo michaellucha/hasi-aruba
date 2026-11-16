@@ -278,6 +278,8 @@ export const directInvoicesTable = pgTable("direct_invoices", {
   snapshotCompanyName: text("snapshot_company_name"),
   snapshotLegalFirstName: text("snapshot_legal_first_name"),
   snapshotLegalLastName: text("snapshot_legal_last_name"),
+  /** Provider invoice details (legal ids, address, bank, logo…) as printed at issue; regeneration reuses them. */
+  snapshotInvoiceDetailsJson: text("snapshot_invoice_details_json"),
   pdfStorageKey: text("pdf_storage_key"),            // set when finalized, never overwritten
   proofOfWorkPdfStorageKey: text("proof_of_work_pdf_storage_key"), // set when finalized
   // Finalization can outlive a browser request while PDFs and proof media are
