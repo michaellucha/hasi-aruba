@@ -1860,17 +1860,27 @@ export async function runSeed(): Promise<void> {
   // Provider invoice details (legal ids, address, bank, logo…) as printed at issue, so a later PDF
   // regeneration of an issued invoice prints the same details.
   await db.execute(sql`ALTER TABLE direct_invoices ADD COLUMN IF NOT EXISTS snapshot_invoice_details_json text`);
-  // One invoice number per provider. Created only when no duplicates exist yet (admin and provider
-  // finalize used different counters before); otherwise logged so an admin can resolve them first.
+  // One invoice number per provider among invoices that are not cancelled (Michael, 16 Nov 2026):
+  // before the per-provider counter, a cancelled invoice's number was sometimes reused by a later
+  // invoice (2 such pairs in production). Those stay as issued. New numbers never repeat any number,
+  // cancelled or not (allocateDirectInvoiceNumber); this index is the guard behind that.
+  // An index of this name from the first version (without the cancelled exception) is replaced.
+  // Created only when no duplicates exist among non-cancelled invoices; otherwise logged.
   await db.execute(sql`
     DO $$
     BEGIN
+      IF EXISTS (
+        SELECT 1 FROM pg_indexes
+        WHERE indexname = 'direct_invoices_provider_number_unique' AND indexdef NOT LIKE '%cancelled%'
+      ) THEN
+        DROP INDEX direct_invoices_provider_number_unique;
+      END IF;
       IF NOT EXISTS (
-        SELECT 1 FROM direct_invoices WHERE invoice_number IS NOT NULL
+        SELECT 1 FROM direct_invoices WHERE invoice_number IS NOT NULL AND status <> 'cancelled'
         GROUP BY provider_id, invoice_number HAVING count(*) > 1
       ) THEN
         CREATE UNIQUE INDEX IF NOT EXISTS direct_invoices_provider_number_unique
-          ON direct_invoices (provider_id, invoice_number) WHERE invoice_number IS NOT NULL;
+          ON direct_invoices (provider_id, invoice_number) WHERE invoice_number IS NOT NULL AND status <> 'cancelled';
       ELSE
         RAISE NOTICE 'direct_invoices has duplicate invoice numbers per provider; unique index not created';
       END IF;
@@ -1879,7 +1889,7 @@ export async function runSeed(): Promise<void> {
   // RAISE NOTICE does not reach the app logs: say it there too, so a missing index gets noticed.
   const dupNumbers = await db.execute(sql`
     SELECT count(*)::int AS n FROM (
-      SELECT 1 FROM direct_invoices WHERE invoice_number IS NOT NULL
+      SELECT 1 FROM direct_invoices WHERE invoice_number IS NOT NULL AND status <> 'cancelled'
       GROUP BY provider_id, invoice_number HAVING count(*) > 1
     ) d
   `);
