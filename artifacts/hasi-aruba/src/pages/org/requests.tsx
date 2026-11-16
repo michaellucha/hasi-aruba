@@ -100,7 +100,7 @@ const COMPLETED_STATUSES = new Set(['admin_approved', 'ready_for_invoice', 'invo
 
 const TAB_FILTERS = [
   { label: 'All Requests', value: '' },
-  { label: 'Open / Triage', value: 'open' },
+  { label: 'Open', value: 'open' },
   { label: 'Waiting for Provider', value: 'waiting' },
   { label: 'Scheduled', value: 'scheduled' },
   { label: 'In Progress', value: 'in_progress' },
@@ -206,7 +206,7 @@ export default function OrgRequestsPage() {
               Service Requests
             </h1>
             <p className="text-xs sm:text-sm text-slate-600 mt-0.5">
-              Track maintenance briefs, dispatch confirmations, and verified completion proof.
+              Follow each request from the moment you report it until the work is done and checked.
             </p>
           </div>
           <Link href="/org/requests/new">

@@ -299,7 +299,7 @@ describe("WhatsApp: Hasi Direct assignments for providers", () => {
     await dino.say("Cleared the blocked AC drain and checked that the water runs off outside.");
     expect(textOf(dino.last())).toBe(t("en", "dj.price_ask", { number: `HD-T6-${tag}` }));
     await dino.say("a fair price");
-    expect(textOf(dino.last())).toBe(t("en", "dj.price_ask", { number: `HD-T6-${tag}` }));
+    expect(textOf(dino.last())).toBe(t("en", "dj.price_bad"));
     await dino.say("120");
     expect(buttonIds(dino.last())).toEqual(["djm:no", "djm:yes"]);
     await dino.tap("djm:no");

@@ -261,7 +261,7 @@ async function askPhotos(c: Contact, a: Assignment, data: Record<string, unknown
   const have = savedPhotos(a).length + ((data["pending"] as Photo[] | undefined)?.length ?? 0);
   await setFlow(c, "dj_done", "photos", data);
   if (have > 0) {
-    await sendButtons(c.waId, t(c.language, "dj.done_photos_have", { number: a.assignmentNumber, n: have }), [{ id: "djm:photos_ok", title: t(c.language, "dj.b_continue") }]);
+    await sendButtons(c.waId, t(c.language, have === 1 ? "dj.done_photo_have_1" : "dj.done_photos_have", { number: a.assignmentNumber, n: have }), [{ id: "djm:photos_ok", title: t(c.language, "dj.b_continue") }]);
   } else {
     await sendText(c.waId, t(c.language, "dj.need_photo", { number: a.assignmentNumber }));
   }
@@ -496,7 +496,7 @@ export async function handleDirect(ctx: Ctx): Promise<boolean> {
       if (rid) return false;
       const amount = parseAwg(text);
       // Same limits as the portal and the server (a positive amount, at most AWG 100,000).
-      if (amount === null || amount <= 0 || amount > 100000) { await sendText(c.waId, t(lang, "dj.price_ask", { number })); return true; }
+      if (amount === null || amount <= 0 || amount > 100000) { await sendText(c.waId, t(lang, "dj.price_bad")); return true; }
       data["price"] = amount;
       await askMaterials(c, data);
       return true;

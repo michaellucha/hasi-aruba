@@ -62,6 +62,7 @@ describe("organization bells for a Hasi Direct job", () => {
 
   it("accept and start each ring the organization's bell", async () => {
     expect((await request(app).post(`/api/provider/direct/assignments/${J.invited}/accept`).set(provider).send({})).status).toBe(200);
+    await settle(); // the bells are sent after the response: let the first land before the second
     expect((await request(app).post(`/api/provider/direct/assignments/${J.invited}/start`).set(provider).send({})).status).toBe(200);
     await settle();
     expect(await orgBells(J.invited)).toEqual(["Provider accepted", "Work started"]);

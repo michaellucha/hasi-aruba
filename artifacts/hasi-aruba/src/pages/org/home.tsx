@@ -529,7 +529,7 @@ function OrgHomeContent() {
                 <p className="text-[11px] text-slate-500 mt-2 truncate">
                   {urgentAssignments.length > 0
                     ? `${urgentAssignments.length} urgent maintenance`
-                    : 'No critical disruptions'}
+                    : 'Nothing urgent'}
                 </p>
               </CardContent>
             </Card>
@@ -781,7 +781,7 @@ function OrgHomeContent() {
                   <div className="flex items-center gap-2">
                     <Calendar className="h-4 w-4 text-[#062B4F]" />
                     <h2 className="font-display font-bold text-base sm:text-lg text-[#062B4F]">
-                      Today's Operations & Turnovers
+                      Today's check-ins, check-outs and cleanings
                     </h2>
                   </div>
                   <Link
