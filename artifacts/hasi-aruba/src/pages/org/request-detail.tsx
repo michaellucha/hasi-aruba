@@ -71,6 +71,7 @@ interface OrgAssignment {
     total: number;
     currency: string;
     confirmedAt: string | null;
+    confirmedBy: string | null;
     canConfirm: boolean;
   } | null;
 }
@@ -704,7 +705,7 @@ export default function OrgRequestDetailPage() {
               </dl>
               {assignment.priceToConfirm.confirmedAt ? (
                 <p className="flex items-center gap-1.5 text-xs font-medium text-emerald-700">
-                  <CheckCircle2 className="h-3.5 w-3.5" /> Confirmed on {format(new Date(assignment.priceToConfirm.confirmedAt), 'MMM d, yyyy')}
+                  <CheckCircle2 className="h-3.5 w-3.5" /> Confirmed{assignment.priceToConfirm.confirmedBy ? ` by ${assignment.priceToConfirm.confirmedBy}` : ''} on {format(new Date(assignment.priceToConfirm.confirmedAt), 'MMM d, yyyy')}
                 </p>
               ) : assignment.priceToConfirm.canConfirm ? (
                 orgRole === 'manager' ? (

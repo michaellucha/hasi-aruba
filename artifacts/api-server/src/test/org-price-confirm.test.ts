@@ -43,7 +43,7 @@ describe("price after the work: the organization's manager confirms it", () => {
     await job(J.open, null);
     await job(J.override, null);
     await job(J.agreed, 150);
-    await db.insert(directJobReceiptsTable).values({ id: `rc-${tag}`, assignmentId: J.open, providerId: PROV, amountLocal: 35, storageKey: `/objects/rc-${tag}`, mimeType: "image/jpeg" });
+    await db.insert(directJobReceiptsTable).values({ id: `rc-${tag}`, assignmentId: J.open, amountLocal: 35, storageKey: `/objects/rc-${tag}`, mimeType: "image/jpeg" });
   });
 
   afterAll(async () => {
@@ -80,7 +80,9 @@ describe("price after the work: the organization's manager confirms it", () => {
     const ok = await request(app).post(`/api/org/assignments/${J.open}/confirm-price`).set(colin);
     expect(ok.status).toBe(200);
     expect(ok.body.total).toBe(155);
-    expect((await request(app).get(`/api/org/assignments/${J.open}`).set(colin)).body.priceToConfirm.confirmedAt).toBeTruthy();
+    const after = (await request(app).get(`/api/org/assignments/${J.open}`).set(vera)).body.priceToConfirm;
+    expect(after.confirmedAt).toBeTruthy();
+    expect(after.confirmedBy).toBe("Colin"); // the team sees who confirmed
     const approved = await request(app).post(`/api/admin/direct/assignments/${J.open}/approve`).set(admin).send({});
     expect(approved.status).toBe(200);
     expect(approved.body.approvedAmount).toBe(120);

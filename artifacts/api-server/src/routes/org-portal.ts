@@ -990,7 +990,15 @@ async function orgPriceView(a: typeof directAssignmentsTable.$inferSelect) {
   const amounts = await orgPriceToConfirm(a);
   if (!amounts) return null;
   const confirmation = await orgPriceConfirmation(a);
-  return { ...amounts, currency: "AWG", confirmedAt: confirmation?.at ?? null, canConfirm: a.status === "provider_marked_complete" && !confirmation };
+  // Who confirmed: the manager's name from this organization's team (the audit row keeps their email).
+  const [by] = confirmation
+    ? await db.select({ name: orgAccountsTable.name }).from(orgAccountsTable)
+        .where(and(eq(orgAccountsTable.email, confirmation.by), eq(orgAccountsTable.orgId, a.clientOrgId ?? ""))).limit(1)
+    : [];
+  return {
+    ...amounts, currency: "AWG", confirmedAt: confirmation?.at ?? null, confirmedBy: confirmation ? (by?.name ?? null) : null,
+    canConfirm: a.status === "provider_marked_complete" && !confirmation,
+  };
 }
 
 // ─── POST /api/org/assignments/:id/confirm-price ──────────────────────────────
