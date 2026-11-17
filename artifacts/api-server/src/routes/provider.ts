@@ -2,7 +2,7 @@ import { masked, providerFacingName, publicName, withoutPrivateJobFields } from 
 import { Router } from "express";
 import { db, providerAccountsTable, providerProfilesTable, providerServicesTable, providerAreasTable, requestProviderInvitesTable, providerResponsesTable, customerRequestsTable, jobsTable, jobStatusHistoryTable, reviewsTable, invoicesTable, invoiceSequenceTable, monthlyStatementsTable, statementItemsTable, providerFeeEntriesTable, requestStatusHistoryTable, platformSettingsTable, pricingTiersTable, serviceCategoriesTable, directCategoriesTable, arubaAreasTable, requestMediaTable, providerWorkPhotosTable, mediaUploadTokensTable, providerAgreementsTable, antiBypassResponsesTable, providerInvoiceTemplatesTable, jobConversationParticipantsTable, onCallResponsesTable, jobConversationsTable, directAssignmentsTable, directEligibleJobsTable, directInvoicesTable, directInvoiceJobsTable } from "@workspace/db";
 import { AGREEMENT_VERSION } from "../lib/agreement";
-import { eq, and, desc, sql, avg, count, sum, isNull, gt, or } from "drizzle-orm";
+import { eq, and, desc, sql, avg, count, sum, isNull, gt, or, inArray } from "drizzle-orm";
 import { requireAuth, type AuthenticatedRequest } from "../lib/auth";
 import { generateId, generateSecureToken } from "../lib/tokens";
 import { calculatePricingBreakdown, calculateDirectBreakdown } from "../lib/pricing";
@@ -2368,8 +2368,11 @@ router.post("/invites/:token/on-call-respond", async (req, res) => {
 
   // ── State transition: first actionable response moves request to under_review ─
   // This makes the request comparison page live for the customer and is
-  // race-safe: the conditional WHERE only matches providers_contacted; if two
-  // providers respond simultaneously only one transition fires.
+  // race-safe: the conditional WHERE only matches received / providers_contacted;
+  // if two providers respond simultaneously only one transition fires.
+  // A website on-call request is released at once and stays `received` (only the
+  // admin invite route sets providers_contacted), so `received` moves on too:
+  // otherwise the customer's page kept "waiting" while providers had answered.
   const RESPONSE_TRIGGERS_TRANSITION = ["available_now", "estimated_arrival", "call_out_fee", "hourly_rate", "fixed_quote"];
   let statusTransitioned = false;
   if (RESPONSE_TRIGGERS_TRANSITION.includes(responseType)) {
@@ -2377,7 +2380,7 @@ router.post("/invites/:token/on-call-respond", async (req, res) => {
       .set({ status: "under_review" })
       .where(and(
         eq(customerRequestsTable.id, request.id),
-        eq(customerRequestsTable.status, "providers_contacted"),
+        inArray(customerRequestsTable.status, ["received", "providers_contacted"]),
       ))
       .returning({ id: customerRequestsTable.id });
     if (transitioned.length > 0) {
@@ -2396,11 +2399,11 @@ router.post("/invites/:token/on-call-respond", async (req, res) => {
     description: `Provider submitted on-call response: ${responseType}`,
   });
 
-  // Notify admin (push)
+  // Notify admin (push). The customer already sees an actionable answer on the comparison page.
   notifyAdmin({
     eventKey: `on_call_response:${responseId}`,
     title: "On-call response received",
-    body: `A provider responded to on-call request ${request.requestNumber} — ${responseType}`,
+    body: `A provider responded to on-call request ${request.requestNumber} — ${responseType}${RESPONSE_TRIGGERS_TRANSITION.includes(responseType) ? ". The customer sees it on the comparison page; nothing to do." : ""}`,
     linkPath: `/admin/requests/${request.id}`,
   }).catch(() => {});
 
