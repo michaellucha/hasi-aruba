@@ -1,0 +1,190 @@
+/**
+ * Autonomy round (Michael, 17 Nov 2026): every Lucha job gets the hands-off flow. A job for a hands-off
+ * organization made in Hasi's org portal, by a Hasi admin or by a provider gets a case (lib/orgHandsOffCases):
+ * luchaCaseId hasi:<assignmentId>, case.created with what Lucha needs for a work order, then the existing
+ * hands-off offers. A provider-created job (already accepted) is never offered again. Other organizations
+ * are unchanged.
+ */
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import request from "supertest";
+import { and, eq, inArray } from "drizzle-orm";
+import { db, pool } from "@workspace/db";
+import {
+  directAssignmentInvitesTable, directAssignmentsTable, directCaseEventsTable, directCasesTable, directClientOrganizationsTable,
+  directClientOrgPropertiesTable, directClientOrgProvidersTable, luchaPropertiesTable, notificationsTable, orgAccountsTable,
+  providerAccountsTable, providerProfilesTable,
+} from "@workspace/db/schema";
+import app from "../app.js";
+import { signToken } from "../lib/auth.js";
+import { arubaMinutes } from "../lib/orgNightDispatch.js";
+import { handsOffTick } from "../lib/orgHandsOff.js";
+import { areaOf, ensureHandsOffCase, tradeOf, urgencyOf } from "../lib/orgHandsOffCases.js";
+import { syncCase } from "../lib/orgCaseSync.js";
+
+const tag = Math.random().toString(36).slice(2, 10);
+const ORG = `hoc-org-${tag}`, OFF = `hoc-off-${tag}`, HOME = `hoc-home-${tag}`, EXT = `ext-${tag}`;
+const COLIN = `hoc-colin-${tag}`, OSCAR = `hoc-oscar-${tag}`;
+const ANA = `hoc-ana-${tag}`, BEN = `hoc-ben-${tag}`;
+const admin = { authorization: `Bearer ${signToken({ sub: `hoc-admin-${tag}`, role: "admin", email: `hoc-admin-${tag}@test.invalid` }, 600)}` };
+const orgUser = (sub: string, orgId: string) => ({ authorization: `Bearer ${signToken({ sub, role: "org_user", email: `${sub}@test.invalid`, orgId, orgRole: "manager" }, 600)}` });
+const provider = (id: string) => ({ authorization: `Bearer ${signToken({ sub: id, role: "provider", email: `${id}@test.invalid`, providerId: id }, 600)}` });
+
+const fmt = (x: number) => `${String(Math.floor(((x + 1440) % 1440) / 60)).padStart(2, "0")}:${String(((x + 1440) % 1440) % 60).padStart(2, "0")}`;
+const day = () => { const m = arubaMinutes(new Date()); process.env.NIGHT_DISPATCH_HOURS = `${fmt(m + 600)}-${fmt(m + 660)}`; };
+
+const caseOf = async (assignmentId: string) => {
+  const [a] = await db.select().from(directAssignmentsTable).where(eq(directAssignmentsTable.id, assignmentId));
+  const [c] = a?.caseId ? await db.select().from(directCasesTable).where(eq(directCasesTable.id, a.caseId)) : [];
+  return { a, c };
+};
+const eventsOf = async (caseId: string, type?: string) => db.select().from(directCaseEventsTable)
+  .where(and(eq(directCaseEventsTable.caseId, caseId), ...(type ? [eq(directCaseEventsTable.type, type)] : []))).orderBy(directCaseEventsTable.sequence);
+
+describe("hands-off cases for jobs made in Hasi (org portal, admin, provider)", () => {
+  beforeAll(async () => {
+    await db.insert(directClientOrganizationsTable).values([
+      { id: ORG, name: "Lucha Cases Test", financeEmail: `${ORG}@test.invalid`, integrationBaseUrl: "https://lucha.test", handsOff: true },
+      { id: OFF, name: "Other Org Test", financeEmail: `${OFF}@test.invalid` },
+    ]);
+    await db.insert(luchaPropertiesTable).values({ id: HOME, name: "Safir 4", address: "Safir 4, Noord", createdBy: "test" });
+    await db.insert(directClientOrgPropertiesTable).values([
+      { id: `hoc-rel-${tag}`, clientOrgId: ORG, luchaPropertyId: HOME, enabled: true, externalPropertyId: EXT },
+      { id: `hoc-rel2-${tag}`, clientOrgId: OFF, luchaPropertyId: HOME, enabled: true },
+    ]);
+    await db.insert(orgAccountsTable).values([
+      { id: COLIN, orgId: ORG, email: `${COLIN}@test.invalid`, name: "Colin", role: "manager" },
+      { id: OSCAR, orgId: OFF, email: `${OSCAR}@test.invalid`, name: "Oscar", role: "manager" },
+    ]);
+    for (const [id, wa] of [[ANA, "2975550821"], [BEN, "2975550822"]] as const) {
+      await db.insert(providerAccountsTable).values({ id: `acct-${id}`, email: `${id}@test.invalid` });
+      await db.insert(providerProfilesTable).values({
+        id, accountId: `acct-${id}`, displayName: id === ANA ? "Ana Fix" : "Ben Build", email: `${id}@test.invalid`, status: "active",
+        hasDirectApproved: true, whatsapp: `+${wa}`, whatsappVerifiedNumber: wa,
+      });
+      for (const org of [ORG, OFF]) await db.insert(directClientOrgProvidersTable).values({ id: `hoc-op-${org}-${id}`, clientOrgId: org, providerId: id, enabled: true });
+    }
+  });
+
+  beforeEach(() => day());
+
+  afterAll(async () => {
+    delete process.env.NIGHT_DISPATCH_HOURS;
+    const jobs = (await db.select({ id: directAssignmentsTable.id }).from(directAssignmentsTable).where(inArray(directAssignmentsTable.clientOrgId, [ORG, OFF]))).map((r) => r.id);
+    const cases = (await db.select({ id: directCasesTable.id }).from(directCasesTable).where(eq(directCasesTable.orgId, ORG))).map((r) => r.id);
+    await pool.query("DELETE FROM direct_case_staff_actions WHERE org_id = $1", [ORG]).catch(() => {});
+    if (jobs.length) {
+      await pool.query("DELETE FROM job_conversation_participants WHERE conversation_id IN (SELECT id FROM job_conversations WHERE direct_assignment_id = ANY($1))", [jobs]).catch(() => {});
+      await pool.query("DELETE FROM job_messages WHERE conversation_id IN (SELECT id FROM job_conversations WHERE direct_assignment_id = ANY($1))", [jobs]).catch(() => {});
+      await pool.query("DELETE FROM job_conversations WHERE direct_assignment_id = ANY($1)", [jobs]).catch(() => {});
+      for (const t of ["direct_assignment_audit", "direct_assignment_media", "direct_assignment_invites"]) await pool.query(`DELETE FROM ${t} WHERE assignment_id = ANY($1)`, [jobs]).catch(() => {});
+      await db.delete(directAssignmentsTable).where(inArray(directAssignmentsTable.id, jobs)).catch(() => {});
+    }
+    await pool.query("DELETE FROM notifications WHERE event_key LIKE ANY($1)", [[...jobs, ...cases, ORG, OFF, ANA, BEN].map((j) => `%${j}%`)]).catch(() => {});
+    await pool.query("DELETE FROM notifications WHERE recipient_id = ANY($1)", [[ANA, BEN, COLIN, OSCAR]]).catch(() => {});
+    await pool.query("DELETE FROM audit_logs WHERE entity_id = ANY($1)", [jobs]).catch(() => {});
+    await pool.query("DELETE FROM direct_cases WHERE org_id = $1", [ORG]).catch(() => {});
+    await db.delete(directClientOrgProvidersTable).where(inArray(directClientOrgProvidersTable.clientOrgId, [ORG, OFF])).catch(() => {});
+    await db.delete(directClientOrgPropertiesTable).where(inArray(directClientOrgPropertiesTable.clientOrgId, [ORG, OFF])).catch(() => {});
+    await db.delete(orgAccountsTable).where(inArray(orgAccountsTable.id, [COLIN, OSCAR])).catch(() => {});
+    await db.delete(luchaPropertiesTable).where(eq(luchaPropertiesTable.id, HOME)).catch(() => {});
+    await db.delete(providerProfilesTable).where(inArray(providerProfilesTable.id, [ANA, BEN])).catch(() => {});
+    await db.delete(providerAccountsTable).where(inArray(providerAccountsTable.id, [`acct-${ANA}`, `acct-${BEN}`])).catch(() => {});
+    await db.delete(directClientOrganizationsTable).where(inArray(directClientOrganizationsTable.id, [ORG, OFF])).catch(() => {});
+  });
+
+  it("maps a job's type, area and priority to the contract's trade, area and urgency", () => {
+    expect(tradeOf({ directCategoryId: "dcat-003", categoryId: null })).toBe("plumbing");
+    expect(tradeOf({ directCategoryId: null, categoryId: "cat-003" })).toBe("ac");
+    expect(tradeOf({ directCategoryId: null, categoryId: null })).toBe("general");
+    expect(areaOf("area-002")).toBe("noord");
+    expect(areaOf(null)).toBe("anywhere");
+    expect(urgencyOf("urgent")).toBe("urgent");
+    expect(urgencyOf("high")).toBe("priority");
+    expect(urgencyOf("low")).toBe("routine");
+  });
+
+  it("org portal (hands-off): the job gets a case, Lucha hears case.created with the work-order details, and Hasi offers it by itself", async () => {
+    const r = await request(app).post("/api/org/assignments").set(orgUser(COLIN, ORG)).send({
+      propertyName: "Safir 4", title: "Bedroom AC not cooling", description: "Call me on +297 555 0000 when you come", luchaPropertyId: HOME,
+      areaId: "area-002", priority: "high",
+    });
+    expect(r.status).toBe(201);
+    const { a, c } = await caseOf(r.body.id);
+    expect(c).toBeTruthy();
+    expect(c.luchaCaseId).toBe(`hasi:${a.id}`);
+    expect(c.externalPropertyId).toBe(EXT);
+    expect([c.area, c.urgency]).toEqual(["noord", "priority"]);
+    const [created] = await eventsOf(c.id, "case.created");
+    expect(created.sequence).toBe(1);
+    const d = created.data as Record<string, unknown>;
+    expect(d).toMatchObject({ number: a.assignmentNumber, stage: "received", origin: "org_portal", luchaPropertyId: EXT, title: "Bedroom AC not cooling" });
+    expect(String(d.description)).not.toContain("555 0000");
+    // The admin bell is a notice only.
+    const [bell] = await db.select().from(notificationsTable).where(eq(notificationsTable.eventKey, `org_assignment_submitted:${a.id}`));
+    expect(bell.body).toContain("nothing to do");
+    // Hasi offers it to one provider by itself.
+    const t = await handsOffTick(new Date(), { orgId: ORG });
+    expect(t.offered).toBe(1);
+    expect((await eventsOf(c.id, "offer.sent")).length).toBe(1);
+    expect((await caseOf(a.id)).a.status).toBe("invited");
+    // A second call never makes a second case.
+    expect(await ensureHandsOffCase(a.id, "org_portal")).toBe(c.id);
+    expect((await db.select().from(directCasesTable).where(eq(directCasesTable.luchaCaseId, `hasi:${a.id}`))).length).toBe(1);
+  });
+
+  it("org portal (organization without hands-off): no case, the admin bell asks for review as before", async () => {
+    const r = await request(app).post("/api/org/assignments").set(orgUser(OSCAR, OFF)).send({
+      propertyName: "Safir 4", title: "Door lock stuck", description: "The front door lock is stuck", luchaPropertyId: HOME,
+    });
+    expect(r.status).toBe(201);
+    const { a, c } = await caseOf(r.body.id);
+    expect(a.caseId).toBeNull();
+    expect(c).toBeUndefined();
+    const [bell] = await db.select().from(notificationsTable).where(eq(notificationsTable.eventKey, `org_assignment_submitted:${a.id}`));
+    expect(bell.body).not.toContain("nothing to do");
+    expect(a.status).toBe("draft");
+  });
+
+  it("admin-created job for a hands-off organization gets a case (origin hasi_admin); for another organization none", async () => {
+    const base = { propertyName: "Safir 4", title: "Paint the porch", description: "Repaint the porch railing", luchaPropertyId: HOME, directCategoryId: "dcat-001" };
+    const r = await request(app).post("/api/admin/direct/assignments").set(admin).send({ ...base, clientOrgId: ORG });
+    expect(r.status).toBe(201);
+    expect(r.body.caseId).toBeTruthy();
+    const { c } = await caseOf(r.body.id);
+    expect((await eventsOf(c.id, "case.created"))[0].data).toMatchObject({ origin: "hasi_admin", trade: "general" });
+    const other = await request(app).post("/api/admin/direct/assignments").set(admin).send({ ...base, clientOrgId: OFF });
+    expect(other.status).toBe(201);
+    expect((await caseOf(other.body.id)).a.caseId).toBeNull();
+  });
+
+  it("provider-created job for a hands-off organization gets a case but is never offered to anyone else", async () => {
+    const r = await request(app).post("/api/provider/direct/assignments/create").set(provider(ANA)).send({
+      organizationId: ORG, propertyId: HOME, propertyName: "Safir 4", title: "Leaking pipe", description: "Pipe under the sink leaks",
+      directCategoryId: "dcat-003", priceMode: "55",
+    });
+    expect(r.status).toBe(201);
+    const { a, c } = await caseOf(r.body.id);
+    expect(a.status).toBe("accepted");
+    expect(c.luchaCaseId).toBe(`hasi:${a.id}`);
+    expect((await eventsOf(c.id, "case.created"))[0]).toMatchObject({ actorKind: "provider", actorId: ANA });
+    expect((await eventsOf(c.id, "case.created"))[0].data).toMatchObject({ origin: "provider", trade: "plumbing" });
+    await handsOffTick(new Date(), { orgId: ORG });
+    expect((await eventsOf(c.id, "offer.sent")).length).toBe(0);
+    const invites = await db.select().from(directAssignmentInvitesTable).where(eq(directAssignmentInvitesTable.assignmentId, a.id));
+    expect(invites.map((i) => [i.providerId, i.status])).toEqual([[ANA, "accepted"]]);
+    // The case sync tells Lucha the provider is on it (after case.created).
+    await syncCase(c);
+    const types = (await eventsOf(c.id)).map((e) => e.type);
+    expect(types[0]).toBe("case.created");
+    expect(types).toContain("provider.confirmed");
+  });
+
+  it("provider-created job for an organization without hands-off: unchanged (no case)", async () => {
+    const r = await request(app).post("/api/provider/direct/assignments/create").set(provider(BEN)).send({
+      organizationId: OFF, propertyId: HOME, propertyName: "Safir 4", title: "Broken tile", description: "A floor tile is broken in the hall",
+      priceMode: "tbd",
+    });
+    expect(r.status).toBe(201);
+    expect((await caseOf(r.body.id)).a.caseId).toBeNull();
+  });
+});

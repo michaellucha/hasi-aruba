@@ -786,6 +786,10 @@ router.post("/assignments", async (req, res) => {
     description: `Created assignment ${assignmentNumber} (${type})${ids.length > 0 ? ` — invited ${ids.length} provider(s)` : " — draft"}`,
   });
   await logAudit({ actor: actorEmail(req), actorRole: "admin", action: "create_direct_assignment", entityType: "direct_assignment", entityId: assignmentId, description: `${assignmentNumber}: ${title}` });
+  // Hands-off organization (Lucha): the job gets a case, so the hands-off flow covers it (lib/orgHandsOffCases).
+  const { ensureHandsOffCase } = await import("../lib/orgHandsOffCases");
+  const handsOffCaseId = await ensureHandsOffCase(assignmentId, "hasi_admin");
+  if (handsOffCaseId) (assignment as Record<string, unknown>).caseId = handsOffCaseId;
 
   // Notify each invited provider (fire-and-forget)
   if (ids.length > 0) {

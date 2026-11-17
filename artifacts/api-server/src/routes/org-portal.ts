@@ -75,6 +75,8 @@ import {
 import { organizationHasPropertyAccess, organizationPropertyIds } from "../lib/direct-property-access";
 import { directChatBody, keepHiddenOriginal } from "../lib/chatRelay";
 import { masked } from "../lib/customerPrivacy";
+import { ensureHandsOffCase } from "../lib/orgHandsOffCases";
+import { HANDS_OFF_NOTICE } from "../lib/orgHandsOff";
 import { DIRECT_INVOICE_ORG_VISIBLE_STATUSES } from "../lib/directInvoiceReconciliation";
 import { orgPriceConfirmation, orgPriceConfirmationRequired, orgPriceShown, orgPriceToConfirm, recordOrgPriceConfirmation } from "../lib/directPriceConfirm";
 
@@ -782,11 +784,15 @@ router.post("/assignments", requireOrgAuth(), async (req, res) => {
     description: `${assignmentNumber}: ${title} (org portal submission)`,
   }).catch(() => {});
 
-  // Notify all admins that a new org portal submission is waiting for review
+  // Hands-off organization (Lucha): the job gets a case, so Hasi offers, verification, approval and
+  // invoicing run by themselves (lib/orgHandsOffCases). Other organizations: unchanged.
+  const handsOffCase = await ensureHandsOffCase(assignmentId, "org_portal");
+
+  // Notify all admins that a new org portal submission is waiting for review (hands-off: a notice only)
   notifyAdmin({
     eventKey: `org_assignment_submitted:${assignmentId}`,
     title: "New org portal submission",
-    body: `${assignmentNumber} — ${title} (Property Operations)`,
+    body: `${assignmentNumber} — ${title} (Property Operations)${handsOffCase ? `. ${HANDS_OFF_NOTICE}` : ""}`,
     linkPath: `/admin/direct/assignments/${assignmentId}`,
     type: "quote",
   }).catch(() => {});

@@ -39,7 +39,7 @@ export const areaToAreaId = (a: string) => `area-${String(AREAS.indexOf(a as nev
 export const urgencyToPriority = (u: string) => (u === "urgent" ? "urgent" : u === "priority" ? "high" : "normal");
 
 export const newCaseId = () => `cs_${randomBytes(8).toString("hex")}`;
-const newEventId = () => `evt_${Date.now().toString(36)}${randomBytes(6).toString("hex")}`;
+export const newEventId = () =>`evt_${Date.now().toString(36)}${randomBytes(6).toString("hex")}`;
 
 // ─── Homes ───────────────────────────────────────────────────────────────────
 

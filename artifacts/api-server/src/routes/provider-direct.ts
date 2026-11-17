@@ -697,6 +697,11 @@ router.post("/assignments/create", async (req, res) => {
     throw error;
   }
 
+  // Hands-off organization (Lucha): the job gets a case (lib/orgHandsOffCases). It already has its provider
+  // (accepted), so it is never offered to anyone; the property manager verifies it at the report.
+  const { ensureHandsOffCase } = await import("../lib/orgHandsOffCases");
+  await ensureHandsOffCase(assignmentId, "provider");
+
   await postSystemMessage(
     conversationId,
     `direct:${assignmentId}:created`,
