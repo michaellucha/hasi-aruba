@@ -19,9 +19,10 @@ import {
 import app from "../app.js";
 import { signToken } from "../lib/auth.js";
 import { ObjectStorageService } from "../lib/objectStorage.js";
-import { handsOffInvoiceTick, invoiceRunWindow, setInvoiceEmailSenderForTests } from "../lib/orgHandsOffInvoicing.js";
+import { handsOffInvoiceTick, invoiceRunWindow, recheckInDraft, setInvoiceEmailSenderForTests } from "../lib/orgHandsOffInvoicing.js";
+import { createDirectInvoiceDraft } from "../lib/directInvoiceAdmin.js";
 import { syncCase } from "../lib/orgCaseSync.js";
-import type { EmailAttachment, SendEmailResult } from "../lib/email.js";
+import { sendEmailWithAttachments, type EmailAttachment, type SendEmailResult } from "../lib/email.js";
 
 const tag = Math.random().toString(36).slice(2, 10);
 const ORG = `hoi-org-${tag}`, OTHER = `hoi-other-${tag}`;
@@ -42,8 +43,10 @@ const BREAKDOWN = JSON.stringify([{ label: "Pipe", amount: 15 }]);
 
 type Sent = { to: string; subject: string; html: string; attachments?: EmailAttachment[]; idempotencyKey?: string };
 const sent: Sent[] = [];
+const tried: Sent[] = []; // every send, including the failed ones
 let failTo: string | null = null;
 const fakeSender = async (o: Sent): Promise<SendEmailResult> => {
+  tried.push(o);
   if (failTo && o.to === failTo) return { status: "failed", outboxId: o.idempotencyKey ?? "x", resendMessageId: null, senderAddress: "test", errorMessage: "mailbox unavailable" };
   sent.push(o);
   return { status: "sent", outboxId: o.idempotencyKey ?? "x", resendMessageId: "re_test", senderAddress: "test", errorMessage: null };
@@ -165,13 +168,16 @@ describe("hands-off monthly invoices (the 24th, without a Hasi admin)", () => {
     await db.delete(directClientOrganizationsTable).where(inArray(directClientOrganizationsTable.id, orgs)).catch(() => {});
   });
 
-  it("runs on the 24th only (Aruba time, from 06:00); the cutoff is 00:00 Aruba time that day", async () => {
+  it("runs on the 24th (Aruba time, from 06:00), catch-up on the 25th–26th; the cutoff is 00:00 Aruba time on the 24th", async () => {
     expect(invoiceRunWindow(new Date("2026-12-24T03:59:00Z"))).toBeNull();   // 23:59 on the 23rd in Aruba
     expect(invoiceRunWindow(new Date("2026-12-24T09:59:00Z"))).toBeNull();   // 05:59 on the 24th
-    expect(invoiceRunWindow(new Date("2026-12-24T10:00:00Z"))).toEqual({ period: "2026-12", invoiceDate: "2026-12-24", cutoff: new Date("2026-12-24T04:00:00Z") });
-    expect(invoiceRunWindow(new Date("2026-12-25T03:59:00Z"))?.period).toBe("2026-12"); // 23:59 on the 24th
-    expect(invoiceRunWindow(new Date("2026-12-25T04:00:00Z"))).toBeNull();   // the 25th
-    for (const day of [new Date("2026-12-23T15:00:00Z"), new Date("2026-12-25T15:00:00Z"), new Date("2026-12-01T15:00:00Z")]) {
+    const dec = { period: "2026-12", invoiceDate: "2026-12-24", cutoff: new Date("2026-12-24T04:00:00Z") };
+    expect(invoiceRunWindow(new Date("2026-12-24T10:00:00Z"))).toEqual({ ...dec, catchUp: false });
+    expect(invoiceRunWindow(new Date("2026-12-25T03:59:00Z"))).toEqual({ ...dec, catchUp: false }); // 23:59 on the 24th
+    expect(invoiceRunWindow(new Date("2026-12-25T04:00:00Z"))).toEqual({ ...dec, catchUp: true });  // the 25th: catch-up
+    expect(invoiceRunWindow(new Date("2026-12-27T03:59:00Z"))).toEqual({ ...dec, catchUp: true });  // 23:59 on the 26th
+    expect(invoiceRunWindow(new Date("2026-12-27T04:00:00Z"))).toBeNull();   // the 27th
+    for (const day of [new Date("2026-12-23T15:00:00Z"), new Date("2026-12-27T15:00:00Z"), new Date("2026-12-01T15:00:00Z")]) {
       expect(await tick(day)).toEqual({ issued: 0, emailed: 0, skipped: 0 });
     }
     expect(await invoicesOf(ORG)).toEqual([]);
@@ -208,6 +214,17 @@ describe("hands-off monthly invoices (the 24th, without a Hasi admin)", () => {
     expect(sent.filter((m) => m.to === EMAIL_A)).toHaveLength(1);
     expect(sent.filter((m) => m.to === EMAIL_B)).toHaveLength(1);
     expect((await runOf(PA, "2026-12"))).toMatchObject({ status: "done", invoiceId: a[0].id, attempts: 1, emailAttempts: 1 });
+    // One fixed email key per invoice and recipient (no try number in it).
+    const toA = sent.find((m) => m.to === EMAIL_A)!, copyA = sent.find((m) => m.subject === `Copy: ${toA.subject}`)!;
+    expect([toA.idempotencyKey, copyA.idempotencyKey]).toEqual([`hands-off-invoice:${a[0].id}:provider`, `hands-off-invoice:${a[0].id}:admin`]);
+    // The server stopped after the email went out but before it was recorded: the next try sends with the
+    // same key, so Resend answers it as the same message (no second email).
+    await pool.query("UPDATE direct_invoice_runs SET status = 'issued', emailed_at = NULL, admin_copied_at = NULL WHERE client_org_id = $1 AND provider_id = $2 AND period = '2026-12'", [ORG, PA]);
+    const before = tried.length;
+    await tick(min(DEC, 6));
+    expect(tried.slice(before).map((m) => m.idempotencyKey).sort()).toEqual([`hands-off-invoice:${a[0].id}:admin`, `hands-off-invoice:${a[0].id}:provider`]);
+    for (const m of tried.slice(before)) sent.splice(sent.lastIndexOf(m), 1); // the fake has no Resend: drop the replays
+    expect((await runOf(PA, "2026-12"))).toMatchObject({ status: "done", emailAttempts: 2 });
   });
 
   it("the amounts are exactly those of an invoice a Hasi admin builds for the same work", async () => {
@@ -330,6 +347,9 @@ describe("hands-off monthly invoices (the 24th, without a Hasi admin)", () => {
     await tick(min(FEB, 62));
     await tick(min(FEB, 93));
     expect(await runOf(PB, "2027-02")).toMatchObject({ status: "gave_up", emailAttempts: 3, emailedAt: null });
+    // Each try used the same key (a real failure is retried with the same email and key).
+    expect(tried.filter((m) => m.to === EMAIL_B && m.idempotencyKey?.includes(feb.id)).map((m) => m.idempotencyKey))
+      .toEqual([1, 2, 3].map(() => `hands-off-invoice:${feb.id}:provider`));
     expect((await events(CASE2, "invoice.delivery_failed")).map((e) => e.data)).toEqual([{
       invoiceId: feb.id, number: feb.invoiceNumber, period: "2027-02", total: { amount: 300, currency: "AWG" }, providerDisplayName: "Mark's Cooling",
       to: "provider", reason: "provider_email_failed",
@@ -339,5 +359,106 @@ describe("hands-off monthly invoices (the 24th, without a Hasi admin)", () => {
     expect(summary).toHaveLength(1);
     expect(summary[0].body).toContain(`${feb.invoiceNumber} · Mark's Cooling · AWG 300.00 · NOT emailed to the provider`);
     failTo = null;
+  });
+
+  it("the email outbox: a retry with the same key after a failure goes to Resend with that key and records the retry's outcome", async () => {
+    const key = `hands-off-invoice:hoi-outbox-${tag}:provider`;
+    const prevKey = process.env.RESEND_API_KEY;
+    process.env.RESEND_API_KEY = "re_test_not_real";
+    const keys: (string | null)[] = [];
+    const head = (init?: RequestInit) => keys.push(new Headers(init?.headers).get("Idempotency-Key"));
+    const f = vi.spyOn(globalThis, "fetch")
+      .mockImplementationOnce(async (_u, init) => { head(init); return new Response(JSON.stringify({ message: "busy" }), { status: 500 }); })
+      .mockImplementationOnce(async (_u, init) => { head(init); return new Response(JSON.stringify({ id: "re_one" }), { status: 200 }); })
+      .mockImplementationOnce(async (_u, init) => { head(init); return new Response(JSON.stringify({ message: "busy" }), { status: 500 }); });
+    const mail = { to: `outbox-${tag}@test.invalid`, subject: "Invoice", html: "<p>Invoice</p>", idempotencyKey: key };
+    try {
+      expect((await sendEmailWithAttachments(mail)).status).toBe("failed");
+      expect((await sendEmailWithAttachments(mail)).status).toBe("sent");
+      expect((await sendEmailWithAttachments(mail)).status).toBe("failed"); // a sent record is never overwritten
+    } finally {
+      f.mockRestore();
+      if (prevKey === undefined) delete process.env.RESEND_API_KEY; else process.env.RESEND_API_KEY = prevKey;
+    }
+    expect(keys).toEqual([key, key, key]);
+    const row = (await pool.query("SELECT status, attempt_count, resend_message_id FROM email_outbox WHERE id = $1", [key])).rows;
+    await pool.query("DELETE FROM email_outbox WHERE id = $1", [key]);
+    expect(row).toEqual([{ status: "sent", attempt_count: 2, resend_message_id: "re_one" }]);
+  });
+
+  it("an admin's draft for the provider is never removed: the provider is skipped with a notice, and invoiced once the draft is gone", async () => {
+    const MAR = new Date("2027-03-24T11:00:00Z");
+    const m1 = await job(ORG, PA, { eligibleAt: new Date("2027-03-10T12:00:00Z"), amount: 70 });
+    const created = await request(app).post("/api/admin/direct/invoices").set(admin).send({ providerId: PA, clientOrgId: ORG });
+    expect(created.status).toBe(201);
+    const draftId = String(created.body.id);
+    await tick(MAR);
+    expect(await runOf(PA, "2027-03")).toMatchObject({ status: "pending", attempts: 1, invoiceId: null });
+    const note = await adminNote(`hands-off-invoice:${ORG}:${PA}:2027-03:skip:admin_draft`);
+    expect(note).toHaveLength(1);
+    expect(note[0].body).toContain("a Hasi admin's draft invoice for this provider and organization is open, and Hasi does not remove it");
+    const [still] = await db.select().from(directInvoicesTable).where(eq(directInvoicesTable.id, draftId));
+    expect(still.status).toBe("draft");
+    expect(await linesOf(draftId)).toEqual([m1.id]);
+
+    // The admin deletes the draft: the next try invoices the work.
+    await db.delete(directInvoiceJobsTable).where(eq(directInvoiceJobsTable.invoiceId, draftId));
+    await db.delete(directInvoicesTable).where(eq(directInvoicesTable.id, draftId));
+    await pool.query("DELETE FROM audit_logs WHERE entity_id = $1", [draftId]);
+    await tick(min(MAR, 31));
+    const mar = (await invoicesOf(ORG, PA)).filter((i) => i.billingPeriod === "2027-03");
+    expect(mar).toHaveLength(1);
+    expect(mar[0].status).toBe("finalized");
+    expect(await linesOf(mar[0].id)).toEqual([m1.id]);
+    expect(await runOf(PA, "2027-03")).toMatchObject({ status: "done", attempts: 2 });
+  });
+
+  it("a charge questioned between choosing the jobs and writing the draft: the draft's transaction refuses it", async () => {
+    const r1 = await job(ORG, PB, { eligibleAt: new Date("2027-03-11T12:00:00Z"), amount: 55 });
+    const before = (await invoicesOf(ORG, PB)).length;
+    const res = await createDirectInvoiceDraft({
+      providerId: PB, clientOrgId: ORG, invoiceDate: "2027-03-24", billingPeriod: "2027-03", actor: "system:hands_off_invoicing", actorRole: "system",
+      onlyEligibleJobIds: [r1.ej],
+      // Lucha flags the charge (another connection) just before the draft's transaction checks the visits.
+      recheck: async (tx, ids) => {
+        await db.update(directAssignmentsTable).set({ chargeFlaggedAt: new Date(), chargeFlagReason: "Too high" }).where(eq(directAssignmentsTable.id, r1.id));
+        return recheckInDraft(tx, ids);
+      },
+    });
+    expect([res.status, res.body.code]).toEqual([409, "recheck"]);
+    expect(await invoicesOf(ORG, PB)).toHaveLength(before);
+    // Without the flag the same check lets the draft through.
+    await db.update(directAssignmentsTable).set({ chargeFlaggedAt: null, chargeFlagReason: null }).where(eq(directAssignmentsTable.id, r1.id));
+    const ok = await createDirectInvoiceDraft({
+      providerId: PB, clientOrgId: ORG, invoiceDate: "2027-03-24", billingPeriod: "2027-03", actor: "test", actorRole: "system",
+      onlyEligibleJobIds: [r1.ej], recheck: recheckInDraft,
+    });
+    expect(ok.status).toBe(201);
+    await db.delete(directInvoiceJobsTable).where(eq(directInvoiceJobsTable.invoiceId, String(ok.body.id)));
+    await db.delete(directInvoicesTable).where(eq(directInvoicesTable.id, String(ok.body.id)));
+    await pool.query("DELETE FROM audit_logs WHERE entity_id = $1", [String(ok.body.id)]);
+    await db.update(directAssignmentsTable).set({ chargeFlaggedAt: new Date(), chargeFlagReason: "Kept out of the later runs" }).where(eq(directAssignmentsTable.id, r1.id));
+  });
+
+  it("catch-up: the 24th's run did not happen → the 25th runs that period (invoice date the 24th); a period that ran adds no provider later; the 27th does nothing", async () => {
+    const c1 = await job(ORG, PB, { eligibleAt: new Date("2027-04-10T12:00:00Z"), amount: 210 });
+    expect(await tick(new Date("2027-04-24T09:00:00Z"))).toEqual({ issued: 0, emailed: 0, skipped: 0 }); // 05:00, then the server is down
+    await tick(new Date("2027-04-25T15:00:00Z"));
+    const apr = (await invoicesOf(ORG, PB)).filter((i) => i.billingPeriod === "2027-04");
+    expect(apr).toHaveLength(1);
+    expect(apr[0]).toMatchObject({ status: "finalized", invoiceDate: "2027-04-24" });
+    expect(await linesOf(apr[0].id)).toEqual([c1.id]);
+    expect(await runOf(PB, "2027-04")).toMatchObject({ status: "done" });
+
+    // Work of another provider, eligible before the cutoff, found on the 26th: April already ran, so it waits for May.
+    const c2 = await job(ORG, PA, { eligibleAt: new Date("2027-04-12T12:00:00Z"), amount: 45 });
+    await tick(new Date("2027-04-26T15:00:00Z"));
+    expect(await runOf(PA, "2027-04")).toBeUndefined();
+    expect((await invoicesOf(ORG, PB)).filter((i) => i.billingPeriod === "2027-04")).toHaveLength(1);
+    expect(await tick(new Date("2027-04-27T15:00:00Z"))).toEqual({ issued: 0, emailed: 0, skipped: 0 });
+    await tick(new Date("2027-05-24T11:00:00Z"));
+    const may = (await invoicesOf(ORG, PA)).filter((i) => i.billingPeriod === "2027-05");
+    expect(may.map((i) => i.status)).toEqual(["finalized"]);
+    expect(await linesOf(may[0].id)).toEqual([c2.id]);
   });
 });

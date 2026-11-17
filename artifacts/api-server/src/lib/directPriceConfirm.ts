@@ -10,6 +10,9 @@
  * ("org_price_confirmed:155.00"). It counts only for the completion it was given for (a new
  * completion after "changes requested" needs a new one) AND only while the total is unchanged:
  * a receipt added, changed or removed afterwards needs a new confirmation (orgPriceChanged).
+ *
+ * Hands-off organizations also confirm an agreed-price job's total when the provider added materials or
+ * the total is not the agreed price (handsOffPriceToConfirm), because no Hasi admin looks before approval.
  */
 import { db, directAssignmentAuditTable, directJobReceiptsTable, directAssignmentsTable } from "@workspace/db";
 import { and, desc, eq, gte, like } from "drizzle-orm";
@@ -28,6 +31,43 @@ type Assignment = Pick<typeof directAssignmentsTable.$inferSelect,
 /** No agreed price on an organization's job: its manager confirms the provider's price. */
 export function needsOrgPriceConfirmation(a: Pick<Assignment, "clientOrgId" | "labourPrice" | "approvedLabourPrice">): boolean {
   return !!a.clientOrgId && !(Number(a.approvedLabourPrice ?? 0) > 0) && !(Number(a.labourPrice ?? 0) > 0);
+}
+
+const hasAgreedPrice = (a: Pick<Assignment, "labourPrice" | "approvedLabourPrice">) =>
+  Number(a.approvedLabourPrice ?? 0) > 0 || Number(a.labourPrice ?? 0) > 0;
+
+/**
+ * Hands-off organizations (Hasi Check M1, 17 Nov 2026): no Hasi admin looks at the job before Hasi approves
+ * it, so an automatic approval must never invoice an amount no person at the organization confirmed. A job
+ * WITH an agreed price therefore also needs the organization's price confirmation when the total Hasi
+ * would approve and invoice (agreed labour + the provider's materials, orgPriceToConfirm) is not just the
+ * agreed price: materials were added, or the total differs. Same record, same "this exact total" rule.
+ * Other organizations: always false (an agreed-price job is approved by a Hasi admin, as before).
+ */
+export async function handsOffPriceToConfirm(a: Assignment): Promise<boolean> {
+  if (!a.clientOrgId || !hasAgreedPrice(a)) return false;
+  const { handsOffOn } = await import("./orgHandsOff");
+  if (!(await handsOffOn(a.clientOrgId))) return false;
+  const amounts = await orgPriceToConfirm(a);
+  if (!amounts) return false;
+  const agreed = Number(a.approvedLabourPrice ?? a.labourPrice ?? 0);
+  return amounts.materials > 0.005 || Math.abs(amounts.total - agreed) >= 0.005;
+}
+
+/** The organization has to confirm this job's price: no agreed price, or (hands-off) an agreed price plus extras. */
+export async function orgPriceConfirmationRequired(a: Assignment): Promise<boolean> {
+  return needsOrgPriceConfirmation(a) || (await handsOffPriceToConfirm(a));
+}
+
+/**
+ * Whether the organization sees the job's price-to-confirm (callers also check the status). A hands-off
+ * agreed-price job shows it while the report waits, and afterwards only once confirmed: a Hasi admin may
+ * still approve such a job by hand without the organization's confirmation.
+ */
+export async function orgPriceShown(a: Assignment & { status: string }): Promise<boolean> {
+  if (needsOrgPriceConfirmation(a)) return true;
+  if (!(await handsOffPriceToConfirm(a))) return false;
+  return a.status === "provider_marked_complete" || !!(await latestOrgPriceConfirmation(a));
 }
 
 /** The latest confirmation given for the current completion, with the total it confirmed (whatever the total is now). */
@@ -62,7 +102,7 @@ export async function orgPriceConfirmation(a: Assignment, executor: Pick<typeof 
 export async function orgPriceChanged(assignmentId: string): Promise<void> {
   try {
     const [a] = await db.select().from(directAssignmentsTable).where(eq(directAssignmentsTable.id, assignmentId)).limit(1);
-    if (!a || a.status !== "provider_marked_complete" || !needsOrgPriceConfirmation(a)) return;
+    if (!a || a.status !== "provider_marked_complete" || !(await orgPriceConfirmationRequired(a))) return;
     const before = await latestOrgPriceConfirmation(a);
     const now = await orgPriceToConfirm(a);
     if (!before || !now || Math.abs(now.total - before.total) < 0.005) return;
@@ -109,18 +149,23 @@ export async function recordOrgPriceConfirmation(
   }
 }
 
-/** What the organization pays for this job, as the invoice will show it. */
+/**
+ * What the organization pays for this job, as the invoice will show it. Labour is what the approval takes
+ * (lib/directCompletionReview, no admin override): the agreed price when the job has one (an approved price
+ * change, else the job's price), else the provider's final amount.
+ */
 export async function orgPriceToConfirm(a: Assignment): Promise<{ labour: number; materials: number; total: number } | null> {
-  if (!(Number(a.completionFinalAmount ?? 0) > 0)) return null;
+  const agreed = hasAgreedPrice(a) ? Number(a.approvedLabourPrice ?? a.labourPrice ?? 0) : null;
+  if (agreed === null && !(Number(a.completionFinalAmount ?? 0) > 0)) return null;
   const receipts = await db.select({ amountLocal: directJobReceiptsTable.amountLocal, supplier: directJobReceiptsTable.supplier, description: directJobReceiptsTable.description })
     .from(directJobReceiptsTable).where(eq(directJobReceiptsTable.assignmentId, a.id));
   let breakdown = 0;
   try {
     for (const item of JSON.parse(a.completionBreakdownJson ?? "[]") as Array<{ amount?: unknown }>) breakdown += Number(item?.amount) || 0;
   } catch { /* no breakdown */ }
-  // Approval sets approvedAmount = labour + breakdown materials (routes/admin-direct.ts approve).
+  // Approval sets approvedAmount = labour + breakdown materials (lib/directCompletionReview approve).
   const f = calculateDirectInvoiceJobFinancials({
-    approvedAmount: Number(a.completionFinalAmount) + breakdown,
+    approvedAmount: (agreed ?? Number(a.completionFinalAmount)) + breakdown,
     completionBreakdownJson: a.completionBreakdownJson,
     receipts: receipts.map((r) => ({ amountLocal: r.amountLocal, supplier: r.supplier, description: r.description })),
   });

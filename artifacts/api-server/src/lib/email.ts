@@ -1,5 +1,6 @@
 import { db } from "@workspace/db";
 import { emailOutboxTable } from "@workspace/db";
+import { eq, sql } from "drizzle-orm";
 import { generateId } from "./tokens";
 import { logger } from "./logger";
 
@@ -189,6 +190,18 @@ async function storeInOutbox(
       sentAt: extras.sentAt ?? null,
       errorMessage: extras.errorMessage ?? null,
       attemptCount: extras.attemptCount ?? 0,
+    }).onConflictDoUpdate({
+      // A retry with the same idempotency key after a failed try: the record shows the retry's outcome.
+      // A sent (or queued) record is never overwritten.
+      target: emailOutboxTable.id,
+      set: {
+        status,
+        resendMessageId: extras.resendMessageId ?? null,
+        sentAt: extras.sentAt ?? null,
+        errorMessage: extras.errorMessage ?? null,
+        attemptCount: sql`${emailOutboxTable.attemptCount} + ${extras.attemptCount ?? 0}`,
+      },
+      setWhere: eq(emailOutboxTable.status, "failed"),
     });
   } catch (err) {
     // Do not propagate: outbox write failures (e.g. schema drift) must never

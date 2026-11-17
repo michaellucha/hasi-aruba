@@ -23,19 +23,27 @@
  * and overlapping loops never issue twice. A provider without an email address, with incomplete invoice
  * details, or whose PDFs fail is skipped whole (nothing half-issued: the draft is removed), Hasi admins get a
  * notice with the reason, and the next loop tries again, at most HANDS_OFF_INVOICE_MAX_ATTEMPTS times
- * (6), HANDS_OFF_INVOICE_RETRY_MINUTES (30) apart. Emails use a fixed key per invoice and try, through the
- * existing outbox, retried the same way. When every provider of the month is settled, admins get one
- * notice-only bell summing up the run.
+ * (6), HANDS_OFF_INVOICE_RETRY_MINUTES (30) apart. Emails use one fixed key per invoice and recipient
+ * (emailKey; the same on every try, so a send that timed out is not emailed twice) through the existing
+ * outbox, retried the same way. When every provider of the month is settled, admins get one notice-only
+ * bell summing up the run.
+ *
+ * An admin's own draft invoice for the provider and organization is never removed: that provider is skipped
+ * with a notice (admin_draft) until the admin finalizes or deletes it. The visits are checked again for a
+ * questioned charge or a cancelled case inside the transaction that writes the draft.
+ *
+ * Catch-up: when the server did not run on the 24th, the 25th and 26th run that period too (same cutoff,
+ * invoice date and period; still one invoice per organization, provider and month).
  *
  * Events (events.md, to every case with a visit on the invoice): invoice.issued, invoice.emailed (to the
  * provider), invoice.delivery_failed (the provider could not be emailed; after the last try).
  */
-import { and, eq, inArray } from "drizzle-orm";
+import { and, eq, inArray, sql } from "drizzle-orm";
 import {
   db, pool, directClientOrganizationsTable, directInvoiceJobsTable, directInvoiceRunsTable, directInvoicesTable,
   platformSettingsTable, providerAccountsTable, providerInvoiceTemplatesTable, providerProfilesTable,
 } from "@workspace/db";
-import { beginDirectInvoiceFinalization, createDirectInvoiceDraft, recoverStaleAdminInvoiceFinalization } from "./directInvoiceAdmin";
+import { beginDirectInvoiceFinalization, createDirectInvoiceDraft, recoverStaleAdminInvoiceFinalization, type DraftTx } from "./directInvoiceAdmin";
 import { DIRECT_INVOICE_OPEN_STATUSES, DIRECT_INVOICE_ORG_VISIBLE_STATUSES, DIRECT_INVOICE_TERMINAL_STATUSES } from "./directInvoiceReconciliation";
 import { adminNotificationEmail, buildEmail, sendEmailWithAttachments, type EmailAttachment, type SendEmailResult } from "./email";
 import { appendCaseEvent } from "./orgCases";
@@ -72,15 +80,24 @@ export function invoiceRunSettings(): InvoiceRunSettings {
   };
 }
 
-export interface InvoiceRunWindow { period: string; invoiceDate: string; cutoff: Date }
+export interface InvoiceRunWindow { period: string; invoiceDate: string; cutoff: Date; catchUp: boolean }
 
-/** The run of this moment: on the 24th (Aruba time) from the run hour on, else null. */
+/** Days after the 24th on which a period whose run did not happen is still run (Hasi Check nice-to-have 5). */
+export const CATCH_UP_DAYS = 2;
+
+/**
+ * The run of this moment: on the 24th (Aruba time) from the run hour on; on the 25th and 26th (any hour) as a
+ * catch-up of that month's period (`catchUp`); else null.
+ */
 export function invoiceRunWindow(now: Date, s: InvoiceRunSettings = invoiceRunSettings()): InvoiceRunWindow | null {
   const aruba = new Date(now.getTime() - ARUBA_OFFSET_MS);
-  if (aruba.getUTCDate() !== INVOICE_RUN_DAY || aruba.getUTCHours() < s.hour) return null;
+  const day = aruba.getUTCDate();
+  const onDay = day === INVOICE_RUN_DAY && aruba.getUTCHours() >= s.hour;
+  const catchUp = day > INVOICE_RUN_DAY && day <= INVOICE_RUN_DAY + CATCH_UP_DAYS;
+  if (!onDay && !catchUp) return null;
   const y = aruba.getUTCFullYear(), m = aruba.getUTCMonth();
   const period = `${y}-${String(m + 1).padStart(2, "0")}`;
-  return { period, invoiceDate: `${period}-${INVOICE_RUN_DAY}`, cutoff: new Date(Date.UTC(y, m, INVOICE_RUN_DAY) + ARUBA_OFFSET_MS) };
+  return { period, invoiceDate: `${period}-${INVOICE_RUN_DAY}`, cutoff: new Date(Date.UTC(y, m, INVOICE_RUN_DAY) + ARUBA_OFFSET_MS), catchUp };
 }
 
 // ─── Test seams ──────────────────────────────────────────────────────────────
@@ -123,6 +140,35 @@ async function candidates(orgId: string, cutoff: Date, providerId: string | null
   );
   return (r.rows as { id: string; provider_id: string }[]).map((x) => ({ id: x.id, providerId: x.provider_id }));
 }
+
+/**
+ * Inside the transaction that writes the draft (Hasi Check nice-to-have 4): locks the jobs' visits and their
+ * cases, then checks again that none got a questioned charge or a cancelled case since they were chosen.
+ * Setting a charge flag or cancelling a case updates those rows, so it either commits first (seen here)
+ * or waits until the draft is written.
+ */
+export async function recheckInDraft(tx: DraftTx, assignmentIds: string[]): Promise<string | null> {
+  if (assignmentIds.length === 0) return null;
+  const ids = sql.join(assignmentIds.map((id) => sql`${id}`), sql`, `);
+  await tx.execute(sql`SELECT id FROM direct_assignments WHERE id IN (${ids}) ORDER BY id FOR UPDATE`);
+  await tx.execute(sql`SELECT id FROM direct_cases WHERE id IN (SELECT case_id FROM direct_assignments WHERE id IN (${ids})) ORDER BY id FOR UPDATE`);
+  const bad = await tx.execute(sql`
+    SELECT a.id FROM direct_assignments a LEFT JOIN direct_cases c ON c.id = a.case_id
+     WHERE a.id IN (${ids})
+       AND (a.charge_flagged_at IS NOT NULL OR c.cancelled_at IS NOT NULL
+            OR a.status NOT IN ('admin_approved', 'ready_for_invoice', 'invoiced'))
+     LIMIT 1`);
+  return bad.rows.length ? "a charge was questioned or a case cancelled since the jobs were chosen" : null;
+}
+
+/** A draft the run made (its audit row), as opposed to an admin's. */
+async function madeByRun(invoiceId: string): Promise<boolean> {
+  const r = await pool.query(
+    "SELECT 1 FROM audit_logs WHERE entity_id = $1 AND action = 'create_direct_invoice' AND actor = $2 LIMIT 1", [invoiceId, ACTOR]);
+  return (r.rowCount ?? 0) > 0;
+}
+
+const ADMIN_DRAFT_TEXT = "a Hasi admin's draft invoice for this provider and organization is open, and Hasi does not remove it (finalize or delete the draft)";
 
 // ─── Small helpers ───────────────────────────────────────────────────────────
 
@@ -271,6 +317,17 @@ async function issue(run: Run, org: Org, w: InvoiceRunWindow, now: Date, s: Invo
       return;
     }
   }
+  // A draft of this provider for the organization (Hasi Check nice-to-have 3). The run's own draft from a
+  // try that stopped is removed; an admin's draft is never touched (the admin "Create invoice" would absorb
+  // it): this provider is skipped with a notice until the admin finalizes or deletes it.
+  const drafts = await db.select({ id: directInvoicesTable.id }).from(directInvoicesTable).where(and(
+    eq(directInvoicesTable.providerId, run.providerId), eq(directInvoicesTable.clientOrgId, org.id), eq(directInvoicesTable.status, "draft")));
+  let adminDraft = false;
+  for (const d of drafts) {
+    if (d.id === run.invoiceId || (await madeByRun(d.id))) await dropDraft(d.id);
+    else adminDraft = true;
+  }
+  if (adminDraft) return skipIssue(run, org, now, s, "admin_draft", ADMIN_DRAFT_TEXT, c);
   const ids = (await candidates(org.id, w.cutoff, run.providerId)).map((x) => x.id);
   if (ids.length === 0) {
     // Nothing left (e.g. flagged meanwhile): nothing to issue this month.
@@ -280,7 +337,15 @@ async function issue(run: Run, org: Org, w: InvoiceRunWindow, now: Date, s: Invo
   const draft = await createDirectInvoiceDraft({
     providerId: run.providerId, clientOrgId: org.id, invoiceDate: w.invoiceDate, billingPeriod: w.period,
     language: org.preferredInvoiceLanguage, actor: ACTOR, actorRole: "system", onlyEligibleJobIds: ids,
+    recheck: recheckInDraft,
   });
+  if (draft.status === 409 && draft.body.code === "open_draft") return skipIssue(run, org, now, s, "admin_draft", ADMIN_DRAFT_TEXT, c);
+  if (draft.status === 409 && draft.body.code === "recheck") {
+    // A charge was questioned or a case cancelled after the jobs were chosen: choose again on the next
+    // loop, without using up a try (nothing was made).
+    await pool.query("UPDATE direct_invoice_runs SET status = 'pending', attempts = attempts - 1, claimed_at = NULL, updated_at = $2 WHERE id = $1 AND status = 'working'", [run.id, now]);
+    return;
+  }
   if (draft.status !== 201) return skipIssue(run, org, now, s, "draft", String(draft.body.error ?? "the draft could not be made"), c);
   const invoiceId = String(draft.body.id);
   await pool.query("UPDATE direct_invoice_runs SET invoice_id = $2 WHERE id = $1", [run.id, invoiceId]);
@@ -331,6 +396,14 @@ function providerEmail(lang: "en" | "es", v: {
   };
 }
 
+/**
+ * One fixed key per invoice and recipient, the same on every try (Hasi Check nice-to-have 1): when a send
+ * went out but was reported failed (a timeout) or the server stopped before `emailed_at` was saved, the
+ * next try reuses the key and Resend answers it as the same message instead of emailing again. A real
+ * failure is still tried again by the run (the same email, so the same key is valid for Resend).
+ */
+export const emailKey = (invoiceId: string, to: "provider" | "admin") => `hands-off-invoice:${invoiceId}:${to}`;
+
 /** A try that did not deliver: back to issued (or gave_up after the last try, then Lucha is told). */
 async function failEmail(run: Run, inv: Invoice | undefined, now: Date, s: InvoiceRunSettings, reason: string, text: string): Promise<void> {
   const gaveUp = run.emailAttempts >= s.maxAttempts;
@@ -367,7 +440,7 @@ async function deliver(run: Run, org: Org, now: Date, s: InvoiceRunSettings, c: 
 
   if (!run.emailedAt) {
     if (!p.email) return failEmail(run, inv, now, s, "no_email", "the provider has no email address");
-    const r = await sender({ to: p.email, subject: mail.subject, html: mail.html, attachments, idempotencyKey: `hands-off-invoice:${inv.id}:provider:${run.emailAttempts}` });
+    const r = await sender({ to: p.email, subject: mail.subject, html: mail.html, attachments, idempotencyKey: emailKey(inv.id, "provider") });
     if (r.status === "failed") return failEmail(run, inv, now, s, "provider_email_failed", `the email to the provider failed${r.errorMessage ? ` (${r.errorMessage})` : ""}`);
     await pool.query("UPDATE direct_invoice_runs SET emailed_at = $2 WHERE id = $1", [run.id, now]);
     run = { ...run, emailedAt: now };
@@ -378,7 +451,7 @@ async function deliver(run: Run, org: Org, now: Date, s: InvoiceRunSettings, c: 
   if (adminTo && !run.adminCopiedAt) {
     const note = `<p style="background:#f4f4f4;padding:8px 12px;border-radius:6px"><strong>Copy for Hasi.</strong> Sent to ${esc(p.name)} (${esc(p.email ?? "")}) for ${esc(org.name)}; the provider sends it on. Nothing to do.</p>`;
     const html = mail.html.replace('<div class="body">', `<div class="body">${note}`);
-    const r = await sender({ to: adminTo, subject: `Copy: ${mail.subject}`, html, attachments, idempotencyKey: `hands-off-invoice:${inv.id}:admin:${run.emailAttempts}` });
+    const r = await sender({ to: adminTo, subject: `Copy: ${mail.subject}`, html, attachments, idempotencyKey: emailKey(inv.id, "admin") });
     if (r.status === "failed") return failEmail(run, inv, now, s, "admin_copy_failed", "the copy to Hasi's admin address failed");
     await pool.query("UPDATE direct_invoice_runs SET admin_copied_at = $2 WHERE id = $1", [run.id, now]);
   }
@@ -429,7 +502,11 @@ async function summarize(org: Org, period: string): Promise<void> {
 // ─── The tick (5-minute background loop) ─────────────────────────────────────
 
 async function runOrg(org: Org, w: InvoiceRunWindow, now: Date, s: InvoiceRunSettings, c: Counters): Promise<void> {
-  const providers = new Set((await candidates(org.id, w.cutoff)).map((x) => x.providerId));
+  // Catch-up days: the period's providers are chosen only when the 24th's run did not happen (no run rows
+  // yet); a run that did happen only carries on with its open rows (retries), adding no provider.
+  const ranAlready = w.catchUp && (await pool.query(
+    "SELECT 1 FROM direct_invoice_runs WHERE client_org_id = $1 AND period = $2 LIMIT 1", [org.id, w.period])).rowCount;
+  const providers = ranAlready ? new Set<string>() : new Set((await candidates(org.id, w.cutoff)).map((x) => x.providerId));
   for (const providerId of providers) {
     await pool.query(
       `INSERT INTO direct_invoice_runs (id, client_org_id, provider_id, period, created_at, updated_at) VALUES ($1, $2, $3, $4, $5, $5)
@@ -475,7 +552,8 @@ async function runOrg(org: Org, w: InvoiceRunWindow, now: Date, s: InvoiceRunSet
 
 /**
  * On the 24th (Aruba time): issues and emails the month's invoices of every hands-off organization (or
- * only `orgId`). Any other day it does nothing. Safe to run from several instances at once.
+ * only `orgId`); on the 25th–26th it catches up a period that did not run. Any other day it does nothing.
+ * Safe to run from several instances at once.
  */
 export async function handsOffInvoiceTick(now = new Date(), opts: { orgId?: string } = {}): Promise<Counters> {
   const c: Counters = { issued: 0, emailed: 0, skipped: 0 };

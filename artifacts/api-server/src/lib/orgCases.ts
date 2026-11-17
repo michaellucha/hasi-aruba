@@ -12,7 +12,7 @@ import {
   type DirectCase, type OrgStaffMember,
 } from "@workspace/db";
 import { masked } from "./customerPrivacy";
-import { needsOrgPriceConfirmation, orgPriceConfirmation, orgPriceToConfirm } from "./directPriceConfirm";
+import { orgPriceConfirmation, orgPriceShown, orgPriceToConfirm } from "./directPriceConfirm";
 import { ObjectStorageService } from "./objectStorage";
 import { logger } from "./logger";
 import { isUniqueViolation } from "./orgApi";
@@ -183,7 +183,9 @@ export async function shortLink(url: string): Promise<string | null> {
 }
 
 export async function priceToConfirmView(a: Assignment) {
-  if (!needsOrgPriceConfirmation(a) || !PRICE_VISIBLE.has(a.status)) return null;
+  // Hands-off organizations: an agreed-price job with materials (or another total) is confirmed too
+  // (lib/directPriceConfirm handsOffPriceToConfirm / orgPriceShown).
+  if (!PRICE_VISIBLE.has(a.status) || !(await orgPriceShown(a))) return null;
   const amounts = await orgPriceToConfirm(a);
   if (!amounts) return null;
   const confirmation = await orgPriceConfirmation(a);

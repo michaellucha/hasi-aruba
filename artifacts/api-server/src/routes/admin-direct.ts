@@ -1677,7 +1677,7 @@ router.post("/assignments/:id/price-change-request/:requestId/clarify", async (r
 // The approval itself lives in lib/directCompletionReview.ts (unchanged), so the hands-off approval of
 // Lucha jobs (lib/orgHandsOffApproval.ts) runs exactly this path.
 router.post("/assignments/:id/approve", async (req, res) => {
-  const { adjustedLabourAmount, adjustmentReason } = req.body as { adjustedLabourAmount?: number; adjustmentReason?: string };
+  const { adjustedLabourAmount, adjustmentReason } = (req.body ?? {}) as { adjustedLabourAmount?: number; adjustmentReason?: string };
   const r = await approveDirectCompletion(req.params.id, { actor: actorEmail(req), actorRole: "admin", adjustedLabourAmount, adjustmentReason });
   res.status(r.status).json(r.body);
 });
@@ -1925,7 +1925,7 @@ router.post("/assignments/:id/unapprove", async (req, res) => {
 // The path itself lives in lib/directCompletionReview.ts (unchanged); Lucha's property manager uses it
 // for a hands-off organization's "ask for evidence" / "not fixed" before approval.
 router.post("/assignments/:id/request-changes", async (req, res) => {
-  const { notes } = req.body as { notes?: string };
+  const { notes } = (req.body ?? {}) as { notes?: string };
   const r = await requestDirectCompletionChanges(req.params.id, notes, { actor: actorEmail(req), actorRole: "admin" });
   res.status(r.status).json(r.body);
 });

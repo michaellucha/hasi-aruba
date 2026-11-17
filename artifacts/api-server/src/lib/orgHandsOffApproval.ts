@@ -4,8 +4,8 @@
  * Only for organizations with `direct_client_organizations.hands_off` on. As soon as the provider reports
  * the work (provider_marked_complete), Lucha's property manager is asked to verify it (staff action +
  * `verification.requested` with stage work_reported, lib/orgStaffActions `requestVerification`). When the
- * manager says "fixed", the price is settled (an agreed price, or Lucha's price confirmation for the
- * current total, lib/directPriceConfirm) and no charge is questioned (no charge flag) and no extra work is
+ * manager says "fixed", the price is settled (an agreed price with nothing added, or else Lucha's price
+ * confirmation for the current total, lib/directPriceConfirm) and no charge is questioned (no charge flag) and no extra work is
  * waiting for a decision, Hasi approves the work by running the admin approve path unchanged
  * (lib/directCompletionReview `approveDirectCompletion`: eligible invoice job, fee entry, notifications and
  * emails exactly as an admin approval), with the actor "system: Lucha verification by <name>".
@@ -19,7 +19,7 @@
  */
 import { and, desc, eq, gte } from "drizzle-orm";
 import { db, directAssignmentAuditTable, directAssignmentsTable, directLabourPriceRequestsTable } from "@workspace/db";
-import { needsOrgPriceConfirmation, orgPriceConfirmation } from "./directPriceConfirm";
+import { orgPriceConfirmation, orgPriceConfirmationRequired } from "./directPriceConfirm";
 import { approveDirectCompletion } from "./directCompletionReview";
 import { verifiedForCurrentReport } from "./orgCases";
 import { handsOffOn } from "./orgHandsOff";
@@ -37,7 +37,9 @@ export type HandsOffWait = "verification" | "price_confirmation" | "charge_flag"
 export async function handsOffWaitingFor(a: Assignment): Promise<HandsOffWait[]> {
   const out: HandsOffWait[] = [];
   if (!verifiedForCurrentReport(a)) out.push("verification");
-  if (needsOrgPriceConfirmation(a) && !(await orgPriceConfirmation(a))) out.push("price_confirmation");
+  // No agreed price, or an agreed price plus materials / another total (Hasi Check M1): Lucha confirms the
+  // exact total first, so the approval never invoices an amount no Lucha person saw.
+  if ((await orgPriceConfirmationRequired(a)) && !(await orgPriceConfirmation(a))) out.push("price_confirmation");
   if (a.chargeFlaggedAt) out.push("charge_flag");
   const [pending] = await db.select({ id: directLabourPriceRequestsTable.id }).from(directLabourPriceRequestsTable)
     .where(and(eq(directLabourPriceRequestsTable.assignmentId, a.id), eq(directLabourPriceRequestsTable.status, "pending"))).limit(1);
@@ -82,7 +84,7 @@ export async function maybeHandsOffApprove(assignmentId: string): Promise<HandsO
     if (waitingFor.length) return { approved: false, waitingFor };
 
     const name = await verifierName(a);
-    const r = await approveDirectCompletion(a.id, { actor: `system: Lucha verification by ${name}`, actorRole: "system" });
+    const r = await approveDirectCompletion(a.id, { actor: `system: Lucha verification by ${name}`, actorRole: "system", handsOffPriceCheck: true });
     if (r.status === 200) {
       logger.info({ assignmentId: a.id, caseId: a.caseId }, "hands-off: work approved after Lucha's verification");
       notifyAdmin({

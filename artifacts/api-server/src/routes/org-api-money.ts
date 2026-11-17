@@ -29,7 +29,7 @@ import {
   AREAS, TRADES, apiActorOf, apiActorTag, appendCaseEvent, caseView, checkStaffActor, orgCaseVisit,
   priceToConfirmView,
 } from "../lib/orgCases";
-import { needsOrgPriceConfirmation, orgPriceConfirmation, orgPriceToConfirm, recordOrgPriceConfirmation } from "../lib/directPriceConfirm";
+import { orgPriceConfirmation, orgPriceConfirmationRequired, orgPriceToConfirm, recordOrgPriceConfirmation } from "../lib/directPriceConfirm";
 import { calculateDirectInvoiceJobFinancials, DIRECT_INVOICE_ORG_VISIBLE_STATUSES } from "../lib/directInvoiceReconciliation";
 import { masked } from "../lib/customerPrivacy";
 import { ObjectStorageService } from "../lib/objectStorage";
@@ -81,7 +81,9 @@ router.post("/visits/:visitId/price-confirmation", async (req, res) => {
     return orgApiError(res, 403, "forbidden", "This person may not confirm prices for this home.");
   }
   const { a } = v;
-  if (!needsOrgPriceConfirmation(a)) return orgApiError(res, 409, "conflict", "This job has an agreed price; there is nothing to confirm.");
+  // Hands-off organizations also confirm an agreed-price job's total when materials were added (or the
+  // total is not the agreed price): lib/directPriceConfirm handsOffPriceToConfirm.
+  if (!(await orgPriceConfirmationRequired(a))) return orgApiError(res, 409, "conflict", "This job has an agreed price; there is nothing to confirm.");
   if (a.status !== "provider_marked_complete") return orgApiError(res, 409, "stale_state", "There is no price waiting for confirmation.");
   const amounts = await orgPriceToConfirm(a);
   if (!amounts) return orgApiError(res, 409, "stale_state", "The provider has not given a price yet.");

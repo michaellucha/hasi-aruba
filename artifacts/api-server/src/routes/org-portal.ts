@@ -75,7 +75,7 @@ import { organizationHasPropertyAccess, organizationPropertyIds } from "../lib/d
 import { directChatBody, keepHiddenOriginal } from "../lib/chatRelay";
 import { masked } from "../lib/customerPrivacy";
 import { DIRECT_INVOICE_ORG_VISIBLE_STATUSES } from "../lib/directInvoiceReconciliation";
-import { needsOrgPriceConfirmation, orgPriceConfirmation, orgPriceToConfirm, recordOrgPriceConfirmation } from "../lib/directPriceConfirm";
+import { orgPriceConfirmation, orgPriceConfirmationRequired, orgPriceShown, orgPriceToConfirm, recordOrgPriceConfirmation } from "../lib/directPriceConfirm";
 
 const router = Router();
 
@@ -1032,7 +1032,8 @@ router.get("/receipts/:id/download-url", requireOrgAuth(), async (req, res) => {
 const PRICE_VISIBLE_STATUSES = new Set(["provider_marked_complete", "changes_requested", "admin_approved", "ready_for_invoice", "invoiced"]);
 
 async function orgPriceView(a: typeof directAssignmentsTable.$inferSelect) {
-  if (!needsOrgPriceConfirmation(a) || !PRICE_VISIBLE_STATUSES.has(a.status)) return null;
+  // Hands-off organizations: also an agreed-price job with materials (lib/directPriceConfirm orgPriceShown).
+  if (!PRICE_VISIBLE_STATUSES.has(a.status) || !(await orgPriceShown(a))) return null;
   const amounts = await orgPriceToConfirm(a);
   if (!amounts) return null;
   const confirmation = await orgPriceConfirmation(a);
@@ -1056,7 +1057,7 @@ router.post("/assignments/:id/confirm-price", requireOrgAuth("manager"), async (
     .where(and(eq(directAssignmentsTable.id, String(req.params.id)), eq(directAssignmentsTable.clientOrgId, auth.orgId!)))
     .limit(1);
   if (!a) { res.status(404).json({ error: "Assignment not found" }); return; }
-  if (!needsOrgPriceConfirmation(a)) { res.status(409).json({ error: "This job has an agreed price; there is nothing to confirm." }); return; }
+  if (!(await orgPriceConfirmationRequired(a))) { res.status(409).json({ error: "This job has an agreed price; there is nothing to confirm." }); return; }
   if (a.status !== "provider_marked_complete") { res.status(409).json({ error: "There is no price waiting for confirmation." }); return; }
   const amounts = await orgPriceToConfirm(a);
   if (!amounts) { res.status(409).json({ error: "The provider has not given a price yet." }); return; }

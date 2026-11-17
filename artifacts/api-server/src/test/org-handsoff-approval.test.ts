@@ -13,13 +13,15 @@ import { db, pool } from "@workspace/db";
 import {
   directAssignmentAuditTable, directAssignmentsTable, directCaseEventsTable, directCaseStaffActionsTable, directCasesTable,
   directClientOrganizationsTable, directClientOrgPropertiesTable, directClientOrgProvidersTable, directEligibleJobsTable,
-  directInvoiceJobsTable, directInvoicesTable, luchaPropertiesTable, providerFeeEntriesTable, providerProfilesTable,
+  directInvoiceJobsTable, directInvoicesTable, directJobReceiptsTable, luchaPropertiesTable, providerFeeEntriesTable, providerProfilesTable,
 } from "@workspace/db/schema";
 import app from "../app.js";
 import { issueOrgKey, signOrgRequest } from "../lib/orgApi.js";
 import { syncCase } from "../lib/orgCaseSync.js";
 import { staffActionTick } from "../lib/orgStaffActions.js";
 import { signToken } from "../lib/auth.js";
+import { approveDirectCompletion } from "../lib/directCompletionReview.js";
+import { orgPriceChanged } from "../lib/directPriceConfirm.js";
 
 const tag = Math.random().toString(36).slice(2, 10);
 const ORG = `hoa-org-${tag}`, OTHER = `hoa-other-${tag}`, HOME = `hoa-home-${tag}`, EXT = `7d6c5b4a-${tag}`;
@@ -70,6 +72,10 @@ const eligible = async (id: string) => db.select().from(directEligibleJobsTable)
 const feeEntries = async (id: string) => db.select().from(providerFeeEntriesTable).where(eq(providerFeeEntriesTable.directAssignmentId, id));
 const adminNote = async (like: string) => (await pool.query("SELECT title, body FROM notifications WHERE recipient_type = 'admin' AND event_key LIKE $1", [like])).rows as { title: string; body: string }[];
 const BREAKDOWN = JSON.stringify([{ label: "Pipe", amount: 15 }]);
+/** A report with no materials: an agreed-price job's total is the agreed price (no price confirmation). */
+const NONE = { completionBreakdownJson: "[]" };
+const priceActions = async (caseId: string) => db.select().from(directCaseStaffActionsTable)
+  .where(and(eq(directCaseStaffActionsTable.caseId, caseId), eq(directCaseStaffActionsTable.kind, "price_confirmation"))).orderBy(directCaseStaffActionsTable.createdAt);
 /** The provider reports the work (as provider-direct's complete does), then the 15 s sync runs. */
 async function report(c: { id: string }, id: string, extra: Partial<typeof directAssignmentsTable.$inferInsert> = {}) {
   await setVisit(id, {
@@ -143,6 +149,14 @@ describe("hands-off approval (verification at the report, approval without a Has
     expect([r.status, r.body.error, r.body.message]).toEqual([409, "stale_state", "Hasi has not approved this visit's work yet."]);
     expect(await visit(a.id)).toMatchObject({ status: "provider_marked_complete", orgVerification: null });
     expect(await eligible(a.id)).toEqual([]);
+    // Agreed price + materials, hands-off off: nothing for Lucha to confirm (today's behaviour); the admin approves.
+    expect(await events(c.id, "price.confirmation_needed")).toEqual([]);
+    expect(await priceActions(c.id)).toEqual([]);
+    const view = await call("get", `/api/v1/org/cases/${c.id}`);
+    expect([view.body.priceToConfirm, view.body.financialStatus]).toEqual([null, "none"]);
+    const pc = await call("post", `/api/v1/org/visits/${a.id}/price-confirmation`, { total: 115, actor: pam });
+    expect([pc.status, pc.body.error]).toEqual([409, "conflict"]);
+    expect([(await admin(`/api/admin/direct/assignments/${a.id}/approve`)).body]).toEqual([{ ok: true, approvedAmount: 115 }]);
     // The price confirmation bell still asks for the admin's review; approval stays with the admin.
     const noAgreed = await newCase();
     await report(noAgreed.c, noAgreed.a.id, { completionBreakdownJson: "[]" });
@@ -153,8 +167,14 @@ describe("hands-off approval (verification at the report, approval without a Has
 
   it("report → verification requested at once (staff action + verification.requested); silence never approves", async () => {
     const { c, a } = await newCase({ agreedPrice: { amount: 100, currency: "AWG" } });
-    await report(c, a.id);
+    await report(c, a.id, NONE);
     expect((await fresh(c.id)).syncState).toMatchObject({ stage: "work_reported" });
+    // Agreed price, no materials, the same total: no price confirmation needed.
+    expect(await events(c.id, "price.confirmation_needed")).toEqual([]);
+    expect(await priceActions(c.id)).toEqual([]);
+    expect((await call("get", `/api/v1/org/cases/${c.id}`)).body.priceToConfirm).toBeNull();
+    const nothing = await call("post", `/api/v1/org/visits/${a.id}/price-confirmation`, { total: 100, actor: pam });
+    expect([nothing.status, nothing.body.error]).toEqual([409, "conflict"]);
     const req = await events(c.id, "verification.requested");
     expect(req).toHaveLength(1);
     const [sa] = await actions(c.id);
@@ -180,16 +200,38 @@ describe("hands-off approval (verification at the report, approval without a Has
     expect((await visit(a.id)).status).toBe("admin_approved");
   });
 
-  it("fixed + agreed price → approved through the real approve path; same eligible job and fee entry as an admin-approved twin", async () => {
+  it("fixed + agreed price + materials → waits for Lucha's confirmation of the exact total, then approved through the real approve path; same money as an admin-approved twin", async () => {
     const { c, a } = await newCase({ agreedPrice: { amount: 100, currency: "AWG" } });
-    await report(c, a.id);
+    await report(c, a.id); // agreed 100 + the provider's materials 15
+    // Lucha is asked to confirm 115 (Hasi Check M1): case view, event, staff action.
+    const needed = await events(c.id, "price.confirmation_needed");
+    expect(needed.map((e) => e.data)).toEqual([{ visitId: a.id, total: 115, reason: "new" }]);
+    expect((await priceActions(c.id)).map((x) => [x.status, (x.data as { total: number }).total])).toEqual([["open", 115]]);
+    const shown = await call("get", `/api/v1/org/cases/${c.id}`);
+    expect(shown.body.financialStatus).toBe("price_to_confirm");
+    expect(shown.body.priceToConfirm).toMatchObject({ work: 100, materials: 15, total: 115, currency: "AWG", confirmedAt: null });
     expect((await verify(a.id, { result: "confirm", actor: vera })).status).toBe(403);
     expect((await verify(a.id, { result: "confirm", actor: pam }, "other")).status).toBe(404);
 
-    const r = await verify(a.id, { result: "confirm", actor: pam });
+    const fixed = await verify(a.id, { result: "confirm", actor: pam });
+    expect(fixed.status).toBe(200);
+    expect(fixed.body.approval).toEqual({ approved: false, waitingFor: ["price_confirmation"] });
+    await syncCase(await fresh(c.id));
+    expect(await visit(a.id)).toMatchObject({ status: "provider_marked_complete", orgVerification: "confirmed", adminApprovedAt: null });
+    expect(await eligible(a.id)).toEqual([]);
+    // Even called directly, the hands-off approval refuses on the locked row without the confirmation.
+    expect((await approveDirectCompletion(a.id, { actor: "system: test", actorRole: "system", handsOffPriceCheck: true })).body.code).toBe("org_price_unconfirmed");
+
+    // A wrong total is refused (the manager saw another amount).
+    const wrong = await call("post", `/api/v1/org/visits/${a.id}/price-confirmation`, { total: 100, actor: olga });
+    expect([wrong.status, wrong.body.error, wrong.body.details]).toEqual([409, "stale_state", { total: 115 }]);
+    expect((await visit(a.id)).status).toBe("provider_marked_complete");
+
+    const r = await call("post", `/api/v1/org/visits/${a.id}/price-confirmation`, { total: 115, actor: olga });
     expect(r.status).toBe(200);
-    expect(r.body).toMatchObject({ visitId: a.id, result: "confirm", approval: { approved: true, waitingFor: [] } });
-    expect(r.body.case).toMatchObject({ stage: "closed", financialStatus: "approved" });
+    expect(r.body).toMatchObject({ total: 115, confirmedBy: "Olga" });
+    expect((await priceActions(c.id))[0]).toMatchObject({ status: "resolved", outcome: "confirmed" });
+    expect((await call("get", `/api/v1/org/cases/${c.id}`)).body).toMatchObject({ stage: "closed", financialStatus: "approved" });
     const v = await visit(a.id);
     expect(v).toMatchObject({ status: "admin_approved", adminApprovedAmount: 115, adminApprovedBy: "system: Lucha verification by Pam", orgVerification: "confirmed" });
     const audit = (await db.select().from(directAssignmentAuditTable).where(eq(directAssignmentAuditTable.assignmentId, a.id)))
@@ -262,9 +304,27 @@ describe("hands-off approval (verification at the report, approval without a Has
     expect(await visit(second.a.id)).toMatchObject({ status: "admin_approved", adminApprovedAmount: 90, adminApprovedBy: "system: Lucha verification by Olga" });
   });
 
-  it("a charge flag blocks the approval until Lucha clears it", async () => {
+  it("the confirmation is for the exact total: a receipt added afterwards needs a new one before Hasi approves", async () => {
     const { c, a } = await newCase({ agreedPrice: { amount: 100, currency: "AWG" } });
     await report(c, a.id);
+    expect((await call("post", `/api/v1/org/visits/${a.id}/price-confirmation`, { total: 115, actor: pam })).status).toBe(200);
+    expect((await visit(a.id)).status).toBe("provider_marked_complete"); // not verified yet
+    await db.insert(directJobReceiptsTable).values({ id: `hoa-rc-${tag}`, assignmentId: a.id, supplier: "Ace", amountLocal: 10, currency: "AWG", storageKey: "/objects/hoa-rc", mimeType: "application/pdf" });
+    await orgPriceChanged(a.id); // what the receipt routes call
+    await syncCase(await fresh(c.id));
+    expect((await events(c.id, "price.confirmation_needed")).map((e) => e.data)).toEqual([
+      { visitId: a.id, total: 115, reason: "new" }, { visitId: a.id, total: 125, reason: "changed" }]);
+    const fixed = await verify(a.id, { result: "confirm", actor: pam });
+    expect(fixed.body.approval).toEqual({ approved: false, waitingFor: ["price_confirmation"] });
+    expect((await call("post", `/api/v1/org/visits/${a.id}/price-confirmation`, { total: 115, actor: pam })).status).toBe(409);
+    expect((await call("post", `/api/v1/org/visits/${a.id}/price-confirmation`, { total: 125, actor: pam })).status).toBe(200);
+    // Approved with the same amount an admin approval gives (labour + breakdown; the receipt is added on the invoice).
+    expect(await visit(a.id)).toMatchObject({ status: "admin_approved", adminApprovedAmount: 115 });
+  });
+
+  it("a charge flag blocks the approval until Lucha clears it", async () => {
+    const { c, a } = await newCase({ agreedPrice: { amount: 100, currency: "AWG" } });
+    await report(c, a.id, NONE);
     expect((await call("post", `/api/v1/org/visits/${a.id}/charge-flag`, { reason: "Two hours for a sink?", actor: vera })).status).toBe(200);
     expect((await adminNote(`org-api:charge-flag:${a.id}:%`))[0].body).toContain("nothing to do");
     const r = await verify(a.id, { result: "confirm", actor: pam });
@@ -274,8 +334,8 @@ describe("hands-off approval (verification at the report, approval without a Has
     expect(await eligible(a.id)).toEqual([]);
 
     expect((await call("delete", `/api/v1/org/visits/${a.id}/charge-flag?actorLuchaUserId=u-olga`)).status).toBe(204);
-    expect(await visit(a.id)).toMatchObject({ status: "admin_approved", adminApprovedAmount: 115, chargeFlaggedAt: null });
-    expect((await eligible(a.id))[0].approvedAmount).toBe(115);
+    expect(await visit(a.id)).toMatchObject({ status: "admin_approved", adminApprovedAmount: 100, chargeFlaggedAt: null });
+    expect((await eligible(a.id))[0].approvedAmount).toBe(100);
     expect((await events(c.id)).map((e) => [e.type, e.data])).toContainEqual(["visit.financial_status_changed", { visitId: a.id, from: "held", to: "approved" }]);
   });
 
@@ -319,7 +379,7 @@ describe("hands-off approval (verification at the report, approval without a Has
 
     // A third report; "fixed" now approves it (the earlier answers never count for a newer report).
     await new Promise((r) => setTimeout(r, 5));
-    await report(c, a.id);
+    await report(c, a.id, NONE);
     expect((await verify(a.id, { result: "confirm", actor: pam })).body.approval).toEqual({ approved: true, waitingFor: [] });
     expect((await visit(a.id)).status).toBe("admin_approved");
   });
@@ -331,6 +391,12 @@ describe("hands-off approval (verification at the report, approval without a Has
     expect(byAdmin.status).toBe(200);
     await syncCase(await fresh(c.id));
     expect((await fresh(c.id)).syncState).toMatchObject({ stage: "verifying" });
+    // The admin approved it by hand (agreed price + materials) without Lucha's price confirmation: the admin
+    // path is unchanged; the price is no longer shown as to confirm, and its staff action ends.
+    const after = await call("get", `/api/v1/org/cases/${c.id}`);
+    expect([after.body.priceToConfirm, after.body.financialStatus]).toEqual([null, "approved"]);
+    await staffActionTick(new Date(), { orgId: ORG });
+    expect((await priceActions(c.id)).map((x) => [x.status, x.outcome])).toEqual([["resolved", "not_needed"]]);
     // The verification asked at the report stays the one open action (no second one).
     expect((await actions(c.id)).map((x) => x.status)).toEqual(["open"]);
     expect(await events(c.id, "verification.requested")).toHaveLength(1);
@@ -342,6 +408,14 @@ describe("hands-off approval (verification at the report, approval without a Has
     expect(await visit(a.id)).toMatchObject({ status: "admin_approved", orgVerification: "not_fixed", adminApprovedAmount: 115 });
     expect((await eligible(a.id))[0].approvedAmount).toBe(115);
     expect((await actions(c.id))[0]).toMatchObject({ status: "resolved", outcome: "not_fixed" });
+  });
+
+  it("admin approve / request changes without a request body answer as before (404), not 500", async () => {
+    const auth = `Bearer ${signToken({ sub: `hoa-admin-${tag}`, role: "admin", email: ADMIN_EMAIL }, 300)}`;
+    for (const step of ["approve", "request-changes"]) {
+      const r = await request(app).post(`/api/admin/direct/assignments/nope-${tag}/${step}`).set("Authorization", auth);
+      expect([step, r.status]).toEqual([step, 404]);
+    }
   });
 
   describe("invoice-line disputes settled by Lucha", () => {

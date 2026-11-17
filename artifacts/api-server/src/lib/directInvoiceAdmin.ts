@@ -157,7 +157,14 @@ export interface CreateDirectInvoiceDraftInput {
    * passes it.
    */
   onlyEligibleJobIds?: string[];
+  /**
+   * Hands-off run only (never passed by the admin route): checked inside the transaction that writes the
+   * draft, with the jobs' assignment ids. A reason (string) refuses the draft: 409 { code: "recheck" }.
+   */
+  recheck?: (tx: DraftTx, assignmentIds: string[]) => Promise<string | null>;
 }
+
+export type DraftTx = Parameters<Parameters<typeof db.transaction>[0]>[0];
 
 /**
  * POST /api/admin/direct/invoices, moved unchanged: an admin creates a draft invoice on behalf of a
@@ -201,6 +208,12 @@ export async function createDirectInvoiceDraft(input: CreateDirectInvoiceDraftIn
   const openInvoices = openInvoiceRows.filter(invoice =>
     UNISSUED_STATUSES.includes(invoice.status)
     || (replaceInvoiceId && invoice.id === String(replaceInvoiceId)));
+
+  // Hands-off run: never absorb (delete) a draft it did not make — an admin's draft is left alone and the
+  // run skips the provider (lib/orgHandsOffInvoicing removes its own stopped drafts before calling).
+  if (input.onlyEligibleJobIds && openInvoices.length > 0) {
+    return respond(409, { code: "open_draft", error: "An unissued invoice of this provider for this organization is open." });
+  }
 
   if (openInvoices.length > 0) {
     const draftIds = openInvoices.filter(i => i.status === "draft").map(i => i.id);
@@ -391,10 +404,15 @@ export async function createDirectInvoiceDraft(input: CreateDirectInvoiceDraftIn
   const eligibleIds = jobs.map(r => r.eligibleJob.id);
   const resolvedBillingPeriod = billingPeriod ?? (fromDate ? (fromDate as string).slice(0, 7) : null);
 
+  class RecheckRefused extends Error {}
   let invoice: typeof directInvoicesTable.$inferSelect;
   try {
     const invoiceId = generateId();
     const result = await db.transaction(async (tx) => {
+      if (input.recheck) {
+        const why = await input.recheck(tx, jobs.map(r => r.eligibleJob.assignmentId));
+        if (why) throw new RecheckRefused(why);
+      }
       const [inv] = await tx.insert(directInvoicesTable).values({
         id: invoiceId,
         providerId,
@@ -424,6 +442,7 @@ export async function createDirectInvoiceDraft(input: CreateDirectInvoiceDraftIn
     });
     invoice = result;
   } catch (err: any) {
+    if (err instanceof RecheckRefused) return respond(409, { code: "recheck", error: err.message });
     const pgCode = err?.code ?? err?.cause?.code ?? err?.cause?.cause?.code;
     const pgConstraint = err?.constraint ?? err?.cause?.constraint ?? (err?.message ?? "");
     if (pgCode === "23505" && String(pgConstraint).includes("eligible_job_id")) {

@@ -31,7 +31,7 @@ import {
   orgStaffMembersTable, type DirectCase, type DirectCaseStaffAction, type OrgStaffMember,
 } from "@workspace/db";
 import { appendCaseEvent, verifiedForCurrentReport, type StaffPermission } from "./orgCases";
-import { orgPriceConfirmation } from "./directPriceConfirm";
+import { orgPriceConfirmation, orgPriceConfirmationRequired } from "./directPriceConfirm";
 import { masked } from "./customerPrivacy";
 import { notifyAdmin } from "./notify";
 import { logger } from "./logger";
@@ -342,6 +342,8 @@ export async function staffActionSettled(a: DirectCaseStaffAction, c: DirectCase
   switch (a.kind as StaffActionKind) {
     case "price_confirmation": {
       if (!v || v.status !== "provider_marked_complete") return hasi("not_needed");
+      // A hands-off agreed-price job whose materials went away (a new report): nothing to confirm any more.
+      if (!(await orgPriceConfirmationRequired(v))) return hasi("not_needed");
       const conf = await orgPriceConfirmation(v);
       return conf ? { outcome: "confirmed", by: conf.by.replace(/^lucha:\S+\s*/, "") || "Lucha" } : null;
     }

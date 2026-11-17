@@ -18,7 +18,7 @@ import { calculateDirectBreakdown } from "./pricing";
 import { calculateRuleFee } from "./providerFeeSettlement";
 import { generateId } from "./tokens";
 import { notify, notifyOrgAssignmentParticipants } from "./notify";
-import { needsOrgPriceConfirmation, orgPriceConfirmation } from "./directPriceConfirm";
+import { handsOffPriceToConfirm, needsOrgPriceConfirmation, orgPriceConfirmation } from "./directPriceConfirm";
 import { publishJobEvent } from "./chatService";
 import { revokeJobAccessGrants } from "./propertyAccess";
 import { sendEmail, directChangesRequestedEmail, directCompletionApprovedEmail } from "./email";
@@ -33,6 +33,12 @@ export interface ApproveInput {
   /** Optional admin labour override (labour only; materials are always added on top). */
   adjustedLabourAmount?: unknown;
   adjustmentReason?: string;
+  /**
+   * Hands-off approval only (lib/orgHandsOffApproval; the admin route never sets it): an agreed-price job
+   * whose total is more than the agreed price (materials) also needs the organization's confirmation of that
+   * exact total, checked here on the locked row (lib/directPriceConfirm handsOffPriceToConfirm).
+   */
+  handsOffPriceCheck?: boolean;
 }
 
 /** POST /api/admin/direct/assignments/:id/approve, as a function. 200 { ok, approvedAmount } or the admin route's error. */
@@ -150,6 +156,8 @@ export async function approveDirectCompletion(assignmentId: string, input: Appro
       if (needsOrgPriceConfirmation(current)) {
         if (parsedAdjustedLabour !== null) throw new OrgPriceOverrideError();
         if (!(await orgPriceConfirmation(current, tx))) throw new OrgPriceUnconfirmedError();
+      } else if (input.handsOffPriceCheck && (await handsOffPriceToConfirm(current)) && !(await orgPriceConfirmation(current, tx))) {
+        throw new OrgPriceUnconfirmedError();
       }
 
       // ── Step 1d: The organization questioned this charge (Lucha charge flag) ────
