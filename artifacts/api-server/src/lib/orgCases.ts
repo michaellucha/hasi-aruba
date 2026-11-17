@@ -7,7 +7,7 @@
 import { randomBytes } from "crypto";
 import { and, asc, eq, gt, inArray, isNull, sql } from "drizzle-orm";
 import {
-  db, directAssignmentsTable, directCaseEventsTable, directCasesTable, directClientOrgPropertiesTable,
+  db, directAssignmentAuditTable, directAssignmentMediaTable, directAssignmentsTable, directCaseEventsTable, directCasesTable, directClientOrgPropertiesTable,
   directJobReceiptsTable, hostfullyPropertyLinksTable, luchaPropertiesTable, orgInvoiceLineDisputesTable, orgStaffMembersTable, providerProfilesTable,
   type DirectCase, type OrgStaffMember,
 } from "@workspace/db";
@@ -16,6 +16,7 @@ import { needsOrgPriceConfirmation, orgPriceConfirmation, orgPriceToConfirm } fr
 import { ObjectStorageService } from "./objectStorage";
 import { logger } from "./logger";
 import { isUniqueViolation } from "./orgApi";
+import { generateId } from "./tokens";
 
 type Assignment = typeof directAssignmentsTable.$inferSelect;
 
@@ -241,6 +242,71 @@ export async function caseView(c: DirectCase, visitsIn?: Assignment[]) {
     sequence: c.lastSequence,
     updatedAt: c.updatedAt.toISOString(),
   };
+}
+
+// ─── API actors and visits ───────────────────────────────────────────────────
+
+export type ApiActor = { luchaUserId: string; displayName: string };
+const nonEmpty = (v: unknown, max: number): v is string => typeof v === "string" && v.trim().length > 0 && v.length <= max;
+
+/** The contract's StaffActor from a request body; null when missing or not valid. */
+export function apiActorOf(v: unknown): ApiActor | null {
+  const a = (v ?? {}) as { luchaUserId?: unknown; displayName?: unknown };
+  if (!nonEmpty(a.luchaUserId, 100) || !nonEmpty(a.displayName, 80)) return null;
+  return { luchaUserId: a.luchaUserId.trim(), displayName: a.displayName.trim() };
+}
+
+/** How Hasi records an API actor (priceToConfirmView strips the "lucha:<id> " prefix). */
+export const apiActorTag = (a: ApiActor) => `lucha:${a.luchaUserId} ${a.displayName}`;
+
+/** A visit (a case's assignment) of this organization, with its case; null → 404. */
+export async function orgCaseVisit(orgId: string, visitId: string): Promise<{ a: Assignment; c: DirectCase } | null> {
+  const [a] = await db.select().from(directAssignmentsTable)
+    .where(and(eq(directAssignmentsTable.id, visitId), eq(directAssignmentsTable.clientOrgId, orgId))).limit(1);
+  if (!a?.caseId) return null;
+  const [c] = await db.select().from(directCasesTable)
+    .where(and(eq(directCasesTable.id, a.caseId), eq(directCasesTable.orgId, orgId))).limit(1);
+  return c ? { a, c } : null;
+}
+
+type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
+
+/**
+ * A new draft visit under a case, copied from an earlier visit (job type, area, home, photos):
+ * a corrective visit after "not fixed" or a reopen, or a normal visit when a cancelled case is
+ * reopened. Runs inside the caller's transaction; returns the new id and HD number. A Hasi admin
+ * sends the draft as with any new case.
+ */
+export async function insertCaseVisit(tx: Tx, p: {
+  caseId: string; orgId: string; from: Assignment; kind: "normal" | "corrective"; followsAssignmentId: string | null;
+  title: string; description: string; labourPrice: number | null; assignedProviderId: string | null;
+  createdBy: string; auditActor: string; auditDescription: (number: string) => string;
+}): Promise<{ id: string; number: string }> {
+  const id = generateId();
+  const [seq] = await tx.execute(sql`
+    INSERT INTO direct_assignment_sequence (id, last_number) VALUES ('singleton', 1)
+    ON CONFLICT (id) DO UPDATE SET last_number = direct_assignment_sequence.last_number + 1
+    RETURNING last_number`).then((r) => r.rows as { last_number: number }[]);
+  const number = `HD-${String(seq.last_number).padStart(4, "0")}`;
+  const a = p.from;
+  await tx.insert(directAssignmentsTable).values({
+    id, assignmentNumber: number, clientOrgId: p.orgId, assignmentType: "direct", status: "draft",
+    propertyName: a.propertyName, title: p.title.slice(0, 200), description: p.description,
+    categoryId: a.categoryId, directCategoryId: a.directCategoryId, areaId: a.areaId, priority: a.priority,
+    labourPrice: p.labourPrice,
+    mapLink: a.mapLink, locationNote: a.locationNote, luchaPropertyId: a.luchaPropertyId, mediaJson: a.mediaJson,
+    assignedProviderId: p.assignedProviderId, createdBy: p.createdBy,
+    caseId: p.caseId, visitKind: p.kind, followsAssignmentId: p.followsAssignmentId,
+  });
+  const media = await tx.select().from(directAssignmentMediaTable).where(eq(directAssignmentMediaTable.assignmentId, a.id));
+  if (media.length > 0) {
+    await tx.insert(directAssignmentMediaTable).values(media.map((m) => ({ id: generateId(), assignmentId: id, url: m.url, mediaType: m.mediaType }))).onConflictDoNothing();
+  }
+  await tx.insert(directAssignmentAuditTable).values({
+    id: generateId(), assignmentId: id, actor: p.auditActor, actorRole: "org_api", action: "create_assignment",
+    description: p.auditDescription(number),
+  });
+  return { id, number };
 }
 
 export async function casesByIds(orgId: string, ids: string[]) {

@@ -15,12 +15,15 @@
 import { Router, type Request, type Response } from "express";
 import { and, asc, eq, inArray, isNull, sql } from "drizzle-orm";
 import {
-  db, directAssignmentAuditTable, directAssignmentMediaTable, directAssignmentsTable, directCasesTable,
+  db, directAssignmentAuditTable, directAssignmentsTable, directCasesTable,
   directClientOrgPropertiesTable, directClientOrgProvidersTable, directInvoiceJobsTable, directInvoicesTable,
   directJobReceiptsTable, orgInvoiceLineDisputesTable, providerAreasTable, providerProfilesTable, type DirectCase,
 } from "@workspace/db";
 import { isUniqueViolation, orgApiError, type OrgApiRequest } from "../lib/orgApi";
-import { AREAS, TRADES, appendCaseEvent, caseView, caseVisits, checkStaffActor, currentVisit, priceToConfirmView } from "../lib/orgCases";
+import {
+  AREAS, TRADES, apiActorOf, apiActorTag, appendCaseEvent, caseView, caseVisits, checkStaffActor, currentVisit, insertCaseVisit, orgCaseVisit,
+  priceToConfirmView,
+} from "../lib/orgCases";
 import { needsOrgPriceConfirmation, orgPriceConfirmation, orgPriceToConfirm, recordOrgPriceConfirmation } from "../lib/directPriceConfirm";
 import { calculateDirectInvoiceJobFinancials, DIRECT_INVOICE_ORG_VISIBLE_STATUSES } from "../lib/directInvoiceReconciliation";
 import { providerEnabledForOrg } from "../lib/directAccess";
@@ -30,34 +33,17 @@ import { notifyAdmin } from "../lib/notify";
 import { generateId } from "../lib/tokens";
 import { logger } from "../lib/logger";
 
-type Assignment = typeof directAssignmentsTable.$inferSelect;
-type Actor = { luchaUserId: string; displayName: string };
-
 const router = Router();
 
 const orgOf = (req: Request) => (req as OrgApiRequest).orgApi.orgId;
 const bad = (res: Response, message: string, details?: unknown) => orgApiError(res, 400, "invalid", message, details);
 const str = (v: unknown, max: number): v is string => typeof v === "string" && v.trim().length > 0 && v.length <= max;
 const money = (n: number) => Math.round(n * 100) / 100;
-/** How Hasi records an API actor (lib/orgCases priceToConfirmView strips the "lucha:<id> " prefix). */
-const actorTag = (a: Actor) => `lucha:${a.luchaUserId} ${a.displayName}`;
-
-function actorOf(v: unknown): Actor | null {
-  const a = (v ?? {}) as { luchaUserId?: unknown; displayName?: unknown };
-  if (!str(a.luchaUserId, 100) || !str(a.displayName, 80)) return null;
-  return { luchaUserId: a.luchaUserId.trim(), displayName: a.displayName.trim() };
-}
+const actorTag = apiActorTag;
+const actorOf = apiActorOf;
 
 /** The visit (a case's assignment) of this organization, with its case; null → 404. */
-async function orgVisit(req: Request): Promise<{ a: Assignment; c: DirectCase } | null> {
-  const orgId = orgOf(req);
-  const [a] = await db.select().from(directAssignmentsTable)
-    .where(and(eq(directAssignmentsTable.id, String(req.params.visitId)), eq(directAssignmentsTable.clientOrgId, orgId))).limit(1);
-  if (!a?.caseId) return null;
-  const [c] = await db.select().from(directCasesTable)
-    .where(and(eq(directCasesTable.id, a.caseId), eq(directCasesTable.orgId, orgId))).limit(1);
-  return c ? { a, c } : null;
-}
+const orgVisit = (req: Request) => orgCaseVisit(orgOf(req), String(req.params.visitId));
 
 const fresh = async (caseId: string) => (await db.select().from(directCasesTable).where(eq(directCasesTable.id, caseId)).limit(1))[0];
 const APPROVED = new Set(["admin_approved", "ready_for_invoice", "invoiced"]);
@@ -172,39 +158,25 @@ router.post("/visits/:visitId/verification", async (req, res) => {
 
   // not_fixed: the approved visit keeps its approval, invoice line and fee; a corrective visit follows.
   const sameProvider = a.assignedProviderId && (await providerEnabledForOrg(a.assignedProviderId, orgId)) ? a.assignedProviderId : null;
-  const correctiveId = generateId();
-  const created = await db.transaction(async (tx) => {
+  const made = await db.transaction(async (tx) => {
     const rows = await tx.update(directAssignmentsTable).set({ orgVerification: "not_fixed", orgVerifiedAt: new Date() })
       .where(and(eq(directAssignmentsTable.id, a.id), sql`${directAssignmentsTable.orgVerification} IS DISTINCT FROM 'confirmed'`))
       .returning({ id: directAssignmentsTable.id });
     if (rows.length === 0) return null;
-    const [seq] = await tx.execute(sql`
-      INSERT INTO direct_assignment_sequence (id, last_number) VALUES ('singleton', 1)
-      ON CONFLICT (id) DO UPDATE SET last_number = direct_assignment_sequence.last_number + 1
-      RETURNING last_number`).then((r) => r.rows as { last_number: number }[]);
-    const number = `HD-${String(seq.last_number).padStart(4, "0")}`;
-    await tx.insert(directAssignmentsTable).values({
-      id: correctiveId, assignmentNumber: number, clientOrgId: orgId, assignmentType: "direct", status: "draft",
-      propertyName: a.propertyName, title: `Return visit: ${a.title}`.slice(0, 200),
-      description: `${a.description}\n\nNot fixed after ${a.assignmentNumber} (Lucha): ${reason}`,
-      categoryId: a.categoryId, directCategoryId: a.directCategoryId, areaId: a.areaId, priority: a.priority,
+    const visit = await insertCaseVisit(tx, {
+      caseId: c.id, orgId, from: a, kind: "corrective", followsAssignmentId: a.id,
+      title: `Return visit: ${a.title}`, description: `${a.description}\n\nNot fixed after ${a.assignmentNumber} (Lucha): ${reason}`,
       // No agreed price: any charge for the return visit needs Lucha's price confirmation (corrective-work policy D3).
-      labourPrice: null,
-      mapLink: a.mapLink, locationNote: a.locationNote, luchaPropertyId: a.luchaPropertyId, mediaJson: a.mediaJson,
-      assignedProviderId: sameProvider, createdBy: `Lucha Portal (${actor.displayName})`,
-      caseId: c.id, visitKind: "corrective", followsAssignmentId: a.id,
+      labourPrice: null, assignedProviderId: sameProvider, createdBy: `Lucha Portal (${actor.displayName})`, auditActor: by,
+      auditDescription: (number) => `${number} created as a corrective visit after ${a.assignmentNumber} was reported not fixed (case ${c.id})`,
     });
-    const media = await tx.select().from(directAssignmentMediaTable).where(eq(directAssignmentMediaTable.assignmentId, a.id));
-    if (media.length > 0) {
-      await tx.insert(directAssignmentMediaTable).values(media.map((m) => ({ id: generateId(), assignmentId: correctiveId, url: m.url, mediaType: m.mediaType }))).onConflictDoNothing();
-    }
-    await tx.insert(directAssignmentAuditTable).values([
-      { id: generateId(), assignmentId: a.id, actor: by, actorRole: "org_api", action: "org_verification:not_fixed", description: `Property manager reported not fixed: ${reason}. Corrective visit ${number}.` },
-      { id: generateId(), assignmentId: correctiveId, actor: by, actorRole: "org_api", action: "create_assignment", description: `${number} created as a corrective visit after ${a.assignmentNumber} was reported not fixed (case ${c.id})` },
-    ]);
-    return number;
+    await tx.insert(directAssignmentAuditTable).values({
+      id: generateId(), assignmentId: a.id, actor: by, actorRole: "org_api", action: "org_verification:not_fixed", description: `Property manager reported not fixed: ${reason}. Corrective visit ${visit.number}.`,
+    });
+    return visit;
   });
-  if (!created) return orgApiError(res, 409, "stale_state", "This visit's work was already confirmed.");
+  if (!made) return orgApiError(res, 409, "stale_state", "This visit's work was already confirmed.");
+  const correctiveId = made.id, created = made.number;
   await appendCaseEvent(c.id, {
     type: "verification.not_fixed", data: { visitId: a.id, reason, correctiveVisitId: correctiveId, by: actor.displayName },
     actorKind: "staff", actorId: actor.luchaUserId,

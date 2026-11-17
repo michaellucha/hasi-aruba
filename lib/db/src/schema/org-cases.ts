@@ -124,5 +124,47 @@ export const orgInvoiceLineDisputesTable = pgTable("org_invoice_line_disputes", 
   index("org_invoice_line_disputes_assignment_idx").on(t.assignmentId),
 ]);
 
+/**
+ * Entry approvals from the organization (POST /visits/{id}/entry-approvals, plan §7.4 and §14): one
+ * visit, one permitted window, who approved it, whether guests are staying, and the access for that
+ * visit (encrypted with lib/credential-crypto; never returned to the organization). The provider sees
+ * the access only through the existing property-access card (job_property_access_grants, fetched per
+ * view, view log) while the window lasts. The grants table cannot hold this: it requires a chat card,
+ * stores no credentials by design and has no window start, approver or guests-staying flag.
+ * Ended (access dropped) at revocation, the window's end, and the visit's approval, decline, release
+ * or cancellation.
+ */
+export const directEntryApprovalsTable = pgTable("direct_entry_approvals", {
+  id: text("id").primaryKey(),
+  orgId: text("org_id").notNull().references(() => directClientOrganizationsTable.id),
+  caseId: text("case_id").notNull().references(() => directCasesTable.id, { onDelete: "cascade" }),
+  /** The visit (direct_assignments.id). */
+  assignmentId: text("assignment_id").notNull(),
+  windowFrom: timestamp("window_from", { withTimezone: true }).notNull(),
+  windowTo: timestamp("window_to", { withTimezone: true }).notNull(),
+  guestsStaying: boolean("guests_staying").notNull().default(false),
+  /** 'smart_lock' | 'keybox' | 'key_pickup' | 'person' (null = approval without access). */
+  accessMethod: text("access_method"),
+  /** Encrypted JSON { code, instructions }; null once dropped. */
+  accessEnc: text("access_enc"),
+  /** The visit's provider when approved; a different provider later ends the approval (release). */
+  providerId: text("provider_id"),
+  /** The property-access card shown to the provider (job_property_access_grants.id), once the window opens. */
+  grantId: text("grant_id"),
+  approvedByLuchaUserId: text("approved_by_lucha_user_id").notNull(),
+  approvedByName: text("approved_by_name").notNull(),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  endedAt: timestamp("ended_at", { withTimezone: true }),
+  /** 'revoked' | 'expired' | 'cancelled' | 'declined' | 'released' | 'visit_approved' | 'revoked_by_hasi' */
+  endReason: text("end_reason"),
+  endedBy: text("ended_by"),
+  accessDroppedAt: timestamp("access_dropped_at", { withTimezone: true }),
+}, (t) => [
+  index("direct_entry_approvals_assignment_idx").on(t.assignmentId),
+  index("direct_entry_approvals_active_idx").on(t.endedAt),
+  index("direct_entry_approvals_grant_idx").on(t.grantId),
+]);
+
 export type DirectCase = typeof directCasesTable.$inferSelect;
+export type DirectEntryApproval = typeof directEntryApprovalsTable.$inferSelect;
 export type OrgStaffMember = typeof orgStaffMembersTable.$inferSelect;

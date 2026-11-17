@@ -2,7 +2,8 @@
  * Property access grants (door, lockbox and gate codes shared with a Direct job's provider) end
  * with the job: on reassignment, when the work is approved, and when the job is cancelled. Codes are
  * fetched live per view while a grant is active, so revoking stops further views; a code the
- * provider has already seen can only be retired by changing it at the property.
+ * provider has already seen can only be retired by changing it at the property. Entry approvals'
+ * access (lib/entryApprovals) ends with them.
  */
 import { and, eq, isNull } from "drizzle-orm";
 import { db, jobPropertyAccessGrantsTable } from "@workspace/db";
@@ -28,6 +29,8 @@ export async function revokeJobAccessGrants(assignmentId: string, why: string, p
       .returning({ id: jobPropertyAccessGrantsTable.id, conversationId: jobPropertyAccessGrantsTable.conversationId });
     // Open chat sessions clear the codes at once.
     for (const g of revoked) fanOutSse(g.conversationId, "property_access_revoked", { grantId: g.id });
+    // Access the organization gave with an entry approval (Lucha API) is dropped at the same moments.
+    await import("./entryApprovals").then((m) => m.endEntryApprovalsForJob(assignmentId, why, providerId));
     return revoked.length;
   } catch (err) {
     logger.warn({ err: String(err), assignmentId, why }, "Failed to revoke property access grants");

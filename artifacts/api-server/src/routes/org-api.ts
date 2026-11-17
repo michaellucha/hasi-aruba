@@ -20,7 +20,9 @@ import { providerEnabledForOrg } from "../lib/directAccess";
 import { generateId } from "../lib/tokens";
 import { notifyAdmin } from "../lib/notify";
 import { logger } from "../lib/logger";
+import { sanitizeOccupancy, type OccupancySnapshot } from "../lib/orgOccupancy";
 import orgApiMoneyRouter from "./org-api-money";
+import orgApiCaseControlRouter from "./org-api-case-control";
 
 const router = Router();
 router.use(requireOrgApi(), orgIdempotency());
@@ -84,6 +86,13 @@ router.post("/cases", async (req, res) => {
   }
   const actor = actorOf(b.createdBy);
   if (actor === "invalid") return bad(res, "createdBy needs luchaUserId and displayName.");
+  // Only the contract's occupancy fields are kept (never a guest name or contact).
+  let occupancy: OccupancySnapshot | null = null;
+  if (b.occupancy !== undefined && b.occupancy !== null) {
+    const o = sanitizeOccupancy(b.occupancy);
+    if (!o.ok) return bad(res, `occupancy: ${o.message}`);
+    occupancy = o.value;
+  }
 
   const [existing] = await db.select({ id: directCasesTable.id }).from(directCasesTable)
     .where(and(eq(directCasesTable.orgId, orgId), eq(directCasesTable.luchaCaseId, b.luchaCaseId))).limit(1);
@@ -122,7 +131,7 @@ router.post("/cases", async (req, res) => {
       await tx.insert(directCasesTable).values({
         id: caseId, orgId, luchaCaseId: b.luchaCaseId, propertyId: home.id, externalPropertyId: b.luchaPropertyId.trim(),
         trade: b.trade, area: b.area, urgency: b.urgency, reportedAt: new Date(b.reportedAt),
-        workWindows: b.workWindows ?? [], instructions, occupancy: b.occupancy ?? null, preferredProviderId: preferred,
+        workWindows: b.workWindows ?? [], instructions, occupancy, preferredProviderId: preferred,
         createdByLuchaUserId: actor?.luchaUserId ?? null, createdByName: actor?.displayName ?? null,
       });
       await tx.insert(directAssignmentsTable).values({
@@ -374,6 +383,8 @@ router.put("/staff", async (req, res) => {
 
 // Money and verification (price confirmation, verification, charge flag, invoices, disputes, providers).
 router.use(orgApiMoneyRouter);
+// Case control, occupancy and entry (cancel, reopen, occupancy, entry approvals).
+router.use(orgApiCaseControlRouter);
 
 router.use((_req, res) => orgApiError(res, 404, "not_found", "No such endpoint."));
 

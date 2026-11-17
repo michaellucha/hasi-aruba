@@ -35,6 +35,7 @@ import { logger } from "../lib/logger";
 import { isUniqueViolation, issueOrgKey, revokeOrgKey } from "../lib/orgApi";
 import { publishJobEvent, fanOutSse } from "../lib/chatService";
 import { revokeJobAccessGrants } from "../lib/propertyAccess";
+import { cancelDirectAssignment } from "../lib/directCancel";
 import { NOT_ENABLED_ERROR, providerEnabledForOrg } from "../lib/directAccess";
 import { allocateDirectInvoiceNumber, issuedDetailsSnapshot, templateForIssuedInvoice } from "../lib/directInvoiceIssue";
 import { sendEmail, directAssignmentInviteEmail, directChangesRequestedEmail, directCompletionApprovedEmail, directCompletionRejectedEmail, directAssignmentCancelledEmail } from "../lib/email";
@@ -1258,129 +1259,12 @@ router.patch("/assignments/:id", async (req, res) => {
   }
 
   if (isCancellation) {
-    // ── Cancellation: single transaction (assignment-then-invites lock order) ──
-    // Conditional predicate prevents racing against an accept that is in flight.
-    let lockedOutInTx: Array<{ providerId: string }> = [];
-    let alreadyLockedOutInTx: Array<{ providerId: string }> = [];
-
-    const txResult = await db.transaction(async (tx) => {
-      // Step 1: Conditionally transition assignment to cancelled (assignment lock first)
-      const updated = await tx.update(directAssignmentsTable)
-        .set({ ...updates, status: "cancelled" })
-        .where(and(
-          eq(directAssignmentsTable.id, assignmentId),
-          // Guard: only cancel from a non-terminal, non-workflow-terminal state
-          // (invoiced is terminal too; admin_approved/ready_for_invoice are near-terminal but
-          // the admin may still need to cancel, so we allow it from those states)
-          not(inArray(directAssignmentsTable.status, ["cancelled", "invoiced", "admin_approved", "ready_for_invoice"] as string[])),
-        ))
-        .returning();
-      if (updated.length === 0) {
-        throw Object.assign(new Error("ALREADY_CANCELLED"), { httpStatus: 409 });
-      }
-
-      // Step 2: Lock out still-invited providers (invite lock second — consistent order)
-      lockedOutInTx = await tx.update(directAssignmentInvitesTable)
-        .set({ status: "locked_out", respondedAt: new Date() })
-        .where(and(
-          eq(directAssignmentInvitesTable.assignmentId, assignmentId),
-          eq(directAssignmentInvitesTable.status, "invited"),
-        ))
-        .returning({ providerId: directAssignmentInvitesTable.providerId });
-
-      // Step 3: Fetch already-locked-out invitees inside the same tx for consistency
-      alreadyLockedOutInTx = await tx
-        .select({ providerId: directAssignmentInvitesTable.providerId })
-        .from(directAssignmentInvitesTable)
-        .where(and(
-          eq(directAssignmentInvitesTable.assignmentId, assignmentId),
-          eq(directAssignmentInvitesTable.status, "locked_out"),
-        ));
-
-      await tx.insert(directAssignmentAuditTable).values({
-        id: generateId(), assignmentId, actor: actorEmail(req), actorRole: "admin", action: "cancel",
-        description: "Admin cancelled the assignment",
-      });
-
-      return updated;
-    }).catch((e: unknown) => {
-      const err = e as { httpStatus?: number };
-      if (err.httpStatus === 409) return null;
-      throw e;
+    // ── Cancellation: shared with the Lucha API case cancel (lib/directCancel) ──
+    const cancelled = await cancelDirectAssignment(assignmentId, {
+      actor: actorEmail(req), actorRole: "admin", description: "Admin cancelled the assignment", updates,
     });
-
-    if (!txResult) { res.status(409).json({ error: "Assignment is already cancelled" }); return; }
-    assignment = txResult[0];
-    await revokeJobAccessGrants(assignmentId, "job cancelled");
-
-    // ── Post-commit notifications (fire-and-forget, outside transaction) ──────
-    const ts = Date.now();
-
-    if (assignment.assignedProviderId) {
-      notify({
-        recipientType: "provider",
-        recipientId: assignment.assignedProviderId,
-        eventKey: `direct:${assignmentId}:cancelled:${ts}:assigned`,
-        title: "Assignment Cancelled",
-        body: `${assignment.assignmentNumber} — cancelled`,
-        linkPath: `/provider/direct/${assignmentId}`,
-      }).catch(() => {});
-      const [pRow] = await db
-        .select({ email: providerProfilesTable.email, accountEmail: providerAccountsTable.email })
-        .from(providerProfilesTable)
-        .leftJoin(providerAccountsTable, eq(providerProfilesTable.accountId, providerAccountsTable.id))
-        .where(eq(providerProfilesTable.id, assignment.assignedProviderId))
-        .limit(1);
-      const email = pRow?.accountEmail ?? pRow?.email;
-      if (email) {
-        const html = directAssignmentCancelledEmail("en", assignment.assignmentNumber, assignment.propertyName);
-        sendEmail({ to: email, subject: `Assignment cancelled — ${assignment.assignmentNumber}`, html }).catch(() => {});
-      }
-    }
-    notifyOrgAssignmentParticipants(assignmentId, {
-      eventKey: `direct:${assignmentId}:cancelled:${ts}`,
-      title: "Assignment cancelled",
-      body: `${assignment.assignmentNumber} has been cancelled`,
-      type: "quote",
-    }).catch(() => {});
-
-    // Post cancellation event to the direct conversation (fire-and-forget)
-    publishJobEvent({
-      directAssignmentId: assignmentId,
-      side: "provider",
-      eventKey: `direct_cancelled:${assignmentId}`,
-      body: `${assignment.assignmentNumber} has been cancelled by the HASI team.`,
-      notificationLevel: "normal",
-    }).catch(() => {});
-
-    // Notify ALL locked-out invitees (newly and previously locked out), excluding the assigned provider
-    const allLockedPids = new Set([
-      ...lockedOutInTx.map(r => r.providerId),
-      ...alreadyLockedOutInTx.map(r => r.providerId),
-    ]);
-    if (assignment.assignedProviderId) allLockedPids.delete(assignment.assignedProviderId);
-
-    for (const pid of allLockedPids) {
-      notify({
-        recipientType: "provider",
-        recipientId: pid,
-        eventKey: `direct:${assignmentId}:cancelled:${ts}:${pid}`,
-        title: "Assignment Cancelled",
-        body: `${assignment.assignmentNumber} — cancelled`,
-        linkPath: `/provider/direct/${assignmentId}`,
-      }).catch(() => {});
-      const [pRow] = await db
-        .select({ email: providerProfilesTable.email, accountEmail: providerAccountsTable.email })
-        .from(providerProfilesTable)
-        .leftJoin(providerAccountsTable, eq(providerProfilesTable.accountId, providerAccountsTable.id))
-        .where(eq(providerProfilesTable.id, pid))
-        .limit(1);
-      const email = pRow?.accountEmail ?? pRow?.email;
-      if (email) {
-        const html = directAssignmentCancelledEmail("en", assignment.assignmentNumber, assignment.propertyName);
-        sendEmail({ to: email, subject: `Assignment cancelled — ${assignment.assignmentNumber}`, html }).catch(() => {});
-      }
-    }
+    if (!cancelled) { res.status(409).json({ error: "Assignment is already cancelled" }); return; }
+    assignment = cancelled;
 
   } else {
     // ── Metadata-only or draft→invited transition ────────────────────────────

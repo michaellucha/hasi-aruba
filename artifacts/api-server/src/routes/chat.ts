@@ -57,6 +57,7 @@ import {
 import { notifyChatMessage, notify } from "../lib/notify";
 import { generateId, generateSecureToken } from "../lib/tokens";
 import { ACCESS_ENDED_STATUSES } from "../lib/propertyAccess";
+import { endEntryApprovalForGrant, entryAccessForGrant } from "../lib/entryApprovals";
 import { providerEnabledForOrg } from "../lib/directAccess";
 import { sendEmail, completionConfirmationEmail, reviewInvitationEmail } from "../lib/email";
 import { logAudit } from "../lib/audit";
@@ -2615,6 +2616,19 @@ router.get("/:jobId/chat/property-access/:grantId/credentials", async (req: Requ
     return;
   }
 
+  // A card from an organization's entry approval (Lucha API) shows that approval's access for its
+  // window only, never the property's stored codes.
+  const entry = await entryAccessForGrant(grantId);
+  if (entry === "ended") {
+    res.status(403).json({ error: "This access grant has been revoked", reason: "revoked" });
+    return;
+  }
+  if (entry) {
+    await db.insert(jobPropertyAccessViewsTable).values({ id: generateId(), grantId, viewedByProviderId: providerId as string });
+    res.json({ grantId, ...entry });
+    return;
+  }
+
   // Fetch and decrypt credentials — NO credential values logged
   const [credRow] = await db
     .select()
@@ -2683,6 +2697,8 @@ router.post("/:jobId/chat/property-access/:grantId/revoke", async (req: Request,
 
   // Fan out SSE so the card refreshes for all open viewers
   fanOutSse(ctx.conversation.id, "property_access_revoked", { grantId });
+  // A card from an organization's entry approval: the approval ends and its access is dropped.
+  await endEntryApprovalForGrant(grantId as string, ctx.caller.userId ?? "admin");
 
   res.json({ ok: true });
 });

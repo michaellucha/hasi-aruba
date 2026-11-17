@@ -1326,6 +1326,36 @@ async function runSchemaMigrations(): Promise<void> {
   `);
   await db.execute(sql`CREATE UNIQUE INDEX IF NOT EXISTS org_invoice_line_disputes_open_idx ON org_invoice_line_disputes(line_id) WHERE resolved_at IS NULL`);
   await db.execute(sql`CREATE INDEX IF NOT EXISTS org_invoice_line_disputes_assignment_idx ON org_invoice_line_disputes(assignment_id)`);
+
+  // Lucha API case control, occupancy and entry (slice C1): one small table for entry approvals
+  // (visit, window, approver, guests staying, access encrypted at rest). job_property_access_grants
+  // cannot hold them (it needs a chat card, stores no credentials and has no window start or approver);
+  // a grant row is still what shows the access to the provider.
+  await db.execute(sql`
+    CREATE TABLE IF NOT EXISTS direct_entry_approvals (
+      id text PRIMARY KEY,
+      org_id text NOT NULL REFERENCES direct_client_organizations(id),
+      case_id text NOT NULL REFERENCES direct_cases(id) ON DELETE CASCADE,
+      assignment_id text NOT NULL,
+      window_from timestamptz NOT NULL,
+      window_to timestamptz NOT NULL,
+      guests_staying boolean NOT NULL DEFAULT false,
+      access_method text,
+      access_enc text,
+      provider_id text,
+      grant_id text,
+      approved_by_lucha_user_id text NOT NULL,
+      approved_by_name text NOT NULL,
+      created_at timestamptz NOT NULL DEFAULT now(),
+      ended_at timestamptz,
+      end_reason text,
+      ended_by text,
+      access_dropped_at timestamptz
+    )
+  `);
+  await db.execute(sql`CREATE INDEX IF NOT EXISTS direct_entry_approvals_assignment_idx ON direct_entry_approvals(assignment_id)`);
+  await db.execute(sql`CREATE INDEX IF NOT EXISTS direct_entry_approvals_active_idx ON direct_entry_approvals(ended_at)`);
+  await db.execute(sql`CREATE INDEX IF NOT EXISTS direct_entry_approvals_grant_idx ON direct_entry_approvals(grant_id)`);
 }
 
 const SALT = process.env.PASSWORD_SALT ?? "hasi-aruba-salt";
