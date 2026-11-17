@@ -41,8 +41,13 @@ const STATUS_LABELS: Record<string, { en: string; es: string; pap?: string }> = 
   issue_reported: { en: "issue reported", es: "problema reportado" },
 };
 
-/** Update delivery receipts and handle every message in one Meta payload. */
-export async function handleHasiPayload(payload: WaPayload): Promise<void> {
+/**
+ * Update delivery receipts and handle every message in one Meta payload. `forget`: a message in it was
+ * handled by the Lucha staff flow, so the front door keeps no copy of the payload (events.md
+ * ai.staff_exchange: Hasi keeps no copy of a staff member's question).
+ */
+export async function handleHasiPayload(payload: WaPayload): Promise<{ forget: boolean }> {
+  let forget = false;
   for (const entry of payload.entry ?? []) {
     for (const change of entry.changes ?? []) {
       const value = change.value ?? {};
@@ -57,10 +62,18 @@ export async function handleHasiPayload(payload: WaPayload): Promise<void> {
       }
       for (const m of value.messages ?? []) {
         const profile = (value.contacts ?? []).find((c) => c.wa_id === m.from)?.profile?.name ?? null;
-        await handleMessage(m, profile);
+        if (await handleMessage(m, profile)) forget = true;
       }
     }
   }
+  return { forget };
+}
+
+/** Did (or would) this message go to the Lucha staff flow? Same order as `dispatch`. */
+async function isStaffFlowMessage(m: WaInboundMessage, waId: string): Promise<boolean> {
+  if (m.type === "reaction") return false;
+  if (!replyId(m) && isStaffCodeMessage(messageText(m).trim())) return true;
+  return (await verifiedStaffForWa(waId).catch(() => [])).length > 0;
 }
 
 function logBody(m: WaInboundMessage): string {
@@ -82,7 +95,8 @@ export const INBOUND_CLAIM_MS = 180_000;
 /** A retried delivery arrived while an earlier attempt may still be handling the message. */
 export class InboundBusyError extends Error {}
 
-async function handleMessage(m: WaInboundMessage, profileName: string | null): Promise<void> {
+/** Handles one message once; true when the Lucha staff flow handled it. */
+async function handleMessage(m: WaInboundMessage, profileName: string | null): Promise<boolean> {
   const waId = normalizeWaId(m.from);
   // Meta and the front door retry a delivery until it succeeds, so the same wamid can arrive again.
   // Handle it once: a new message is claimed on insert; a repeat is handled only when an earlier
@@ -108,20 +122,23 @@ async function handleMessage(m: WaInboundMessage, profileName: string | null): P
         "SELECT 1 FROM wa_messages WHERE wamid = $1 AND direction = 'in' AND handled_at IS NULL AND claimed_at IS NOT NULL", [m.id]);
       // Still being handled by an earlier attempt: fail this delivery so the queue tries again later.
       if ((open.rowCount ?? 0) > 0) throw new InboundBusyError(`message ${m.id} is still being handled`);
-      return; // already handled
+      // Already handled (a repeated delivery): still tell the front door whether it was a staff message.
+      return isStaffFlowMessage(m, waId);
     }
     logger.warn({ waId: "…" + waId.slice(-4) }, "WhatsApp bot: handling a message again after an unfinished attempt");
   }
 
   const contact = await touchInbound(waId, profileName);
   markRead(m.id).catch(() => {});
+  const seen = { staffFlow: false };
   try {
-    await dispatch(contact, m);
+    await dispatch(contact, m, seen);
   } catch (err) {
     logger.error({ err, waId: "…" + waId.slice(-4) }, "WhatsApp bot: handling failed");
     await sendText(waId, t(contact.language, "fallback.not_understood")).catch(() => {});
   }
   await pool.query("UPDATE wa_messages SET handled_at = now() WHERE wamid = $1 AND direction = 'in'", [m.id]);
+  return seen.staffFlow;
 }
 
 /** Timestamp (ms) of the message being handled; see sendMainMenu. */
@@ -280,7 +297,7 @@ const START_WORDS = new Set(["hasi", "start", "inicio", "hi", "hello", "hola", "
 const CANCEL_RE = /^(cancel|cancelar|cancela|stop|kanselá|kansela)\b/i;
 const THANKS_RE = /^(gracias|thanks|thank you|thx|danki|danki bo|masha danki|mashá danki|hopi danki|ok|okay|oki|oke|ta bon|tabon|perfect|perfecto|great|👍|🙏|🙂|😊)[.! ]*$/i;
 
-async function dispatch(c: Contact, m: WaInboundMessage): Promise<void> {
+async function dispatch(c: Contact, m: WaInboundMessage, seen: { staffFlow: boolean }): Promise<void> {
   const text = messageText(m).trim();
   const lower = text.toLowerCase();
   const rid = replyId(m);
@@ -291,9 +308,9 @@ async function dispatch(c: Contact, m: WaInboundMessage): Promise<void> {
 
   // Lucha staff (slice D): "Hasi: staff CODE" proves a listed staff phone from any number; a verified
   // staff number then gets only the staff flow, before every customer or provider flow.
-  if (!rid && isStaffCodeMessage(text)) return handleStaffCode(c, text);
+  if (!rid && isStaffCodeMessage(text)) { seen.staffFlow = true; return handleStaffCode(c, text); }
   const staff = await verifiedStaffForWa(c.waId);
-  if (staff.length > 0) return handleStaff(c, staff, m, text, rid);
+  if (staff.length > 0) { seen.staffFlow = true; return handleStaff(c, staff, m, text, rid); }
 
   // "Hasi: link HA-1234 ABCD1234" from the status page: this number may now follow that request.
   const link = /\blink\s+([A-Z]{1,4}-\d+)\s+([A-F0-9]{8})\b/i.exec(text);

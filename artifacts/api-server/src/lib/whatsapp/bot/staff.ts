@@ -30,6 +30,7 @@ import { saveState, setLanguage, type Contact } from "./contacts";
 const T = {
   codeOk: { en: "Thank you, {name}. This number is now confirmed for Lucha cases on Hasi. Lucha decisions will come here. Send *cases* to see your open cases, or write a question for Hasi AI.", es: "Gracias, {name}. Este número ya está confirmado para los casos de Lucha en Hasi. Las decisiones de Lucha llegarán aquí. Envía *casos* para ver tus casos abiertos, o escribe una pregunta para Hasi AI." },
   codeBad: { en: "This code does not work from this number. Ask for a new code in Lucha Portal and send it from the phone number Lucha has for you.", es: "Este código no funciona desde este número. Pide un código nuevo en Lucha Portal y envíalo desde el número que Lucha tiene para ti." },
+  codeUnavailable: { en: "Hasi can't check staff codes right now. Please try again later.", es: "Hasi no puede comprobar códigos de personal ahora. Inténtalo más tarde." },
   menu: { en: "Hi {name}. Write a question for Hasi AI, for example \"When is the provider coming to HD-0012?\", or tap *Open cases*.", es: "Hola {name}. Escribe una pregunta para Hasi AI, por ejemplo \"Cuándo viene el proveedor a HD-0012?\", o toca *Casos abiertos*." },
   btnCases: { en: "Open cases", es: "Casos abiertos" },
   listButton: { en: "Choose a case", es: "Elegir caso" },
@@ -72,10 +73,14 @@ const STAGES: Record<string, W> = {
   closed: { en: "closed", es: "cerrado" }, cancelled: { en: "cancelled", es: "cancelado" },
 };
 
-/** "Hasi: staff CODE" (the text Lucha Portal shows); accents, case and the colon do not matter. */
-const STAFF_CODE_RE = /^(?:hasi:? ?)?staff ([a-z0-9]{6,12})$/;
+/**
+ * "Hasi: staff CODE" (the text Lucha Portal shows); accents, case and the colon do not matter. Without
+ * "Hasi" the code must contain a digit, so "staff member" or "staff please" is not taken for a code.
+ */
+const STAFF_CODE_RE = /^(?:hasi:? ?staff ([a-z0-9]{6,12})|staff ((?=[a-z]*[0-9])[a-z0-9]{6,12}))$/;
 const strip = (s: string) => s.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase().replace(/[^\p{L}\p{N}: ]+/gu, " ").replace(/\s+/g, " ").trim();
 export const isStaffCodeMessage = (text: string) => STAFF_CODE_RE.test(strip(text));
+const staffCodeOf = (text: string) => { const m = STAFF_CODE_RE.exec(strip(text)); return m?.[1] ?? m?.[2] ?? ""; };
 
 const CASES_RE = /^(cases|open cases|my cases|casos|casos abiertos|mis casos)$/;
 const MENU_RE = /^(hi|hello|hola|hasi|help|ayuda|start|inicio|buenos dias|good morning|bon dia)$/;
@@ -87,8 +92,9 @@ const STEP_MS = 30 * 60_000;
 const actorOf = (s: OrgStaffMember): ApiActor => ({ luchaUserId: s.luchaUserId, displayName: s.name.slice(0, 80) });
 
 export async function handleStaffCode(c: Contact, text: string): Promise<void> {
-  const code = STAFF_CODE_RE.exec(strip(text))?.[1] ?? "";
+  const code = staffCodeOf(text);
   const { result, staff } = await verifyStaffWhatsapp(code, c.waId);
+  if (result === "unavailable") return void (await sendText(c.waId, L(c.language === "es" ? "es" : "en", T.codeUnavailable)));
   if (result === "verified" && staff) {
     const lang = staffLang(staff);
     await setLanguage(c.waId, lang).catch(() => {});

@@ -33,6 +33,7 @@ import { generateId } from "../lib/tokens";
 import { logger } from "../lib/logger";
 import { resolveOpenStaffActions } from "../lib/orgStaffActions";
 import { verifyVisit } from "../lib/orgStaffDecisions";
+import { clearChargeFlag } from "../lib/orgChargeFlag";
 
 const router = Router();
 
@@ -110,8 +111,10 @@ router.post("/visits/:visitId/verification", async (req, res) => {
 });
 
 // ─── POST / DELETE /visits/:visitId/charge-flag ──────────────────────────────
-// Recorded on the visit and shown as financialStatus "held". Invoice and fee logic are unchanged, so
-// Hasi admins are told to hold approval/invoicing of this job until the flag is cleared.
+// Recorded on the visit and shown as financialStatus "held". While it is set Hasi's approval of the work
+// is refused (admin-direct approve, 409 charge_flagged) and the admin job page shows it. Invoice and fee
+// logic are unchanged: a job approved before the flag is held from invoicing by the admin, who is told so.
+// Cleared by a Lucha manager (DELETE) or a Hasi admin on the job page (lib/orgChargeFlag).
 
 const HAS_CHARGE = new Set(["provider_marked_complete", "changes_requested", "admin_approved", "ready_for_invoice"]);
 
@@ -142,7 +145,9 @@ router.post("/visits/:visitId/charge-flag", async (req, res) => {
     notifyAdmin({
       eventKey: `org-api:charge-flag:${a.id}:${at.getTime()}`,
       title: "Lucha questioned a charge",
-      body: `${a.assignmentNumber}: ${reason}. Hold approval and invoicing of this job until Lucha clears the flag.`,
+      body: a.status === "admin_approved" || a.status === "ready_for_invoice"
+        ? `${a.assignmentNumber}: ${reason}. This job is already approved: leave it out of invoicing until the flag is cleared (by Lucha, or with Clear flag on the job page).`
+        : `${a.assignmentNumber}: ${reason}. Approval of this job is blocked until the flag is cleared (by Lucha, or with Clear flag on the job page).`,
       linkPath: `/admin/direct/assignments/${a.id}`,
     }).catch(() => {});
   }
@@ -162,14 +167,10 @@ router.delete("/visits/:visitId/charge-flag", async (req, res) => {
   const { a, c } = v;
   const staff = await checkStaffActor(orgId, who.trim(), c.externalPropertyId, { roles: [...MANAGERS] });
   if (!staff) return orgApiError(res, 403, "forbidden", "Only a property or operations manager with this home can clear the flag.");
-  if (a.chargeFlaggedAt) {
-    await db.transaction(async (tx) => {
-      await tx.update(directAssignmentsTable).set({ chargeFlaggedAt: null, chargeFlagReason: null }).where(eq(directAssignmentsTable.id, a.id));
-      await tx.insert(directAssignmentAuditTable).values({
-        id: generateId(), assignmentId: a.id, actor: `lucha:${staff.luchaUserId} ${staff.name}`, actorRole: "org_api", action: "org_charge_flag_cleared",
-        description: "Organization cleared its question about the charge",
-      });
-    });
+  const cleared = a.chargeFlaggedAt ? await clearChargeFlag(a.id, {
+    actor: `lucha:${staff.luchaUserId} ${staff.name}`, actorRole: "org_api", description: "Organization cleared its question about the charge",
+  }) : false;
+  if (cleared) {
     notifyAdmin({
       eventKey: `org-api:charge-flag-cleared:${a.id}:${Date.now()}`,
       title: "Lucha cleared a charge flag",
@@ -339,7 +340,7 @@ router.post("/invoice-lines/:lineId/dispute", async (req, res) => {
   notifyAdmin({
     eventKey: `org-api:line-dispute:${row.assignmentId}:${id}`,
     title: "Lucha disputed an invoice line",
-    body: `Invoice ${row.invoiceNumber ?? ""} · ${row.number}: ${reason}. Resolve it with a corrected invoice or a credit note.`,
+    body: `Invoice ${row.invoiceNumber ?? ""} · ${row.number}: ${reason}. Resolve it with a corrected invoice or a credit note, then mark it resolved on the job page.`,
     linkPath: `/admin/direct/assignments/${row.assignmentId}`,
     type: "invoice",
   }).catch(() => {});

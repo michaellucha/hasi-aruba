@@ -4,7 +4,7 @@
  * last told (`direct_cases.sync_state`); a short job compares it with the current state and records
  * the differences as events. Polling instead of hooks keeps every existing route untouched.
  */
-import { and, eq, isNull, or, sql, gt } from "drizzle-orm";
+import { and, asc, eq, isNull, or, sql, gt } from "drizzle-orm";
 import { db, directCaseCallsTable, directCasesTable, type DirectCase } from "@workspace/db";
 import { appendCaseEvent, caseView, caseVisits, currentVisit } from "./orgCases";
 import { raiseScopeChanges, requestVerification, requireStaffAction } from "./orgStaffActions";
@@ -102,14 +102,21 @@ export async function syncCase(c: DirectCase): Promise<number> {
   return count;
 }
 
-/** Cases not finished for Lucha: open, or closed with money still moving (invoiced on the 24th). */
-export async function syncOpenCases(): Promise<number> {
+/** Cases one pass looks at, at most: the ones checked longest ago (or never) come first. */
+export const SYNC_BATCH = 500;
+
+/**
+ * Cases not finished for Lucha: open, or closed with money still moving (invoiced on the 24th). One pass
+ * takes at most SYNC_BATCH, least recently synced first, so with more cases than that each one is still
+ * reached within a few passes.
+ */
+export async function syncOpenCases(limit = SYNC_BATCH): Promise<number> {
   const cases = await db.select().from(directCasesTable).where(or(
     isNull(directCasesTable.syncState),
     sql`${directCasesTable.syncState}->>'stage' NOT IN ('closed','cancelled')`,
     sql`${directCasesTable.syncState}->>'financialStatus' IN ('price_to_confirm','approved','held','disputed')`,
     gt(directCasesTable.updatedAt, sql`now() - interval '2 days'`),
-  ));
+  )).orderBy(sql`${directCasesTable.syncedAt} ASC NULLS FIRST`, asc(directCasesTable.id)).limit(limit);
   let total = 0;
   for (const c of cases) {
     try { total += await syncCase(c); } catch (err) { logger.error({ err, caseId: c.id }, "case sync failed"); }

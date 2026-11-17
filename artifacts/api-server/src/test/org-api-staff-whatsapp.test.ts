@@ -27,7 +27,8 @@ import { deliverForOrg, setEventFetcherForTests } from "../lib/orgEventDelivery.
 import { notifyStaffOnWhatsapp } from "../lib/whatsapp/staffNotify.js";
 import { getFrontDoor } from "../lib/whatsapp/service.js";
 import { handleHasiPayload } from "../lib/whatsapp/bot/index.js";
-import type { WaPayload } from "../lib/whatsapp/frontDoor.js";
+import { isStaffCodeMessage } from "../lib/whatsapp/bot/staff.js";
+import { FrontDoor, type WaPayload } from "../lib/whatsapp/frontDoor.js";
 import { buttonIds, configure, h, inbound, lastTo, startHarness, stopHarness, textOf } from "./whatsapp/harness.js";
 
 const tag = Math.random().toString(36).slice(2, 10);
@@ -51,16 +52,19 @@ const STAFF = [
  */
 const forwarded: { svc: string; body: string }[] = [];
 const atDeliveries: { body: string }[] = [];
+/** What Hasi's handler told the front door for each payload it handled (forget = keep no copy). */
+const handled: { body: string; forget: boolean }[] = [];
 async function deliver(payload: ReturnType<typeof inbound>) {
   const door = getFrontDoor();
   door.forward = async (svc, body) => { forwarded.push({ svc: svc.id, body }); };
   await door.handleChange(payload.object, payload.entry[0].id, payload.entry[0].changes[0] as never);
   while (forwarded.length) {
     const f = forwarded.shift()!;
-    if (f.svc === "hasi") await handleHasiPayload(JSON.parse(f.body) as WaPayload);
+    if (f.svc === "hasi") handled.push({ body: f.body, forget: (await handleHasiPayload(JSON.parse(f.body) as WaPayload)).forget });
     else atDeliveries.push({ body: f.body });
   }
 }
+const lastHandled = () => handled.at(-1)!;
 function person(wa: string, name: string) {
   return {
     say: (body: string) => deliver(inbound(wa, { type: "text", text: { body } }, name)),
@@ -239,6 +243,13 @@ describe("org API slice D: Lucha staff on the Hasi WhatsApp number", () => {
     const first = await code("u-pam");
     await stranger.say(first.body.sendText);
     expect(lastText(STRANGER_WA)).toMatch(/does not work from this number/);
+    // A code message is the staff flow: the front door keeps no copy of it (review M2).
+    expect(lastHandled()).toMatchObject({ forget: true });
+    // The audit row keeps only the last 4 digits of the number (review nice-to-have 2).
+    const mismatch = (await pool.query("SELECT actor, description FROM audit_logs WHERE entity_id = $1 AND action = 'org_staff_whatsapp_mismatch'", [(await staffRow("u-pam")).id])).rows;
+    expect(mismatch).toHaveLength(1);
+    expect(mismatch[0].actor).toBe(`whatsapp:…${STRANGER_WA.slice(-4)}`);
+    expect(JSON.stringify(mismatch)).not.toContain(STRANGER_WA);
     // The code was used up by the wrong phone.
     await pam.say(first.body.sendText);
     expect(lastText(PAM_WA)).toMatch(/does not work from this number/);
@@ -254,6 +265,8 @@ describe("org API slice D: Lucha staff on the Hasi WhatsApp number", () => {
     await pam.say(`hasi: STAFF ${ok.body.code.toLowerCase()}`);
     expect(lastText(PAM_WA)).toMatch(/This number is now confirmed for Lucha cases/);
     expect((await staffRow("u-pam")).phoneVerifiedAt).toBeTruthy();
+    const verified = (await pool.query("SELECT actor FROM audit_logs WHERE entity_id = $1 AND action = 'org_staff_whatsapp_verified'", [(await staffRow("u-pam")).id])).rows;
+    expect(verified.map((r) => r.actor)).toEqual([`whatsapp:…${PAM_WA.slice(-4)}`]);
     // Spanish for Olga (Lucha's language es); Vera's nl is English on Hasi.
     await verifyNumber(olga, "u-olga");
     expect(lastText(OLGA_WA)).toMatch(/Este número ya está confirmado/);
@@ -268,6 +281,7 @@ describe("org API slice D: Lucha staff on the Hasi WhatsApp number", () => {
     await pool.query("INSERT INTO wa_router_assignments (wa_id, service_id, updated_at) VALUES ($1, 'aruba-theory', now()) ON CONFLICT (wa_id) DO UPDATE SET service_id = 'aruba-theory', updated_at = now()", [PAM_WA]);
     await pam.say("hello");
     expect(atDeliveries.filter((d) => d.body.includes(PAM_WA))).toHaveLength(0);
+    expect(lastHandled()).toMatchObject({ forget: true });
     expect(textOf(pam.last())).toMatch(/Write a question for Hasi AI/);
     expect(buttonIds(pam.last())).toEqual(["ls:cases"]);
     // A problem description is not a new customer request for a staff member.
@@ -284,8 +298,20 @@ describe("org API slice D: Lucha staff on the Hasi WhatsApp number", () => {
     // Went to the bot he chose, as before.
     expect(atDeliveries.filter((d) => d.body.includes(OTTO_WA) && d.body.includes("cases"))).toHaveLength(1);
     expect(toWa(OTTO_WA)).toHaveLength(0);
+    handled.length = 0;
     await stranger.say("cases");
     expect(JSON.stringify(toWa(STRANGER_WA))).not.toMatch(/ls:|Lucha/);
+    // Not the staff flow: the front door's queue row is kept as before (review M2 is staff-only).
+    const strangers = handled.filter((x) => x.body.includes(STRANGER_WA));
+    expect(strangers.length).toBeGreaterThan(0);
+    expect(strangers.every((x) => !x.forget)).toBe(true);
+    // "staff member" / "staff please" from anyone is not a staff code (review nice-to-have 1).
+    for (const words of ["staff member", "Staff please", "staff abcdefgh"]) expect(isStaffCodeMessage(words)).toBe(false);
+    for (const words of ["Hasi: staff ABCDEFGH", "hasi staff abcd2345", "staff ab3cdefg", "STAFF AB3CDEFG"]) expect(isStaffCodeMessage(words)).toBe(true);
+    handled.length = 0;
+    await stranger.say("staff member");
+    expect(lastText(STRANGER_WA)).not.toMatch(/does not work from this number/);
+    expect(handled.every((x) => !x.forget)).toBe(true);
   });
 
   // ─── Notices ───────────────────────────────────────────────────────────────
@@ -443,6 +469,7 @@ describe("org API slice D: Lucha staff on the Hasi WhatsApp number", () => {
     expect(asked[0].body).toMatchObject({ mode: "staff_question", caseId: c.id, staff: { luchaUserId: "u-pam", question: `When is the provider coming to ${number.toLowerCase()}?` } });
     expect(asked[0].body.snapshot).toBeTruthy();
     expect(lastText(PAM_WA)).toBe(`Hasi AI · Safir 4 · ${number}\nMark arrives at 3 PM.`);
+    expect(lastHandled()).toMatchObject({ forget: true });
     const [ex] = await eventsOf(c.id, "ai.staff_exchange");
     expect(ex.data).toMatchObject({ luchaUserId: "u-pam", question: `When is the provider coming to ${number.toLowerCase()}?`, answer: "Mark arrives at 3 PM." });
     const log = (await pool.query("SELECT direction, body FROM wa_messages WHERE wa_id = $1 ORDER BY id DESC LIMIT 2", [PAM_WA])).rows as { direction: string; body: string }[];
@@ -538,5 +565,48 @@ describe("org API slice D: Lucha staff on the Hasi WhatsApp number", () => {
     await pool.query("DELETE FROM wa_router_assignments WHERE wa_id = $1", [PAM_WA]);
     await pam.say("cases");
     expect(JSON.stringify(toWa(PAM_WA))).not.toMatch(/ls:case|Lucha/);
+  });
+
+  // ─── Review fixes ──────────────────────────────────────────────────────────
+
+  it("the front door's queue row of a staff-flow message is blanked once handled; other rows keep their body (review M2)", async () => {
+    const door = new FrontDoor({
+      cfg: { appSecret: "x", services: [] } as never,
+      internal: { [`staff-${tag}`]: async () => ({ forget: true }), [`other-${tag}`]: async () => undefined },
+    });
+    const body = JSON.stringify({ object: "whatsapp_business_account", entry: [{ changes: [{ value: { messages: [{ from: PAM_WA, text: { body: "When is the provider coming?" } }] } }] }] });
+    // next_attempt_at NULL: no delivery loop picks these rows; deliverOne is the step deliverDue runs per row.
+    const insert = async (svc: string) => Number((await pool.query(
+      "INSERT INTO wa_router_outbox (service_id, url, body, next_attempt_at) VALUES ($1, 'internal:test', $2, NULL) RETURNING id", [svc, body])).rows[0].id);
+    const staffRowId = await insert(`staff-${tag}`), otherRowId = await insert(`other-${tag}`);
+    try {
+      expect(await door.deliverOne({ id: staffRowId, serviceId: `staff-${tag}`, url: "internal:test", body, attempts: 0 })).toBe(true);
+      expect(await door.deliverOne({ id: otherRowId, serviceId: `other-${tag}`, url: "internal:test", body, attempts: 0 })).toBe(true);
+      const rows = (await pool.query("SELECT id, body, delivered_at FROM wa_router_outbox WHERE id = ANY($1)", [[staffRowId, otherRowId]])).rows as { id: string; body: string; delivered_at: Date | null }[];
+      const byId = new Map(rows.map((r) => [Number(r.id), r]));
+      expect(byId.get(staffRowId)).toMatchObject({ body: "" });
+      expect(byId.get(staffRowId)!.delivered_at).toBeTruthy();
+      expect(byId.get(otherRowId)).toMatchObject({ body });
+      expect(byId.get(otherRowId)!.delivered_at).toBeTruthy();
+    } finally {
+      await pool.query("DELETE FROM wa_router_outbox WHERE id = ANY($1)", [[staffRowId, otherRowId]]);
+    }
+  });
+
+  it("without a server secret no staff code is issued (503 unavailable) or accepted; never a fixed fallback (review nice-to-have 6)", async () => {
+    const saved = { SESSION_SECRET: process.env.SESSION_SECRET, JWT_SECRET: process.env.JWT_SECRET };
+    delete process.env.SESSION_SECRET;
+    delete process.env.JWT_SECRET;
+    try {
+      const r = await call("post", "/api/v1/org/staff/u-olga/whatsapp-code");
+      expect([r.status, r.body.error]).toEqual([503, "unavailable"]);
+      expect(JSON.stringify(r.body)).not.toMatch(/"code"/);
+      await olga.say("Hasi: staff ABCD2345");
+      expect(lastText(OLGA_WA)).toMatch(/Hasi no puede comprobar códigos de personal ahora/);
+    } finally {
+      if (saved.SESSION_SECRET !== undefined) process.env.SESSION_SECRET = saved.SESSION_SECRET;
+      if (saved.JWT_SECRET !== undefined) process.env.JWT_SECRET = saved.JWT_SECRET;
+    }
+    expect((await call("post", "/api/v1/org/staff/u-olga/whatsapp-code")).status).toBe(200);
   });
 });

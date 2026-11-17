@@ -9,7 +9,7 @@
  */
 import { Router, type Request } from "express";
 import { orgApiError, type OrgApiRequest } from "../lib/orgApi";
-import { issueStaffWhatsappCode, staffCodeWaLink, staffSendText } from "../lib/orgStaffWhatsapp";
+import { StaffCodeUnavailableError, issueStaffWhatsappCode, staffCodeWaLink, staffSendText } from "../lib/orgStaffWhatsapp";
 
 const router = Router();
 const orgOf = (req: Request) => (req as OrgApiRequest).orgApi.orgId;
@@ -19,7 +19,15 @@ router.post("/staff/:luchaUserId/whatsapp-code", async (req, res) => {
   const luchaUserId = String(req.params.luchaUserId ?? "").trim();
   const key = String(req.headers["idempotency-key"] ?? "").trim();
   if (!luchaUserId || luchaUserId.length > 100) return orgApiError(res, 404, "not_found", "This person is not on the staff list.");
-  const issued = await issueStaffWhatsappCode(orgId, luchaUserId, key);
+  let issued: Awaited<ReturnType<typeof issueStaffWhatsappCode>>;
+  try {
+    issued = await issueStaffWhatsappCode(orgId, luchaUserId, key);
+  } catch (err) {
+    if (err instanceof StaffCodeUnavailableError) {
+      return orgApiError(res, 503, "unavailable", "Staff WhatsApp codes are not available: Hasi's server is missing its secret. Hasi has to fix this; try again later.");
+    }
+    throw err;
+  }
   if (!issued) return orgApiError(res, 404, "not_found", "This person is not on the staff list.");
   const waLink = await staffCodeWaLink(issued.code);
   res.locals.orgIdempotencyNoStore = true;

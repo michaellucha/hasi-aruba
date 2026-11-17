@@ -488,7 +488,10 @@ export async function askLuchaCoordinator(orgId: string, caseId: string | null, 
       }
     }
     if (c) {
-      await appendCaseEvent(c.id, { type: "ai.staff_exchange", data: { luchaUserId, question, answer }, actorKind: "ai", actorId: luchaUserId });
+      // A failed save must not put the question or answer in a log (a database error can carry the
+      // query's values): log only where and which error, and still send the answer.
+      await appendCaseEvent(c.id, { type: "ai.staff_exchange", data: { luchaUserId, question, answer }, actorKind: "ai", actorId: luchaUserId })
+        .catch((err: unknown) => logger.error({ caseId: c.id, code: (err as { code?: string })?.code ?? null }, "ai.staff_exchange event could not be saved"));
     }
     return { ok: true, answer, results };
   }

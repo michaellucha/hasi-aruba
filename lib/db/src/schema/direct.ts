@@ -1,4 +1,5 @@
-import { pgTable, text, boolean, timestamp, real, integer, jsonb, uniqueIndex } from "drizzle-orm/pg-core";
+import { sql } from "drizzle-orm";
+import { pgTable, text, boolean, timestamp, real, integer, jsonb, uniqueIndex, index } from "drizzle-orm/pg-core";
 import { providerProfilesTable } from "./providers";
 import { serviceCategoriesTable } from "./categories";
 import { arubaAreasTable } from "./areas";
@@ -98,6 +99,8 @@ export const directClientOrgPropertiesTable = pgTable("direct_client_org_propert
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow().$onUpdate(() => new Date()),
 }, (table) => ({
   clientOrgPropertyUnique: uniqueIndex("direct_client_org_properties_unique").on(table.clientOrgId, table.luchaPropertyId),
+  /** One home per organization id (seed-startup creates it; listed here so the schema matches). */
+  externalPropertyUnique: uniqueIndex("direct_client_org_properties_external_idx").on(table.clientOrgId, table.externalPropertyId).where(sql`external_property_id IS NOT NULL`),
 }));
 
 // ─── Assignment Sequence ─────────────────────────────────────────────────────
@@ -230,7 +233,10 @@ export const directAssignmentsTable = pgTable("direct_assignments", {
   createdBy: text("created_by").notNull(), // admin email
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow().$onUpdate(() => new Date()),
-});
+}, (table) => ({
+  /** A case's visits (seed-startup creates it; listed here so the schema matches). */
+  caseIdx: index("direct_assignments_case_idx").on(table.caseId).where(sql`case_id IS NOT NULL`),
+}));
 
 // ─── Per-Provider Invites ────────────────────────────────────────────────────
 // Used for both direct (one row) and private_opportunity (multiple rows) types.

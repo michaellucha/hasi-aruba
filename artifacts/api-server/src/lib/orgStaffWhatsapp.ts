@@ -28,8 +28,19 @@ const sha = (s: string) => crypto.createHash("sha256").update(s).digest("hex");
 /** The text the person sends from their phone. */
 export const staffSendText = (code: string) => `Hasi: staff ${code}`;
 
+/** The server secret the codes are derived from; null when none is set (codes are then refused). */
+export function staffCodeSecret(): string | null {
+  return process.env["SESSION_SECRET"] || process.env["JWT_SECRET"] || null;
+}
+
+/** No server secret is configured: staff codes are neither issued nor accepted (never a fixed fallback). */
+export class StaffCodeUnavailableError extends Error {
+  constructor() { super("Staff WhatsApp codes are unavailable: no server secret is configured."); }
+}
+
 function derivedCode(orgId: string, staffRowId: string, requestKey: string): string {
-  const secret = process.env["SESSION_SECRET"] || process.env["JWT_SECRET"] || "hasi-staff-code";
+  const secret = staffCodeSecret();
+  if (!secret) throw new StaffCodeUnavailableError();
   const bytes = crypto.createHmac("sha256", secret).update(`org-staff-wa:${orgId}:${staffRowId}:${requestKey}`).digest();
   return Array.from(bytes.subarray(0, 8), (b) => CODE_ALPHABET[b % CODE_ALPHABET.length]).join("");
 }
@@ -39,6 +50,7 @@ function derivedCode(orgId: string, staffRowId: string, requestKey: string): str
  * code and expiry; a new key gives a new code and the older ones stop working.
  */
 export async function issueStaffWhatsappCode(orgId: string, luchaUserId: string, requestKey: string): Promise<{ code: string; expiresAt: Date; staff: OrgStaffMember } | null> {
+  if (!staffCodeSecret()) throw new StaffCodeUnavailableError();
   const [s] = await db.select().from(orgStaffMembersTable)
     .where(and(eq(orgStaffMembersTable.orgId, orgId), eq(orgStaffMembersTable.luchaUserId, luchaUserId))).limit(1);
   if (!s) return null;
@@ -60,7 +72,10 @@ export async function staffCodeWaLink(code: string): Promise<string | null> {
   return digits && digits !== "2975000000" ? `https://wa.me/${digits}?text=${encodeURIComponent(staffSendText(code))}` : null;
 }
 
-export type StaffVerifyResult = "verified" | "bad_code" | "number_mismatch";
+export type StaffVerifyResult = "verified" | "bad_code" | "number_mismatch" | "unavailable";
+
+/** Audit rows keep only the last 4 digits of a WhatsApp number (they outlive the number in Hasi). */
+const waTail = (waId: string) => `whatsapp:…${waId.slice(-4)}`;
 
 /**
  * "Hasi: staff CODE" arrived from `rawWaId` (taken from the message Meta delivered, never from
@@ -68,13 +83,15 @@ export type StaffVerifyResult = "verified" | "bad_code" | "number_mismatch";
  */
 export async function verifyStaffWhatsapp(code: string, rawWaId: string): Promise<{ result: StaffVerifyResult; staff?: OrgStaffMember }> {
   const waId = normalizeWaId(rawWaId);
+  // Same rule as issuing: without a configured server secret no code counts (nothing is consumed).
+  if (!staffCodeSecret()) return { result: "unavailable" };
   const staffRowId = await consumeToken(STAFF_VERIFY, code.trim().toUpperCase());
   if (!staffRowId) return { result: "bad_code" };
   const [s] = await db.select().from(orgStaffMembersTable).where(eq(orgStaffMembersTable.id, staffRowId)).limit(1);
   if (!s) return { result: "bad_code" };
   if (normalizeWaId(s.phone) !== waId) {
     await logAudit({
-      actor: `whatsapp:${waId}`, actorRole: "org_staff", action: "org_staff_whatsapp_mismatch", entityType: "org_staff_member",
+      actor: waTail(waId), actorRole: "org_staff", action: "org_staff_whatsapp_mismatch", entityType: "org_staff_member",
       entityId: s.id, description: `A staff code for ${s.luchaUserId} was sent from another number (…${waId.slice(-4)}); not verified`,
     }).catch(() => {});
     return { result: "number_mismatch" };
@@ -83,7 +100,7 @@ export async function verifyStaffWhatsapp(code: string, rawWaId: string): Promis
     .where(and(eq(orgStaffMembersTable.id, s.id), eq(orgStaffMembersTable.phone, s.phone))).returning();
   if (!done) return { result: "bad_code" };
   await logAudit({
-    actor: `whatsapp:${waId}`, actorRole: "org_staff", action: "org_staff_whatsapp_verified", entityType: "org_staff_member",
+    actor: waTail(waId), actorRole: "org_staff", action: "org_staff_whatsapp_verified", entityType: "org_staff_member",
     entityId: s.id, description: `Lucha staff ${s.luchaUserId}: WhatsApp number …${waId.slice(-4)} verified by a code sent from it`,
   }).catch(() => {});
   return { result: "verified", staff: done };

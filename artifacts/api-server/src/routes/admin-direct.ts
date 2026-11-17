@@ -37,6 +37,7 @@ import { isUniqueViolation, issueOrgKey, revokeOrgKey } from "../lib/orgApi";
 import { publishJobEvent, fanOutSse } from "../lib/chatService";
 import { revokeJobAccessGrants } from "../lib/propertyAccess";
 import { cancelDirectAssignment } from "../lib/directCancel";
+import { chargeFlagView, clearChargeFlag, lineDisputesFor, resolveLineDispute, syncCaseOf } from "../lib/orgChargeFlag";
 import { NOT_ENABLED_ERROR, providerEnabledForOrg } from "../lib/directAccess";
 import { allocateDirectInvoiceNumber, issuedDetailsSnapshot, templateForIssuedInvoice } from "../lib/directInvoiceIssue";
 import { sendEmail, directAssignmentInviteEmail, directChangesRequestedEmail, directCompletionApprovedEmail, directCompletionRejectedEmail, directAssignmentCancelledEmail } from "../lib/email";
@@ -228,10 +229,21 @@ router.patch("/client-orgs/:orgId/properties/:propertyId", async (req, res) => {
   ]);
   if (!org || !property) { res.status(404).json({ error: "Organization or property not found" }); return; }
   if (enabled && !property.isActive) { res.status(400).json({ error: "Inactive properties cannot be assigned" }); return; }
-  await db.insert(directClientOrgPropertiesTable).values({ id: generateId(), clientOrgId: orgId, luchaPropertyId: propertyId, enabled })
-    .onConflictDoUpdate({ target: [directClientOrgPropertiesTable.clientOrgId, directClientOrgPropertiesTable.luchaPropertyId], set: { enabled, updatedAt: new Date() } });
+  // The organization's id may come in the same request: saved together with the assignment.
+  const extValue = ext === undefined ? undefined : ext ? ext.trim() : null;
+  const extSet = extValue === undefined ? {} : { externalPropertyId: extValue };
+  try {
+    await db.insert(directClientOrgPropertiesTable).values({ id: generateId(), clientOrgId: orgId, luchaPropertyId: propertyId, enabled, ...extSet })
+      .onConflictDoUpdate({ target: [directClientOrgPropertiesTable.clientOrgId, directClientOrgPropertiesTable.luchaPropertyId], set: { enabled, ...extSet, updatedAt: new Date() } });
+  } catch (err) {
+    if (isUniqueViolation(err)) { res.status(409).json({ error: "Another home of this organization already has that id" }); return; }
+    throw err;
+  }
   await logAudit({ actor: actorEmail(req), actorRole: "admin", action: enabled ? "assign_org_property" : "remove_org_property", entityType: "direct_client_org_property", entityId: `${orgId}:${propertyId}`, description: `${enabled ? "Assigned" : "Removed"} property ${propertyId} ${enabled ? "to" : "from"} organization ${orgId}` });
-  res.json({ ok: true, enabled });
+  if (extValue !== undefined) {
+    await logAudit({ actor: actorEmail(req), actorRole: "admin", action: "map_org_property", entityType: "direct_client_org_property", entityId: `${orgId}:${propertyId}`, description: `Organization's id for property ${propertyId}: ${extValue ?? "(cleared)"}` });
+  }
+  res.json({ ok: true, enabled, ...(extValue !== undefined ? { externalPropertyId: extValue } : {}) });
 });
 
 // GET /api/admin/direct/client-orgs/:id/providers
@@ -898,10 +910,14 @@ router.get("/assignments/:id", async (req, res) => {
   const orgPrice = needsOrgPriceConfirmation(row.assignment)
     ? { needed: true, confirmation: await orgPriceConfirmation(row.assignment), toConfirm: await orgPriceToConfirm(row.assignment) }
     : { needed: false, confirmation: null, toConfirm: null };
+  // Lucha's questions about money on this job: the charge flag and invoice-line disputes.
+  const [chargeFlag, lineDisputes] = await Promise.all([chargeFlagView(row.assignment), lineDisputesFor(row.assignment.id)]);
 
   res.json({
     ...row.assignment,
     orgPrice,
+    chargeFlag,
+    lineDisputes,
     categoryName: row.directCategoryName ?? row.legacyCategoryName ?? null,
     clientOrg: row.org,
     assignedProvider: row.provider?.id ? row.provider : null,
@@ -917,6 +933,41 @@ router.get("/assignments/:id", async (req, res) => {
       proofPageUrl: `${publicAppUrl}/proof/${proofToken.token}`,
     } : null,
   });
+});
+
+// ─── Lucha's charge flag and invoice-line disputes (review M1) ──────────────────
+// Admins only. Clearing the flag is the same record as the organization's own DELETE (audit row,
+// visit.financial_status_changed to Lucha); resolving a dispute records that it is settled (the
+// correction or credit note itself is made in the invoice flows). No amount, fee or invoice changes.
+
+/** The signed-in admin's email (auth), for the audit trail of these decisions. */
+const adminWho = (req: Request) => (req as unknown as AuthenticatedRequest).auth?.email || actorEmail(req);
+
+// POST /api/admin/direct/assignments/:id/charge-flag/clear
+router.post("/assignments/:id/charge-flag/clear", async (req, res) => {
+  if ((req as unknown as AuthenticatedRequest).auth.role !== "admin") { res.status(403).json({ error: "Admins only" }); return; }
+  const note = typeof req.body?.note === "string" ? req.body.note.trim().slice(0, 500) : "";
+  const [a] = await db.select().from(directAssignmentsTable).where(eq(directAssignmentsTable.id, req.params.id)).limit(1);
+  if (!a) { res.status(404).json({ error: "Not found" }); return; }
+  if (!a.chargeFlaggedAt) { res.status(409).json({ error: "This job has no charge flag" }); return; }
+  const cleared = await clearChargeFlag(a.id, {
+    actor: adminWho(req), actorRole: "admin",
+    description: `Hasi admin cleared the organization's question about the charge${note ? `: ${note}` : ""}`,
+  });
+  if (!cleared) { res.status(409).json({ error: "This job has no charge flag" }); return; }
+  await syncCaseOf(a.id);
+  res.json({ ok: true });
+});
+
+// POST /api/admin/direct/assignments/:id/line-disputes/:disputeId/resolve  { resolution }
+router.post("/assignments/:id/line-disputes/:disputeId/resolve", async (req, res) => {
+  if ((req as unknown as AuthenticatedRequest).auth.role !== "admin") { res.status(403).json({ error: "Admins only" }); return; }
+  const resolution = typeof req.body?.resolution === "string" ? req.body.resolution.trim() : "";
+  if (!resolution || resolution.length > 1000) { res.status(400).json({ error: "Say how it was resolved (at most 1000 characters)" }); return; }
+  const r = await resolveLineDispute(req.params.id, req.params.disputeId, adminWho(req), resolution);
+  if (!r.ok) { res.status(r.status).json({ error: r.error }); return; }
+  await syncCaseOf(req.params.id);
+  res.json({ ok: true, dispute: r.dispute });
 });
 
 // POST /api/admin/direct/assignments/:id/create-eligible-job
@@ -1823,6 +1874,7 @@ router.post("/assignments/:id/approve", async (req, res) => {
   class NoPriceDataError extends Error {}
   class OrgPriceUnconfirmedError extends Error {}
   class OrgPriceOverrideError extends Error {}
+  class ChargeFlaggedError extends Error {}
 
   // Declared in outer scope; assigned inside the tx callback for post-tx use.
   let finalApprovedAmount: number | null = null;
@@ -1873,6 +1925,11 @@ router.post("/assignments/:id/approve", async (req, res) => {
         if (parsedAdjustedLabour !== null) throw new OrgPriceOverrideError();
         if (!(await orgPriceConfirmation(current, tx))) throw new OrgPriceUnconfirmedError();
       }
+
+      // ── Step 1d: The organization questioned this charge (Lucha charge flag) ────
+      // While the flag is set Hasi does not approve the work (contract charge-flag). It is
+      // cleared by the organization or by an admin on the job page (lib/orgChargeFlag.ts).
+      if (current.chargeFlaggedAt) throw new ChargeFlaggedError();
 
       // ── Step 2: Compute financial values from the freshly-read assignment ──────
       // Materials from the provider's completion breakdown — always added on top of labour.
@@ -2010,6 +2067,9 @@ router.post("/assignments/:id/approve", async (req, res) => {
     }
     if (e instanceof OrgPriceUnconfirmedError) {
       res.status(409).json({ code: "org_price_unconfirmed", error: "This job had no agreed price. The organization's manager has to confirm the provider's price before you approve it. They were notified when the work was sent." }); return;
+    }
+    if (e instanceof ChargeFlaggedError) {
+      res.status(409).json({ code: "charge_flagged", error: "The organization questioned this charge. You can approve after the flag is cleared: by the organization, or with Clear flag on this page once the question is settled. Request changes from the provider if the price must change." }); return;
     }
     if (e instanceof OrgPriceOverrideError) {
       res.status(409).json({ code: "org_price_override", error: "This job had no agreed price, so the organization confirms the provider's price. To change it, request changes from the provider; the organization then confirms the new price." }); return;

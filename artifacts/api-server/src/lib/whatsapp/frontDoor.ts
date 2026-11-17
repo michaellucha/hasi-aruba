@@ -44,8 +44,11 @@ export type WaValue = {
 type Change = { field?: string; value?: WaValue };
 export type WaPayload = { object?: string; entry?: Array<{ id?: string; changes?: Change[] }> };
 
-/** In-process consumers: service id → handler for one Meta-format payload. */
-export type InternalHandler = (payload: WaPayload) => Promise<void>;
+/**
+ * In-process consumers: service id → handler for one Meta-format payload. `forget`: keep no copy of the
+ * payload once it is handled (Hasi: a Lucha staff member's message, see bot/index.ts).
+ */
+export type InternalHandler = (payload: WaPayload) => Promise<void | { forget?: boolean }>;
 /** In-process claim: does this bot already know the number? */
 export type InternalClaim = (waId: string) => Promise<boolean>;
 
@@ -82,7 +85,7 @@ export function replyId(m: WaInboundMessage): string {
 
 // ── Storage (Hasi's Postgres) ───────────────────────────────────────────────────
 
-type OutboxItem = { id: number; serviceId: string; url: string; body: string; attempts: number };
+export type OutboxItem = { id: number; serviceId: string; url: string; body: string; attempts: number };
 
 const store = {
   async getAssignment(waId: string) {
@@ -151,8 +154,13 @@ const store = {
         ({ id: Number(x.id), serviceId: x.service_id, url: x.url, body: x.body, attempts: x.attempts }))
       .sort((a: OutboxItem, b: OutboxItem) => a.id - b.id);
   },
-  async markDelivered(id: number, now: Date) {
-    await pool.query("UPDATE wa_router_outbox SET delivered_at = $2, attempts = attempts + 1, last_error = NULL WHERE id = $1", [id, now]);
+  async markDelivered(id: number, now: Date, forget = false) {
+    // forget: the payload (with the message text) is blanked at once instead of kept for 7 days.
+    await pool.query(
+      forget
+        ? "UPDATE wa_router_outbox SET delivered_at = $2, attempts = attempts + 1, last_error = NULL, body = '' WHERE id = $1"
+        : "UPDATE wa_router_outbox SET delivered_at = $2, attempts = attempts + 1, last_error = NULL WHERE id = $1",
+      [id, now]);
   },
   async markFailed(id: number, nextAttemptAt: Date | null, error: string) {
     await pool.query("UPDATE wa_router_outbox SET attempts = attempts + 1, next_attempt_at = $2, last_error = $3 WHERE id = $1",
@@ -436,32 +444,38 @@ export class FrontDoor {
   async deliverDue(limit = 20): Promise<number> {
     const items = await store.claimDue(this.now(), limit, 60e3);
     let delivered = 0;
-    for (const it of items) {
-      try {
-        if (it.url === HASI_INTERNAL_URL || it.url.startsWith("internal:")) {
-          const handler = this.internal[it.serviceId];
-          if (!handler) throw new Error(`No internal handler for ${it.serviceId}`);
-          await handler(JSON.parse(it.body) as WaPayload);
-        } else {
-          const r = await this.fetch(it.url, {
-            method: "POST",
-            headers: { "content-type": "application/json", "x-hub-signature-256": sign(this.cfg.appSecret, it.body) },
-            body: it.body,
-            signal: AbortSignal.timeout(15e3),
-          });
-          if (!r.ok) throw new Error(`HTTP ${r.status}`);
-        }
-        await store.markDelivered(it.id, this.now());
-        delivered++;
-      } catch (err) {
-        const delay = RETRY_DELAYS_MS[it.attempts];
-        const next = delay === undefined ? null : new Date(+this.now() + delay);
-        const error = String((err as Error)?.message ?? err);
-        await store.markFailed(it.id, next, error);
-        logger.warn({ service: it.serviceId, id: it.id, attempt: it.attempts + 1, error, giveUp: !next }, "WhatsApp: delivery failed");
-      }
-    }
+    for (const it of items) if (await this.deliverOne(it)) delivered++;
     return delivered;
+  }
+
+  /** Delivers one queued item; true when delivered (a failure is scheduled for a retry). */
+  async deliverOne(it: OutboxItem): Promise<boolean> {
+    let forget = false;
+    try {
+      if (it.url === HASI_INTERNAL_URL || it.url.startsWith("internal:")) {
+        const handler = this.internal[it.serviceId];
+        if (!handler) throw new Error(`No internal handler for ${it.serviceId}`);
+        const r = await handler(JSON.parse(it.body) as WaPayload);
+        forget = Boolean(r && r.forget);
+      } else {
+        const r = await this.fetch(it.url, {
+          method: "POST",
+          headers: { "content-type": "application/json", "x-hub-signature-256": sign(this.cfg.appSecret, it.body) },
+          body: it.body,
+          signal: AbortSignal.timeout(15e3),
+        });
+        if (!r.ok) throw new Error(`HTTP ${r.status}`);
+      }
+      await store.markDelivered(it.id, this.now(), forget);
+      return true;
+    } catch (err) {
+      const delay = RETRY_DELAYS_MS[it.attempts];
+      const next = delay === undefined ? null : new Date(+this.now() + delay);
+      const error = String((err as Error)?.message ?? err);
+      await store.markFailed(it.id, next, error);
+      logger.warn({ service: it.serviceId, id: it.id, attempt: it.attempts + 1, error, giveUp: !next }, "WhatsApp: delivery failed");
+      return false;
+    }
   }
 
   pendingCount() { return store.pendingCount(); }

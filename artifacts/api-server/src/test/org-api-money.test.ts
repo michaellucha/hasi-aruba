@@ -11,11 +11,12 @@ import { db, pool } from "@workspace/db";
 import {
   directAssignmentAuditTable, directAssignmentsTable, directCaseEventsTable, directCasesTable, directClientOrganizationsTable,
   directClientOrgPropertiesTable, directClientOrgProvidersTable, directEligibleJobsTable, directInvoiceJobsTable, directInvoicesTable,
-  directJobReceiptsTable, luchaPropertiesTable, providerAreasTable, providerProfilesTable,
+  directJobReceiptsTable, luchaPropertiesTable, orgAccountsTable, providerAreasTable, providerProfilesTable,
 } from "@workspace/db/schema";
 import app from "../app.js";
 import { issueOrgKey, signOrgRequest } from "../lib/orgApi.js";
 import { syncCase } from "../lib/orgCaseSync.js";
+import { signToken } from "../lib/auth.js";
 import { ObjectStorageService } from "../lib/objectStorage.js";
 
 const tag = Math.random().toString(36).slice(2, 10);
@@ -58,6 +59,13 @@ const setVisit = (id: string, v: Partial<typeof directAssignmentsTable.$inferIns
 const visit = async (id: string) => (await db.select().from(directAssignmentsTable).where(eq(directAssignmentsTable.id, id)))[0];
 const fresh = async (id: string) => (await db.select().from(directCasesTable).where(eq(directCasesTable.id, id)))[0];
 const events = async (caseId: string) => (await db.select().from(directCaseEventsTable).where(eq(directCaseEventsTable.caseId, caseId)).orderBy(directCaseEventsTable.sequence));
+const ADMIN_EMAIL = `oam-admin-${tag}@test.invalid`;
+/** Hasi's admin API as an admin (or staff) user. */
+async function admin(method: "get" | "post" | "patch", path: string, body?: unknown, role: "admin" | "staff" = "admin") {
+  const token = signToken({ sub: `oam-${role}-${tag}`, role, email: role === "admin" ? ADMIN_EMAIL : `oam-staff-${tag}@test.invalid` }, 300);
+  const r = request(app)[method](path).set("Authorization", `Bearer ${token}`);
+  return body === undefined ? r : r.send(body as object);
+}
 const adminNote = async (like: string) => (await pool.query("SELECT title, body FROM notifications WHERE recipient_type = 'admin' AND event_key LIKE $1", [like])).rows as { title: string; body: string }[];
 const reported = (extra: Partial<typeof directAssignmentsTable.$inferInsert> = {}) => ({
   status: "provider_marked_complete", completionSubmittedAt: new Date(Date.now() - 60_000), completionFinalAmount: 100,
@@ -110,13 +118,15 @@ describe("org API: money and verification", () => {
       await pool.query("DELETE FROM notifications WHERE event_key LIKE ANY($1)", [jobs.map((j) => `%${j}%`)]).catch(() => {});
       await db.delete(directAssignmentsTable).where(inArray(directAssignmentsTable.id, jobs)).catch(() => {});
     }
+    await pool.query("DELETE FROM audit_logs WHERE entity_id LIKE $1", [`${ORG}:%`]).catch(() => {});
     for (const t of ["direct_cases", "org_staff_members", "org_idempotency_keys", "org_request_signatures", "org_api_keys"]) {
       await pool.query(`DELETE FROM ${t} WHERE org_id = ANY($1)`, [orgs]).catch(() => {});
     }
     await db.delete(providerAreasTable).where(eq(providerAreasTable.providerId, PROV)).catch(() => {});
     await db.delete(directClientOrgProvidersTable).where(eq(directClientOrgProvidersTable.clientOrgId, ORG)).catch(() => {});
     await db.delete(directClientOrgPropertiesTable).where(inArray(directClientOrgPropertiesTable.clientOrgId, orgs)).catch(() => {});
-    await db.delete(luchaPropertiesTable).where(inArray(luchaPropertiesTable.id, [HOME, HOME2])).catch(() => {});
+    await db.delete(luchaPropertiesTable).where(inArray(luchaPropertiesTable.id, [HOME, HOME2, `oam-home3-${tag}`])).catch(() => {});
+    await db.delete(orgAccountsTable).where(eq(orgAccountsTable.orgId, ORG)).catch(() => {});
     await db.delete(providerProfilesTable).where(inArray(providerProfilesTable.id, [PROV, OFF])).catch(() => {});
     await db.delete(directClientOrganizationsTable).where(inArray(directClientOrganizationsTable.id, orgs)).catch(() => {});
   });
@@ -255,7 +265,7 @@ describe("org API: money and verification", () => {
     expect((await visit(a.id)).completionFinalAmount).toBe(100);
     const notes = await adminNote(`org-api:charge-flag:${a.id}:%`);
     expect(notes.length).toBe(1);
-    expect(notes[0].body).toContain("Hold approval and invoicing");
+    expect(notes[0].body).toContain("Approval of this job is blocked until the flag is cleared (by Lucha, or with Clear flag on the job page)");
     // Flagging again keeps the first flag (no second alert).
     expect((await call("post", path, { reason: "again", actor: colin })).status).toBe(200);
     expect((await adminNote(`org-api:charge-flag:${a.id}:%`)).length).toBe(1);
@@ -275,6 +285,63 @@ describe("org API: money and verification", () => {
     await setVisit(a.id, { status: "invoiced" });
     const inv = await call("post", path, { reason: "late", actor: vera });
     expect([inv.status, inv.body.error]).toEqual([409, "conflict"]);
+  });
+
+  it("charge flag (review M1): Hasi's approval is refused while it is set; the admin job page shows it; an admin clears it like Lucha does", async () => {
+    const { c, a } = await newCase({ agreedPrice: { amount: 100, currency: "AWG" } });
+    await setVisit(a.id, reported({ assignedProviderId: null }));
+    const flagged = await call("post", `/api/v1/org/visits/${a.id}/charge-flag`, { reason: "Two hours for a sink? Ask ops@example.com", actor: vera });
+    expect(flagged.status).toBe(200);
+    await syncCase(await fresh(c.id));
+
+    // Approval is refused with a clear 409, nothing approved and no invoice line.
+    const refused = await admin("post", `/api/admin/direct/assignments/${a.id}/approve`, {});
+    expect([refused.status, refused.body.code]).toEqual([409, "charge_flagged"]);
+    expect(refused.body.error).toMatch(/questioned this charge.*Clear flag/);
+    expect((await visit(a.id)).status).toBe("provider_marked_complete");
+    expect(await db.select().from(directEligibleJobsTable).where(eq(directEligibleJobsTable.assignmentId, a.id))).toEqual([]);
+
+    // The admin job page gets the flag (reason, when, by).
+    const page = await admin("get", `/api/admin/direct/assignments/${a.id}`);
+    expect(page.body.chargeFlag).toMatchObject({ flaggedBy: "Vera" });
+    expect(page.body.chargeFlag.reason).toContain("Two hours for a sink?");
+    expect(page.body.chargeFlag.reason).not.toContain("ops@example.com");
+    expect(Date.parse(page.body.chargeFlag.flaggedAt)).toBeGreaterThan(Date.now() - 60_000);
+    expect(page.body.lineDisputes).toEqual([]);
+
+    // Staff (not admin) may not clear; an admin clears with an audited note, and Lucha is told at once.
+    expect((await admin("post", `/api/admin/direct/assignments/${a.id}/charge-flag/clear`, {}, "staff")).status).toBe(403);
+    expect((await admin("post", `/api/admin/direct/assignments/nope-${tag}/charge-flag/clear`, {})).status).toBe(404);
+    const cleared = await admin("post", `/api/admin/direct/assignments/${a.id}/charge-flag/clear`, { note: "Agreed with Lucha by phone" });
+    expect(cleared.status).toBe(200);
+    expect(await visit(a.id)).toMatchObject({ chargeFlaggedAt: null, chargeFlagReason: null, completionFinalAmount: 100 });
+    const audit = (await db.select().from(directAssignmentAuditTable).where(eq(directAssignmentAuditTable.assignmentId, a.id)))
+      .filter((r) => r.action === "org_charge_flag_cleared");
+    expect(audit.map((r) => [r.actor, r.actorRole, r.description])).toEqual([[ADMIN_EMAIL, "admin", "Hasi admin cleared the organization's question about the charge: Agreed with Lucha by phone"]]);
+    expect((await events(c.id)).map((e) => [e.type, e.data])).toContainEqual(["visit.financial_status_changed", { visitId: a.id, from: "held", to: "none" }]);
+    expect((await call("get", `/api/v1/org/cases/${c.id}`)).body.financialStatus).toBe("none");
+    expect((await admin("get", `/api/admin/direct/assignments/${a.id}`)).body.chargeFlag).toBeNull();
+    const again = await admin("post", `/api/admin/direct/assignments/${a.id}/charge-flag/clear`, {});
+    expect(again.status).toBe(409);
+
+    // Now the approval goes through as before.
+    const ok = await admin("post", `/api/admin/direct/assignments/${a.id}/approve`, {});
+    expect(ok.status).toBe(200);
+    expect((await visit(a.id)).status).toBe("admin_approved");
+  });
+
+  it("charge flag on a job that is already approved: the bell tells admins to leave it out of invoicing", async () => {
+    const { a } = await newCase({ agreedPrice: { amount: 100, currency: "AWG" } });
+    await setVisit(a.id, reported({ status: "admin_approved", adminApprovedAt: new Date(), adminApprovedAmount: 100 }));
+    expect((await call("post", `/api/v1/org/visits/${a.id}/charge-flag`, { reason: "Wrong home", actor: vera })).status).toBe(200);
+    const [note] = await adminNote(`org-api:charge-flag:${a.id}:%`);
+    expect(note.body).toContain("This job is already approved: leave it out of invoicing until the flag is cleared");
+    // The Lucha manager's DELETE still clears it (same record as the admin route).
+    expect((await call("delete", `/api/v1/org/visits/${a.id}/charge-flag?actorLuchaUserId=u-colin`)).status).toBe(204);
+    const rows = (await db.select().from(directAssignmentAuditTable).where(eq(directAssignmentAuditTable.assignmentId, a.id)))
+      .filter((r) => r.action === "org_charge_flag_cleared");
+    expect(rows.map((r) => [r.actor, r.actorRole])).toEqual([["lucha:u-colin Colin", "org_api"]]);
+    expect((await adminNote(`org-api:charge-flag-cleared:${a.id}:%`)).length).toBe(1);
   });
 
   describe("invoices and disputes", () => {
@@ -346,6 +413,83 @@ describe("org API: money and verification", () => {
       expect((await call("get", `/api/v1/org/cases/${caseId}`)).body.financialStatus).toBe("disputed");
       expect((await db.select().from(directInvoiceJobsTable).where(eq(directInvoiceJobsTable.id, lineId)))[0].approvedAmount).toBe(110);
     });
+
+    it("an admin sees the open dispute on the job page and marks it resolved (audited); Lucha's financialStatus leaves disputed; no amount changes", async () => {
+      await syncCase(await fresh(caseId));
+      const page = await admin("get", `/api/admin/direct/assignments/${visitId}`);
+      expect(page.body.lineDisputes).toHaveLength(1);
+      const d = page.body.lineDisputes[0];
+      expect(d).toMatchObject({ lineId, invoiceId, invoiceNumber: `RP-${tag}`, by: "Colin", resolvedAt: null, resolvedBy: null });
+      expect(d.reason).toContain("Pipe was ours");
+      expect(d.reason).not.toContain("ops@example.com");
+      const path = `/api/admin/direct/assignments/${visitId}/line-disputes/${d.id}/resolve`;
+
+      expect((await admin("post", path, { resolution: "Credit note" }, "staff")).status).toBe(403);
+      expect((await admin("post", path, {})).status).toBe(400);
+      expect((await admin("post", path, { resolution: "x".repeat(1001) })).status).toBe(400);
+      expect((await admin("post", `/api/admin/direct/assignments/${visitId}/line-disputes/nope-${tag}/resolve`, { resolution: "x" })).status).toBe(404);
+      const r = await admin("post", path, { resolution: "Credit note CN-0012 issued for the pipe" });
+      expect(r.status).toBe(200);
+      expect(r.body.dispute).toMatchObject({ id: d.id, resolvedBy: ADMIN_EMAIL });
+      expect(r.body.dispute.resolvedAt).toBeTruthy();
+      expect((await admin("post", path, { resolution: "again" })).status).toBe(409);
+
+      const audit = (await db.select().from(directAssignmentAuditTable).where(eq(directAssignmentAuditTable.assignmentId, visitId)))
+        .filter((x) => x.action === "org_invoice_line_dispute_resolved");
+      expect(audit.map((x) => [x.actor, x.actorRole, x.description]))
+        .toEqual([[ADMIN_EMAIL, "admin", `Hasi admin resolved the organization's dispute on invoice RP-${tag}: Credit note CN-0012 issued for the pipe`]]);
+      // Lucha: the event at once, the case and the line no longer disputed; amounts unchanged.
+      expect((await events(caseId)).map((e) => [e.type, e.data])).toContainEqual(["visit.financial_status_changed", { visitId, from: "disputed", to: "invoiced" }]);
+      expect((await call("get", `/api/v1/org/cases/${caseId}`)).body.financialStatus).toBe("invoiced");
+      const inv = await call("get", `/api/v1/org/invoices/${invoiceId}`);
+      expect(inv.body.lines[0]).toMatchObject({ disputed: false, total: 135 });
+      expect(inv.body.total.amount).toBe(135);
+      expect((await db.select().from(directInvoiceJobsTable).where(eq(directInvoiceJobsTable.id, lineId)))[0].approvedAmount).toBe(110);
+      // Lucha may dispute the line again later (a new dispute).
+      expect((await call("post", `/api/v1/org/invoice-lines/${lineId}/dispute`, { reason: "Still wrong", actor: colin })).status).toBe(200);
+    });
+  });
+
+  it("a portal manager's confirmation reaches Lucha with their account name, never the login email; the audit row is unchanged (review nice-to-have 3)", async () => {
+    const acct = `oam-acct-${tag}`, email = `oam-mgr-${tag}@lucha.test`;
+    await db.insert(orgAccountsTable).values({ id: acct, orgId: ORG, email, name: "Maria Portal", role: "manager" });
+    const { c, a } = await newCase();
+    await setVisit(a.id, reported());
+    const token = signToken({ sub: acct, role: "org_user", email, orgId: ORG, orgRole: "manager" }, 300);
+    const confirmed = await request(app).post(`/api/org/assignments/${a.id}/confirm-price`).set("Authorization", `Bearer ${token}`).send({});
+    expect(confirmed.status).toBe(200);
+    // Hasi's record keeps the email (orgPriceConfirmation matches on it; admin approval is unblocked).
+    const audit = (await db.select().from(directAssignmentAuditTable).where(eq(directAssignmentAuditTable.assignmentId, a.id)))
+      .filter((r) => r.action.startsWith("org_price_confirmed"));
+    expect(audit.map((r) => [r.actor, r.actorRole])).toEqual([[email, "org_user"]]);
+    expect((await admin("get", `/api/admin/direct/assignments/${a.id}`)).body.orgPrice.confirmation).toMatchObject({ by: email });
+    // Lucha gets the name: the case view and the price.confirmed event.
+    const view = await call("get", `/api/v1/org/cases/${c.id}`);
+    expect(view.body.priceToConfirm).toMatchObject({ total: 100, confirmedBy: "Maria Portal" });
+    await syncCase(await fresh(c.id));
+    const evt = (await events(c.id)).find((e) => e.type === "price.confirmed")!;
+    expect(evt.data).toMatchObject({ visitId: a.id, total: 100, by: "Maria Portal" });
+    expect(JSON.stringify([view.body, evt.data])).not.toContain(email);
+  });
+
+  it("admin: a home's organization id given together with enabled is saved too (review nice-to-have 7)", async () => {
+    const home3 = `oam-home3-${tag}`, ext3 = `5c4d3e2f-${tag}`;
+    await db.insert(luchaPropertiesTable).values({ id: home3, name: "Malmok 7", address: "Malmok 7", createdBy: "test" });
+    const path = `/api/admin/direct/client-orgs/${ORG}/properties/${home3}`;
+    const r = await admin("patch", path, { enabled: true, externalPropertyId: ` ${ext3} ` });
+    expect(r.status).toBe(200);
+    expect(r.body).toMatchObject({ ok: true, enabled: true, externalPropertyId: ext3 });
+    const rel = async () => (await db.select().from(directClientOrgPropertiesTable).where(eq(directClientOrgPropertiesTable.luchaPropertyId, home3)))[0];
+    expect(await rel()).toMatchObject({ clientOrgId: ORG, enabled: true, externalPropertyId: ext3 });
+    // Another home's id is refused (unique per organization), and nothing changes.
+    const clash = await admin("patch", path, { enabled: true, externalPropertyId: EXT2 });
+    expect(clash.status).toBe(409);
+    expect((await rel()).externalPropertyId).toBe(ext3);
+    // enabled alone leaves the id as it is; null clears it.
+    expect((await admin("patch", path, { enabled: false })).status).toBe(200);
+    expect(await rel()).toMatchObject({ enabled: false, externalPropertyId: ext3 });
+    expect((await admin("patch", path, { enabled: true, externalPropertyId: null })).body.externalPropertyId).toBeNull();
+    expect((await rel()).externalPropertyId).toBeNull();
   });
 
   it("GET /providers: enabled providers only, trades from their jobs, areas, never phone or email", async () => {

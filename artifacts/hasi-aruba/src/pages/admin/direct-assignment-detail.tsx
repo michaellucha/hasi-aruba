@@ -14,7 +14,7 @@ import {
   ArrowLeft, Building2, CalendarDays, User, AlertCircle, Clock,
   CheckCircle2, AlertTriangle, XCircle, ImageIcon, FileText, Star,
   X, UserPlus, Download, Pencil, Lock, ImagePlus, Loader2, Plus, Trash2,
-  MessageCircle, Home, ExternalLink, ShieldOff, Video, Undo2,
+  MessageCircle, Home, ExternalLink, ShieldOff, Video, Undo2, Flag,
 } from 'lucide-react';
 import { useToast } from '@/hooks/use-toast';
 import { useAuth } from '@/contexts/auth-context';
@@ -79,6 +79,11 @@ interface ProofToken {
   proofPageUrl: string;
 }
 
+interface LineDispute {
+  id: string; lineId: string; invoiceId: string; invoiceNumber: string | null; reason: string; by: string; createdAt: string;
+  resolvedAt: string | null; resolvedBy: string | null;
+}
+
 interface Detail {
   id: string; assignmentNumber: string; assignmentType: string; status: string;
   propertyName: string; title: string; description: string;
@@ -125,6 +130,10 @@ interface Detail {
     confirmation: { at: string; by: string } | null;
     toConfirm: { labour: number; materials: number; total: number } | null;
   };
+  /** Lucha questioned the charge (charge flag): approval is blocked while it is set. */
+  chargeFlag?: { reason: string | null; flaggedAt: string; flaggedBy: string | null } | null;
+  /** Lucha's disputes on this job's invoice line, open first. */
+  lineDisputes?: LineDispute[];
   directFeePreview: {
     clientPrice: number;
     hasiFee: number;
@@ -318,6 +327,232 @@ function AccessAuditSection({ assignmentId, authHeaders }: { assignmentId: strin
   );
 }
 
+/**
+ * Lucha's questions about money on this job: the charge flag (approval is blocked while it is set)
+ * and disputes on its invoice line. Admins clear the flag or mark a dispute resolved; amounts never
+ * change here (a correction or credit note is made in the invoice flows).
+ */
+function OrgMoneyQuestions({ data, isAdmin, headers, onChanged }: {
+  data: Pick<Detail, 'id' | 'status' | 'clientOrg' | 'chargeFlag' | 'lineDisputes'>;
+  isAdmin: boolean;
+  headers: () => Record<string, string>;
+  onChanged: () => void;
+}) {
+  const { toast } = useToast();
+  const [clearOpen, setClearOpen] = useState(false);
+  const [clearNote, setClearNote] = useState('');
+  const [resolving, setResolving] = useState<LineDispute | null>(null);
+  const [resolution, setResolution] = useState('');
+  const [busy, setBusy] = useState(false);
+  const org = data.clientOrg?.name ?? 'The organization';
+  const flag = data.chargeFlag;
+  const disputes = data.lineDisputes ?? [];
+  const open = disputes.filter(d => !d.resolvedAt);
+  const settled = disputes.filter(d => d.resolvedAt);
+  const approved = ['admin_approved', 'ready_for_invoice'].includes(data.status);
+
+  const post = async (path: string, body: unknown, done: string) => {
+    setBusy(true);
+    try {
+      const res = await fetch(`/api/admin/direct/assignments/${data.id}/${path}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...headers() },
+        body: JSON.stringify(body),
+      });
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        throw new Error((err as { error?: string }).error ?? 'Action failed');
+      }
+      toast({ title: done });
+      return true;
+    } catch (e: unknown) {
+      toast({ title: 'Error', description: e instanceof Error ? e.message : 'Action failed', variant: 'destructive' });
+      return false;
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  if (!flag && disputes.length === 0) return null;
+
+  return (
+    <>
+      {flag && (
+        <Card className="border-amber-400 bg-amber-50/60" data-testid="charge-flag-card">
+          <CardHeader className="pb-2">
+            <div className="flex items-start justify-between gap-3 flex-wrap">
+              <CardTitle className="text-sm flex items-center gap-2 text-amber-900">
+                <Flag className="h-4 w-4 shrink-0" />
+                {org} questioned this charge
+              </CardTitle>
+              {isAdmin && (
+                <Button
+                  size="sm"
+                  variant="outline"
+                  className="h-11 sm:h-9 shrink-0 border-amber-400 text-amber-900 hover:bg-amber-100"
+                  onClick={() => { setClearNote(''); setClearOpen(true); }}
+                >
+                  <CheckCircle2 className="h-3.5 w-3.5 mr-1.5" />
+                  Clear flag
+                </Button>
+              )}
+            </div>
+          </CardHeader>
+          <CardContent className="space-y-2 text-sm">
+            <p className="whitespace-pre-wrap break-words rounded-md border border-amber-200 bg-white px-3 py-2 text-foreground">
+              {flag.reason || 'No reason given.'}
+            </p>
+            <p className="text-xs text-amber-900/80">
+              Flagged {flag.flaggedBy ? <>by <span className="font-medium">{flag.flaggedBy}</span> </> : ''}on {new Date(flag.flaggedAt).toLocaleString()}
+            </p>
+            <p className="text-amber-900">
+              {approved
+                ? 'This job is already approved: leave it out of invoicing until the flag is cleared.'
+                : 'Approval is blocked until the flag is cleared.'}
+              {' '}{org} clears it when the question is settled{isAdmin ? ', or clear it here.' : '; an admin can also clear it.'}
+            </p>
+          </CardContent>
+        </Card>
+      )}
+
+      {disputes.length > 0 && (
+        <Card className={open.length > 0 ? 'border-orange-300 bg-orange-50/40' : ''} data-testid="line-disputes-card">
+          <CardHeader className="pb-2">
+            <CardTitle className={`text-sm flex items-center gap-2 ${open.length > 0 ? 'text-orange-800' : ''}`}>
+              <FileText className="h-4 w-4 shrink-0" />
+              {open.length > 0
+                ? `Invoice line disputed${open.length > 1 ? ` (${open.length})` : ''}`
+                : 'Invoice line disputes'}
+            </CardTitle>
+          </CardHeader>
+          <CardContent className="space-y-3 text-sm">
+            {open.length > 0 && (
+              <p className="text-orange-900">
+                Settle it with a corrected invoice or a credit note, then mark it resolved so {org} sees it is no longer disputed.
+              </p>
+            )}
+            {open.map(d => (
+              <div key={d.id} className="rounded-lg border border-orange-200 bg-white p-3 space-y-2">
+                <div className="flex items-start justify-between gap-3 flex-wrap">
+                  <div className="min-w-0 space-y-0.5">
+                    <p className="font-medium">Invoice {d.invoiceNumber ?? d.invoiceId}</p>
+                    <p className="text-xs text-muted-foreground">{d.by} · {new Date(d.createdAt).toLocaleString()}</p>
+                  </div>
+                  {isAdmin && (
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      className="h-11 sm:h-9 shrink-0 border-orange-400 text-orange-800 hover:bg-orange-50"
+                      onClick={() => { setResolution(''); setResolving(d); }}
+                    >
+                      <CheckCircle2 className="h-3.5 w-3.5 mr-1.5" />
+                      Resolve
+                    </Button>
+                  )}
+                </div>
+                <p className="whitespace-pre-wrap break-words">{d.reason}</p>
+              </div>
+            ))}
+            {settled.length > 0 && (
+              <ul className="space-y-1.5">
+                {settled.map(d => (
+                  <li key={d.id} className="flex items-start gap-2 text-xs text-muted-foreground">
+                    <CheckCircle2 className="h-3.5 w-3.5 mt-0.5 shrink-0 text-emerald-600" />
+                    <span className="min-w-0 break-words">
+                      Invoice {d.invoiceNumber ?? d.invoiceId}: “{d.reason}” resolved {new Date(d.resolvedAt!).toLocaleDateString()}{d.resolvedBy ? ` by ${d.resolvedBy}` : ''}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </CardContent>
+        </Card>
+      )}
+
+      <AlertDialog open={clearOpen} onOpenChange={o => { if (!busy) setClearOpen(o); }}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Clear the charge flag?</AlertDialogTitle>
+            <AlertDialogDescription>
+              Do this when the question is settled with {org}. The job can then be approved and invoiced as usual, and {org} sees the charge is no longer held. No amount changes.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <div className="px-1 pb-2">
+            <Label htmlFor="clear-flag-note" className="mb-1.5 block">Note <span className="text-muted-foreground font-normal">(optional, kept in the job history)</span></Label>
+            <Textarea
+              id="clear-flag-note"
+              value={clearNote}
+              onChange={e => setClearNote(e.target.value)}
+              placeholder="e.g. Agreed with Lucha by phone: two hours were needed"
+              rows={2}
+              maxLength={500}
+              className="resize-none text-sm"
+            />
+          </div>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={busy}>Cancel</AlertDialogCancel>
+            <AlertDialogAction
+              disabled={busy}
+              className="bg-amber-600 hover:bg-amber-700 focus-visible:ring-amber-600 text-white"
+              onClick={async (e) => {
+                e.preventDefault();
+                if (await post('charge-flag/clear', clearNote.trim() ? { note: clearNote.trim() } : {}, 'Charge flag cleared')) {
+                  setClearOpen(false);
+                  onChanged();
+                }
+              }}
+            >
+              {busy ? <Loader2 className="h-3.5 w-3.5 animate-spin mr-1.5" /> : null}
+              Clear flag
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+
+      <AlertDialog open={resolving !== null} onOpenChange={o => { if (!busy && !o) setResolving(null); }}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Mark the dispute resolved?</AlertDialogTitle>
+            <AlertDialogDescription>
+              Invoice {resolving?.invoiceNumber ?? resolving?.invoiceId}. Make the correction or credit note first; this only records that the dispute is settled. No amount changes.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <div className="px-1 pb-2">
+            <Label htmlFor="dispute-resolution" className="mb-1.5 block">How was it resolved?</Label>
+            <Textarea
+              id="dispute-resolution"
+              value={resolution}
+              onChange={e => setResolution(e.target.value)}
+              placeholder="e.g. Credit note CN-0012 issued for the pipe"
+              rows={2}
+              maxLength={1000}
+              className="resize-none text-sm"
+            />
+          </div>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={busy}>Cancel</AlertDialogCancel>
+            <AlertDialogAction
+              disabled={busy || !resolution.trim()}
+              className="bg-orange-600 hover:bg-orange-700 focus-visible:ring-orange-600 text-white"
+              onClick={async (e) => {
+                e.preventDefault();
+                if (!resolving) return;
+                if (await post(`line-disputes/${resolving.id}/resolve`, { resolution: resolution.trim() }, 'Dispute marked resolved')) {
+                  setResolving(null);
+                  onChanged();
+                }
+              }}
+            >
+              {busy ? <Loader2 className="h-3.5 w-3.5 animate-spin mr-1.5" /> : null}
+              Mark resolved
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+    </>
+  );
+}
+
 function statusBadge(status: string) {
   const map: Record<string, string> = {
     draft: 'bg-gray-100 text-gray-600',
@@ -344,7 +579,7 @@ export default function AdminDirectAssignmentDetailPage() {
   const [, navigate] = useLocation();
   const params = useParams<{ id: string }>();
   const { toast } = useToast();
-  const { token } = useAuth();
+  const { token, role } = useAuth();
   const ah = () => ({ Authorization: `Bearer ${token}` });
   const authHeaders = token ? { Authorization: `Bearer ${token}` } : undefined;
   const [data, setData] = useState<Detail | null>(null);
@@ -1343,6 +1578,9 @@ export default function AdminDirectAssignmentDetailPage() {
               </CardContent>
             </Card>
 
+            {/* ── Lucha's charge flag and invoice-line disputes ── */}
+            <OrgMoneyQuestions data={data} isAdmin={role === 'admin'} headers={ah} onChanged={load} />
+
             {/* ── Property Operations Info Card ── */}
             {data.clientOrg && (
               <Card className="border-indigo-200 bg-indigo-50/30">
@@ -2075,13 +2313,21 @@ export default function AdminDirectAssignmentDetailPage() {
                     )
                   )}
 
+                  {/* Lucha questioned the charge: no approval until the flag is cleared (card above) */}
+                  {data.chargeFlag && data.status === 'provider_marked_complete' && (
+                    <p className="text-sm text-amber-900 bg-amber-50 border border-amber-300 rounded-md px-3 py-2 flex gap-2">
+                      <Flag className="h-4 w-4 mt-0.5 shrink-0" />
+                      <span>{data.clientOrg?.name ?? 'The organization'} questioned this charge. You can approve after the flag is cleared. To change the price, request changes from the provider.</span>
+                    </p>
+                  )}
+
                   {/* Review action selector */}
                   {!reviewAction && (
                     <div className="flex gap-3 flex-wrap">
                       <Button
                         className="bg-emerald-600 hover:bg-emerald-700 text-white"
                         onClick={() => setReviewAction('approve')}
-                        disabled={!!data.orgPrice?.needed && !data.orgPrice.confirmation}
+                        disabled={(!!data.orgPrice?.needed && !data.orgPrice.confirmation) || !!data.chargeFlag}
                       >
                         <CheckCircle2 className="h-4 w-4 mr-1.5" />
                         Approve

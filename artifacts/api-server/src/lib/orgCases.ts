@@ -8,7 +8,7 @@ import { randomBytes } from "crypto";
 import { and, asc, eq, gt, inArray, isNull, sql } from "drizzle-orm";
 import {
   db, directAssignmentAuditTable, directAssignmentMediaTable, directAssignmentsTable, directCaseEventsTable, directCasesTable, directClientOrgPropertiesTable,
-  directJobReceiptsTable, hostfullyPropertyLinksTable, luchaPropertiesTable, orgInvoiceLineDisputesTable, orgStaffMembersTable, providerProfilesTable,
+  directJobReceiptsTable, hostfullyPropertyLinksTable, luchaPropertiesTable, orgAccountsTable, orgInvoiceLineDisputesTable, orgStaffMembersTable, providerProfilesTable,
   type DirectCase, type OrgStaffMember,
 } from "@workspace/db";
 import { masked } from "./customerPrivacy";
@@ -186,9 +186,22 @@ export async function priceToConfirmView(a: Assignment) {
       url: r.storageKey ? await shortLink(r.storageKey) : null,
     }))),
     confirmedAt: confirmation?.at.toISOString() ?? null,
-    // The audit row keeps who confirmed (an email for portal users, "lucha:<id> <name>" for the API).
-    confirmedBy: confirmation ? confirmation.by.replace(/^lucha:\S+\s*/, "") || null : null,
+    confirmedBy: confirmation ? await confirmerName(a, confirmation.by) : null,
   };
+}
+
+/**
+ * Who confirmed, as Lucha may see it. The audit row keeps "lucha:<id> <name>" for the API and the
+ * login email for an org-portal user (that row format stays: orgPriceConfirmation matches on it);
+ * Lucha gets the portal user's account name, never the email.
+ */
+async function confirmerName(a: Assignment, by: string): Promise<string | null> {
+  if (by.startsWith("lucha:")) return by.replace(/^lucha:\S+\s*/, "") || null;
+  if (!a.clientOrgId) return null;
+  const [acct] = await db.select({ name: orgAccountsTable.name }).from(orgAccountsTable)
+    .where(and(eq(orgAccountsTable.email, by), eq(orgAccountsTable.orgId, a.clientOrgId))).limit(1);
+  const name = acct?.name?.trim();
+  return name && !name.includes("@") ? masked(name) ?? null : null;
 }
 
 export async function caseVisits(caseId: string): Promise<Assignment[]> {
@@ -322,7 +335,26 @@ type Fetcher = typeof fetch;
 let fetcher: Fetcher = (...a) => fetch(...a);
 export function setCasePhotoFetcherForTests(f?: Fetcher) { fetcher = f ?? ((...a) => fetch(...a)); }
 
-export type LuchaFileCopy = { ok: true; key: string; type: string } | { ok: false; reason: "host" | "rejected" | "failed" };
+/** The response body, or null as soon as it passes `max` bytes (the download is cancelled). */
+export async function readCapped(r: Response, max: number): Promise<Buffer | null> {
+  if (!r.body) return Buffer.alloc(0);
+  const reader = r.body.getReader();
+  const parts: Uint8Array[] = [];
+  let total = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    total += value.byteLength;
+    if (total > max) {
+      await reader.cancel().catch(() => {});
+      return null;
+    }
+    parts.push(value);
+  }
+  return Buffer.concat(parts, total);
+}
+
+export type LuchaFileCopy ={ ok: true; key: string; type: string } | { ok: false; reason: "host" | "rejected" | "failed" };
 
 /**
  * Copies one file from a Lucha signed link into Hasi's private storage under `dir`. Only https links
@@ -342,9 +374,13 @@ export async function copyLuchaFile(rawUrl: string, types: RegExp, dir: string, 
     const r = await fetcher(u.toString(), { redirect: "error", signal: AbortSignal.timeout(20_000) });
     const type = (r.headers.get("content-type") ?? "").split(";")[0].trim().toLowerCase();
     const len = Number(r.headers.get("content-length") ?? 0);
-    if (!r.ok || !types.test(type) || len > PHOTO_MAX_BYTES) return { ok: false, reason: "rejected" };
-    const buf = Buffer.from(await r.arrayBuffer());
-    if (buf.length === 0 || buf.length > PHOTO_MAX_BYTES) return { ok: false, reason: "rejected" };
+    if (!r.ok || !types.test(type) || len > PHOTO_MAX_BYTES) {
+      await r.body?.cancel().catch(() => {});
+      return { ok: false, reason: "rejected" };
+    }
+    // Read with a cap: a server that sends no (or a wrong) content-length is cut off past 15 MB.
+    const buf = await readCapped(r, PHOTO_MAX_BYTES);
+    if (!buf || buf.length === 0) return { ok: false, reason: "rejected" };
     const ext = type.split("/")[1].replace("quicktime", "mov").replace("jpeg", "jpg");
     const key = await storage().saveBufferAsPrivateObject(buf, `${dir}/${randomBytes(8).toString("hex")}.${ext}`, type, 30_000);
     return { ok: true, key, type };
