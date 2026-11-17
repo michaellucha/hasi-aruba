@@ -1,0 +1,492 @@
+/**
+ * Hands-off monthly invoices (Michael, 17 Nov 2026: "Hasi staff do nothing for Lucha jobs", part 3).
+ *
+ * Only for organizations with `direct_client_organizations.hands_off` on. On the 24th of every month
+ * (Aruba time, UTC−4, from HANDS_OFF_INVOICE_HOUR, default 06:00), for every provider with approved work
+ * for the organization that is not on an invoice yet, Hasi builds and issues that provider's invoice the
+ * way a Hasi admin does — the admin "Create invoice" and "Finalize" code itself (lib/directInvoiceAdmin):
+ * same job rules, amounts, provider's own number counter, provider-detail snapshot, invoice and work-report
+ * PDFs; the visits become `invoiced` and the case sync tells Lucha (financialStatus invoiced). Then Hasi
+ * emails the invoice (both PDFs) to the PROVIDER only, in the provider's language; the provider sends it to
+ * the organization. A copy goes to Hasi's admin notification address (ADMIN_EMAIL). The organization's
+ * finance address is never emailed.
+ *
+ * Period (plan §13.1): the work that became eligible (Hasi's approval) before 00:00 Aruba time on the 24th,
+ * of any earlier month too; later work waits for the next 24th. The organization's invoiceCutoffDay (25 by
+ * default) is not used for hands-off organizations: it only times the provider reminders, which hands-off
+ * organizations do not get (lib/directReminders). Invoice date = the 24th, billing period = that month.
+ *
+ * Left out of this run (picked up by a later run once cleared): a visit with a questioned charge
+ * (charge_flagged_at) and a visit whose case is cancelled. The admin's own invoicing is unchanged.
+ *
+ * One row per organization + provider + month (direct_invoice_runs) is the claim: several server instances
+ * and overlapping loops never issue twice. A provider without an email address, with incomplete invoice
+ * details, or whose PDFs fail is skipped whole (nothing half-issued: the draft is removed), Hasi admins get a
+ * notice with the reason, and the next loop tries again, at most HANDS_OFF_INVOICE_MAX_ATTEMPTS times
+ * (6), HANDS_OFF_INVOICE_RETRY_MINUTES (30) apart. Emails use a fixed key per invoice and try, through the
+ * existing outbox, retried the same way. When every provider of the month is settled, admins get one
+ * notice-only bell summing up the run.
+ *
+ * Events (events.md, to every case with a visit on the invoice): invoice.issued, invoice.emailed (to the
+ * provider), invoice.delivery_failed (the provider could not be emailed; after the last try).
+ */
+import { and, eq, inArray } from "drizzle-orm";
+import {
+  db, pool, directClientOrganizationsTable, directInvoiceJobsTable, directInvoiceRunsTable, directInvoicesTable,
+  platformSettingsTable, providerAccountsTable, providerInvoiceTemplatesTable, providerProfilesTable,
+} from "@workspace/db";
+import { beginDirectInvoiceFinalization, createDirectInvoiceDraft, recoverStaleAdminInvoiceFinalization } from "./directInvoiceAdmin";
+import { DIRECT_INVOICE_OPEN_STATUSES, DIRECT_INVOICE_ORG_VISIBLE_STATUSES, DIRECT_INVOICE_TERMINAL_STATUSES } from "./directInvoiceReconciliation";
+import { adminNotificationEmail, buildEmail, sendEmailWithAttachments, type EmailAttachment, type SendEmailResult } from "./email";
+import { appendCaseEvent } from "./orgCases";
+import { masked } from "./customerPrivacy";
+import { notifyAdmin } from "./notify";
+import { ObjectStorageService } from "./objectStorage";
+import { generateId } from "./tokens";
+import { logger } from "./logger";
+
+type Org = typeof directClientOrganizationsTable.$inferSelect;
+type Run = typeof directInvoiceRunsTable.$inferSelect;
+type Invoice = typeof directInvoicesTable.$inferSelect;
+
+const ACTOR = "system:hands_off_invoicing";
+const ARUBA_OFFSET_MS = 4 * 3_600_000; // Aruba is UTC−4 all year (no daylight saving time)
+export const INVOICE_RUN_DAY = 24;
+
+// ─── Settings ────────────────────────────────────────────────────────────────
+
+export interface InvoiceRunSettings { hour: number; maxAttempts: number; retryMs: number; leaseMs: number }
+
+const int = (v: string | undefined, fallback: number, min: number) => {
+  const n = Number(v);
+  return v !== undefined && v !== "" && Number.isInteger(n) && n >= min ? n : fallback;
+};
+
+export function invoiceRunSettings(): InvoiceRunSettings {
+  return {
+    hour: Math.min(23, int(process.env.HANDS_OFF_INVOICE_HOUR, 6, 0)),
+    maxAttempts: int(process.env.HANDS_OFF_INVOICE_MAX_ATTEMPTS, 6, 1),
+    retryMs: int(process.env.HANDS_OFF_INVOICE_RETRY_MINUTES, 30, 1) * 60_000,
+    // Longer than an admin finalization may take before it counts as stale (15 min).
+    leaseMs: 20 * 60_000,
+  };
+}
+
+export interface InvoiceRunWindow { period: string; invoiceDate: string; cutoff: Date }
+
+/** The run of this moment: on the 24th (Aruba time) from the run hour on, else null. */
+export function invoiceRunWindow(now: Date, s: InvoiceRunSettings = invoiceRunSettings()): InvoiceRunWindow | null {
+  const aruba = new Date(now.getTime() - ARUBA_OFFSET_MS);
+  if (aruba.getUTCDate() !== INVOICE_RUN_DAY || aruba.getUTCHours() < s.hour) return null;
+  const y = aruba.getUTCFullYear(), m = aruba.getUTCMonth();
+  const period = `${y}-${String(m + 1).padStart(2, "0")}`;
+  return { period, invoiceDate: `${period}-${INVOICE_RUN_DAY}`, cutoff: new Date(Date.UTC(y, m, INVOICE_RUN_DAY) + ARUBA_OFFSET_MS) };
+}
+
+// ─── Test seams ──────────────────────────────────────────────────────────────
+
+type Sender = (o: { to: string; subject: string; html: string; attachments?: EmailAttachment[]; idempotencyKey?: string }) => Promise<SendEmailResult>;
+let sender: Sender = sendEmailWithAttachments;
+/** Tests: a fake email transport (undefined restores the real one). */
+export function setInvoiceEmailSenderForTests(f?: Sender) { sender = f ?? sendEmailWithAttachments; }
+
+const loadPdf = async (key: string): Promise<Buffer> => {
+  const file = await new ObjectStorageService().getObjectEntityFile(key);
+  const [buf] = await file.download();
+  return buf as Buffer;
+};
+
+// ─── Which work goes on the invoice ──────────────────────────────────────────
+
+const TERMINAL = [...DIRECT_INVOICE_TERMINAL_STATUSES] as string[];
+// Jobs on a draft are not taken: the admin "Create invoice" absorbs the provider's drafts for the organization.
+const TAKEN = [...DIRECT_INVOICE_OPEN_STATUSES.filter((st) => st !== "draft"), ...TERMINAL] as string[];
+
+/**
+ * Approved work of the organization not on an issued (or being issued) invoice, eligible before the cutoff,
+ * without a questioned charge and not in a cancelled case.
+ */
+async function candidates(orgId: string, cutoff: Date, providerId: string | null = null): Promise<{ id: string; providerId: string }[]> {
+  const r = await pool.query(
+    `SELECT ej.id, ej.provider_id FROM direct_eligible_jobs ej
+       JOIN direct_assignments a ON a.id = ej.assignment_id
+       LEFT JOIN direct_cases c ON c.id = a.case_id
+      WHERE ej.client_org_id = $1 AND ej.eligible_at < $2 AND ($3::text IS NULL OR ej.provider_id = $3)
+        AND a.status IN ('admin_approved', 'ready_for_invoice', 'invoiced')
+        AND a.charge_flagged_at IS NULL
+        AND c.cancelled_at IS NULL
+        AND NOT EXISTS (SELECT 1 FROM direct_invoice_jobs ij JOIN direct_invoices i ON i.id = ij.invoice_id
+                         WHERE ij.eligible_job_id = ej.id AND i.status = ANY($4::text[]))
+        AND NOT EXISTS (SELECT 1 FROM direct_invoices i WHERE i.id = ej.invoice_id AND i.status = ANY($5::text[]))
+      ORDER BY ej.eligible_at, ej.id`,
+    [orgId, cutoff, providerId, TAKEN, TERMINAL],
+  );
+  return (r.rows as { id: string; provider_id: string }[]).map((x) => ({ id: x.id, providerId: x.provider_id }));
+}
+
+// ─── Small helpers ───────────────────────────────────────────────────────────
+
+const esc = (v: string) => v.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+const money = (n: number) => Math.round(n * 100) / 100;
+const fmt = (currency: string, n: number) => `${currency} ${money(n).toFixed(2)}`;
+
+async function providerContact(providerId: string): Promise<{ name: string; email: string | null; lang: "en" | "es" }> {
+  const [p] = await db.select({
+    name: providerProfilesTable.displayName, profileEmail: providerProfilesTable.email,
+    accountEmail: providerAccountsTable.email, lang: providerAccountsTable.preferredLanguage,
+  }).from(providerProfilesTable)
+    .leftJoin(providerAccountsTable, eq(providerProfilesTable.accountId, providerAccountsTable.id))
+    .where(eq(providerProfilesTable.id, providerId)).limit(1);
+  const email = (p?.accountEmail || p?.profileEmail || "").trim();
+  return { name: p?.name ?? "Provider", email: email.includes("@") ? email : null, lang: p?.lang === "es" ? "es" : "en" };
+}
+
+async function publicUrl(): Promise<string> {
+  const [row] = await db.select({ url: platformSettingsTable.hasiPublicUrl }).from(platformSettingsTable)
+    .where(eq(platformSettingsTable.id, "singleton")).limit(1).catch(() => []);
+  return row?.url ?? "https://hasiaruba.com";
+}
+
+const loadRun = async (id: string) => (await db.select().from(directInvoiceRunsTable).where(eq(directInvoiceRunsTable.id, id)).limit(1))[0];
+
+/** Records the invoice event on every case with a visit on the invoice (once per invoice and case). */
+async function invoiceEvents(inv: Invoice, type: string, extra: Record<string, unknown> = {}): Promise<void> {
+  const cases = await pool.query(
+    `SELECT DISTINCT a.case_id FROM direct_invoice_jobs ij JOIN direct_assignments a ON a.id = ij.assignment_id
+      WHERE ij.invoice_id = $1 AND a.case_id IS NOT NULL`, [inv.id]);
+  if (cases.rows.length === 0) return;
+  const [p] = await db.select({ name: providerProfilesTable.displayName }).from(providerProfilesTable).where(eq(providerProfilesTable.id, inv.providerId)).limit(1);
+  for (const { case_id: caseId } of cases.rows as { case_id: string }[]) {
+    try {
+      await appendCaseEvent(caseId, {
+        type,
+        data: {
+          invoiceId: inv.id, number: inv.invoiceNumber, period: inv.billingPeriod,
+          total: { amount: money(inv.totalAmount), currency: inv.currency },
+          providerDisplayName: masked(p?.name ?? null), ...extra,
+        },
+        uniqueKey: `${type}:${inv.id}:${caseId}`,
+      });
+    } catch (err) {
+      logger.warn({ err, caseId, invoiceId: inv.id, type }, "hands-off invoicing: case event failed");
+    }
+  }
+}
+
+/** Removes a draft the run made (nothing half-issued). A draft only; anything further is left alone. */
+async function dropDraft(invoiceId: string): Promise<void> {
+  await db.transaction(async (tx) => {
+    const [d] = await tx.select({ id: directInvoicesTable.id }).from(directInvoicesTable)
+      .where(and(eq(directInvoicesTable.id, invoiceId), eq(directInvoicesTable.status, "draft"))).for("update");
+    if (!d) return;
+    await tx.delete(directInvoiceJobsTable).where(eq(directInvoiceJobsTable.invoiceId, invoiceId));
+    await tx.delete(directInvoicesTable).where(eq(directInvoicesTable.id, invoiceId));
+  }).catch((err) => logger.warn({ err, invoiceId }, "hands-off invoicing: could not remove the draft"));
+}
+
+// ─── Claims ──────────────────────────────────────────────────────────────────
+
+/**
+ * Takes one step of a run row for this worker: `issue` (pending → working) or `email` (issued → emailing).
+ * A row waits HANDS_OFF_INVOICE_RETRY_MINUTES after a failed try; a claim older than the lease (a worker
+ * that stopped) can be taken over. Returns the claimed row, or null (someone else has it / not due).
+ */
+async function claim(id: string, phase: "issue" | "email", now: Date, s: InvoiceRunSettings): Promise<Run | null> {
+  const [from, busy, counter] = phase === "issue" ? ["pending", "working", "attempts"] : ["issued", "emailing", "email_attempts"];
+  const r = await pool.query(
+    `UPDATE direct_invoice_runs SET status = $2, claimed_at = $3, ${counter} = ${counter} + 1, updated_at = $3
+      WHERE id = $1 AND ${counter} < $4
+        AND ((status = $5 AND (claimed_at IS NULL OR claimed_at <= $6)) OR (status = $2 AND claimed_at <= $7))
+      RETURNING id`,
+    [id, busy, now, s.maxAttempts, from, new Date(now.getTime() - s.retryMs), new Date(now.getTime() - s.leaseMs)],
+  );
+  return r.rowCount ? (await loadRun(id)) ?? null : null;
+}
+
+/** A claim whose worker stopped on its last allowed try: give up (it is not tried again). */
+async function sweepAbandoned(org: Org, w: InvoiceRunWindow, now: Date, s: InvoiceRunSettings): Promise<void> {
+  await pool.query(
+    `UPDATE direct_invoice_runs SET status = 'gave_up', last_error = COALESCE(last_error, 'The run was interrupted.'), updated_at = $3
+      WHERE client_org_id = $1 AND period = $2 AND claimed_at <= $4
+        AND ((status = 'working' AND attempts >= $5) OR (status = 'emailing' AND email_attempts >= $5))`,
+    [org.id, w.period, now, new Date(now.getTime() - s.leaseMs), s.maxAttempts],
+  );
+}
+
+// ─── Issuing ─────────────────────────────────────────────────────────────────
+
+type Counters = { issued: number; emailed: number; skipped: number };
+
+/** A try that did not issue: back to pending (or gave_up after the last try), and a notice with the reason. */
+async function skipIssue(run: Run, org: Org, now: Date, s: InvoiceRunSettings, reason: string, text: string, c: Counters): Promise<void> {
+  const gaveUp = run.attempts >= s.maxAttempts;
+  await pool.query(
+    "UPDATE direct_invoice_runs SET status = $2, last_error = $3, claimed_at = $4, updated_at = $4 WHERE id = $1 AND status = 'working'",
+    [run.id, gaveUp ? "gave_up" : "pending", text, now],
+  );
+  c.skipped++;
+  const p = await providerContact(run.providerId);
+  await notifyAdmin({
+    eventKey: `hands-off-invoice:${org.id}:${run.providerId}:${run.period}:skip:${reason}`,
+    title: "A Lucha invoice was not issued",
+    body: `${p.name}'s ${run.period} invoice for ${org.name} was not issued: ${text}. ${gaveUp
+      ? "Hasi stopped trying; the work stays uninvoiced and goes into next month's run (or issue the invoice by hand)."
+      : `Hasi tries again by itself (try ${run.attempts} of ${s.maxAttempts}).`}`,
+    linkPath: "/admin/direct/invoices", type: "invoice",
+  });
+  logger.warn({ orgId: org.id, providerId: run.providerId, period: run.period, reason }, "hands-off invoice skipped");
+}
+
+async function markIssued(run: Run, inv: Invoice, now: Date, c: Counters): Promise<void> {
+  await pool.query(
+    "UPDATE direct_invoice_runs SET status = 'issued', invoice_id = $2, last_error = NULL, claimed_at = NULL, updated_at = $3 WHERE id = $1 AND status = 'working'",
+    [run.id, inv.id, now],
+  );
+  c.issued++;
+  await invoiceEvents(inv, "invoice.issued");
+  logger.info({ invoiceId: inv.id, invoiceNumber: inv.invoiceNumber, providerId: run.providerId, period: run.period }, "hands-off invoice issued");
+}
+
+/** One try at issuing this provider's invoice (the row is claimed: status working). */
+async function issue(run: Run, org: Org, w: InvoiceRunWindow, now: Date, s: InvoiceRunSettings, c: Counters): Promise<void> {
+  // An earlier try that stopped after the invoice was issued: carry on with the email.
+  if (run.invoiceId) {
+    const [prev] = await db.select().from(directInvoicesTable).where(eq(directInvoicesTable.id, run.invoiceId)).limit(1);
+    if (prev && DIRECT_INVOICE_ORG_VISIBLE_STATUSES.includes(prev.status)) return markIssued(run, prev, now, c);
+  }
+  const p = await providerContact(run.providerId);
+  if (!p.email) return skipIssue(run, org, now, s, "no_email", "the provider has no email address in Hasi", c);
+  const [tpl] = await db.select().from(providerInvoiceTemplatesTable).where(eq(providerInvoiceTemplatesTable.providerId, run.providerId)).limit(1);
+  // The same details the admin Finalize requires; checked first so no draft is made for nothing.
+  if (!tpl || (!tpl.kvkNumber && !tpl.persoonsnummer) || !tpl.bankAccountNumber || !tpl.accountHolderName) {
+    return skipIssue(run, org, now, s, "details", "the provider's invoice details are incomplete (KVK number or persoonsnummer, bank account and account holder)", c);
+  }
+  // An invoice of this provider for the organization being finalized right now (an admin, or a stopped
+  // try): recover it if it is stale, else wait for it without using up a try.
+  const finalizing = await db.select().from(directInvoicesTable).where(and(
+    eq(directInvoicesTable.providerId, run.providerId), eq(directInvoicesTable.clientOrgId, org.id), eq(directInvoicesTable.status, "finalizing")));
+  for (const f of finalizing) {
+    if ((await recoverStaleAdminInvoiceFinalization(f)).status === "finalizing") {
+      await pool.query("UPDATE direct_invoice_runs SET status = 'pending', attempts = attempts - 1, claimed_at = NULL, updated_at = $2 WHERE id = $1 AND status = 'working'", [run.id, now]);
+      return;
+    }
+  }
+  const ids = (await candidates(org.id, w.cutoff, run.providerId)).map((x) => x.id);
+  if (ids.length === 0) {
+    // Nothing left (e.g. flagged meanwhile): nothing to issue this month.
+    await pool.query("UPDATE direct_invoice_runs SET status = 'nothing', claimed_at = NULL, updated_at = $2 WHERE id = $1 AND status = 'working'", [run.id, now]);
+    return;
+  }
+  const draft = await createDirectInvoiceDraft({
+    providerId: run.providerId, clientOrgId: org.id, invoiceDate: w.invoiceDate, billingPeriod: w.period,
+    language: org.preferredInvoiceLanguage, actor: ACTOR, actorRole: "system", onlyEligibleJobIds: ids,
+  });
+  if (draft.status !== 201) return skipIssue(run, org, now, s, "draft", String(draft.body.error ?? "the draft could not be made"), c);
+  const invoiceId = String(draft.body.id);
+  await pool.query("UPDATE direct_invoice_runs SET invoice_id = $2 WHERE id = $1", [run.id, invoiceId]);
+  let outcome: { ok: true; invoice: Invoice } | { ok: false; message: string };
+  try {
+    const start = await beginDirectInvoiceFinalization(invoiceId, { actor: ACTOR, actorRole: "system" });
+    outcome = start.kind === "respond" ? { ok: false, message: String(start.body.error ?? `finalize answered ${start.status}`) } : await start.finish();
+  } catch (err) {
+    logger.error({ err, invoiceId }, "hands-off invoicing: finalize threw");
+    outcome = { ok: false, message: "Could not finalize the invoice." };
+  }
+  if (!outcome.ok) {
+    await dropDraft(invoiceId);
+    return skipIssue(run, org, now, s, "finalize", `the invoice could not be finalized (${outcome.message.replace(/\.?\s*(Please retry|Refresh and review the invoice|Refresh and try again)\.?$/i, "")})`, c);
+  }
+  return markIssued(run, outcome.invoice, now, c);
+}
+
+// ─── The email to the provider ───────────────────────────────────────────────
+
+function providerEmail(lang: "en" | "es", v: {
+  providerName: string; orgName: string; financeEmail: string | null; number: string; period: string; jobs: number; total: string; invoicesUrl: string;
+}): { subject: string; html: string } {
+  const n = esc(v.number), org = esc(v.orgName), name = esc(v.providerName), fin = v.financeEmail ? esc(v.financeEmail) : null;
+  if (lang === "es") {
+    return {
+      subject: `Tu factura ${v.number} para ${v.orgName} está lista para enviar`,
+      html: buildEmail("es", `Factura ${n}`, `
+    <h2>Tu factura para ${org} está lista</h2>
+    <p>Hola ${name},</p>
+    <p>Hasi preparó tu factura <strong>${n}</strong> por el trabajo para <strong>${org}</strong> (${v.jobs} ${v.jobs === 1 ? "trabajo" : "trabajos"}, periodo ${esc(v.period)}). Total: <strong>${esc(v.total)}</strong>. La factura y el informe de trabajo van adjuntos.</p>
+    <p><strong>Envía tú la factura a ${org}</strong>${fin ? ` (finanzas: ${fin})` : ""}. Hasi no se la envía.</p>
+    <p>Cuando la hayas enviado, márcala como enviada en Hasi:</p>
+    <p><a class="btn" href="${esc(v.invoicesUrl)}">Mis facturas</a></p>
+    <p>¿Algo no está bien en la factura? Contacta a Hasi antes de enviarla.</p>`),
+    };
+  }
+  return {
+    subject: `Your invoice ${v.number} for ${v.orgName} is ready to send`,
+    html: buildEmail("en", `Invoice ${n}`, `
+    <h2>Your invoice for ${org} is ready</h2>
+    <p>Hi ${name},</p>
+    <p>Hasi prepared your invoice <strong>${n}</strong> for your work for <strong>${org}</strong> (${v.jobs} ${v.jobs === 1 ? "job" : "jobs"}, period ${esc(v.period)}). Total: <strong>${esc(v.total)}</strong>. The invoice and the work report are attached.</p>
+    <p><strong>Please send the invoice to ${org} yourself</strong>${fin ? ` (finance: ${fin})` : ""}. Hasi does not send it to them.</p>
+    <p>Once you have sent it, mark it as sent in Hasi:</p>
+    <p><a class="btn" href="${esc(v.invoicesUrl)}">My invoices</a></p>
+    <p>Something not right on the invoice? Contact Hasi before you send it.</p>`),
+  };
+}
+
+/** A try that did not deliver: back to issued (or gave_up after the last try, then Lucha is told). */
+async function failEmail(run: Run, inv: Invoice | undefined, now: Date, s: InvoiceRunSettings, reason: string, text: string): Promise<void> {
+  const gaveUp = run.emailAttempts >= s.maxAttempts;
+  await pool.query(
+    "UPDATE direct_invoice_runs SET status = $2, last_error = $3, claimed_at = $4, updated_at = $4 WHERE id = $1 AND status = 'emailing'",
+    [run.id, gaveUp ? "gave_up" : "issued", text, now],
+  );
+  if (gaveUp && inv && !run.emailedAt) await invoiceEvents(inv, "invoice.delivery_failed", { to: "provider", reason });
+  logger.warn({ runId: run.id, invoiceId: run.invoiceId, reason, gaveUp }, "hands-off invoice email failed");
+}
+
+/** Emails the issued invoice to the provider, then the copy to Hasi's admin address (the row is claimed: emailing). */
+async function deliver(run: Run, org: Org, now: Date, s: InvoiceRunSettings, c: Counters): Promise<void> {
+  const [inv] = run.invoiceId ? await db.select().from(directInvoicesTable).where(eq(directInvoicesTable.id, run.invoiceId)).limit(1) : [];
+  if (!inv?.pdfStorageKey) return failEmail(run, inv, now, s, "pdf_missing", "the issued invoice has no PDF");
+  const p = await providerContact(run.providerId);
+  let attachments: EmailAttachment[];
+  try {
+    const number = inv.invoiceNumber ?? inv.id;
+    attachments = [{ filename: `Invoice-${number}.pdf`, content: (await loadPdf(inv.pdfStorageKey)).toString("base64") }];
+    if (inv.proofOfWorkPdfStorageKey) {
+      attachments.push({ filename: `Work-report-${number}.pdf`, content: (await loadPdf(inv.proofOfWorkPdfStorageKey)).toString("base64") });
+    }
+  } catch (err) {
+    logger.warn({ err, invoiceId: inv.id }, "hands-off invoicing: PDF could not be read");
+    return failEmail(run, inv, now, s, "pdf_unreadable", "the invoice PDF could not be read from storage");
+  }
+  const [{ jobs }] = (await pool.query("SELECT count(*)::int AS jobs FROM direct_invoice_jobs WHERE invoice_id = $1", [inv.id])).rows as { jobs: number }[];
+  const base = await publicUrl();
+  const mail = providerEmail(p.lang, {
+    providerName: p.name, orgName: org.name, financeEmail: org.financeEmail || null, number: inv.invoiceNumber ?? inv.id,
+    period: inv.billingPeriod ?? run.period, jobs, total: fmt(inv.currency, inv.totalAmount), invoicesUrl: `${base}/provider/direct/invoices`,
+  });
+
+  if (!run.emailedAt) {
+    if (!p.email) return failEmail(run, inv, now, s, "no_email", "the provider has no email address");
+    const r = await sender({ to: p.email, subject: mail.subject, html: mail.html, attachments, idempotencyKey: `hands-off-invoice:${inv.id}:provider:${run.emailAttempts}` });
+    if (r.status === "failed") return failEmail(run, inv, now, s, "provider_email_failed", `the email to the provider failed${r.errorMessage ? ` (${r.errorMessage})` : ""}`);
+    await pool.query("UPDATE direct_invoice_runs SET emailed_at = $2 WHERE id = $1", [run.id, now]);
+    run = { ...run, emailedAt: now };
+    c.emailed++;
+    await invoiceEvents(inv, "invoice.emailed", { to: "provider" });
+  }
+  const adminTo = adminNotificationEmail();
+  if (adminTo && !run.adminCopiedAt) {
+    const note = `<p style="background:#f4f4f4;padding:8px 12px;border-radius:6px"><strong>Copy for Hasi.</strong> Sent to ${esc(p.name)} (${esc(p.email ?? "")}) for ${esc(org.name)}; the provider sends it on. Nothing to do.</p>`;
+    const html = mail.html.replace('<div class="body">', `<div class="body">${note}`);
+    const r = await sender({ to: adminTo, subject: `Copy: ${mail.subject}`, html, attachments, idempotencyKey: `hands-off-invoice:${inv.id}:admin:${run.emailAttempts}` });
+    if (r.status === "failed") return failEmail(run, inv, now, s, "admin_copy_failed", "the copy to Hasi's admin address failed");
+    await pool.query("UPDATE direct_invoice_runs SET admin_copied_at = $2 WHERE id = $1", [run.id, now]);
+  }
+  await pool.query(
+    "UPDATE direct_invoice_runs SET status = 'done', last_error = NULL, claimed_at = NULL, updated_at = $2 WHERE id = $1 AND status = 'emailing'",
+    [run.id, now],
+  );
+}
+
+// ─── The run's summary for Hasi admins ───────────────────────────────────────
+
+const OPEN_RUN = ["pending", "working", "issued", "emailing"];
+
+/** Once every provider of the month is settled: one notice-only bell summing up the run. */
+async function summarize(org: Org, period: string): Promise<void> {
+  const rows = await db.select().from(directInvoiceRunsTable)
+    .where(and(eq(directInvoiceRunsTable.clientOrgId, org.id), eq(directInvoiceRunsTable.period, period)));
+  if (rows.length === 0 || rows.some((r) => OPEN_RUN.includes(r.status)) || rows.every((r) => r.status === "nothing")) return;
+  const invIds = rows.map((r) => r.invoiceId).filter((x): x is string => Boolean(x));
+  const invoices = invIds.length ? await db.select().from(directInvoicesTable).where(inArray(directInvoicesTable.id, invIds)) : [];
+  const issuedLines: string[] = [], problems: string[] = [];
+  for (const r of rows) {
+    if (r.status === "nothing") continue;
+    const p = await providerContact(r.providerId);
+    const inv = invoices.find((i) => i.id === r.invoiceId && DIRECT_INVOICE_ORG_VISIBLE_STATUSES.includes(i.status));
+    if (inv) {
+      const note = r.emailedAt ? "emailed to the provider" : `NOT emailed to the provider (${r.lastError ?? "email failed"})`;
+      issuedLines.push(`${inv.invoiceNumber} · ${p.name} · ${fmt(inv.currency, inv.totalAmount)} · ${note}`);
+    } else {
+      problems.push(`${p.name}: not issued (${r.lastError ?? "stopped"})`);
+    }
+  }
+  const copy = adminNotificationEmail() ? "" : " No copies were emailed to Hasi: ADMIN_EMAIL is not set.";
+  const body = [
+    issuedLines.length
+      ? `Hasi issued ${issuedLines.length} invoice${issuedLines.length === 1 ? "" : "s"} for ${org.name} (${period}); each provider sends theirs on: ${issuedLines.join("; ")}.`
+      : `Hasi issued no invoices for ${org.name} (${period}).`,
+    problems.length ? `Not issued (the work goes into next month's run): ${problems.join("; ")}.` : "",
+    `Nothing to do here.${copy}`,
+  ].filter(Boolean).join(" ");
+  await notifyAdmin({
+    eventKey: `hands-off-invoices:${org.id}:${period}`,
+    title: `Lucha invoices ${period}`,
+    body, linkPath: "/admin/direct/invoices", type: "invoice",
+  });
+}
+
+// ─── The tick (5-minute background loop) ─────────────────────────────────────
+
+async function runOrg(org: Org, w: InvoiceRunWindow, now: Date, s: InvoiceRunSettings, c: Counters): Promise<void> {
+  const providers = new Set((await candidates(org.id, w.cutoff)).map((x) => x.providerId));
+  for (const providerId of providers) {
+    await pool.query(
+      `INSERT INTO direct_invoice_runs (id, client_org_id, provider_id, period, created_at, updated_at) VALUES ($1, $2, $3, $4, $5, $5)
+       ON CONFLICT (client_org_id, provider_id, period) DO NOTHING`,
+      [generateId(), org.id, providerId, w.period, now],
+    );
+  }
+  await sweepAbandoned(org, w, now, s);
+  const rows = await db.select().from(directInvoiceRunsTable).where(and(
+    eq(directInvoiceRunsTable.clientOrgId, org.id), eq(directInvoiceRunsTable.period, w.period), inArray(directInvoiceRunsTable.status, OPEN_RUN)));
+  for (const row of rows) {
+    if (row.status === "pending" || row.status === "working") {
+      const mine = await claim(row.id, "issue", now, s);
+      if (mine) {
+        try {
+          await issue(mine, org, w, now, s, c);
+        } catch (err) {
+          logger.error({ err, runId: mine.id }, "hands-off invoicing: issue failed");
+          const again = await loadRun(mine.id);
+          if (again?.status === "working") {
+            if (again.invoiceId) await dropDraft(again.invoiceId);
+            await skipIssue(again, org, now, s, "error", "an unexpected error stopped it", c);
+          }
+        }
+      }
+    }
+    const fresh = await loadRun(row.id);
+    if (fresh && (fresh.status === "issued" || fresh.status === "emailing")) {
+      const mine = await claim(row.id, "email", now, s);
+      if (mine) {
+        try {
+          await deliver(mine, org, now, s, c);
+        } catch (err) {
+          logger.error({ err, runId: mine.id }, "hands-off invoicing: email failed");
+          const again = await loadRun(mine.id);
+          if (again?.status === "emailing") await failEmail(again, undefined, now, s, "error", "an unexpected error stopped it");
+        }
+      }
+    }
+  }
+  await summarize(org, w.period);
+}
+
+/**
+ * On the 24th (Aruba time): issues and emails the month's invoices of every hands-off organization (or
+ * only `orgId`). Any other day it does nothing. Safe to run from several instances at once.
+ */
+export async function handsOffInvoiceTick(now = new Date(), opts: { orgId?: string } = {}): Promise<Counters> {
+  const c: Counters = { issued: 0, emailed: 0, skipped: 0 };
+  const s = invoiceRunSettings();
+  const w = invoiceRunWindow(now, s);
+  if (!w) return c;
+  const orgs = await db.select().from(directClientOrganizationsTable).where(and(
+    eq(directClientOrganizationsTable.handsOff, true), eq(directClientOrganizationsTable.isActive, true),
+    ...(opts.orgId ? [eq(directClientOrganizationsTable.id, opts.orgId)] : [])));
+  for (const org of orgs) {
+    try { await runOrg(org, w, now, s, c); } catch (err) { logger.error({ err, orgId: org.id }, "hands-off invoice run failed"); }
+  }
+  return c;
+}

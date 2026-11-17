@@ -1496,6 +1496,27 @@ async function runSchemaMigrations(): Promise<void> {
   await db.execute(sql`ALTER TABLE provider_profiles ADD COLUMN IF NOT EXISTS night_calls_at timestamptz`);
   // Hands-off (Michael, 17 Nov 2026): Hasi offers this organization's case visits to providers by itself.
   await db.execute(sql`ALTER TABLE direct_client_organizations ADD COLUMN IF NOT EXISTS hands_off boolean NOT NULL DEFAULT false`);
+  // Hands-off monthly invoice run (lib/orgHandsOffInvoicing): one row per organization, provider and month,
+  // so several server instances never issue the same invoice twice and failed steps are retried (bounded).
+  await db.execute(sql`
+    CREATE TABLE IF NOT EXISTS direct_invoice_runs (
+      id text PRIMARY KEY,
+      client_org_id text NOT NULL REFERENCES direct_client_organizations(id),
+      provider_id text NOT NULL REFERENCES provider_profiles(id),
+      period text NOT NULL,
+      status text NOT NULL DEFAULT 'pending',
+      invoice_id text,
+      attempts integer NOT NULL DEFAULT 0,
+      email_attempts integer NOT NULL DEFAULT 0,
+      claimed_at timestamptz,
+      last_error text,
+      emailed_at timestamptz,
+      admin_copied_at timestamptz,
+      created_at timestamptz NOT NULL DEFAULT now(),
+      updated_at timestamptz NOT NULL DEFAULT now()
+    )
+  `);
+  await db.execute(sql`CREATE UNIQUE INDEX IF NOT EXISTS direct_invoice_runs_uniq ON direct_invoice_runs(client_org_id, provider_id, period)`);
 }
 
 const SALT = process.env.PASSWORD_SALT ?? "hasi-aruba-salt";

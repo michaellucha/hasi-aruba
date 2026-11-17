@@ -346,6 +346,31 @@ export const directInvoicesTable = pgTable("direct_invoices", {
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow().$onUpdate(() => new Date()),
 });
 
+// ─── Hands-off monthly invoice run ────────────────────────────────────────────
+// One row per organization + provider + month (the 24th's run, lib/orgHandsOffInvoicing): the claim that
+// keeps several server instances from issuing the same invoice twice, and the state of a bounded retry.
+// status: pending (waiting for a try) | working (claimed) | issued (invoice made, email to send) |
+//         done | gave_up (retries used up; the jobs wait for next month or an admin).
+
+export const directInvoiceRunsTable = pgTable("direct_invoice_runs", {
+  id: text("id").primaryKey(),
+  clientOrgId: text("client_org_id").notNull().references(() => directClientOrganizationsTable.id),
+  providerId: text("provider_id").notNull().references(() => providerProfilesTable.id),
+  period: text("period").notNull(), // YYYY-MM of the run
+  status: text("status").notNull().default("pending"),
+  invoiceId: text("invoice_id"),
+  attempts: integer("attempts").notNull().default(0),
+  emailAttempts: integer("email_attempts").notNull().default(0),
+  claimedAt: timestamp("claimed_at", { withTimezone: true }),
+  lastError: text("last_error"),
+  emailedAt: timestamp("emailed_at", { withTimezone: true }),
+  adminCopiedAt: timestamp("admin_copied_at", { withTimezone: true }),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow().$onUpdate(() => new Date()),
+}, (t) => ({
+  uniqPerPeriod: uniqueIndex("direct_invoice_runs_uniq").on(t.clientOrgId, t.providerId, t.period),
+}));
+
 // ─── Invoice Reminders ────────────────────────────────────────────────────────
 // Tracks sent cutoff-reminder notifications to prevent duplicates.
 

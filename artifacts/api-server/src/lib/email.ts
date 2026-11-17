@@ -137,6 +137,15 @@ async function sendEmailInternal(options: EmailWithAttachmentsOptions): Promise<
   return { status: "queued", outboxId, resendMessageId: null, senderAddress: fromEmail, errorMessage: null };
 }
 
+/**
+ * Hasi's admin notification address: the ADMIN_EMAIL setting (environment) that admin emails go to.
+ * Null when it is not set; the caller then sends no admin copy rather than guess an address.
+ */
+export function adminNotificationEmail(): string | null {
+  const v = process.env.ADMIN_EMAIL?.trim();
+  return v && v.includes("@") ? v : null;
+}
+
 /** Extract a brief, non-sensitive error description from a Resend error response. */
 function extractSafeResendError(httpStatus: number, rawBody: string): string {
   try {

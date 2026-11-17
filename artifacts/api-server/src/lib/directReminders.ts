@@ -105,6 +105,9 @@ export async function checkAndSendDirectInvoiceReminders(): Promise<void> {
 async function processOrgReminders(
   org: typeof directClientOrganizationsTable.$inferSelect,
 ): Promise<void> {
+  // Hands-off organizations: Hasi issues the providers' invoices itself on the 24th
+  // (lib/orgHandsOffInvoicing), so their providers get no "submit your invoice" reminders.
+  if (org.handsOff) return;
   if (org.invoiceSchedule === "monthly") {
     const cutoff = org.invoiceCutoffDay ?? 25;
     if (isCutoffDay(cutoff)) {

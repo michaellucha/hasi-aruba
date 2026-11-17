@@ -921,6 +921,11 @@ export function startBackgroundJobs(): void {
     await sendChatFallbackEmails().catch(err =>
       logger.error({ err }, "Chat fallback email job failed"),
     );
+    // Hands-off organizations: on the 24th (Aruba time) Hasi issues each provider's monthly invoice and
+    // emails it to the provider. Does nothing on other days; safe with several instances.
+    await import("./orgHandsOffInvoicing").then(m => m.handsOffInvoiceTick()).catch(err =>
+      logger.error({ err }, "Hands-off invoice run failed"),
+    );
   };
   run();
   setInterval(run, 5 * 60 * 1000);
