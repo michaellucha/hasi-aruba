@@ -936,6 +936,8 @@ export function startBackgroundJobs(): void {
       await import("./orgCaseSync").then(m => m.syncOpenCases()).catch(err => logger.error({ err }, "Case sync job failed"));
       // Staff actions: missed arrivals, decisions taken elsewhere, then reminders and escalations on time.
       await import("./orgStaffActions").then(m => m.staffActionTick()).catch(err => logger.error({ err }, "Staff action job failed"));
+      // Lucha's AI coordinator: ask it about cases that need a next decision; hand cases to people while it is away.
+      await import("./orgCoordination").then(m => m.coordinationTick()).catch(err => logger.error({ err }, "Coordination job failed"));
       await import("./orgEventDelivery").then(m => m.deliverPendingEvents()).catch(err => logger.error({ err }, "Case event delivery job failed"));
     } finally {
       caseRunning = false;

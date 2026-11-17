@@ -1,4 +1,4 @@
-import { pgTable, text, boolean, timestamp, real, integer, uniqueIndex } from "drizzle-orm/pg-core";
+import { pgTable, text, boolean, timestamp, real, integer, jsonb, uniqueIndex } from "drizzle-orm/pg-core";
 import { providerProfilesTable } from "./providers";
 import { serviceCategoriesTable } from "./categories";
 import { arubaAreasTable } from "./areas";
@@ -58,6 +58,14 @@ export const directClientOrganizationsTable = pgTable("direct_client_organizatio
   luchaHomesVersion: integer("lucha_homes_version").notNull().default(0),
   /** The organization's own system (Lucha Portal) base URL; case events go to {url}/api/integrations/hasi/events. */
   integrationBaseUrl: text("integration_base_url"),
+  /**
+   * Lucha's AI coordinator (plan §5–6, package 5): 'off' (Hasi never calls it), 'supervised' (every
+   * proposal waits for a Lucha person) or 'routine' (low-risk proposals that pass Hasi's checks run at
+   * once; the rest wait). Set by a Hasi admin.
+   */
+  aiCoordinationMode: text("ai_coordination_mode").notNull().default("off"),
+  /** Outage bookkeeping for the coordinator: { failingSince?, unavailableSince? } (ISO times). */
+  aiCoordinationState: jsonb("ai_coordination_state"),
   isActive: boolean("is_active").notNull().default(true),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow().$onUpdate(() => new Date()),

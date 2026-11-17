@@ -425,6 +425,13 @@ router.patch("/client-orgs/:id", async (req, res) => {
     }
     updates.integrationBaseUrl = v === null ? null : String(v).replace(/\/+$/, "");
   }
+  // Lucha's AI coordinator for this organization: off, supervised (every proposal waits for a Lucha
+  // person) or routine (low-risk proposals run at once). Admins only.
+  if (req.body.aiCoordinationMode !== undefined) {
+    if ((req as unknown as AuthenticatedRequest).auth.role !== "admin") { res.status(403).json({ error: "Admins only" }); return; }
+    if (!["off", "supervised", "routine"].includes(req.body.aiCoordinationMode)) { res.status(400).json({ error: "aiCoordinationMode must be off, supervised or routine" }); return; }
+    updates.aiCoordinationMode = req.body.aiCoordinationMode;
+  }
   if (Object.keys(updates).length === 0) { res.status(400).json({ error: "No fields to update" }); return; }
   if (updates.autoEnableHostfullyProperties !== undefined && typeof updates.autoEnableHostfullyProperties !== "boolean") {
     res.status(400).json({ error: "autoEnableHostfullyProperties must be a boolean" }); return;

@@ -21,7 +21,7 @@
  * `registerStaffActionNotifier`; every notice (required / reminded / escalated / resolved) is passed to it.
  */
 import { randomBytes } from "crypto";
-import { and, asc, eq, inArray, isNotNull, isNull, sql } from "drizzle-orm";
+import { and, asc, eq, inArray, isNotNull, isNull, or, sql } from "drizzle-orm";
 import {
   db, directAssignmentsTable, directCaseStaffActionsTable, directCasesTable, directEntryApprovalsTable, directLabourPriceRequestsTable,
   orgStaffMembersTable, type DirectCase, type DirectCaseStaffAction, type OrgStaffMember,
@@ -34,7 +34,11 @@ import { logger } from "./logger";
 
 type Assignment = typeof directAssignmentsTable.$inferSelect;
 
-export const STAFF_ACTION_KINDS = ["entry_approval", "verification", "price_confirmation", "scope_change", "handover", "code_change"] as const;
+/**
+ * `question`: Lucha's coordinator asks a named staff member something (proposal ask_staff, slice F).
+ * `case_review`: the coordinator is unavailable, so a person looks at the case instead (slice F).
+ */
+export const STAFF_ACTION_KINDS = ["entry_approval", "verification", "price_confirmation", "scope_change", "handover", "code_change", "question", "case_review"] as const;
 export type StaffActionKind = typeof STAFF_ACTION_KINDS[number];
 
 const MIN = 60_000, HOUR = 60 * MIN;
@@ -48,6 +52,8 @@ const WHAT: Record<StaffActionKind, { decision: string; consequence: string }> =
   scope_change: { decision: "Approve or decline the extra work the provider asked for.", consequence: "The provider does not do the extra work until it is approved." },
   handover: { decision: "Keep the provider or release them so Hasi offers the job to another provider.", consequence: "No other provider is sent while the current one is still on the job." },
   code_change: { decision: "Change the home's access code and mark this done.", consequence: "The old code keeps working for whoever saw it." },
+  question: { decision: "Answer the coordinator's question (in the Hasi AI conversation) and mark this done.", consequence: "The coordinator waits for the answer; nothing is decided without it." },
+  case_review: { decision: "Lucha's AI coordinator is unavailable: read the case's latest updates, decide the next step and mark this done.", consequence: "Hasi's reminders keep running, but nothing else is decided on this case until a person or the coordinator does." },
 };
 
 /** The permission (and for guests staying, the roles) a person needs to take this decision. */
@@ -163,6 +169,8 @@ export interface RequireInput {
   data?: Record<string, unknown>;
   /** Resolve an open action on the same subject first (outcome superseded), e.g. a price that changed. */
   replaceOpen?: boolean;
+  /** A named owner (e.g. the person the coordinator asks); used only if they may take it. */
+  ownerLuchaUserId?: string | null;
   now?: Date;
 }
 
@@ -178,7 +186,12 @@ export async function requireStaffAction(c: DirectCase, p: RequireInput): Promis
       .where(and(eq(directCaseStaffActionsTable.subjectKey, p.subjectKey), eq(directCaseStaffActionsTable.status, "open"))).limit(1);
     if (old) await resolveStaffAction(old, { outcome: "superseded", by: "Hasi" });
   }
-  const { owner, backups } = await ownerAndBackups(c.orgId, c.externalPropertyId, p.kind, data);
+  const picked = await ownerAndBackups(c.orgId, c.externalPropertyId, p.kind, data);
+  let { owner, backups } = picked;
+  if (p.ownerLuchaUserId && (await staffMayTake(c.orgId, c.externalPropertyId, p.kind, data, p.ownerLuchaUserId))) {
+    owner = p.ownerLuchaUserId;
+    backups = [...new Set([...(picked.owner && picked.owner !== owner ? [picked.owner] : []), ...picked.backups])].filter((b) => b !== owner);
+  }
   const due = staffActionDeadline(p.kind, c.urgency, now);
   const [row] = await db.insert(directCaseStaffActionsTable).values({
     id: newActionId(), orgId: c.orgId, caseId: c.id, assignmentId: p.visitId ?? null, kind: p.kind, subjectKey: p.subjectKey,
@@ -356,12 +369,18 @@ export async function detectMissedArrivals(now = new Date(), opts: { orgId?: str
   const { appointmentInstant } = await import("./orgOccupancy");
   const rows = await db.select({ a: directAssignmentsTable, c: directCasesTable }).from(directAssignmentsTable)
     .innerJoin(directCasesTable, eq(directCasesTable.id, directAssignmentsTable.caseId))
-    .where(and(eq(directAssignmentsTable.status, "accepted"), isNotNull(directAssignmentsTable.appointmentDatetime), isNull(directCasesTable.cancelledAt),
+    .where(and(eq(directAssignmentsTable.status, "accepted"), isNull(directCasesTable.cancelledAt),
+      or(isNotNull(directAssignmentsTable.appointmentDatetime), sql`${directCasesTable.commitments}->>'arrivalBy' IS NOT NULL`),
       ...(opts.orgId ? [eq(directCasesTable.orgId, opts.orgId)] : [])))
     .limit(500);
   let n = 0;
   for (const { a, c } of rows) {
-    const at = appointmentInstant(a.appointmentDatetime);
+    // The visit time, or the arrival Lucha's coordinator recorded for this visit (slice F): the later
+    // one counts, so a provider who agreed a later time is not called late at the old one.
+    const visitTime = appointmentInstant(a.appointmentDatetime);
+    const committed = (c.commitments as { arrivalBy?: string; visitId?: string } | null);
+    const promised = committed?.visitId === a.id && committed.arrivalBy && !Number.isNaN(Date.parse(committed.arrivalBy)) ? new Date(committed.arrivalBy) : null;
+    const at = visitTime && promised ? (promised.getTime() > visitTime.getTime() ? promised : visitTime) : visitTime ?? promised;
     if (!at || at.getTime() + MISSED_ARRIVAL_GRACE_MS > now.getTime() || !a.assignedProviderId) continue;
     // Not for visit times long past (data from before the case existed or a forgotten old time).
     if (now.getTime() - at.getTime() > 7 * 24 * HOUR) continue;

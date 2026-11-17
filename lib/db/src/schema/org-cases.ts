@@ -31,6 +31,11 @@ export const directCasesTable = pgTable("direct_cases", {
   createdByLuchaUserId: text("created_by_lucha_user_id"),
   createdByName: text("created_by_name"),
   nextAction: jsonb("next_action"),
+  /**
+   * Commitments Lucha's coordinator recorded (POST /cases/{id}/coordination): { arrivalBy?, completeBy?,
+   * visitId, source, at }. They count for that visit only; the provider's own visit time stays on the visit.
+   */
+  commitments: jsonb("commitments"),
   /** Set when Hasi cannot move the case without a person (e.g. nobody accepted). */
   blockedReason: text("blocked_reason"),
   cancelledAt: timestamp("cancelled_at", { withTimezone: true }),
@@ -215,7 +220,85 @@ export const directCaseStaffActionsTable = pgTable("direct_case_staff_actions", 
   index("direct_case_staff_actions_open_idx").on(t.status, t.dueAt),
 ]);
 
+/**
+ * Requests to Lucha's AI coordinator (plan §14 `ai_coordination_requests`: case, input hash, status,
+ * attempts, proposal, decided by). One row per `case_update` sent (queue with retries and backoff,
+ * outage handling) and per `staff_question` asked (audit only: never the question or the answer).
+ * At most one pending row per case: a burst of triggers updates it, so one burst is one request.
+ */
+export const aiCoordinationRequestsTable = pgTable("ai_coordination_requests", {
+  id: text("id").primaryKey(),
+  orgId: text("org_id").notNull().references(() => directClientOrganizationsTable.id),
+  caseId: text("case_id").references(() => directCasesTable.id, { onDelete: "cascade" }),
+  /** 'case_update' | 'staff_question' */
+  mode: text("mode").notNull(),
+  /** Event type (or deadline) that caused it; 'lucha_decision' for a decision Lucha sent on its own. */
+  trigger: text("trigger"),
+  /** Run-once keys of deadline triggers merged into this request (e.g. "next_action_due:<time>"). */
+  triggerKeys: jsonb("trigger_keys").notNull().default([]),
+  /** Highest case event sequence considered as a trigger (the per-case watermark). */
+  triggerSequence: integer("trigger_sequence").notNull().default(0),
+  /** 'pending' | 'sent' | 'decided' | 'skipped' | 'rejected' | 'answered' | 'unavailable' | 'failed' */
+  status: text("status").notNull().default("pending"),
+  attempts: integer("attempts").notNull().default(0),
+  nextAttemptAt: timestamp("next_attempt_at", { withTimezone: true }),
+  lastError: text("last_error"),
+  /** SHA-256 of the snapshot sent (links left out), so an unchanged case is not asked twice. */
+  inputHash: text("input_hash"),
+  /** The snapshot's sequence; Lucha's decision carries it back as basedOnSequence. */
+  basedOnSequence: integer("based_on_sequence"),
+  sentAt: timestamp("sent_at", { withTimezone: true }),
+  decidedAt: timestamp("decided_at", { withTimezone: true }),
+  /** 'ai' (Lucha's coordinator) */
+  decidedBy: text("decided_by"),
+  /** What Hasi did with the decision: per-proposal results, follow-ups, next action (never conversation text). */
+  decision: jsonb("decision"),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow().$onUpdate(() => new Date()),
+}, (t) => [
+  uniqueIndex("ai_coordination_requests_pending_idx").on(t.caseId).where(sql`status = 'pending'`),
+  index("ai_coordination_requests_org_status_idx").on(t.orgId, t.status),
+  index("ai_coordination_requests_case_idx").on(t.caseId, t.createdAt),
+]);
+
+/**
+ * The coordinator's proposals (CoordinationDecision.proposals). A table of its own because Lucha
+ * addresses each one by its id (POST /proposals/{id}/decision), each has its own state (waiting for a
+ * person, applied, refused, rejected, superseded) and who decided it, and a proposal id must be used
+ * once per organization (unique index), which a JSON column on the request row cannot enforce.
+ */
+export const aiCoordinationProposalsTable = pgTable("ai_coordination_proposals", {
+  id: text("id").primaryKey(),
+  orgId: text("org_id").notNull().references(() => directClientOrganizationsTable.id),
+  caseId: text("case_id").notNull().references(() => directCasesTable.id, { onDelete: "cascade" }),
+  requestId: text("request_id"),
+  /** Lucha's proposal id. */
+  proposalId: text("proposal_id").notNull(),
+  action: text("action").notNull(),
+  params: jsonb("params").notNull().default({}),
+  reason: text("reason"),
+  /** 'queued_for_approval' | 'executing' | 'applied' | 'refused' | 'rejected' | 'superseded' */
+  status: text("status").notNull(),
+  /** Why Hasi refused it (action checker), or why it could not be carried out. */
+  refusal: text("refusal"),
+  /** 'auto' (routine mode) | 'approve' | 'override' | 'reject' */
+  decision: text("decision"),
+  decidedByLuchaUserId: text("decided_by_lucha_user_id"),
+  decidedByName: text("decided_by_name"),
+  decidedAt: timestamp("decided_at", { withTimezone: true }),
+  executedAt: timestamp("executed_at", { withTimezone: true }),
+  /** What Hasi did (message id, staff action id, visit time); never a code, phone number or fee. */
+  result: jsonb("result"),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow().$onUpdate(() => new Date()),
+}, (t) => [
+  uniqueIndex("ai_coordination_proposals_org_pid_idx").on(t.orgId, t.proposalId),
+  index("ai_coordination_proposals_case_idx").on(t.caseId, t.status),
+]);
+
 export type DirectCase = typeof directCasesTable.$inferSelect;
+export type AiCoordinationRequest = typeof aiCoordinationRequestsTable.$inferSelect;
+export type AiCoordinationProposal = typeof aiCoordinationProposalsTable.$inferSelect;
 export type DirectCaseStaffAction = typeof directCaseStaffActionsTable.$inferSelect;
 export type DirectEntryApproval = typeof directEntryApprovalsTable.$inferSelect;
 export type OrgStaffMember = typeof orgStaffMembersTable.$inferSelect;

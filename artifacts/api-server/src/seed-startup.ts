@@ -1398,6 +1398,64 @@ async function runSchemaMigrations(): Promise<void> {
   // API has no Hasi account as sender, so who wrote it (staff member or Lucha's AI), the label the
   // provider sees, the subject and the last delivery state told to Lucha live on the message itself.
   await db.execute(sql`ALTER TABLE job_messages ADD COLUMN IF NOT EXISTS org_meta jsonb`);
+
+  // Lucha API, AI coordination (slice F, plan §5–6 and §14 ai_coordination_requests): the queue of
+  // requests to Lucha's coordinator (retries, outage handling, audit), its proposals (addressed by id
+  // for supervised approval, unique per organization), the per-organization mode and outage state, and
+  // the commitments the coordinator recorded on a case. No existing table holds any of these.
+  await db.execute(sql`ALTER TABLE direct_client_organizations ADD COLUMN IF NOT EXISTS ai_coordination_mode text NOT NULL DEFAULT 'off'`);
+  await db.execute(sql`ALTER TABLE direct_client_organizations ADD COLUMN IF NOT EXISTS ai_coordination_state jsonb`);
+  await db.execute(sql`ALTER TABLE direct_cases ADD COLUMN IF NOT EXISTS commitments jsonb`);
+  await db.execute(sql`
+    CREATE TABLE IF NOT EXISTS ai_coordination_requests (
+      id text PRIMARY KEY,
+      org_id text NOT NULL REFERENCES direct_client_organizations(id),
+      case_id text REFERENCES direct_cases(id) ON DELETE CASCADE,
+      mode text NOT NULL,
+      trigger text,
+      trigger_keys jsonb NOT NULL DEFAULT '[]'::jsonb,
+      trigger_sequence integer NOT NULL DEFAULT 0,
+      status text NOT NULL DEFAULT 'pending',
+      attempts integer NOT NULL DEFAULT 0,
+      next_attempt_at timestamptz,
+      last_error text,
+      input_hash text,
+      based_on_sequence integer,
+      sent_at timestamptz,
+      decided_at timestamptz,
+      decided_by text,
+      decision jsonb,
+      created_at timestamptz NOT NULL DEFAULT now(),
+      updated_at timestamptz NOT NULL DEFAULT now()
+    )
+  `);
+  await db.execute(sql`CREATE UNIQUE INDEX IF NOT EXISTS ai_coordination_requests_pending_idx ON ai_coordination_requests(case_id) WHERE status = 'pending'`);
+  await db.execute(sql`CREATE INDEX IF NOT EXISTS ai_coordination_requests_org_status_idx ON ai_coordination_requests(org_id, status)`);
+  await db.execute(sql`CREATE INDEX IF NOT EXISTS ai_coordination_requests_case_idx ON ai_coordination_requests(case_id, created_at)`);
+  await db.execute(sql`
+    CREATE TABLE IF NOT EXISTS ai_coordination_proposals (
+      id text PRIMARY KEY,
+      org_id text NOT NULL REFERENCES direct_client_organizations(id),
+      case_id text NOT NULL REFERENCES direct_cases(id) ON DELETE CASCADE,
+      request_id text,
+      proposal_id text NOT NULL,
+      action text NOT NULL,
+      params jsonb NOT NULL DEFAULT '{}'::jsonb,
+      reason text,
+      status text NOT NULL,
+      refusal text,
+      decision text,
+      decided_by_lucha_user_id text,
+      decided_by_name text,
+      decided_at timestamptz,
+      executed_at timestamptz,
+      result jsonb,
+      created_at timestamptz NOT NULL DEFAULT now(),
+      updated_at timestamptz NOT NULL DEFAULT now()
+    )
+  `);
+  await db.execute(sql`CREATE UNIQUE INDEX IF NOT EXISTS ai_coordination_proposals_org_pid_idx ON ai_coordination_proposals(org_id, proposal_id)`);
+  await db.execute(sql`CREATE INDEX IF NOT EXISTS ai_coordination_proposals_case_idx ON ai_coordination_proposals(case_id, status)`);
 }
 
 const SALT = process.env.PASSWORD_SALT ?? "hasi-aruba-salt";

@@ -25,6 +25,7 @@ import orgApiMoneyRouter from "./org-api-money";
 import orgApiCaseControlRouter from "./org-api-case-control";
 import orgApiStaffRouter from "./org-api-staff";
 import orgApiMessagesRouter from "./org-api-messages";
+import orgApiCoordinationRouter from "./org-api-coordination";
 
 const router = Router();
 router.use(requireOrgApi(), orgIdempotency());
@@ -391,6 +392,8 @@ router.use(orgApiCaseControlRouter);
 router.use(orgApiStaffRouter);
 // Provider conversation: Lucha's messages to the provider and the backfill (slice A).
 router.use(orgApiMessagesRouter);
+// Lucha's AI coordinator: decisions and supervised proposal decisions (slice F).
+router.use(orgApiCoordinationRouter);
 
 router.use((_req, res) => orgApiError(res, 404, "not_found", "No such endpoint."));
 
