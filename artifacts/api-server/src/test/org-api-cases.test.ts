@@ -186,7 +186,7 @@ describe("org API: staff list, cases and events", () => {
     expect(view.priceToConfirm).toMatchObject({ work: 120, materials: 0, total: 120, currency: "AWG", confirmedAt: null });
     expect(view.visits[0].description).not.toContain("555 0199");
     expect(view.visits[0].media).toEqual([{ url: "https://cdn.example/p.jpg", mediaType: "photo" }]);
-    expect(JSON.stringify(view)).not.toMatch(/fee|earning/i);
+    expect(JSON.stringify(view).replace(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi, "<id>")).not.toMatch(/fee|earning/i);
   });
 
   it("PATCH /cases changes description, urgency and windows before the work is reported; 409 case_closed after", async () => {

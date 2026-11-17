@@ -85,9 +85,10 @@ async function send(waId: string, msgType: string, logBody: string, message: Rec
   return res;
 }
 
-export function sendText(waId: string, body: string, extra: { replyTo?: string; conversationId?: string; jobMessageId?: string; previewUrl?: boolean } = {}) {
+/** `logAs`: what wa_messages keeps instead of the text (e.g. Hasi AI answers to Lucha staff, which Hasi does not keep). */
+export function sendText(waId: string, body: string, extra: { replyTo?: string; conversationId?: string; jobMessageId?: string; previewUrl?: boolean; logAs?: string } = {}) {
   const text = clip(body, 4096);
-  return send(waId, "text", text, {
+  return send(waId, "text", extra.logAs ?? text, {
     type: "text",
     text: { body: text, preview_url: extra.previewUrl ?? false },
     ...(extra.replyTo ? { context: { message_id: extra.replyTo } } : {}),

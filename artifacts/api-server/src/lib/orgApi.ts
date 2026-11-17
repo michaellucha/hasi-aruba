@@ -269,7 +269,9 @@ export function orgIdempotency() {
         if (!settled) {
           settled = true;
           const status = res.statusCode;
-          const done = isFinalAnswer(status, body)
+          // An answer carrying a secret Hasi keeps only as a hash (e.g. a staff WhatsApp code) is not
+          // stored: the route answers a retry with the same key the same way without keeping a copy.
+          const done = isFinalAnswer(status, body) && res.locals.orgIdempotencyNoStore !== true
             ? db.execute(sql`UPDATE org_idempotency_keys SET state = 'done', response_status = ${status}, response_body = ${JSON.stringify(body ?? null)}::jsonb, completed_at = now() WHERE id = ${id}`)
             : db.execute(sql`DELETE FROM org_idempotency_keys WHERE id = ${id}`);
           // Store before answering, so a retry that arrives right after the answer sees the result.

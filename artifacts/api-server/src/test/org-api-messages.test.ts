@@ -11,7 +11,7 @@ import request from "supertest";
 import { eq, inArray } from "drizzle-orm";
 import { db, pool } from "@workspace/db";
 import {
-  directAssignmentsTable, directCaseEventsTable, directCasesTable, directClientOrganizationsTable, directClientOrgPropertiesTable,
+  aiCoordinationProposalsTable, directAssignmentsTable, directCaseEventsTable, directCasesTable, directClientOrganizationsTable, directClientOrgPropertiesTable,
   directClientOrgProvidersTable, jobMessagesTable, luchaPropertiesTable, orgAccountsTable, providerProfilesTable,
 } from "@workspace/db/schema";
 import app from "../app.js";
@@ -161,6 +161,7 @@ describe("org API: Provider conversation", () => {
       }
       await db.delete(directAssignmentsTable).where(inArray(directAssignmentsTable.id, jobs)).catch(() => {});
     }
+    await pool.query("DELETE FROM ai_coordination_proposals WHERE org_id = ANY($1)", [orgs]).catch(() => {});
     for (const t of ["direct_cases", "org_staff_members", "org_idempotency_keys", "org_request_signatures", "org_api_keys"]) {
       await pool.query(`DELETE FROM ${t} WHERE org_id = ANY($1)`, [orgs]).catch(() => {});
     }
@@ -222,11 +223,20 @@ describe("org API: Provider conversation", () => {
     expect((created[0].data as any).text).not.toContain("555 0123");
   });
 
-  it("Lucha's AI writes as 'Lucha' (author kind ai, proposalId kept for Hasi)", async () => {
+  it("Lucha's AI writes as 'Lucha' (author kind ai, proposalId kept for Hasi), only through a proposal a person approved", async () => {
     const { c, a } = await newCase();
     await accept(a.id);
+    await db.update(directClientOrganizationsTable).set({ aiCoordinationMode: "supervised" }).where(eq(directClientOrganizationsTable.id, ORG));
     sent.length = 0;
-    const r = await call("post", `/api/v1/org/cases/${c.id}/messages`, { text: "Please send a photo of the outdoor unit when you arrive.", subject: "evidence", author: { kind: "ai", proposalId: `prp-${tag}` } });
+    const body = { text: "Please send a photo of the outdoor unit when you arrive.", subject: "evidence", author: { kind: "ai", proposalId: `prp-${tag}` } };
+    // No such proposal for this case: refused, nothing sent (supervised mode cannot be bypassed).
+    const none = await call("post", `/api/v1/org/cases/${c.id}/messages`, body);
+    expect([none.status, none.body.error]).toEqual([403, "forbidden"]);
+    await db.insert(aiCoordinationProposalsTable).values({
+      id: `oam-acp-${tag}`, orgId: ORG, caseId: c.id, proposalId: `prp-${tag}`, action: "message_provider",
+      params: { text: body.text }, status: "applied", decision: "approve", decidedByLuchaUserId: "u-pam", decidedByName: "Pam",
+    });
+    const r = await call("post", `/api/v1/org/cases/${c.id}/messages`, body);
     expect(r.status).toBe(201);
     expect(r.body.author).toEqual({ kind: "ai", displayName: "Lucha" });
     expect(r.body.subject).toBe("evidence");

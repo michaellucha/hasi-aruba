@@ -3,6 +3,7 @@
  * case, POSTed to {integrationBaseUrl}/api/integrations/hasi/events and signed with the org's
  * `hasi_signing` secret. 200 = every event stored. Anything else is retried with backoff; after
  * 24 h without delivery Hasi admins are told once (Lucha can still fill gaps with GET /events).
+ * Once delivered, an `ai.staff_exchange` event loses its question and answer text (Hasi keeps no copy).
  */
 import { and, asc, eq, inArray, isNull, isNotNull, lte, or, sql } from "drizzle-orm";
 import { db, directCaseEventsTable, directCasesTable, directClientOrganizationsTable } from "@workspace/db";
@@ -98,6 +99,14 @@ export async function deliverForOrg(orgId: string, baseUrl: string): Promise<{ s
     }
     if (ok) {
       await db.update(directCaseEventsTable).set({ deliveredAt: new Date(), lastError: null }).where(inArray(directCaseEventsTable.id, ids));
+      // events.md draft 8: Hasi keeps no copy of a staff member's WhatsApp question to Hasi AI or of the
+      // answer. Lucha has stored the event (200), so the text goes; who asked and when stay.
+      const exchanges = batch.filter((r) => r.e.type === "ai.staff_exchange").map((r) => r.e.id);
+      if (exchanges.length) {
+        await db.update(directCaseEventsTable)
+          .set({ data: sql`${directCaseEventsTable.data} || '{"question": null, "answer": null, "textRemoved": true}'::jsonb` })
+          .where(inArray(directCaseEventsTable.id, exchanges));
+      }
       sent += ids.length;
     } else {
       failed += ids.length;

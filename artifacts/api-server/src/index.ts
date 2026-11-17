@@ -7,6 +7,8 @@ import { startDirectRemindersJob } from "./lib/directReminders";
 import { startAppointmentReminderJob } from "./lib/appointmentReminder";
 import { startHostfullySyncJob } from "./lib/hostfully";
 import { startWhatsappJob } from "./lib/whatsapp/service";
+import { registerStaffActionNotifier } from "./lib/orgStaffActions";
+import { notifyStaffOnWhatsapp } from "./lib/whatsapp/staffNotify";
 
 const rawPort = process.env["PORT"];
 
@@ -40,6 +42,8 @@ app.listen(port, async (err) => {
     startAppointmentReminderJob();
     startHostfullySyncJob();
     startWhatsappJob();
+    // Lucha staff decisions on the Hasi WhatsApp number (verified staff only; slice D).
+    registerStaffActionNotifier(notifyStaffOnWhatsapp);
   } catch (seedErr) {
     logger.warn({ err: seedErr }, "Seed/migration failed — auto-release job not started. Restart to retry.");
   }

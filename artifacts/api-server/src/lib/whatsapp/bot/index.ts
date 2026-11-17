@@ -23,6 +23,8 @@ import { answerWhatNow, asksWhatNow, wantsPerson } from "./where";
 import { langParam } from "./util";
 import { ensureAccount, handleAccount, isVerifyMessage, sendAccountLink } from "./account";
 import { handleDirect } from "./direct";
+import { handleStaff, handleStaffCode, isStaffCodeMessage } from "./staff";
+import { verifiedStaffForWa } from "../../orgStaffWhatsapp";
 
 const STATUS_LABELS: Record<string, { en: string; es: string; pap?: string }> = {
   received: { en: "received", es: "recibida" },
@@ -286,6 +288,12 @@ async function dispatch(c: Contact, m: WaInboundMessage): Promise<void> {
 
   // A 👍 or other reaction on one of our messages needs no answer.
   if (m.type === "reaction") return;
+
+  // Lucha staff (slice D): "Hasi: staff CODE" proves a listed staff phone from any number; a verified
+  // staff number then gets only the staff flow, before every customer or provider flow.
+  if (!rid && isStaffCodeMessage(text)) return handleStaffCode(c, text);
+  const staff = await verifiedStaffForWa(c.waId);
+  if (staff.length > 0) return handleStaff(c, staff, m, text, rid);
 
   // "Hasi: link HA-1234 ABCD1234" from the status page: this number may now follow that request.
   const link = /\blink\s+([A-Z]{1,4}-\d+)\s+([A-F0-9]{8})\b/i.exec(text);

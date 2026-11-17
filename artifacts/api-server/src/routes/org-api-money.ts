@@ -13,7 +13,7 @@
  * shown to Lucha and sent to Hasi admins, who act in the existing admin flows.
  */
 import { Router, type Request, type Response } from "express";
-import { and, asc, eq, inArray, isNull, sql } from "drizzle-orm";
+import { and, asc, eq, inArray, isNull } from "drizzle-orm";
 import {
   db, directAssignmentAuditTable, directAssignmentsTable, directCasesTable,
   directClientOrgPropertiesTable, directClientOrgProvidersTable, directInvoiceJobsTable, directInvoicesTable,
@@ -21,18 +21,18 @@ import {
 } from "@workspace/db";
 import { isUniqueViolation, orgApiError, type OrgApiRequest } from "../lib/orgApi";
 import {
-  AREAS, TRADES, apiActorOf, apiActorTag, appendCaseEvent, caseView, caseVisits, checkStaffActor, currentVisit, insertCaseVisit, orgCaseVisit,
+  AREAS, TRADES, apiActorOf, apiActorTag, appendCaseEvent, caseView, checkStaffActor, orgCaseVisit,
   priceToConfirmView,
 } from "../lib/orgCases";
 import { needsOrgPriceConfirmation, orgPriceConfirmation, orgPriceToConfirm, recordOrgPriceConfirmation } from "../lib/directPriceConfirm";
 import { calculateDirectInvoiceJobFinancials, DIRECT_INVOICE_ORG_VISIBLE_STATUSES } from "../lib/directInvoiceReconciliation";
-import { providerEnabledForOrg } from "../lib/directAccess";
 import { masked } from "../lib/customerPrivacy";
 import { ObjectStorageService } from "../lib/objectStorage";
 import { notifyAdmin } from "../lib/notify";
 import { generateId } from "../lib/tokens";
 import { logger } from "../lib/logger";
-import { resolveOpenStaffActions, restartStaffActionClock } from "../lib/orgStaffActions";
+import { resolveOpenStaffActions } from "../lib/orgStaffActions";
+import { verifyVisit } from "../lib/orgStaffDecisions";
 
 const router = Router();
 
@@ -47,7 +47,6 @@ const actorOf = apiActorOf;
 const orgVisit = (req: Request) => orgCaseVisit(orgOf(req), String(req.params.visitId));
 
 const fresh = async (caseId: string) => (await db.select().from(directCasesTable).where(eq(directCasesTable.id, caseId)).limit(1))[0];
-const APPROVED = new Set(["admin_approved", "ready_for_invoice", "invoiced"]);
 const MANAGERS = ["property_manager", "operations_manager"] as const;
 
 // ─── POST /visits/:visitId/price-confirmation ────────────────────────────────
@@ -105,95 +104,9 @@ router.post("/visits/:visitId/verification", async (req, res) => {
   if (b.result === "not_fixed" && !str(b.reason, 1000)) return bad(res, "reason is required for not_fixed (at most 1000 characters).");
   if (b.reason !== undefined && b.reason !== null && (typeof b.reason !== "string" || b.reason.length > 1000)) return bad(res, "reason: at most 1000 characters.");
 
-  const v = await orgVisit(req);
-  if (!v) return orgApiError(res, 404, "not_found", "No such visit.");
-  const { a, c } = v;
-  if (!(await checkStaffActor(orgId, actor.luchaUserId, c.externalPropertyId, { permission: "canVerify" }))) {
-    return orgApiError(res, 403, "forbidden", "This person may not verify work for this home.");
-  }
-  if (c.cancelledAt) return orgApiError(res, 409, "case_closed", "The case is cancelled.");
-  const visits = await caseVisits(c.id);
-  if (currentVisit(visits)?.id !== a.id) return orgApiError(res, 409, "stale_state", "A newer visit exists for this case; verify that one.");
-  if (!APPROVED.has(a.status)) return orgApiError(res, 409, "stale_state", "Hasi has not approved this visit's work yet.");
-  if (a.orgVerification === "confirmed") return orgApiError(res, 409, "stale_state", "This visit's work was already confirmed.");
-
-  const by = actorTag(actor);
-  const reason = typeof b.reason === "string" && b.reason.trim() ? masked(b.reason.trim())! : null;
-
-  if (b.result === "confirm") {
-    const done = await db.transaction(async (tx) => {
-      const rows = await tx.update(directAssignmentsTable).set({ orgVerification: "confirmed", orgVerifiedAt: new Date() })
-        .where(and(eq(directAssignmentsTable.id, a.id), sql`${directAssignmentsTable.orgVerification} IS DISTINCT FROM 'confirmed'`))
-        .returning({ id: directAssignmentsTable.id });
-      if (rows.length === 0) return false;
-      await tx.insert(directAssignmentAuditTable).values({
-        id: generateId(), assignmentId: a.id, actor: by, actorRole: "org_api", action: "org_verification:confirmed",
-        description: `Property manager confirmed the work${reason ? `: ${reason}` : ""}`,
-      });
-      return true;
-    });
-    if (!done) return orgApiError(res, 409, "stale_state", "This visit's work was already confirmed.");
-    await appendCaseEvent(c.id, {
-      type: "verification.confirmed", data: { visitId: a.id, by: actor.displayName }, actorKind: "staff", actorId: actor.luchaUserId,
-    });
-    await resolveOpenStaffActions(c.id, { kind: "verification", visitId: a.id }, { outcome: "confirmed", by: actor.displayName, luchaUserId: actor.luchaUserId });
-    return res.json({ visitId: a.id, result: "confirm", case: await caseView(await fresh(c.id)) });
-  }
-
-  if (b.result === "request_evidence") {
-    const items = (b.evidenceItems as string[]).map((i) => masked(i.trim())!);
-    await db.insert(directAssignmentAuditTable).values({
-      id: generateId(), assignmentId: a.id, actor: by, actorRole: "org_api", action: "org_verification:evidence_requested",
-      description: `Property manager asked for more evidence: ${items.join("; ")}${reason ? ` (${reason})` : ""}`,
-    });
-    await appendCaseEvent(c.id, {
-      type: "verification.evidence_requested", data: { visitId: a.id, items, ...(reason ? { reason } : {}), by: actor.displayName },
-      actorKind: "staff", actorId: actor.luchaUserId,
-    });
-    // The verification is still to come: its deadline starts again while Hasi collects the evidence.
-    await restartStaffActionClock(c.id, "verification", a.id);
-    notifyAdmin({
-      eventKey: `org-api:evidence:${a.id}:${Date.now()}`,
-      title: "Lucha asks for more evidence",
-      body: `${a.assignmentNumber}: ${items.join("; ")}. Ask the provider and add it to the job.`,
-      linkPath: `/admin/direct/assignments/${a.id}`,
-    }).catch(() => {});
-    return res.json({ visitId: a.id, result: "request_evidence", case: await caseView(await fresh(c.id)) });
-  }
-
-  // not_fixed: the approved visit keeps its approval, invoice line and fee; a corrective visit follows.
-  const sameProvider = a.assignedProviderId && (await providerEnabledForOrg(a.assignedProviderId, orgId)) ? a.assignedProviderId : null;
-  const made = await db.transaction(async (tx) => {
-    const rows = await tx.update(directAssignmentsTable).set({ orgVerification: "not_fixed", orgVerifiedAt: new Date() })
-      .where(and(eq(directAssignmentsTable.id, a.id), sql`${directAssignmentsTable.orgVerification} IS DISTINCT FROM 'confirmed'`))
-      .returning({ id: directAssignmentsTable.id });
-    if (rows.length === 0) return null;
-    const visit = await insertCaseVisit(tx, {
-      caseId: c.id, orgId, from: a, kind: "corrective", followsAssignmentId: a.id,
-      title: `Return visit: ${a.title}`, description: `${a.description}\n\nNot fixed after ${a.assignmentNumber} (Lucha): ${reason}`,
-      // No agreed price: any charge for the return visit needs Lucha's price confirmation (corrective-work policy D3).
-      labourPrice: null, assignedProviderId: sameProvider, createdBy: `Lucha Portal (${actor.displayName})`, auditActor: by,
-      auditDescription: (number) => `${number} created as a corrective visit after ${a.assignmentNumber} was reported not fixed (case ${c.id})`,
-    });
-    await tx.insert(directAssignmentAuditTable).values({
-      id: generateId(), assignmentId: a.id, actor: by, actorRole: "org_api", action: "org_verification:not_fixed", description: `Property manager reported not fixed: ${reason}. Corrective visit ${visit.number}.`,
-    });
-    return visit;
-  });
-  if (!made) return orgApiError(res, 409, "stale_state", "This visit's work was already confirmed.");
-  const correctiveId = made.id, created = made.number;
-  await appendCaseEvent(c.id, {
-    type: "verification.not_fixed", data: { visitId: a.id, reason, correctiveVisitId: correctiveId, by: actor.displayName },
-    actorKind: "staff", actorId: actor.luchaUserId,
-  });
-  await resolveOpenStaffActions(c.id, { kind: "verification", visitId: a.id }, { outcome: "not_fixed", by: actor.displayName, luchaUserId: actor.luchaUserId });
-  notifyAdmin({
-    eventKey: `org-api:not-fixed:${a.id}:${correctiveId}`,
-    title: "Lucha: not fixed",
-    body: `${a.assignmentNumber} was reported not fixed: ${reason}. Corrective visit ${created} is a draft${sameProvider ? " for the same provider" : " (the provider is no longer on the list)"}; send it.`,
-    linkPath: `/admin/direct/assignments/${correctiveId}`,
-  }).catch(() => {});
-  res.json({ visitId: a.id, result: "not_fixed", correctiveVisitId: correctiveId, case: await caseView(await fresh(c.id)) });
+  const r = await verifyVisit(orgId, String(req.params.visitId), actor, { result: b.result, evidenceItems: b.evidenceItems, reason: b.reason });
+  if (!r.ok) return orgApiError(res, r.status, r.error, r.message, r.details);
+  res.status(r.status).json(r.body);
 });
 
 // ─── POST / DELETE /visits/:visitId/charge-flag ──────────────────────────────

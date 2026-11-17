@@ -26,6 +26,7 @@ import orgApiCaseControlRouter from "./org-api-case-control";
 import orgApiStaffRouter from "./org-api-staff";
 import orgApiMessagesRouter from "./org-api-messages";
 import orgApiCoordinationRouter from "./org-api-coordination";
+import orgApiStaffWhatsappRouter from "./org-api-staff-whatsapp";
 
 const router = Router();
 router.use(requireOrgApi(), orgIdempotency());
@@ -394,6 +395,8 @@ router.use(orgApiStaffRouter);
 router.use(orgApiMessagesRouter);
 // Lucha's AI coordinator: decisions and supervised proposal decisions (slice F).
 router.use(orgApiCoordinationRouter);
+// Lucha staff on the Hasi WhatsApp number: proof of the number (slice D).
+router.use(orgApiStaffWhatsappRouter);
 
 router.use((_req, res) => orgApiError(res, 404, "not_found", "No such endpoint."));
 

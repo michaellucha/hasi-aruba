@@ -16,6 +16,7 @@ import { caseVisits, checkStaffActor, copyLuchaFile, currentVisit } from "../lib
 import {
   MESSAGE_SUBJECTS, PROVIDER_ON_CASE, caseMessagesAfter, messageViews, recentOrgMessages, sendCaseMessage, type MessageAuthor,
 } from "../lib/orgCaseMessages";
+import { aiMessageAllowed } from "../lib/orgCoordination";
 
 const router = Router();
 
@@ -67,6 +68,12 @@ router.post("/cases/:caseId/messages", async (req, res) => {
   if (!c) return orgApiError(res, 404, "not_found", "No such case.");
   if (author.kind === "staff" && !(await checkStaffActor(orgId, author.luchaUserId, c.externalPropertyId))) {
     return orgApiError(res, 403, "forbidden", "This person is not on the staff list for this home.");
+  }
+  // Lucha's AI writes only through a proposal a person approved, or one its mode runs at once (supervised
+  // mode cannot be bypassed by posting the message directly).
+  if (author.kind === "ai") {
+    const allowed = await aiMessageAllowed(orgId, c.id, author.proposalId);
+    if (!allowed.ok) return orgApiError(res, 403, "forbidden", allowed.reason, { field: "author.proposalId" });
   }
   if (c.cancelledAt) return orgApiError(res, 409, "case_closed", "The case is cancelled.");
   const cur = currentVisit(await caseVisits(c.id));

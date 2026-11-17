@@ -17,8 +17,12 @@
  * Deadlines (D1): verification urgent 4 h, priority 24 h, routine 48 h; any other action urgent 15 min,
  * priority 2 h, routine 1 working day.
  *
- * WhatsApp to staff is slice D: this file only records and emits. Slice D registers its sender with
- * `registerStaffActionNotifier`; every notice (required / reminded / escalated / resolved) is passed to it.
+ * WhatsApp to staff is slice D (lib/whatsapp/staffNotify.ts), registered with `registerStaffActionNotifier`;
+ * every notice (required / reminded / escalated / resolved / staff_silent) is passed to it. For required,
+ * reminded and escalated the notice goes out first and the event says where it went: `channel`
+ * "whatsapp" when every person it is for got it on WhatsApp (Lucha then sends no portal notice for it:
+ * one channel per action), else "portal" (Lucha's own bell covers it), with `whatsappLuchaUserIds` for
+ * those who did get it on WhatsApp.
  */
 import { randomBytes } from "crypto";
 import { and, asc, eq, inArray, isNotNull, isNull, or, sql } from "drizzle-orm";
@@ -121,26 +125,40 @@ export interface StaffActionNotice {
   /** The people this notice is for (empty when nobody on the list can take it). */
   forLuchaUserIds: string[];
 }
-type Notifier = (n: StaffActionNotice) => Promise<void> | void;
+/** What the notifier did: the people who got the notice on WhatsApp. */
+export interface StaffNoticeResult { whatsappLuchaUserIds: string[] }
+type Notifier = (n: StaffActionNotice) => Promise<StaffNoticeResult | void> | StaffNoticeResult | void;
 let notifier: Notifier | null = null;
 
 /** Slice D: register the sender that tells staff on WhatsApp. Pass nothing to remove it. */
 export function registerStaffActionNotifier(fn?: Notifier | null) { notifier = fn ?? null; }
 
-async function staffActionNoticeHook(n: StaffActionNotice): Promise<void> {
-  if (!notifier) return;
-  try { await notifier(n); } catch (err) { logger.warn({ err: String(err), staffActionId: n.action.id }, "staff action notifier failed"); }
+async function staffActionNoticeHook(n: StaffActionNotice): Promise<StaffNoticeResult> {
+  if (!notifier) return { whatsappLuchaUserIds: [] };
+  try {
+    const r = await notifier(n);
+    return { whatsappLuchaUserIds: r?.whatsappLuchaUserIds ?? [] };
+  } catch (err) {
+    logger.warn({ err: String(err), staffActionId: n.action.id }, "staff action notifier failed");
+    return { whatsappLuchaUserIds: [] };
+  }
+}
+
+/** The event's channel: whatsapp only when everyone the notice is for got it there. */
+function channelOf(forIds: string[], sent: StaffNoticeResult) {
+  const on = forIds.filter((id) => sent.whatsappLuchaUserIds.includes(id));
+  return { channel: forIds.length > 0 && on.length === forIds.length ? "whatsapp" : "portal", ...(on.length ? { whatsappLuchaUserIds: on } : {}) };
 }
 
 // ─── Records and events ──────────────────────────────────────────────────────
 
 const newActionId = () => `sa_${randomBytes(8).toString("hex")}`;
 
-function noticeData(a: DirectCaseStaffAction, forLuchaUserId: string | null) {
+function noticeData(a: DirectCaseStaffAction, forLuchaUserId: string | null, via: ReturnType<typeof channelOf> = { channel: "portal" }) {
   const d = (a.data ?? {}) as Record<string, unknown>;
   return {
     staffActionId: a.id, kind: a.kind, ...(a.assignmentId ? { visitId: a.assignmentId } : {}),
-    ...(forLuchaUserId ? { forLuchaUserId } : {}), dueAt: a.dueAt.toISOString(), channel: "portal",
+    ...(forLuchaUserId ? { forLuchaUserId } : {}), dueAt: a.dueAt.toISOString(), ...via,
     text: typeof d.text === "string" ? d.text : null,
     decision: WHAT[a.kind as StaffActionKind]?.decision ?? null,
     consequence: WHAT[a.kind as StaffActionKind]?.consequence ?? null,
@@ -204,8 +222,10 @@ export async function requireStaffAction(c: DirectCase, p: RequireInput): Promis
     if (open) return { action: open, created: false };
     throw new Error(`staff action ${p.subjectKey} could not be recorded`);
   }
+  const forIds = owner ? [owner] : [];
+  const sent = await staffActionNoticeHook({ step: "required", action: row, forLuchaUserIds: forIds });
   await appendCaseEvent(c.id, {
-    type: "staff_action.required", data: noticeData(row, owner), uniqueKey: `staff_action.required:${row.id}:1`,
+    type: "staff_action.required", data: noticeData(row, owner, channelOf(forIds, sent)), uniqueKey: `staff_action.required:${row.id}:1`,
   });
   if (!owner) {
     notifyAdmin({
@@ -215,7 +235,6 @@ export async function requireStaffAction(c: DirectCase, p: RequireInput): Promis
       linkPath: p.visitId ? `/admin/direct/assignments/${p.visitId}` : "/admin/direct",
     }).catch(() => {});
   }
-  await staffActionNoticeHook({ step: "required", action: row, forLuchaUserIds: owner ? [owner] : [] });
   return { action: row, created: true };
 }
 
@@ -270,12 +289,12 @@ export async function reassignStaffAction(a: DirectCaseStaffAction, to: string, 
     remindedAt: null, escalatedAt: null, remindAt: halfWay(now, due), dueAt: due, updatedAt: now,
   }).where(and(eq(directCaseStaffActionsTable.id, a.id), eq(directCaseStaffActionsTable.status, "open"), eq(directCaseStaffActionsTable.generation, a.generation))).returning();
   if (!row) return null;
+  const sent = await staffActionNoticeHook({ step: "required", action: row, forLuchaUserIds: [to] });
   await appendCaseEvent(a.caseId, {
     type: "staff_action.required",
-    data: { ...noticeData(row, to), reassignedBy: by.displayName, ...(note ? { note } : {}) },
+    data: { ...noticeData(row, to, channelOf([to], sent)), reassignedBy: by.displayName, ...(note ? { note } : {}) },
     actorKind: "staff", actorId: by.luchaUserId, uniqueKey: `staff_action.required:${row.id}:${row.generation}`,
   });
-  await staffActionNoticeHook({ step: "required", action: row, forLuchaUserIds: [to] });
   return row;
 }
 
@@ -492,11 +511,11 @@ async function stepStaffAction(a: DirectCaseStaffAction, c: DirectCase, now: Dat
     const next = owner ?? now_backups[0] ?? null;
     const row = await claim({ assignedLuchaUserId: next, ownerLuchaUserId: owner, backupLuchaUserIds: now_backups });
     if (row && next) {
+      const sent = await staffActionNoticeHook({ step: "required", action: row, forLuchaUserIds: [next] });
       await appendCaseEvent(c.id, {
-        type: "staff_action.required", data: { ...noticeData(row, next), reason: "previous_person_not_listed" },
+        type: "staff_action.required", data: { ...noticeData(row, next, channelOf([next], sent)), reason: "previous_person_not_listed" },
         uniqueKey: `staff_action.required:${row.id}:${row.generation}:${next}`,
       });
-      await staffActionNoticeHook({ step: "required", action: row, forLuchaUserIds: [next] });
     }
     return row ? 1 : 0;
   }
@@ -508,12 +527,13 @@ async function stepStaffAction(a: DirectCaseStaffAction, c: DirectCase, now: Dat
       const due = staffActionDeadline(kind, c.urgency, now);
       const row = await claim({ escalationCount: 1, escalatedAt: now, assignedLuchaUserId: to, dueAt: due, reminderCount: Math.max(a.reminderCount, 1) });
       if (!row) return 0;
+      const forIds = backups.length ? backups : to ? [to] : [];
+      const sent = await staffActionNoticeHook({ step: "escalated", action: row, forLuchaUserIds: forIds });
       await appendCaseEvent(c.id, {
         type: "staff_action.escalated",
-        data: { ...noticeData(row, to), fromLuchaUserId: a.assignedLuchaUserId ?? null, backupLuchaUserIds: backups },
+        data: { ...noticeData(row, to, channelOf(forIds, sent)), fromLuchaUserId: a.assignedLuchaUserId ?? null, backupLuchaUserIds: backups },
         uniqueKey: `staff_action.escalated:${a.id}:${a.generation}:1`,
       });
-      await staffActionNoticeHook({ step: "escalated", action: row, forLuchaUserIds: backups.length ? backups : to ? [to] : [] });
       return 1;
     }
     if (a.escalationCount === 1) {
@@ -540,10 +560,11 @@ async function stepStaffAction(a: DirectCaseStaffAction, c: DirectCase, now: Dat
   if (a.reminderCount === 0 && a.escalationCount === 0 && a.remindAt && now.getTime() >= a.remindAt.getTime()) {
     const row = await claim({ reminderCount: 1, remindedAt: now });
     if (!row) return 0;
+    const forIds = a.assignedLuchaUserId ? [a.assignedLuchaUserId] : [];
+    const sent = await staffActionNoticeHook({ step: "reminded", action: row, forLuchaUserIds: forIds });
     await appendCaseEvent(c.id, {
-      type: "staff_action.reminded", data: noticeData(row, a.assignedLuchaUserId), uniqueKey: `staff_action.reminded:${a.id}:${a.generation}:1`,
+      type: "staff_action.reminded", data: noticeData(row, a.assignedLuchaUserId, channelOf(forIds, sent)), uniqueKey: `staff_action.reminded:${a.id}:${a.generation}:1`,
     });
-    await staffActionNoticeHook({ step: "reminded", action: row, forLuchaUserIds: a.assignedLuchaUserId ? [a.assignedLuchaUserId] : [] });
     return 1;
   }
   return 0;

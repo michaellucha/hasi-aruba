@@ -505,6 +505,28 @@ export async function askLuchaCoordinator(orgId: string, caseId: string | null, 
   return { ok: false, reason: "failed", message: "Hasi AI could not answer just now. Try again in a moment." };
 }
 
+// ─── AI-written provider messages (POST /cases/{id}/messages, author.kind ai) ─
+
+/**
+ * A message Lucha posts as its AI must come from a `message_provider` proposal of this case that a Lucha
+ * person approved (approve / override), or that the organization's mode runs at once (routine: message_provider
+ * is a low-risk action). Without this, supervised mode could be bypassed by writing to the provider directly.
+ * Refused, rejected and superseded proposals never count; with the coordinator off nothing does.
+ */
+export async function aiMessageAllowed(orgId: string, caseId: string, proposalId: string): Promise<{ ok: true } | { ok: false; reason: string }> {
+  const org = await orgAi(orgId);
+  if (!org || org.mode === "off") return { ok: false, reason: "Lucha's AI coordinator is switched off for this organization." };
+  const [p] = await db.select().from(aiCoordinationProposalsTable)
+    .where(and(eq(aiCoordinationProposalsTable.orgId, orgId), eq(aiCoordinationProposalsTable.proposalId, proposalId))).limit(1);
+  if (!p || p.caseId !== caseId) return { ok: false, reason: "No proposal with this id for this case." };
+  if (p.action !== "message_provider") return { ok: false, reason: "This proposal is not a message to the provider." };
+  if (["refused", "rejected", "superseded"].includes(p.status)) return { ok: false, reason: `This proposal is ${p.status}.` };
+  const approved = p.decision === "approve" || p.decision === "override";
+  const auto = org.mode === "routine" && ROUTINE_ACTIONS.has(p.action);
+  if (!approved && !auto) return { ok: false, reason: "This proposal waits for a Lucha person's approval (supervised mode)." };
+  return { ok: true };
+}
+
 // ─── Decisions ───────────────────────────────────────────────────────────────
 
 export interface NextAction { kind: string; who: "provider" | "lucha_staff" | "hasi" | "ai"; dueAt?: string; text?: string }

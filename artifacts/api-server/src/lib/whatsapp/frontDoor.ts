@@ -5,6 +5,7 @@
  * Decides, per person, which bot gets each message:
  *   1. tap on the menu ("route:<service>")        2. "menu" starts over
  *   3. pre-filled link text ("Hasi:", "ArubaTheory PRO")
+ *   3b. a priority claim (Hasi: a verified Lucha staff number) wins over everything below
  *   4. menu open and they type 1, 2, …            5. earlier choice (90 days)
  *   6. exactly one bot already knows the number   7. otherwise: hold the message, send the menu
  * Hasi's messages are delivered in-process; other bots get Meta's payload re-signed over HTTPS.
@@ -169,6 +170,8 @@ export type FrontDoorDeps = {
   cfg: WhatsappConfig;
   internal: Record<string, InternalHandler>;
   internalClaims?: Record<string, InternalClaim>;
+  /** Claims that win over the menu, an earlier choice and other claims (a verified Lucha staff number → Hasi). */
+  priorityClaims?: Record<string, InternalClaim>;
   fetch?: Fetch;
   now?: () => Date;
 };
@@ -177,6 +180,7 @@ export class FrontDoor {
   cfg: WhatsappConfig;
   internal: Record<string, InternalHandler>;
   internalClaims: Record<string, InternalClaim>;
+  priorityClaims: Record<string, InternalClaim>;
   fetch: Fetch;
   now: () => Date;
 
@@ -184,6 +188,7 @@ export class FrontDoor {
     this.cfg = d.cfg;
     this.internal = d.internal;
     this.internalClaims = d.internalClaims ?? {};
+    this.priorityClaims = d.priorityClaims ?? {};
     this.fetch = d.fetch ?? fetch;
     this.now = d.now ?? (() => new Date());
   }
@@ -272,6 +277,15 @@ export class FrontDoor {
       await this.choose(waId, byLink, "link text");
       await this.forward(byLink, single);
       return;
+    }
+
+    for (const [id, claim] of Object.entries(this.priorityClaims)) {
+      const svc = this.service(id);
+      if (svc && (await claim(waId).catch(() => false))) {
+        await this.choose(waId, svc, "priority");
+        await this.forward(svc, single);
+        return;
+      }
     }
 
     const menuAt = await store.getMenuSentAt(waId);

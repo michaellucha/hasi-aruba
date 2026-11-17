@@ -13,30 +13,25 @@
  * or guest data.
  */
 import { Router, type Request, type Response } from "express";
-import { and, eq, inArray, isNull, sql } from "drizzle-orm";
+import { and, eq, inArray } from "drizzle-orm";
 import {
-  db, directAssignmentAuditTable, directAssignmentsTable, directCaseStaffActionsTable, directCasesTable, directEntryApprovalsTable,
-  directLabourPriceRequestsTable, providerProfilesTable, type DirectCase,
+  db, directAssignmentAuditTable, directCaseStaffActionsTable, directCasesTable, directLabourPriceRequestsTable, type DirectCase,
 } from "@workspace/db";
 import { orgApiError, type OrgApiRequest } from "../lib/orgApi";
 import {
-  apiActorOf, apiActorTag, appendCaseEvent, caseView, caseVisits, checkStaffActor, currentVisit, insertCaseVisit, stageFor,
-  type ApiActor,
+  apiActorOf, apiActorTag, caseView, caseVisits, checkStaffActor, type ApiActor,
 } from "../lib/orgCases";
-import { stateOf, syncCase } from "../lib/orgCaseSync";
 import {
-  reassignStaffAction, resolveOpenStaffActions, resolveStaffAction, staffActionSettled, staffActionView, staffMayTake,
-  type StaffActionKind,
+  reassignStaffAction, resolveOpenStaffActions, staffActionView, staffMayTake, type StaffActionKind,
 } from "../lib/orgStaffActions";
 import {
   PcrConflictError, PcrNotFoundError, PcrTerminalStateError, approveLabourPriceRequest, rejectLabourPriceRequest,
 } from "../lib/directLabourPriceRequests";
-import { cancelDirectAssignment } from "../lib/directCancel";
 import { masked } from "../lib/customerPrivacy";
-import { publishJobEvent } from "../lib/chatService";
 import { notifyAdmin } from "../lib/notify";
 import { generateId } from "../lib/tokens";
 import { buildCaseContext } from "../lib/orgCaseContext";
+import { completeStaffAction, decideHandover } from "../lib/orgStaffDecisions";
 
 const router = Router();
 
@@ -75,13 +70,6 @@ async function caseAndActor(req: Request, res: Response): Promise<{ c: DirectCas
 // code changes are closed by the person (entry closed without an approval is told to Hasi admins).
 // reassigned: to a listed person with the home and the permission the decision needs.
 
-const DECIDED_ELSEWHERE: Partial<Record<StaffActionKind, (caseId: string, visitId: string | null, refId: string | null) => string>> = {
-  price_confirmation: (_c, v) => `The price is not confirmed yet. Confirm it with POST /api/v1/org/visits/${v}/price-confirmation.`,
-  verification: (_c, v) => `The work is not verified yet. Verify it with POST /api/v1/org/visits/${v}/verification.`,
-  scope_change: (c, _v, r) => `The extra work is not decided yet. Decide it with POST /api/v1/org/cases/${c}/scope-decisions/${r}.`,
-  handover: (c) => `The handover is not decided yet. Decide it with POST /api/v1/org/cases/${c}/handover-decisions.`,
-};
-
 router.post("/cases/:caseId/staff-actions/:actionId", async (req, res) => {
   const orgId = orgOf(req);
   const b0 = (req.body ?? {}) as Record<string, any>;
@@ -108,35 +96,9 @@ router.post("/cases/:caseId/staff-actions/:actionId", async (req, res) => {
     return res.json({ result: "reassigned", staffAction: staffActionView(row) });
   }
 
-  const [v] = sa.assignmentId ? await db.select().from(directAssignmentsTable).where(eq(directAssignmentsTable.id, sa.assignmentId)).limit(1) : [];
-  const elsewhere = DECIDED_ELSEWHERE[kind];
-  if (elsewhere) {
-    const settled = await staffActionSettled(sa, c, v);
-    if (!settled) return orgApiError(res, 409, "conflict", elsewhere(c.id, sa.assignmentId, sa.refId));
-    await resolveStaffAction(sa, settled);
-  } else {
-    if (!(await resolveStaffAction(sa, { outcome: "completed", by: actor.displayName, luchaUserId: actor.luchaUserId, note }))) {
-      return orgApiError(res, 409, "conflict", "This staff action is already resolved.");
-    }
-    await db.insert(directAssignmentAuditTable).values(sa.assignmentId ? [{
-      id: generateId(), assignmentId: sa.assignmentId, actor: apiActorTag(actor), actorRole: "org_api", action: `org_staff_action_completed:${kind}`,
-      description: `Organization marked done: ${kind.replace(/_/g, " ")}${note ? ` (${note})` : ""}`,
-    }] : []).catch(() => {});
-    if (kind === "entry_approval") {
-      const [approved] = sa.assignmentId ? await db.select({ id: directEntryApprovalsTable.id }).from(directEntryApprovalsTable)
-        .where(and(eq(directEntryApprovalsTable.assignmentId, sa.assignmentId), isNull(directEntryApprovalsTable.endedAt))).limit(1) : [];
-      if (!approved) {
-        notifyAdmin({
-          eventKey: `org-api:entry-closed:${sa.id}`,
-          title: "Lucha closed an entry request without approving entry",
-          body: `Case ${c.id}${v ? ` (${v.assignmentNumber})` : ""}: ${note ?? "no note"}. Entry is not approved; agree another time with Lucha and the provider.`,
-          linkPath: sa.assignmentId ? `/admin/direct/assignments/${sa.assignmentId}` : "/admin/direct",
-        }).catch(() => {});
-      }
-    }
-  }
-  const [after] = await db.select().from(directCaseStaffActionsTable).where(eq(directCaseStaffActionsTable.id, sa.id)).limit(1);
-  res.json({ result: "completed", staffAction: staffActionView(after) });
+  const r = await completeStaffAction(orgId, c.id, sa.id, actor, note);
+  if (!r.ok) return orgApiError(res, r.status, r.error, r.message, r.details);
+  res.status(r.status).json(r.body);
 });
 
 // ─── POST /cases/:caseId/scope-decisions/:scopeId ────────────────────────────
@@ -198,92 +160,15 @@ router.post("/cases/:caseId/scope-decisions/:scopeId", async (req, res) => {
 // Hasi admin to offer it to another provider; the case is back to received. Started work is a
 // controlled handover by a Hasi admin (422 rule): the first provider's report, evidence and charge stay.
 
-const PROVIDER_ON_CASE = ["accepted", "in_progress", "changes_requested", "completion_rejected"];
-
 router.post("/cases/:caseId/handover-decisions", async (req, res) => {
   const b0 = (req.body ?? {}) as Record<string, any>;
   if (!["released", "keep_provider"].includes(b0.decision)) return bad(res, "decision must be released or keep_provider.");
   const ok = await caseAndActor(req, res);
   if (!ok) return;
   const { c, actor, b } = ok;
-  if (c.cancelledAt) return orgApiError(res, 409, "case_closed", "The case is cancelled.");
-  const visits = await caseVisits(c.id);
-  const cur = currentVisit(visits);
-  if (!cur || !cur.assignedProviderId || !PROVIDER_ON_CASE.includes(cur.status)) {
-    return orgApiError(res, 409, "conflict", "No provider is confirmed on this case now.");
-  }
-  const reason = text(b.reason);
-  const by = apiActorTag(actor);
-
-  if (b.decision === "keep_provider") {
-    await db.insert(directAssignmentAuditTable).values({
-      id: generateId(), assignmentId: cur.id, actor: by, actorRole: "org_api", action: "org_handover_keep",
-      description: `Organization keeps the provider${reason ? `: ${reason}` : ""}`,
-    });
-    await resolveOpenStaffActions(c.id, { kind: "handover", visitId: cur.id }, { outcome: "keep_provider", by: actor.displayName, luchaUserId: actor.luchaUserId, note: reason });
-    if (cur.status === "accepted") {
-      publishJobEvent({
-        directAssignmentId: cur.id, side: "provider", eventKey: `lucha_keep_provider:${cur.id}:${Date.now()}`,
-        body: "Lucha keeps you on this job. Please confirm in this chat when you will arrive.", notificationLevel: "normal",
-      }).catch(() => {});
-    }
-    return res.json({ caseId: c.id, decision: "keep_provider", case: await caseView(await fresh(c.id)) });
-  }
-
-  if (cur.status !== "accepted") {
-    notifyAdmin({
-      eventKey: `org-api:handover-started:${cur.id}:${Date.now()}`,
-      title: "Lucha wants to release a provider who started",
-      body: `${cur.assignmentNumber}: ${reason ?? "no reason given"}. The work has started: hand it over by hand (ask the provider for a visit report; their evidence and charge stay).`,
-      linkPath: `/admin/direct/assignments/${cur.id}`,
-    }).catch(() => {});
-    return orgApiError(res, 422, "rule", "The provider has started the work: only a Hasi admin can hand it over (their report, evidence and charge are kept). Hasi has been told.");
-  }
-  await syncCase(c);
-  const stage = stageFor(c, cur);
-  const releasedProvider = cur.assignedProviderId;
-  const done = await cancelDirectAssignment(cur.id, {
-    actor: by, actorRole: "org_api", description: `Organization released the provider${reason ? `: ${reason}` : ""}`,
-    chatBody: (n) => `Lucha released you from ${n}. Please do not go to the home. Thank you.`,
-  });
-  if (!done) return orgApiError(res, 409, "conflict", "The visit changed meanwhile; read the case and try again.");
-  const made = await db.transaction(async (tx) => {
-    await tx.execute(sql`SELECT id FROM direct_cases WHERE id = ${c.id} FOR UPDATE`);
-    const visit = await insertCaseVisit(tx, {
-      caseId: c.id, orgId: c.orgId, from: cur, kind: cur.visitKind === "corrective" ? "corrective" : "normal",
-      followsAssignmentId: cur.followsAssignmentId ?? null, title: cur.title,
-      description: `${cur.description}\n\nThe previous provider was released by Lucha${reason ? `: ${reason}` : ""}.`,
-      // The agreed price (if any) stays; nothing about money changes.
-      labourPrice: cur.labourPrice, assignedProviderId: null, createdBy: `Lucha Portal (${actor.displayName})`, auditActor: by,
-      auditDescription: (n) => `${n} created when Lucha released the provider of ${cur.assignmentNumber} (case ${c.id})`,
-    });
-    await tx.insert(directAssignmentAuditTable).values({
-      id: generateId(), assignmentId: cur.id, actor: by, actorRole: "org_api", action: "org_provider_released",
-      description: `Organization released the provider${reason ? `: ${reason}` : ""}. New visit ${visit.number} for another provider.`,
-    });
-    return visit;
-  });
-  await resolveOpenStaffActions(c.id, { kind: "handover", visitId: cur.id }, { outcome: "released", by: actor.displayName, luchaUserId: actor.luchaUserId, note: reason });
-  const [p] = await db.select({ displayName: providerProfilesTable.displayName }).from(providerProfilesTable).where(eq(providerProfilesTable.id, releasedProvider)).limit(1);
-  await appendCaseEvent(c.id, {
-    type: "provider.released",
-    data: { visitId: cur.id, providerId: releasedProvider, providerDisplayName: masked(p?.displayName ?? null), ...(reason ? { reason } : {}), by: actor.displayName, newVisitId: made.id },
-    actorKind: "staff", actorId: actor.luchaUserId,
-  });
-  // The stage event with its reason, marked as told so the 15 s sync does not send a reason-less one.
-  const after = await caseView(await fresh(c.id));
-  await appendCaseEvent(c.id, {
-    type: "case.stage_changed", stateKind: "stage", data: { from: stage, to: after.stage, reason: "provider_released" }, actorKind: "staff", actorId: actor.luchaUserId,
-  });
-  const view = await caseView(await fresh(c.id));
-  await db.update(directCasesTable).set({ syncState: stateOf(view), syncedAt: new Date() }).where(eq(directCasesTable.id, c.id));
-  notifyAdmin({
-    eventKey: `org-api:provider-released:${cur.id}`,
-    title: "Lucha released the provider",
-    body: `${cur.assignmentNumber}: ${reason ?? "no reason given"}. Visit ${made.number} is a draft; offer it to another provider.`,
-    linkPath: `/admin/direct/assignments/${made.id}`,
-  }).catch(() => {});
-  res.json({ caseId: c.id, decision: "released", visitId: made.id, case: view });
+  const r = await decideHandover(orgOf(req), c.id, actor, { decision: b.decision, reason: text(b.reason) });
+  if (!r.ok) return orgApiError(res, r.status, r.error, r.message, r.details);
+  res.status(r.status).json(r.body);
 });
 
 // ─── GET /cases/:caseId/context ──────────────────────────────────────────────

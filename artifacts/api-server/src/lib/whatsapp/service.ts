@@ -4,6 +4,7 @@ import { FrontDoor } from "./frontDoor";
 import { whatsappFetch } from "./cloudApi";
 import { handleHasiPayload } from "./bot";
 import { hasiKnows } from "./bot/contacts";
+import { isVerifiedStaffNumber } from "../orgStaffWhatsapp";
 
 let frontDoor: FrontDoor | null = null;
 
@@ -15,6 +16,8 @@ export function getFrontDoor(): FrontDoor {
       cfg,
       internal: { [HASI_SERVICE_ID]: handleHasiPayload },
       internalClaims: { [HASI_SERVICE_ID]: hasiKnows },
+      // A verified Lucha staff number always reaches Hasi's staff flow (slice D).
+      priorityClaims: { [HASI_SERVICE_ID]: isVerifiedStaffNumber },
       fetch: (...args) => whatsappFetch()(...args),
     });
   }

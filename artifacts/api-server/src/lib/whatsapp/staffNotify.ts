@@ -1,0 +1,225 @@
+/**
+ * Lucha staff decisions on the Hasi WhatsApp number (plan "Property managers on WhatsApp", §8.2; slice D).
+ *
+ * `notifyStaffOnWhatsapp` is registered with `registerStaffActionNotifier` (lib/orgStaffActions): each
+ * staff-action notice (required / reminded / escalated / resolved) goes to the people it is for, but
+ * only to a verified staff number (contract S6: the person proved the phone by sending a code from it).
+ * - Inside WhatsApp's 24-hour window: a short card in the person's language (en/es; Hasi uses en for nl)
+ *   with reply buttons where the plan lets the decision be taken on WhatsApp: approve entry (no access
+ *   code, ever), confirm / not fixed / more evidence, keep or release the provider, code changed, answer a
+ *   question. Money decisions (price confirmation, extra work) and case reviews only link to Lucha Portal;
+ *   no amount is ever sent.
+ * - Outside the window: the approved Utility template `hasi_update` (code's list, never Marketing; no new
+ *   template is created here) whose "Show me" opens the card. A resolved notice is information only: it
+ *   goes inside the window, never as a paid template.
+ * - Otherwise (not verified, no WhatsApp, a send refused by Meta): nothing is sent and the event's
+ *   `channel` stays "portal", so Lucha's own bell (`mentions`) covers it.
+ * Button taps are handled in bot/staff.ts and call the same functions as the API (lib/orgStaffDecisions).
+ */
+import { and, asc, eq } from "drizzle-orm";
+import {
+  db, directAssignmentsTable, directCasesTable, directClientOrganizationsTable, orgStaffMembersTable,
+  type DirectCase, type DirectCaseStaffAction, type OrgStaffMember,
+} from "@workspace/db";
+import { logger } from "../logger";
+import { homeForExternalId, checkStaffActor } from "../orgCases";
+import type { StaffActionNotice, StaffNoticeResult, StaffActionKind } from "../orgStaffActions";
+import { lastInboundAt, verifiedWaIdOf } from "../orgStaffWhatsapp";
+import { whatsappEnabled } from "./config";
+import { sendButtons, sendTemplate, sendText, templateLang, windowOpen, type Button } from "./cloudApi";
+import { claimForHasi } from "./service";
+import { TEMPLATES } from "./providerNotify";
+
+/** Every message Hasi starts carries the brand (WHATSAPP-PLAN); staff see it is about Lucha. */
+export const STAFF_HEADER = "Hasi Aruba · Lucha";
+export type StaffLang = "en" | "es";
+/** Lucha sends en, es or nl; Hasi has no Dutch staff texts, so nl (and anything else) is English. */
+export const staffLang = (s: Pick<OrgStaffMember, "language">): StaffLang => (s.language === "es" ? "es" : "en");
+
+export type W = { en: string; es: string };
+export const L = (lang: StaffLang, w: W, vars: Record<string, string> = {}) => w[lang].replace(/\{(\w+)\}/g, (_, k) => vars[k] ?? "");
+
+/** Every staff text, English and Spanish. Short and plain: busy property managers read them on a phone. */
+export const STAFF_TEXT = {
+  required: { en: "Lucha decision needed", es: "Decisión de Lucha pendiente" },
+  reminded: { en: "Reminder: Lucha decision still needed", es: "Recordatorio: decisión de Lucha pendiente" },
+  escalated: { en: "Passed to you: nobody decided in time", es: "Te lo pasamos: nadie decidió a tiempo" },
+  due: { en: "Please decide by {due}.", es: "Decide antes de {due}." },
+  portal: { en: "Open Lucha Portal: {url}", es: "Abre Lucha Portal: {url}" },
+  portalNoLink: { en: "Please do this in Lucha Portal.", es: "Hazlo en Lucha Portal." },
+  entryGuests: { en: "Guests are staying at the visit time ({window}). Approve entry once the guests know, or choose another time.", es: "Hay huéspedes a la hora de la visita ({window}). Aprueba la entrada cuando los huéspedes estén avisados, o elige otro horario." },
+  entry: { en: "The provider needs entry for {window}. Approve it, or choose another time.", es: "El proveedor necesita entrar el {window}. Apruébalo o elige otro horario." },
+  entryNoWindow: { en: "The provider needs entry approval for this visit.", es: "El proveedor necesita aprobación de entrada para esta visita." },
+  verification: { en: "Hasi approved the provider's work. Is it fixed?", es: "Hasi aprobó el trabajo del proveedor. ¿Quedó arreglado?" },
+  price: { en: "The provider's price is waiting for your confirmation.", es: "El precio del proveedor espera tu confirmación." },
+  scope: { en: "The provider asks to do extra work. Approve or decline it.", es: "El proveedor pide hacer trabajo extra. Apruébalo o recházalo." },
+  handover: { en: "The provider has not arrived and has not started. Keep them, or release them so Hasi finds another provider?", es: "El proveedor no llegó y no empezó. ¿Lo mantienes, o lo liberas para que Hasi busque otro?" },
+  codeChange: { en: "The provider saw the access for this visit and the entry approval has ended. Change the home's code, then tap Code changed.", es: "El proveedor vio el acceso de esta visita y la aprobación de entrada terminó. Cambia el código de la casa y toca Código cambiado." },
+  question: { en: "Hasi AI asks: {question}", es: "Hasi AI pregunta: {question}" },
+  caseReview: { en: "Hasi AI is unavailable and this case needs a next step. Please look at it.", es: "Hasi AI no está disponible y este caso necesita un siguiente paso. Revísalo, por favor." },
+  resolved: { en: "Done: {what} for {where} ({by}).", es: "Listo: {what} para {where} ({by})." },
+  templateTitle: { en: "Lucha case {number} needs a decision", es: "El caso {number} de Lucha necesita una decisión" },
+  btnApproveEntry: { en: "Approve entry", es: "Aprobar entrada" },
+  btnOtherTime: { en: "Other time", es: "Otro horario" },
+  btnFixed: { en: "Fixed", es: "Arreglado" },
+  btnNotFixed: { en: "Not fixed", es: "No arreglado" },
+  btnEvidence: { en: "More evidence", es: "Más evidencia" },
+  btnKeep: { en: "Keep provider", es: "Mantener proveedor" },
+  btnRelease: { en: "Release provider", es: "Liberar proveedor" },
+  btnCodeChanged: { en: "Code changed", es: "Código cambiado" },
+  btnAnswer: { en: "Answer", es: "Responder" },
+} satisfies Record<string, W>;
+
+const KIND_WORDS: Record<StaffActionKind, W> = {
+  entry_approval: { en: "entry approval", es: "aprobación de entrada" },
+  verification: { en: "work check", es: "revisión del trabajo" },
+  price_confirmation: { en: "price confirmation", es: "confirmación de precio" },
+  scope_change: { en: "extra work", es: "trabajo extra" },
+  handover: { en: "provider decision", es: "decisión sobre el proveedor" },
+  code_change: { en: "code change", es: "cambio de código" },
+  question: { en: "Hasi AI question", es: "pregunta de Hasi AI" },
+  case_review: { en: "case review", es: "revisión del caso" },
+};
+
+export function staffWhen(lang: StaffLang, d: Date): string {
+  return new Intl.DateTimeFormat(lang === "es" ? "es-ES" : "en-US", { timeZone: "America/Aruba", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }).format(d);
+}
+export function staffWindow(lang: StaffLang, from: Date, to: Date): string {
+  const day = (d: Date) => new Intl.DateTimeFormat("en-CA", { timeZone: "America/Aruba" }).format(d);
+  const time = new Intl.DateTimeFormat(lang === "es" ? "es-ES" : "en-US", { timeZone: "America/Aruba", hour: "numeric", minute: "2-digit" });
+  return day(from) === day(to) ? `${staffWhen(lang, from)} – ${time.format(to)}` : `${staffWhen(lang, from)} – ${staffWhen(lang, to)}`;
+}
+
+/** The organization's Lucha Portal address (its integration base URL), https only. */
+export async function portalUrl(orgId: string): Promise<string | null> {
+  const [o] = await db.select({ url: directClientOrganizationsTable.integrationBaseUrl }).from(directClientOrganizationsTable)
+    .where(eq(directClientOrganizationsTable.id, orgId)).limit(1);
+  try { const u = new URL(o?.url ?? ""); return u.protocol === "https:" ? u.origin : null; } catch { return null; }
+}
+export async function portalLine(lang: StaffLang, orgId: string): Promise<string> {
+  const url = await portalUrl(orgId);
+  return url ? L(lang, STAFF_TEXT.portal, { url }) : L(lang, STAFF_TEXT.portalNoLink);
+}
+
+/** "Safir 4 · HD-0012": the home's name and the case number staff see in Lucha Portal. */
+export async function caseLabel(c: DirectCase): Promise<{ home: string; number: string; label: string }> {
+  const [first] = await db.select({ number: directAssignmentsTable.assignmentNumber, propertyName: directAssignmentsTable.propertyName })
+    .from(directAssignmentsTable).where(eq(directAssignmentsTable.caseId, c.id)).orderBy(asc(directAssignmentsTable.createdAt)).limit(1);
+  const home = (await homeForExternalId(c.orgId, c.externalPropertyId).catch(() => null))?.name ?? first?.propertyName ?? "";
+  const number = first?.number ?? c.luchaCaseId;
+  return { home, number, label: home ? `${home} · ${number}` : number };
+}
+
+const WHO_MAY: Partial<Record<StaffActionKind, { permission?: "canApproveEntry" | "canVerify"; managers?: boolean }>> = {
+  entry_approval: { permission: "canApproveEntry" },
+  verification: { permission: "canVerify" },
+  handover: {},
+  code_change: {},
+  question: {},
+};
+
+/**
+ * The card for one open staff action: what happened, the decision, the deadline, and the buttons this
+ * person may use on WhatsApp (the same actor checks as the API). Money and reviews link to Lucha Portal.
+ */
+export async function staffActionCard(s: OrgStaffMember, a: DirectCaseStaffAction, step: "required" | "reminded" | "escalated"): Promise<{ body: string; buttons: Button[] }> {
+  const lang = staffLang(s);
+  const [c] = await db.select().from(directCasesTable).where(eq(directCasesTable.id, a.caseId)).limit(1);
+  const { label } = c ? await caseLabel(c) : { label: "" };
+  const d = (a.data ?? {}) as Record<string, unknown>;
+  const kind = a.kind as StaffActionKind;
+  const w = d.window as { from?: string; to?: string } | undefined;
+  const win = w?.from && w?.to ? staffWindow(lang, new Date(w.from), new Date(w.to)) : null;
+  let what: string;
+  let buttons: Button[] = [];
+  switch (kind) {
+    case "entry_approval":
+      what = win ? L(lang, d.guestsStaying ? STAFF_TEXT.entryGuests : STAFF_TEXT.entry, { window: win }) : L(lang, STAFF_TEXT.entryNoWindow);
+      if (win) buttons = [{ id: `ls:ea:${a.id}`, title: L(lang, STAFF_TEXT.btnApproveEntry) }, { id: `ls:eo:${a.id}`, title: L(lang, STAFF_TEXT.btnOtherTime) }];
+      break;
+    case "verification":
+      what = L(lang, STAFF_TEXT.verification);
+      buttons = [{ id: `ls:vf:${a.id}`, title: L(lang, STAFF_TEXT.btnFixed) }, { id: `ls:vn:${a.id}`, title: L(lang, STAFF_TEXT.btnNotFixed) }, { id: `ls:ve:${a.id}`, title: L(lang, STAFF_TEXT.btnEvidence) }];
+      break;
+    case "handover":
+      what = L(lang, STAFF_TEXT.handover);
+      buttons = [{ id: `ls:hk:${a.id}`, title: L(lang, STAFF_TEXT.btnKeep) }, { id: `ls:hr:${a.id}`, title: L(lang, STAFF_TEXT.btnRelease) }];
+      break;
+    case "code_change":
+      what = L(lang, STAFF_TEXT.codeChange);
+      buttons = [{ id: `ls:cc:${a.id}`, title: L(lang, STAFF_TEXT.btnCodeChanged) }];
+      break;
+    case "question":
+      what = L(lang, STAFF_TEXT.question, { question: typeof d.text === "string" ? d.text.slice(0, 600) : "" });
+      buttons = [{ id: `ls:qa:${a.id}`, title: L(lang, STAFF_TEXT.btnAnswer) }];
+      break;
+    case "price_confirmation": what = L(lang, STAFF_TEXT.price); break;
+    case "scope_change": what = L(lang, STAFF_TEXT.scope); break;
+    default: what = L(lang, STAFF_TEXT.caseReview);
+  }
+  // Buttons only for someone who may take the decision (listed, the home, the permission); entry with
+  // guests staying needs a property or operations manager, as in the API.
+  const may = WHO_MAY[kind];
+  if (buttons.length && c) {
+    const ok = may && (await checkStaffActor(s.orgId, s.luchaUserId, c.externalPropertyId, {
+      ...(may.permission ? { permission: may.permission } : {}),
+      ...(kind === "entry_approval" && d.guestsStaying ? { roles: ["property_manager", "operations_manager"] } : {}),
+    }));
+    if (!ok) buttons = [];
+  }
+  const lines = [L(lang, STAFF_TEXT[step]), label, what, L(lang, STAFF_TEXT.due, { due: staffWhen(lang, a.dueAt) })];
+  if (buttons.length === 0) lines.push(await portalLine(lang, s.orgId));
+  return { body: lines.filter(Boolean).join("\n"), buttons };
+}
+
+async function staffRow(orgId: string, luchaUserId: string): Promise<OrgStaffMember | null> {
+  const [s] = await db.select().from(orgStaffMembersTable)
+    .where(and(eq(orgStaffMembersTable.orgId, orgId), eq(orgStaffMembersTable.luchaUserId, luchaUserId))).limit(1);
+  return s ?? null;
+}
+
+/** Send one card (buttons when there are any). True when Meta accepted it. */
+export async function sendStaffCard(waId: string, card: { body: string; buttons: Button[] }): Promise<boolean> {
+  const r = card.buttons.length ? await sendButtons(waId, card.body, card.buttons, { header: STAFF_HEADER }) : await sendText(waId, `${STAFF_HEADER}\n${card.body}`);
+  return r.ok;
+}
+
+/** The notifier registered with registerStaffActionNotifier (see the file comment). */
+export async function notifyStaffOnWhatsapp(n: StaffActionNotice): Promise<StaffNoticeResult> {
+  const sentTo: string[] = [];
+  if (n.step === "staff_silent" || !whatsappEnabled()) return { whatsappLuchaUserIds: sentTo };
+  const a = n.action;
+  for (const luchaUserId of [...new Set(n.forLuchaUserIds)]) {
+    try {
+      const s = await staffRow(a.orgId, luchaUserId);
+      const waId = s ? verifiedWaIdOf(s) : null;
+      if (!s || !waId) { logger.info({ staffActionId: a.id, step: n.step }, "staff notice: no verified WhatsApp number; Lucha's bell covers it"); continue; }
+      const lang = staffLang(s);
+      const open = windowOpen(await lastInboundAt(waId));
+      if (n.step === "resolved") {
+        // Information only: inside the window, and not to the person who just did it.
+        if (!open || a.resolvedByLuchaUserId === s.luchaUserId) continue;
+        const [c] = await db.select().from(directCasesTable).where(eq(directCasesTable.id, a.caseId)).limit(1);
+        const where = c ? (await caseLabel(c)).label : "";
+        const r = await sendText(waId, `${STAFF_HEADER}\n${L(lang, STAFF_TEXT.resolved, { what: L(lang, KIND_WORDS[a.kind as StaffActionKind] ?? KIND_WORDS.case_review), where, by: a.resolvedBy ?? "Lucha" })}`);
+        if (r.ok) sentTo.push(s.luchaUserId);
+        continue;
+      }
+      await claimForHasi(waId);
+      if (open) {
+        if (await sendStaffCard(waId, await staffActionCard(s, a, n.step))) sentTo.push(s.luchaUserId);
+        continue;
+      }
+      // Outside the 24-hour window: the approved Utility template; its "Show me" opens the card.
+      const [c] = await db.select().from(directCasesTable).where(eq(directCasesTable.id, a.caseId)).limit(1);
+      const number = c ? (await caseLabel(c)).number : "";
+      const tl = templateLang(lang);
+      const r = await sendTemplate(waId, TEMPLATES.update, tl, [L(tl === "es" ? "es" : "en", STAFF_TEXT.templateTitle, { number })], { quickReplyPayloads: [`ls:open:${a.id}`] });
+      if (r.ok) sentTo.push(s.luchaUserId);
+      else logger.info({ staffActionId: a.id, step: n.step, error: r.error }, "staff notice: template not sent; Lucha's bell covers it");
+    } catch (err) {
+      logger.warn({ err: String(err), staffActionId: a.id }, "staff notice on WhatsApp failed; Lucha's bell covers it");
+    }
+  }
+  return { whatsappLuchaUserIds: sentTo };
+}

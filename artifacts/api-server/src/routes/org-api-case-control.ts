@@ -20,14 +20,13 @@ import {
 } from "../lib/orgCases";
 import { stateOf, syncCase } from "../lib/orgCaseSync";
 import { CANCEL_NEEDS_UNDO_STATUSES, cancelDirectAssignment } from "../lib/directCancel";
-import { formatWindow, guestsStayingDuring, recheckOccupancy, sanitizeOccupancy, type OccupancySnapshot } from "../lib/orgOccupancy";
-import { ACCESS_METHODS, ACCESS_SHOWN_STATUSES, encryptAccess, endEntryApproval, openEntryAccess } from "../lib/entryApprovals";
+import { formatWindow, recheckOccupancy, sanitizeOccupancy, type OccupancySnapshot } from "../lib/orgOccupancy";
+import { ACCESS_METHODS, endEntryApproval } from "../lib/entryApprovals";
 import { providerEnabledForOrg } from "../lib/directAccess";
 import { masked } from "../lib/customerPrivacy";
-import { publishJobEvent } from "../lib/chatService";
 import { notifyAdmin } from "../lib/notify";
 import { generateId } from "../lib/tokens";
-import { resolveOpenStaffActions } from "../lib/orgStaffActions";
+import { approveEntry } from "../lib/orgStaffDecisions";
 
 const router = Router();
 
@@ -213,7 +212,6 @@ router.post("/cases/:caseId/occupancy", async (req, res) => {
 // the window, or Hasi cannot tell because the occupancy is missing, failed or older than D1) only a
 // property or operations manager. The access, if any, needs a confirmed provider.
 
-const ENTRY_OPEN_STATUSES = ["draft", "invited", "accepted", "in_progress", "changes_requested", "completion_rejected"];
 const MAX_WINDOW_MS = 7 * 24 * 3600_000;
 
 router.post("/visits/:visitId/entry-approvals", async (req, res) => {
@@ -241,51 +239,9 @@ router.post("/visits/:visitId/entry-approvals", async (req, res) => {
     };
   }
 
-  const v = await orgCaseVisit(orgId, String(req.params.visitId));
-  if (!v) return orgApiError(res, 404, "not_found", "No such visit.");
-  const { a, c } = v;
-  const occ = c.occupancy as OccupancySnapshot | null;
-  const staying = b.guestsStaying === true || guestsStayingDuring(occ, from, to) !== false;
-  const staff = await checkStaffActor(orgId, actor.luchaUserId, c.externalPropertyId, { permission: "canApproveEntry", ...(staying ? { roles: [...MANAGERS] } : {}) });
-  if (!staff) {
-    return orgApiError(res, 403, "forbidden", staying
-      ? "Guests are staying (or Hasi cannot confirm the home is empty): only a property or operations manager with canApproveEntry and this home may approve entry."
-      : "This person may not approve entry for this home.");
-  }
-  if (c.cancelledAt) return orgApiError(res, 409, "case_closed", "The case is cancelled.");
-  if (!ENTRY_OPEN_STATUSES.includes(a.status)) return orgApiError(res, 409, "stale_state", "This visit has ended or its work is already reported.");
-  if (access && (!a.assignedProviderId || !ACCESS_SHOWN_STATUSES.includes(a.status))) {
-    return orgApiError(res, 409, "conflict", "Access can be given once a provider confirmed this visit. Approve entry without access now, or send it after the provider accepts.");
-  }
-
-  const id = `ea_${generateId().replace(/-/g, "")}`;
-  const [row] = await db.insert(directEntryApprovalsTable).values({
-    id, orgId, caseId: c.id, assignmentId: a.id, windowFrom: from, windowTo: to, guestsStaying: staying,
-    accessMethod: access?.method ?? null, accessEnc: access ? encryptAccess(access.code, access.instructions) : null,
-    providerId: a.assignedProviderId ?? null, approvedByLuchaUserId: actor.luchaUserId, approvedByName: actor.displayName,
-  }).returning();
-  const win = formatWindow(from, to);
-  await db.insert(directAssignmentAuditTable).values({
-    id: generateId(), assignmentId: a.id, actor: apiActorTag(actor), actorRole: "org_api", action: "org_entry_approved",
-    description: `Organization approved entry for ${win}${staying ? " (guests staying)" : ""}${access ? `, with access (${access.method.replace("_", " ")})` : ""}`,
-  });
-  publishJobEvent({
-    directAssignmentId: a.id, side: "provider", eventKey: `entry_approved:${id}`,
-    body: `Lucha approved entry for ${win}.${staying ? " Guests are staying: knock first and keep noise low." : ""}${access ? " The access details appear here when the window opens." : ""}`,
-    notificationLevel: "normal",
-  }).catch(() => {});
-  // A window that is already open shows the access card now; later ones open with the 15 s job.
-  await openEntryAccess(row);
-  // Entry asked for this visit (staff actions) whose window this approval overlaps is settled.
-  await resolveOpenStaffActions(c.id, {
-    kind: "entry_approval", visitId: a.id,
-    match: (sa) => {
-      const d = (sa.data ?? {}) as { window?: { from?: string; to?: string }; guestsStaying?: boolean };
-      if (d.guestsStaying && !staying) return false;
-      return !d.window?.from || !d.window?.to || (Date.parse(d.window.from) < to.getTime() && from.getTime() < Date.parse(d.window.to));
-    },
-  }, { outcome: "approved", by: actor.displayName, luchaUserId: actor.luchaUserId });
-  res.status(201).json({ approvalId: id });
+  const r = await approveEntry(orgId, String(req.params.visitId), actor, { from, to, guestsStaying: b.guestsStaying === true, access });
+  if (!r.ok) return orgApiError(res, r.status, r.error, r.message, r.details);
+  res.status(r.status).json(r.body);
 });
 
 // ─── DELETE /visits/:visitId/entry-approvals/:approvalId ─────────────────────
