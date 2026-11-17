@@ -426,6 +426,8 @@ router.post("/apply", async (req, res) => {
   });
 
   await logAudit({ actor: body.email, action: "provider_apply", entityType: "provider", entityId: profileId, description: `New provider application: ${resolvedCompanyName}` });
+  // The admin bell as well as the email (an application never waits on an inbox only).
+  void import("../lib/providerApplications").then((m) => m.notifyApplication({ id: profileId, name: resolvedCompanyName }, "new")).catch(() => {});
 
   // Send emails (non-fatal)
   const { sendEmail, providerApplicationConfirmation, adminNewApplicationNotification } = await import("../lib/email");
@@ -568,6 +570,7 @@ router.post("/complete-application", requireAuth("provider"), async (req, res) =
     entityId: profile.id,
     description: `Provider application completed (Google sign-in): ${profile.displayName}`,
   });
+  void import("../lib/providerApplications").then((m) => m.notifyApplication({ id: profile.id, name: profile.displayName }, "new")).catch(() => {});
 
   // Send confirmation emails (non-fatal)
   const { sendEmail, providerApplicationConfirmation, adminNewApplicationNotification } =

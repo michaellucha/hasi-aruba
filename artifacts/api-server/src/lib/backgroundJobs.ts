@@ -916,6 +916,10 @@ export function startBackgroundJobs(): void {
     await import("./publicRequestFollowUp").then(m => m.followUpUnansweredRequests()).catch(err =>
       logger.error({ err }, "Public request follow-up job failed"),
     );
+    // Provider applications waiting more than 48 hours: one admin bell a day.
+    await import("./providerApplications").then(m => m.applicationDigest()).catch(err =>
+      logger.error({ err }, "Provider application digest failed"),
+    );
     await sendGroupedOptionNotifications().catch(err =>
       logger.error({ err }, "Grouped option notifications job failed"),
     );

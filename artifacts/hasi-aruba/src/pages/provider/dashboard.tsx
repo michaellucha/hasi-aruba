@@ -8,7 +8,7 @@ import { useGetProviderDashboardOverview, useGetMyProviderProfile } from '@works
 import { useI18n } from '@/contexts/i18n-context';
 import { useAuth } from '@/contexts/auth-context';
 import { useProviderWork } from '@/lib/provider-work';
-import { Inbox, Receipt, Star, UserRound, AlertCircle, RefreshCw } from 'lucide-react';
+import { Inbox, Receipt, Star, UserRound, AlertCircle, RefreshCw, Hourglass, PencilLine, CheckCircle2 } from 'lucide-react';
 
 /** Today: what needs the provider now, what is going, and a glance at money. */
 export default function ProviderDashboardPage() {
@@ -27,6 +27,28 @@ export default function ProviderDashboardPage() {
       .then((data: { accepted: boolean; needsUpdate: boolean }) => setAgreementStatus(data))
       .catch(() => setAgreementStatus({ accepted: true, needsUpdate: false })); // fail-open: don't block on network error
   }, [token]);
+
+  // Where the application stands (autonomy round, A7): under review, or changes Hasi asked for.
+  const [application, setApplication] = useState<{ status: string; note: string | null } | null>(null);
+  const [resubmit, setResubmit] = useState<'idle' | 'sending' | 'sent' | 'error'>('idle');
+  useEffect(() => {
+    if (!token) return;
+    fetch('/api/provider/me/application', { headers: { Authorization: `Bearer ${token}` } })
+      .then(r => (r.ok ? r.json() : null))
+      .then((data: { status: string; note: string | null } | null) => setApplication(data))
+      .catch(() => setApplication(null));
+  }, [token]);
+  const sendAgain = async () => {
+    setResubmit('sending');
+    try {
+      const r = await fetch('/api/provider/me/application/resubmit', { method: 'POST', headers: { Authorization: `Bearer ${token}` } });
+      if (!r.ok) throw new Error(String(r.status));
+      setResubmit('sent');
+      setApplication(a => (a ? { ...a, status: 'application_submitted', note: null } : a));
+    } catch {
+      setResubmit('error');
+    }
+  };
 
   const name = profile?.displayName?.split(' ')[0] ?? '';
   const needs = work.items.filter(i => i.needsMe);
@@ -62,6 +84,39 @@ export default function ProviderDashboardPage() {
 
       <div className="relative -mt-6 grid gap-6 lg:grid-cols-[minmax(0,1fr)_320px] lg:items-start">
         <div className="min-w-0">
+          {application?.status === 'application_submitted' && (
+            <section aria-labelledby="app-review-h" className="mb-4 flex items-start gap-3 rounded-2xl bg-hasi-light-aqua px-4 py-4 text-sm text-hasi-navy">
+              <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-white text-hasi-aqua-ink">
+                {resubmit === 'sent' ? <CheckCircle2 className="h-5 w-5" aria-hidden="true" /> : <Hourglass className="h-5 w-5" aria-hidden="true" />}
+              </span>
+              <div className="min-w-0 flex-1">
+                <h2 id="app-review-h" className="font-display text-base font-semibold">{t('pw.app.reviewTitle')}</h2>
+                <p className="mt-1 text-hasi-navy/80" role={resubmit === 'sent' ? 'status' : undefined}>{resubmit === 'sent' ? t('pw.app.resubmitted') : t('pw.app.reviewBody')}</p>
+              </div>
+            </section>
+          )}
+          {application?.status === 'pending_changes' && (
+            <section aria-labelledby="app-changes-h" className="mb-4 rounded-2xl bg-hasi-amber-wash px-4 py-4 text-sm text-hasi-amber-ink">
+              <div className="flex items-start gap-3">
+                <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-white"><PencilLine className="h-5 w-5" aria-hidden="true" /></span>
+                <div className="min-w-0 flex-1">
+                  <h2 id="app-changes-h" className="font-display text-base font-semibold text-hasi-navy">{t('pw.app.changesTitle')}</h2>
+                  <p className="mt-1">{t('pw.app.changesBody')}</p>
+                  {application.note && (
+                    <p className="mt-2 whitespace-pre-line break-words rounded-xl bg-white/70 px-3 py-2 text-hasi-navy"><span className="font-semibold">{t('pw.app.changesNote')}:</span> {application.note}</p>
+                  )}
+                </div>
+              </div>
+              <div className="mt-3 flex flex-wrap items-center gap-2 sm:pl-[52px]">
+                <button type="button" onClick={sendAgain} disabled={resubmit === 'sending'}
+                  className="inline-flex min-h-11 items-center rounded-[14px] bg-hasi-navy px-5 font-display font-semibold text-white hover:bg-hasi-deep-blue focus-visible:outline-[3px] focus-visible:outline-offset-2 focus-visible:outline-hasi-turquoise disabled:cursor-not-allowed disabled:opacity-60">
+                  {resubmit === 'sending' ? t('pw.app.resubmitting') : t('pw.app.resubmit')}
+                </button>
+                <Link href="/provider/profile" className="inline-flex min-h-11 items-center rounded-[14px] bg-white px-4 font-semibold text-hasi-navy hover:bg-hasi-off-white focus-visible:outline-2 focus-visible:outline-hasi-turquoise">{t('pw.app.editProfile')}</Link>
+                {resubmit === 'error' && <p role="alert" className="w-full text-red-800">{t('pw.app.resubmitError')}</p>}
+              </div>
+            </section>
+          )}
           {work.agreementNeeded && !agreementStatus?.needsUpdate && (
             <p className="mb-4 flex items-start gap-2 rounded-2xl bg-hasi-amber-wash px-4 py-3 text-sm text-hasi-amber-ink">
               <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />{t('pw.jobs.agreement')}

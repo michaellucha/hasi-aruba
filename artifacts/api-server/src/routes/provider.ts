@@ -426,6 +426,25 @@ router.get("/me/agreement-status", async (req, res) => {
   });
 });
 
+// GET /api/provider/me/application — where the provider's application stands (dashboard banner)
+router.get("/me/application", async (req, res) => {
+  const { applicationView } = await import("../lib/providerApplications");
+  res.json(await applicationView(providerId(req)));
+});
+
+// POST /api/provider/me/application/resubmit — after "changes requested": send the application again
+router.post("/me/application/resubmit", async (req, res) => {
+  const pid = providerId(req);
+  const [p] = await db.update(providerProfilesTable).set({ status: "application_submitted" })
+    .where(and(eq(providerProfilesTable.id, pid), eq(providerProfilesTable.status, "pending_changes")))
+    .returning({ id: providerProfilesTable.id, displayName: providerProfilesTable.displayName });
+  if (!p) { res.status(409).json({ error: "Only an application with changes requested can be sent again" }); return; }
+  await logAudit({ actor: (req as AuthenticatedRequest).auth.email ?? pid, actorRole: "provider", action: "provider_resubmit", entityType: "provider", entityId: pid, description: `Provider sent the application again after changes were requested: ${p.displayName}` });
+  const { notifyApplication } = await import("../lib/providerApplications");
+  await notifyApplication({ id: pid, name: p.displayName }, "resubmitted");
+  res.json({ status: "application_submitted" });
+});
+
 // POST /api/provider/accept-agreement — record agreement acceptance (idempotent for same version)
 router.post("/accept-agreement", async (req, res) => {
   const pid = providerId(req);
