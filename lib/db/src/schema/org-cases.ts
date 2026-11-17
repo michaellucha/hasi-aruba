@@ -1,5 +1,5 @@
 import { sql } from "drizzle-orm";
-import { pgTable, text, timestamp, integer, boolean, jsonb, index, uniqueIndex } from "drizzle-orm/pg-core";
+import { pgTable, text, timestamp, integer, boolean, jsonb, index, uniqueIndex, real } from "drizzle-orm/pg-core";
 import { directClientOrganizationsTable } from "./direct";
 
 /**
@@ -296,6 +296,65 @@ export const aiCoordinationProposalsTable = pgTable("ai_coordination_proposals",
   index("ai_coordination_proposals_case_idx").on(t.caseId, t.status),
 ]);
 
+/**
+ * Calls on a case (plan §11 / §14 `direct_case_calls`; contract tag Calls). Lucha's Telnyx number
+ * places every call; Hasi has no phone line. One row per:
+ * - `staff_to_provider`: a `call-target` hand-over (the provider's number went to Lucha for one call),
+ *   later linked to Lucha's call id when the outcome arrives (one outcome per target: single use);
+ * - `provider_to_lucha`: "Call Lucha" from the provider (Hasi → Lucha /calls), Lucha's call id once known;
+ * - `night_dispatch`: one night dispatch call to one provider (attemptId = id), with the keypad result.
+ * Never a phone number: only its last 4 digits. Cost is Lucha's (USD from Telnyx), logged only.
+ */
+export const directCaseCallsTable = pgTable("direct_case_calls", {
+  id: text("id").primaryKey(),
+  orgId: text("org_id").notNull().references(() => directClientOrganizationsTable.id),
+  caseId: text("case_id").notNull().references(() => directCasesTable.id, { onDelete: "cascade" }),
+  /** The visit (direct_assignments.id) the call was about. */
+  assignmentId: text("assignment_id"),
+  providerId: text("provider_id"),
+  /** 'staff_to_provider' | 'provider_to_lucha' | 'night_dispatch' */
+  direction: text("direction").notNull(),
+  /** Lucha's call id (CallOutcome path); null for dispatch attempts and unused call targets. */
+  luchaCallId: text("lucha_call_id"),
+  /** call-target: SHA-256 of the Idempotency-Key (a retry gets the same target); /calls: the requestId sent. */
+  requestKey: text("request_key"),
+  requestedByLuchaUserId: text("requested_by_lucha_user_id"),
+  requestedByName: text("requested_by_name"),
+  numberLast4: text("number_last4"),
+  /**
+   * staff_to_provider: 'target_issued' → 'completed' | 'failed'; provider_to_lucha: 'requested' → 'started'
+   * → 'completed' | 'failed', or 'refused' (Lucha did not start it); night_dispatch: 'dialing' → 'done',
+   * or 'refused' (Lucha did not place it) / 'timeout' (no outcome in time).
+   */
+  status: text("status").notNull(),
+  /** night_dispatch: the order in which providers were called (1, 2, …). */
+  attempt: integer("attempt"),
+  /** night_dispatch keypad result: accept | decline | no_answer | voicemail | failed. */
+  result: text("result"),
+  /** night_dispatch accept: whether Hasi gave the job to this provider (false: someone else had it). */
+  accepted: boolean("accepted"),
+  answered: boolean("answered"),
+  /** provider_to_lucha: the Lucha user who answered. */
+  answeredBy: text("answered_by"),
+  durationSeconds: integer("duration_seconds"),
+  costAmount: real("cost_amount"),
+  costCurrency: text("cost_currency"),
+  /** call-target: valid until (120 s). */
+  expiresAt: timestamp("expires_at", { withTimezone: true }),
+  /** provider_to_lucha: when the provider was told "Lucha will call you back" (once). */
+  providerToldAt: timestamp("provider_told_at", { withTimezone: true }),
+  lastError: text("last_error"),
+  resultAt: timestamp("result_at", { withTimezone: true }),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow().$onUpdate(() => new Date()),
+}, (t) => [
+  uniqueIndex("direct_case_calls_org_lucha_call_idx").on(t.orgId, t.luchaCallId).where(sql`lucha_call_id IS NOT NULL`),
+  // Contract: one live dispatch call per case.
+  uniqueIndex("direct_case_calls_live_dispatch_idx").on(t.caseId).where(sql`direction = 'night_dispatch' AND status = 'dialing'`),
+  index("direct_case_calls_case_idx").on(t.caseId, t.createdAt),
+]);
+
+export type DirectCaseCall = typeof directCaseCallsTable.$inferSelect;
 export type DirectCase = typeof directCasesTable.$inferSelect;
 export type AiCoordinationRequest = typeof aiCoordinationRequestsTable.$inferSelect;
 export type AiCoordinationProposal = typeof aiCoordinationProposalsTable.$inferSelect;

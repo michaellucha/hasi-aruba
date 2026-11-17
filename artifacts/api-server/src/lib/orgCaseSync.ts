@@ -4,8 +4,8 @@
  * last told (`direct_cases.sync_state`); a short job compares it with the current state and records
  * the differences as events. Polling instead of hooks keeps every existing route untouched.
  */
-import { eq, isNull, or, sql, gt } from "drizzle-orm";
-import { db, directCasesTable, type DirectCase } from "@workspace/db";
+import { and, eq, isNull, or, sql, gt } from "drizzle-orm";
+import { db, directCaseCallsTable, directCasesTable, type DirectCase } from "@workspace/db";
 import { appendCaseEvent, caseView, caseVisits, currentVisit } from "./orgCases";
 import { raiseScopeChanges, requestVerification, requireStaffAction } from "./orgStaffActions";
 import { masked } from "./customerPrivacy";
@@ -48,7 +48,13 @@ export async function syncCase(c: DirectCase): Promise<number> {
   const staffSteps: (() => Promise<void>)[] = [];
 
   if (now.providerId && now.providerId !== prev.providerId) {
-    await add({ type: "provider.confirmed", data: { providerId: now.providerId, providerDisplayName: view.provider?.displayName ?? null }, actorKind: "provider", actorId: now.providerId });
+    // events.md `via`: night_call when the provider took the current visit with keypad 1 on a night
+    // dispatch call (slice E); other paths keep the event as before.
+    const raw = currentVisit(visits);
+    const [night] = raw ? await db.select({ id: directCaseCallsTable.id }).from(directCaseCallsTable).where(and(
+      eq(directCaseCallsTable.caseId, c.id), eq(directCaseCallsTable.assignmentId, raw.id), eq(directCaseCallsTable.providerId, now.providerId),
+      eq(directCaseCallsTable.direction, "night_dispatch"), eq(directCaseCallsTable.accepted, true))).limit(1) : [];
+    await add({ type: "provider.confirmed", data: { providerId: now.providerId, providerDisplayName: view.provider?.displayName ?? null, ...(night ? { via: "night_call" } : {}) }, actorKind: "provider", actorId: now.providerId });
   }
   for (const v of view.visits) {
     const before = prev.visits[v.visitId];

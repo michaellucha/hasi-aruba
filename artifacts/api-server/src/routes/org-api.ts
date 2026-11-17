@@ -27,6 +27,7 @@ import orgApiStaffRouter from "./org-api-staff";
 import orgApiMessagesRouter from "./org-api-messages";
 import orgApiCoordinationRouter from "./org-api-coordination";
 import orgApiStaffWhatsappRouter from "./org-api-staff-whatsapp";
+import orgApiCallsRouter from "./org-api-calls";
 
 const router = Router();
 router.use(requireOrgApi(), orgIdempotency());
@@ -397,6 +398,8 @@ router.use(orgApiMessagesRouter);
 router.use(orgApiCoordinationRouter);
 // Lucha staff on the Hasi WhatsApp number: proof of the number (slice D).
 router.use(orgApiStaffWhatsappRouter);
+// Calls and night dispatch: call-target, bridged call outcomes, night dispatch keypad results (slice E).
+router.use(orgApiCallsRouter);
 
 router.use((_req, res) => orgApiError(res, 404, "not_found", "No such endpoint."));
 

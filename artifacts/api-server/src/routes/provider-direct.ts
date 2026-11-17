@@ -4446,4 +4446,45 @@ router.post("/invoices/:id/mark-sent", async (req, res) => {
   res.json(updated);
 });
 
+// ─── Calls with Lucha (Lucha ↔ Hasi slice E) ─────────────────────────────────
+// "Call Lucha": Lucha's number rings the provider (verified number) and bridges to Lucha staff. Used by
+// the WhatsApp job card and available to the portal. Only the visit's provider, while the case is open.
+
+router.post("/assignments/:id/call-lucha", async (req, res) => {
+  const auth = (req as unknown as AuthenticatedRequest).auth;
+  if (auth.scope === "direct_quick") { res.status(403).json({ error: "Not available from a quick-log link" }); return; }
+  const { requestLuchaCall } = await import("../lib/orgCalls");
+  const r = await requestLuchaCall(providerId(req as unknown as AuthenticatedRequest), String(req.params.id));
+  if (r.ok) { res.status(202).json({ callId: r.callId, status: r.status }); return; }
+  const map: Record<typeof r.reason, [number, string]> = {
+    not_found: [404, "This job is not a Lucha case you are working on"],
+    closed: [409, "The case is closed"],
+    not_verified: [409, "Confirm your WhatsApp number first; Lucha calls only a confirmed number"],
+    limit: [429, "Lucha takes at most 3 calls per case per hour; please write in the job chat"],
+    unavailable: [503, "Calling Lucha is not available right now; please write in the job chat"],
+    failed: [502, "The call could not be started; try again in a moment or write in the job chat"],
+  };
+  const [status, error] = map[r.reason];
+  res.status(status).json({ error, code: r.reason });
+});
+
+// Night dispatch calls (plan §11.0): the provider agrees (or stops) to be called 17:00–08:00 about urgent jobs.
+router.get("/night-calls", async (req, res) => {
+  const pid = providerId(req as unknown as AuthenticatedRequest);
+  const [p] = await db.select({ at: providerProfilesTable.nightCallsAt, whatsapp: providerProfilesTable.whatsapp, verified: providerProfilesTable.whatsappVerifiedNumber })
+    .from(providerProfilesTable).where(eq(providerProfilesTable.id, pid)).limit(1);
+  const { whatsappVerified } = await import("../lib/providerWhatsapp");
+  res.json({ nightCalls: !!p?.at, since: p?.at ?? null, numberVerified: p ? whatsappVerified({ whatsapp: p.whatsapp, whatsappVerifiedNumber: p.verified }) : false });
+});
+
+router.put("/night-calls", async (req, res) => {
+  const auth = (req as unknown as AuthenticatedRequest).auth;
+  if (auth.scope === "direct_quick") { res.status(403).json({ error: "Not available from a quick-log link" }); return; }
+  const enabled = (req.body as { enabled?: unknown } | undefined)?.enabled;
+  if (typeof enabled !== "boolean") { res.status(400).json({ error: "enabled must be true or false" }); return; }
+  const { setNightCalls } = await import("../lib/nightCallsConsent");
+  const r = await setNightCalls(providerId(req as unknown as AuthenticatedRequest), enabled, { actor: auth.email ?? providerId(req as unknown as AuthenticatedRequest), actorRole: "provider", channel: "portal" });
+  res.json(r);
+});
+
 export default router;

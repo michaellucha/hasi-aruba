@@ -456,6 +456,17 @@ router.patch("/providers/:id/approval", async (req, res) => {
   res.json({ hasDirectApproved: p.hasDirectApproved });
 });
 
+// PATCH /api/admin/direct/providers/:id/night-calls — record the provider's answer to night dispatch calls
+// (plan §11.0; Lucha's number calls them 17:00–08:00 about urgent jobs, on their verified number only).
+router.patch("/providers/:id/night-calls", async (req, res) => {
+  const { enabled } = (req.body ?? {}) as { enabled?: unknown };
+  if (typeof enabled !== "boolean") { res.status(400).json({ error: "enabled must be true or false" }); return; }
+  const { setNightCalls } = await import("../lib/nightCallsConsent");
+  const r = await setNightCalls(req.params.id, enabled, { actor: actorEmail(req), actorRole: "admin", channel: "admin" });
+  if (!r) { res.status(404).json({ error: "Not found" }); return; }
+  res.json(r);
+});
+
 // ─── Assignments ──────────────────────────────────────────────────────────────
 
 // GET /api/admin/direct/assignments

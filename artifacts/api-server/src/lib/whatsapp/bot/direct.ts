@@ -8,6 +8,7 @@
  * audit rows and notifications of the portal apply unchanged.
  *
  * Reply ids: dj:<action>:<assignmentId>, djr:<reason>, djm:<yes|no|more>, djs:<send|change>.
+ * dj:call:<id> = "Call Lucha" on a Lucha case (lib/orgCalls: Lucha's number rings the provider, then staff).
  * Flows: dj_decline, dj_problem, dj_photos (also right after Start), dj_done (steps photos → desc →
  * price (only when no price was agreed) → materials → receipt → receipt_amount → confirm). One flow at a time, always tied to one assignment id in the state.
  */
@@ -151,6 +152,8 @@ export async function sendDirectCard(waId: string, lang: Lang, providerId: strin
     case "accepted":
       await sendButtons(waId, say("dj.s_accepted"), [
         { id: `dj:start:${a.id}`, title: t(lang, "dj.b_start") }, { id: `dj:prob:${a.id}`, title: t(lang, "dj.b_problem") },
+        // A Lucha case: the provider can talk to Lucha through Lucha's number (never a staff phone).
+        ...(await isLuchaCase(a.id) ? [{ id: `dj:call:${a.id}`, title: t(lang, "dj.b_call") }] : []),
       ]);
       break;
     case "in_progress":
@@ -176,6 +179,30 @@ export async function sendDirectCard(waId: string, lang: Lang, providerId: strin
       await sendText(waId, say("dj.s_closed"));
   }
   return true;
+}
+
+/** A visit of a Lucha case (direct_assignments.case_id): "Call Lucha" is offered on it. */
+export async function isLuchaCase(id: string): Promise<boolean> {
+  const r = await pool.query("SELECT 1 FROM direct_assignments WHERE id = $1 AND case_id IS NOT NULL", [id]);
+  return (r.rowCount ?? 0) > 0;
+}
+
+/**
+ * "Call Lucha": Hasi asks Lucha's server to ring this provider (verified number) and bridge them to
+ * Lucha staff. Outside Lucha's hours nobody is rung: Lucha will call back (that message comes with the
+ * outcome, from lib/orgCalls).
+ */
+async function callLucha(c: Contact, id: string, number: string) {
+  const res = await api<{ callId?: string; status?: string; code?: string }>(c.providerId!, "POST", path(id, "call-lucha"));
+  if (res.ok) {
+    if (res.data.status !== "call_back") await sendText(c.waId, t(c.language, "dj.calling", { number }));
+    return;
+  }
+  const code = res.data.code;
+  if (code === "not_verified") return void sendText(c.waId, t(c.language, "dj.call_unverified", { link: `${await publicUrl()}/provider/profile` }));
+  if (code === "limit") return void sendText(c.waId, t(c.language, "dj.call_limit", { number }));
+  if (code === "not_found" || code === "closed") return fail(c, id, res.data.error, res.status === 404 ? 404 : 409);
+  await sendText(c.waId, t(c.language, "dj.call_failed"));
 }
 
 /** Open Direct jobs of a provider, most urgent first, for the "Open jobs" list. */
@@ -346,7 +373,7 @@ export async function handleDirect(ctx: Ctx): Promise<boolean> {
   const number = String(data["number"] ?? "");
 
   // ── Taps on a job card or list row ──
-  const tap = /^dj:(view|acc|dec|start|photo|done|prob):([A-Za-z0-9_-]{3,})$/.exec(rid);
+  const tap = /^dj:(view|acc|dec|start|photo|done|prob|call):([A-Za-z0-9_-]{3,})$/.exec(rid);
   if (tap) {
     const [, action, id] = tap;
     // Leaving a finish step for another job: photos that were only waiting in the chat are gone.
@@ -388,9 +415,14 @@ export async function handleDirect(ctx: Ctx): Promise<boolean> {
       return true;
     }
     if (action === "done") { await startFinish(c, id); return true; }
+    if (action === "call") { await setFlow(c, undefined); await callLucha(c, id, a.assignmentNumber); return true; }
     // prob
     await setFlow(c, "dj_problem", "text", { id, number: a.assignmentNumber });
-    await sendText(c.waId, t(lang, "dj.problem_ask", { number: a.assignmentNumber }));
+    if (DIRECT_ACTIVE.includes(a.status) && await isLuchaCase(id)) {
+      await sendButtons(c.waId, t(lang, "dj.problem_ask_call", { number: a.assignmentNumber }), [{ id: `dj:call:${id}`, title: t(lang, "dj.b_call") }]);
+    } else {
+      await sendText(c.waId, t(lang, "dj.problem_ask", { number: a.assignmentNumber }));
+    }
     return true;
   }
 

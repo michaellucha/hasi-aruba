@@ -938,6 +938,8 @@ export function startBackgroundJobs(): void {
       await import("./orgStaffActions").then(m => m.staffActionTick()).catch(err => logger.error({ err }, "Staff action job failed"));
       // Lucha's AI coordinator: ask it about cases that need a next decision; hand cases to people while it is away.
       await import("./orgCoordination").then(m => m.coordinationTick()).catch(err => logger.error({ err }, "Coordination job failed"));
+      // Night dispatch (17:00–08:00 Aruba time): call providers one by one about urgent Lucha jobs.
+      await import("./orgNightDispatch").then(m => m.nightDispatchTick()).catch(err => logger.error({ err }, "Night dispatch job failed"));
       await import("./orgEventDelivery").then(m => m.deliverPendingEvents()).catch(err => logger.error({ err }, "Case event delivery job failed"));
     } finally {
       caseRunning = false;

@@ -417,6 +417,26 @@ export const MESSAGES = {
   "dj.pending_dropped": { en: "The photos for {number} were not saved, because you went to another job before sending it. When you finish {number}, send them again.", es: "Las fotos de {number} no se guardaron, porque pasaste a otro trabajo antes de enviarlo. Cuando termines {number}, envíalas otra vez.", pap: "E fotonan di {number} no a keda warda, pasobra bo a bai na otro trabou prome cu bo a manda e. Ora bo caba {number}, manda nan atrobe." },
   "dj.not_found": { en: "That job is not open for you anymore.", es: "Ese trabajo ya no está abierto para ti.", pap: "E trabou ey no ta habri pa bo mas." },
   "dj.type_please": { en: "Please write it as a text message.", es: "Escríbelo como mensaje de texto.", pap: "Por fabor, skirbi e den un mensahe di texto." },
+  // Calls with Lucha (Lucha ↔ Hasi slice E). New Papiamento below is flagged for Hasi Design to check.
+  "dj.b_call": { en: "📞 Call Lucha", es: "📞 Llamar a Lucha", pap: "📞 Yama Lucha" },
+  "dj.problem_ask_call": {
+    en: "What is the problem with {number}? Write it in one message, or tap *Call Lucha* to talk to Lucha now.",
+    es: "Cuál es el problema con {number}? Escríbelo en un solo mensaje, o toca *Llamar a Lucha* para hablar con Lucha ahora.",
+    pap: "Kico ta e problema cu {number}? Skirbi e den un mensahe so, of primi *Yama Lucha* pa papia cu Lucha awor.",
+  },
+  "dj.calling": { en: "📞 Lucha is calling you now about {number}. Please answer your phone.", es: "📞 Lucha te está llamando ahora por {number}. Contesta el teléfono, por favor.", pap: "📞 Lucha ta yama bo awor tocante {number}. Por fabor, contesta bo telefon." },
+  "dj.call_back": { en: "Lucha's team cannot take your call right now. They will call you back about {number}.", es: "El equipo de Lucha no puede atender tu llamada ahora. Te devolverán la llamada por {number}.", pap: "E ekipo di Lucha no por atende bo yamada awor. Nan ta yama bo atrobe tocante {number}." },
+  "dj.call_limit": { en: "Lucha cannot take more calls about {number} this hour. Please write here instead.", es: "Lucha no puede recibir más llamadas por {number} en esta hora. Escribe aquí, por favor.", pap: "Lucha no por tuma mas yamada tocante {number} den e ora aki. Por fabor, skirbi aki." },
+  "dj.call_failed": { en: "The call could not be started. Please write here, or try again in a moment.", es: "No se pudo iniciar la llamada. Escribe aquí o inténtalo de nuevo en un momento.", pap: "Nos no por a cuminsa e yamada. Por fabor, skirbi aki, of purba atrobe despues." },
+  "dj.call_unverified": { en: "Lucha calls only a confirmed WhatsApp number. Confirm yours in the provider portal first: {link}", es: "Lucha solo llama a un número de WhatsApp confirmado. Confirma el tuyo primero en el portal de proveedores: {link}", pap: "Lucha ta yama solamente un WhatsApp confirma. Confirma bo WhatsApp prome den e portal di proveedor: {link}" },
+  "dj.night_taken": { en: "{number}: thank you. Someone else already took this job.", es: "{number}: gracias. Otra persona ya tomó este trabajo.", pap: "{number}: danki. Un otro persona a tuma e trabou aki caba." },
+  "prov.night_on": {
+    en: "🌙 Night calls are ON. Between 17:00 and 08:00 Lucha's number may call you about an urgent job. Press 1 on the call to take it, 2 if you can't. Write *night calls off* to stop them.",
+    es: "🌙 Llamadas de noche ACTIVADAS. Entre las 17:00 y las 08:00 el número de Lucha puede llamarte por un trabajo urgente. Marca 1 en la llamada para tomarlo, 2 si no puedes. Escribe *llamadas de noche no* para pararlas.",
+    pap: "🌙 Yamada di anochi ta ACTIVA. Entre 17:00 y 08:00 e telefon di Lucha por yama bo pa un trabou urgente. Primi 1 den e yamada pa tuma e trabou, 2 si bo no por. Skirbi *yamada di anochi no* pa para nan.",
+  },
+  "prov.night_off": { en: "Night calls are OFF. You still get new jobs here on WhatsApp.", es: "Llamadas de noche DESACTIVADAS. Sigues recibiendo trabajos nuevos aquí por WhatsApp.", pap: "Yamada di anochi ta DESACTIVA. Bo ta sigui ricibi trabou nobo aki via WhatsApp." },
+  "prov.night_unverified": { en: "Your WhatsApp number is not confirmed yet, so night calls cannot reach you. Confirm it in the provider portal: {link}", es: "Tu número de WhatsApp aún no está confirmado, así que las llamadas de noche no te llegan. Confírmalo en el portal de proveedores: {link}", pap: "Bo WhatsApp no ta confirma ainda. Yamada di anochi ta yega solamente na un WhatsApp confirma. Confirma e den e portal di proveedor: {link}" },
   "job.failed": { en: "Sorry, that didn't work ({reason}). You can also do it in the provider portal: {link}", es: "Lo siento, no funcionó ({reason}). También puedes hacerlo en el portal de proveedores: {link}" },
   "job.not_yours": { en: "That job isn't available here anymore.", es: "Ese trabajo ya no está disponible aquí." },
   "appt.proposed": {

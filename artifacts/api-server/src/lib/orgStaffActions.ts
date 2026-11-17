@@ -41,8 +41,10 @@ type Assignment = typeof directAssignmentsTable.$inferSelect;
 /**
  * `question`: Lucha's coordinator asks a named staff member something (proposal ask_staff, slice F).
  * `case_review`: the coordinator is unavailable, so a person looks at the case instead (slice F).
+ * `call_back`: the provider tapped "Call Lucha" and nobody at Lucha took the call (outside 08:00–17:00
+ * or no answer); someone calls the provider back ("Call provider" in Lucha Portal) and marks it done (slice E).
  */
-export const STAFF_ACTION_KINDS = ["entry_approval", "verification", "price_confirmation", "scope_change", "handover", "code_change", "question", "case_review"] as const;
+export const STAFF_ACTION_KINDS = ["entry_approval", "verification", "price_confirmation", "scope_change", "handover", "code_change", "question", "case_review", "call_back"] as const;
 export type StaffActionKind = typeof STAFF_ACTION_KINDS[number];
 
 const MIN = 60_000, HOUR = 60 * MIN;
@@ -58,6 +60,7 @@ const WHAT: Record<StaffActionKind, { decision: string; consequence: string }> =
   code_change: { decision: "Change the home's access code and mark this done.", consequence: "The old code keeps working for whoever saw it." },
   question: { decision: "Answer the coordinator's question (in the Hasi AI conversation) and mark this done.", consequence: "The coordinator waits for the answer; nothing is decided without it." },
   case_review: { decision: "Lucha's AI coordinator is unavailable: read the case's latest updates, decide the next step and mark this done.", consequence: "Hasi's reminders keep running, but nothing else is decided on this case until a person or the coordinator does." },
+  call_back: { decision: "Call the provider back (Call provider on the case) and mark this done.", consequence: "The provider was told Lucha will call back and waits for the call." },
 };
 
 /** The permission (and for guests staying, the roles) a person needs to take this decision. */

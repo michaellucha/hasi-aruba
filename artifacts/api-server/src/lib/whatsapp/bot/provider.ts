@@ -100,6 +100,17 @@ async function setAlerts(c: Contact, on: boolean) {
   await sendText(c.waId, t(c.language, on ? "prov.alerts_now_on" : "prov.alerts_now_off"));
 }
 
+const NIGHT_ON = ["night calls on", "night calls yes", "llamadas de noche si", "llamadas de noche sí", "yamada di anochi si"];
+const NIGHT_OFF = ["night calls off", "night calls no", "llamadas de noche no", "yamada di anochi no"];
+
+async function setNightCallsHere(c: Contact, on: boolean) {
+  const { setNightCalls } = await import("../../nightCallsConsent");
+  const r = await setNightCalls(c.providerId!, on, { actor: `whatsapp:${c.waId}`, actorRole: "provider", channel: "whatsapp" });
+  if (!r) return;
+  await sendText(c.waId, t(c.language, on ? "prov.night_on" : "prov.night_off"));
+  if (on && !r.numberVerified) await sendText(c.waId, t(c.language, "prov.night_unverified", { link: `${await publicUrl()}/provider/profile` }));
+}
+
 async function sendOpenInvites(c: Contact) {
   const invites = await db.select({ id: requestProviderInvitesTable.id }).from(requestProviderInvitesTable)
     .where(and(eq(requestProviderInvitesTable.providerId, c.providerId!), eq(requestProviderInvitesTable.status, "pending"),
@@ -163,6 +174,10 @@ export async function handleProvider(ctx: Ctx): Promise<boolean> {
   if (rid === "prov:alerts_on" || (!rid && ["alerts on", "alertas", "start alerts"].includes(lower))) { await setAlerts(c, true); return true; }
   if (rid === "prov:alerts_off" || (!rid && ["pause", "pausa", "stop alerts"].includes(lower))) { await setAlerts(c, false); return true; }
   if (rid === "prov:invites") { await sendOpenInvites(c); return true; }
+  // Night dispatch calls (plan §11.0): the provider's own yes or no, kept on their profile.
+  const night = rid === "prov:night_on" || (!rid && NIGHT_ON.includes(lower.replace(/[.!]+$/, "").trim())) ? true
+    : rid === "prov:night_off" || (!rid && NIGHT_OFF.includes(lower.replace(/[.!]+$/, "").trim())) ? false : null;
+  if (night !== null) { await setNightCallsHere(c, night); return true; }
 
   // A tap on a job card (alert or list): pv = view, pq = quote, pi = inspect, pd = decline.
   const m = /^(pv|pq|pi|pd):([A-Za-z0-9_-]{6,})$/.exec(rid);

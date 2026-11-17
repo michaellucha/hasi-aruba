@@ -1456,6 +1456,44 @@ async function runSchemaMigrations(): Promise<void> {
   `);
   await db.execute(sql`CREATE UNIQUE INDEX IF NOT EXISTS ai_coordination_proposals_org_pid_idx ON ai_coordination_proposals(org_id, proposal_id)`);
   await db.execute(sql`CREATE INDEX IF NOT EXISTS ai_coordination_proposals_case_idx ON ai_coordination_proposals(case_id, status)`);
+
+  // Lucha ↔ Hasi slice E: calls and night dispatch (plan §11.0, §14 direct_case_calls). Lucha's number
+  // places every call; Hasi keeps who, when, result, duration and cost, never a number (last 4 digits only).
+  await db.execute(sql`
+    CREATE TABLE IF NOT EXISTS direct_case_calls (
+      id text PRIMARY KEY,
+      org_id text NOT NULL REFERENCES direct_client_organizations(id),
+      case_id text NOT NULL REFERENCES direct_cases(id) ON DELETE CASCADE,
+      assignment_id text,
+      provider_id text,
+      direction text NOT NULL,
+      lucha_call_id text,
+      request_key text,
+      requested_by_lucha_user_id text,
+      requested_by_name text,
+      number_last4 text,
+      status text NOT NULL,
+      attempt integer,
+      result text,
+      accepted boolean,
+      answered boolean,
+      answered_by text,
+      duration_seconds integer,
+      cost_amount real,
+      cost_currency text,
+      expires_at timestamptz,
+      provider_told_at timestamptz,
+      last_error text,
+      result_at timestamptz,
+      created_at timestamptz NOT NULL DEFAULT now(),
+      updated_at timestamptz NOT NULL DEFAULT now()
+    )
+  `);
+  await db.execute(sql`CREATE UNIQUE INDEX IF NOT EXISTS direct_case_calls_org_lucha_call_idx ON direct_case_calls(org_id, lucha_call_id) WHERE lucha_call_id IS NOT NULL`);
+  await db.execute(sql`CREATE UNIQUE INDEX IF NOT EXISTS direct_case_calls_live_dispatch_idx ON direct_case_calls(case_id) WHERE direction = 'night_dispatch' AND status = 'dialing'`);
+  await db.execute(sql`CREATE INDEX IF NOT EXISTS direct_case_calls_case_idx ON direct_case_calls(case_id, created_at)`);
+  // A provider's consent to night dispatch calls (null = no night calls).
+  await db.execute(sql`ALTER TABLE provider_profiles ADD COLUMN IF NOT EXISTS night_calls_at timestamptz`);
 }
 
 const SALT = process.env.PASSWORD_SALT ?? "hasi-aruba-salt";

@@ -57,6 +57,7 @@ export const STAFF_TEXT = {
   codeChange: { en: "The provider saw the access for this visit and the entry approval has ended. Change the home's code, then tap Code changed.", es: "El proveedor vio el acceso de esta visita y la aprobación de entrada terminó. Cambia el código de la casa y toca Código cambiado." },
   question: { en: "Hasi AI asks: {question}", es: "Hasi AI pregunta: {question}" },
   caseReview: { en: "Hasi AI is unavailable and this case needs a next step. Please look at it.", es: "Hasi AI no está disponible y este caso necesita un siguiente paso. Revísalo, por favor." },
+  callBack: { en: "The provider tried to call Lucha and nobody took the call. Call them back with Call provider on the case, then mark this done.", es: "El proveedor intentó llamar a Lucha y nadie contestó. Devuélvele la llamada con Llamar al proveedor en el caso y márcalo como hecho." },
   resolved: { en: "Done: {what} for {where} ({by}).", es: "Listo: {what} para {where} ({by})." },
   templateTitle: { en: "Lucha case {number} needs a decision", es: "El caso {number} de Lucha necesita una decisión" },
   btnApproveEntry: { en: "Approve entry", es: "Aprobar entrada" },
@@ -79,6 +80,7 @@ const KIND_WORDS: Record<StaffActionKind, W> = {
   code_change: { en: "code change", es: "cambio de código" },
   question: { en: "Hasi AI question", es: "pregunta de Hasi AI" },
   case_review: { en: "case review", es: "revisión del caso" },
+  call_back: { en: "call back", es: "devolver la llamada" },
 };
 
 export function staffWhen(lang: StaffLang, d: Date): string {
@@ -155,6 +157,7 @@ export async function staffActionCard(s: OrgStaffMember, a: DirectCaseStaffActio
       break;
     case "price_confirmation": what = L(lang, STAFF_TEXT.price); break;
     case "scope_change": what = L(lang, STAFF_TEXT.scope); break;
+    case "call_back": what = L(lang, STAFF_TEXT.callBack); break;
     default: what = L(lang, STAFF_TEXT.caseReview);
   }
   // Buttons only for someone who may take the decision (listed, the home, the permission); entry with

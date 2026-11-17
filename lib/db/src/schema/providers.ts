@@ -42,6 +42,11 @@ export const providerProfilesTable = pgTable("provider_profiles", {
   /** Proven by a code sent from this number on WhatsApp; valid only while `whatsapp` still has these digits. */
   whatsappVerifiedNumber: text("whatsapp_verified_number"),
   whatsappVerifiedAt: timestamp("whatsapp_verified_at", { withTimezone: true }),
+  /**
+   * When the provider agreed to night dispatch calls (plan §11.0: Lucha's number calls them 17:00–08:00
+   * about urgent Lucha jobs, on their verified number); null = no night calls.
+   */
+  nightCallsAt: timestamp("night_calls_at", { withTimezone: true }),
   email: text("email"),
   address: text("address"),
   languages: text("languages").notNull().default("en"), // comma-separated
