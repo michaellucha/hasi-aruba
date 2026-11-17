@@ -3,7 +3,7 @@
  * Mounted at /api/admin/direct (inside the admin router which already guards admin/staff)
  */
 import { Router } from "express";
-import { db, directClientOrganizationsTable, directClientOrgProvidersTable, directClientOrgPropertiesTable, directAssignmentsTable, directAssignmentInvitesTable, directAssignmentAuditTable, directAssignmentSequenceTable, directAssignmentMediaTable, providerProfilesTable, providerAccountsTable, providerFeeEntriesTable, providerFeeRulesTable, pricingTiersTable, platformSettingsTable, directEligibleJobsTable, directInvoicesTable, directInvoiceJobsTable, providerInvoiceTemplatesTable, reviewsTable, directLabourPriceRequestsTable, directJobReceiptsTable, mediaUploadTokensTable, serviceCategoriesTable, directCategoriesTable, luchaPropertiesTable, jobPropertyAccessGrantsTable, directProofTokensTable, directInvoiceProofTokensTable , hostfullyPropertyLinksTable, orgApiKeysTable } from "@workspace/db";
+import { db, directClientOrganizationsTable, directClientOrgProvidersTable, directClientOrgPropertiesTable, directAssignmentsTable, directAssignmentInvitesTable, directAssignmentAuditTable, directAssignmentSequenceTable, directAssignmentMediaTable, providerProfilesTable, providerAccountsTable, providerFeeEntriesTable, providerFeeRulesTable, pricingTiersTable, platformSettingsTable, directEligibleJobsTable, directInvoicesTable, directInvoiceJobsTable, providerInvoiceTemplatesTable, reviewsTable, directLabourPriceRequestsTable, directJobReceiptsTable, mediaUploadTokensTable, serviceCategoriesTable, directCategoriesTable, luchaPropertiesTable, jobPropertyAccessGrantsTable, directProofTokensTable, directInvoiceProofTokensTable , hostfullyPropertyLinksTable, orgApiKeysTable, directCasesTable, directCaseEventsTable } from "@workspace/db";
 import { eq, desc, and, or, inArray, not, sql, isNull, count, avg, sum, ne, gte, lt, lte, notInArray } from "drizzle-orm";
 import { PcrConflictError, PcrNotFoundError, PcrTerminalStateError, VALID_PCR_LIFECYCLE_STATES, approveLabourPriceRequest, rejectLabourPriceRequest } from "../lib/directLabourPriceRequests";
 import { ObjectStorageService, ObjectNotFoundError } from "../lib/objectStorage";
@@ -420,6 +420,36 @@ router.post("/client-orgs/:id/api-keys/:keyId/revoke", async (req, res) => {
   if (!ok) { res.status(404).json({ error: "Key not found or already revoked" }); return; }
   await logAudit({ actor: actorEmail(req), actorRole: "admin", action: "revoke_org_api_key", entityType: "direct_client_org", entityId: req.params.id, description: `Revoked ${req.params.keyId}` });
   res.json({ revoked: true });
+});
+
+// GET /api/admin/direct/client-orgs/:id/lucha-status — admin only. How the case-update outbox to the
+// organization's system is doing: events not yet delivered, the oldest of them, the last successful
+// delivery and the latest delivery error (cleared by the next success, see lib/orgEventDelivery).
+router.get("/client-orgs/:id/lucha-status", async (req, res) => {
+  if ((req as unknown as AuthenticatedRequest).auth.role !== "admin") { res.status(403).json({ error: "Admins only" }); return; }
+  const [org] = await db.select({ id: directClientOrganizationsTable.id }).from(directClientOrganizationsTable).where(eq(directClientOrganizationsTable.id, req.params.id)).limit(1);
+  if (!org) { res.status(404).json({ error: "Organization not found" }); return; }
+  const ofOrg = eq(directCasesTable.orgId, org.id);
+  const [[totals], [failing]] = await Promise.all([
+    db.select({
+      pending: sql<number>`count(*) FILTER (WHERE ${directCaseEventsTable.deliveredAt} IS NULL)::int`,
+      oldestPendingAt: sql<Date | null>`min(${directCaseEventsTable.occurredAt}) FILTER (WHERE ${directCaseEventsTable.deliveredAt} IS NULL)`,
+      lastDeliveredAt: sql<Date | null>`max(${directCaseEventsTable.deliveredAt})`,
+    }).from(directCaseEventsTable).innerJoin(directCasesTable, eq(directCaseEventsTable.caseId, directCasesTable.id)).where(ofOrg),
+    db.select({ lastError: directCaseEventsTable.lastError, attempts: directCaseEventsTable.attempts, nextAttemptAt: directCaseEventsTable.nextAttemptAt })
+      .from(directCaseEventsTable).innerJoin(directCasesTable, eq(directCaseEventsTable.caseId, directCasesTable.id))
+      .where(and(ofOrg, isNull(directCaseEventsTable.deliveredAt), sql`${directCaseEventsTable.lastError} IS NOT NULL`))
+      .orderBy(sql`${directCaseEventsTable.nextAttemptAt} DESC NULLS LAST`).limit(1),
+  ]);
+  const iso = (d: Date | string | null | undefined) => (d ? new Date(d).toISOString() : null);
+  res.json({
+    pendingEvents: Number(totals?.pending ?? 0),
+    oldestPendingAt: iso(totals?.oldestPendingAt),
+    lastDeliveredAt: iso(totals?.lastDeliveredAt),
+    lastError: failing?.lastError ?? null,
+    lastErrorAttempts: failing?.attempts ?? null,
+    nextAttemptAt: iso(failing?.nextAttemptAt),
+  });
 });
 
 router.patch("/client-orgs/:id", async (req, res) => {

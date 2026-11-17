@@ -16,6 +16,7 @@ import {
 } from 'lucide-react';
 import { useToast } from '@/hooks/use-toast';
 import { useAuth } from '@/contexts/auth-context';
+import { LuchaConnectionCard } from '@/components/admin/lucha-connection-card';
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -26,6 +27,7 @@ interface ClientOrg {
   paymentProcessingNotes: string | null; invoiceRequirements: string | null;
   adminNotes: string | null; isActive: boolean; createdAt: string;
   autoEnableHostfullyProperties: boolean;
+  integrationBaseUrl?: string | null; aiCoordinationMode?: string | null;
 }
 
 interface OrgUser {
@@ -73,7 +75,7 @@ export default function AdminPropertyOpsOrgDetailPage() {
   const [, navigate] = useLocation();
   const params = useParams<{ orgId: string }>();
   const { toast } = useToast();
-  const { token } = useAuth();
+  const { token, role } = useAuth();
   const ah = () => ({ Authorization: `Bearer ${token}` });
 
   const [org, setOrg] = useState<ClientOrg | null>(null);
@@ -438,6 +440,15 @@ export default function AdminPropertyOpsOrgDetailPage() {
             )}
           </CardContent>
         </Card>
+
+        {/* ── Lucha connection (admins only; the API refuses staff too) ── */}
+        {role === 'admin' && (
+          <LuchaConnectionCard
+            org={org}
+            token={token}
+            onOrgUpdated={patch => setOrg(current => current ? { ...current, ...patch } : current)}
+          />
+        )}
 
         {/* ── Org Users ── */}
         <Card>
