@@ -506,7 +506,7 @@ describe("org API slice E: calls and night dispatch", () => {
     const v = await visit(a.id);
     expect([v.status, v.assignedProviderId]).toEqual(["accepted", P.ruiz.id]);
     await nightDispatchIdle();
-    expect(textsTo(ANA_WA).at(-1)).toBe(`${a.assignmentNumber}: danki. Un otro persona a tuma e trabou aki caba.`);
+    expect(textsTo(ANA_WA).at(-1)).toBe(`${a.assignmentNumber}: danki. Otro hende a tuma e trabou aki caba.`);
     expect((await eventsOf(c.id, "offer.withdrawn"))[0].data).toEqual({ providerDisplayName: "Ana Fix", channel: "call", reason: "taken" });
     expect((await attempts(a.id))[0]).toMatchObject({ result: "accept", accepted: false });
     expect(await nightDispatchTick(new Date(), { orgId: ORG })).toEqual({ dialed: 0, exhausted: 0 });
