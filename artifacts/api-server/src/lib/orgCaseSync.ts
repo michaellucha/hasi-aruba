@@ -9,6 +9,7 @@ import { db, directCasesTable, type DirectCase } from "@workspace/db";
 import { appendCaseEvent, caseView, caseVisits, currentVisit } from "./orgCases";
 import { raiseScopeChanges, requestVerification, requireStaffAction } from "./orgStaffActions";
 import { masked } from "./customerPrivacy";
+import { recordCaseMessageEvents } from "./orgCaseMessages";
 import { logger } from "./logger";
 
 type View = Awaited<ReturnType<typeof caseView>>;
@@ -89,6 +90,9 @@ export async function syncCase(c: DirectCase): Promise<number> {
   if (raw && now.stage === "verifying" && (await requestVerification(c, raw))) count++;
   count += await raiseScopeChanges(c, visits);
   await db.update(directCasesTable).set({ syncState: now, syncedAt: new Date() }).where(eq(directCasesTable.id, c.id));
+  // Provider conversation: message.created for new chat messages (any writer) and delivery changes of
+  // Lucha's messages. Run-once keys, so after the state above is saved; a failure here repeats nothing.
+  try { count += await recordCaseMessageEvents(c); } catch (err) { logger.warn({ err, caseId: c.id }, "case message events failed"); }
   return count;
 }
 

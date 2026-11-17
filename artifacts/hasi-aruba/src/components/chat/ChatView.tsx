@@ -503,6 +503,8 @@ export function ChatView({
           avatarUrl = null;
           senderName = conversation.otherParticipant.name;
         }
+        // Lucha staff or Lucha's AI writing through the organization API: "Colin · Lucha".
+        if (msg.senderLabel) senderName = msg.senderLabel;
       }
 
       items.push({ type: 'message', msg, isSelf, canEdit, isRead, isFirstInRun, avatarUrl, senderName });

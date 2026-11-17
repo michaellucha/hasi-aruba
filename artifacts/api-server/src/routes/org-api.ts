@@ -24,6 +24,7 @@ import { sanitizeOccupancy, type OccupancySnapshot } from "../lib/orgOccupancy";
 import orgApiMoneyRouter from "./org-api-money";
 import orgApiCaseControlRouter from "./org-api-case-control";
 import orgApiStaffRouter from "./org-api-staff";
+import orgApiMessagesRouter from "./org-api-messages";
 
 const router = Router();
 router.use(requireOrgApi(), orgIdempotency());
@@ -388,6 +389,8 @@ router.use(orgApiMoneyRouter);
 router.use(orgApiCaseControlRouter);
 // Staff actions, scope and handover decisions, coordinator context (slice C2).
 router.use(orgApiStaffRouter);
+// Provider conversation: Lucha's messages to the provider and the backfill (slice A).
+router.use(orgApiMessagesRouter);
 
 router.use((_req, res) => orgApiError(res, 404, "not_found", "No such endpoint."));
 

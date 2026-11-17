@@ -16,8 +16,8 @@ import { Router, type Request, type Response } from "express";
 import { and, asc, desc, eq, inArray, isNull, ne, sql } from "drizzle-orm";
 import {
   db, directAssignmentAuditTable, directAssignmentsTable, directCaseStaffActionsTable, directCasesTable, directEntryApprovalsTable,
-  directJobReceiptsTable, directLabourPriceRequestsTable, jobConversationsTable, jobMessageAttachmentsTable, jobMessagesTable,
-  orgAccountsTable, providerProfilesTable, type DirectCase,
+  directJobReceiptsTable, directLabourPriceRequestsTable, jobConversationsTable, jobMessagesTable,
+  providerProfilesTable, type DirectCase,
 } from "@workspace/db";
 import { orgApiError, type OrgApiRequest } from "../lib/orgApi";
 import {
@@ -38,6 +38,7 @@ import { masked } from "../lib/customerPrivacy";
 import { publishJobEvent } from "../lib/chatService";
 import { notifyAdmin } from "../lib/notify";
 import { generateId } from "../lib/tokens";
+import { messageViews } from "../lib/orgCaseMessages";
 
 const router = Router();
 
@@ -321,23 +322,8 @@ router.get("/cases/:caseId/context", async (req, res) => {
     .where(and(inArray(jobMessagesTable.conversationId, convs.map((x) => x.id)), ne(jobMessagesTable.messageType, "internal_note"),
       ne(jobMessagesTable.messageType, "property_access"), isNull(jobMessagesTable.removedAt)))
     .orderBy(desc(jobMessagesTable.createdAt)).limit(MESSAGE_LIMIT)).reverse() : [];
-  const atts = msgs.length ? await db.select().from(jobMessageAttachmentsTable).where(inArray(jobMessageAttachmentsTable.messageId, msgs.map((m) => m.id))) : [];
-  const providerIds = [...new Set(visits.map((v) => v.assignedProviderId).filter((x): x is string => Boolean(x)))];
-  const providerNames = new Map((providerIds.length ? await db.select({ id: providerProfilesTable.id, displayName: providerProfilesTable.displayName })
-    .from(providerProfilesTable).where(inArray(providerProfilesTable.id, providerIds)) : []).map((p) => [p.id, masked(p.displayName)]));
-  const orgUserIds = [...new Set(msgs.filter((m) => m.senderType === "org_user" && m.senderUserId).map((m) => m.senderUserId!))];
-  const orgNames = new Map((orgUserIds.length ? await db.select({ id: orgAccountsTable.id, name: orgAccountsTable.name }).from(orgAccountsTable)
-    .where(inArray(orgAccountsTable.id, orgUserIds)) : []).map((u) => [u.id, masked(u.name)]));
-  const messages = await Promise.all(msgs.map(async (m) => {
-    const kind = m.senderType === "provider" ? "provider" : m.senderType === "org_user" ? "staff" : "hasi_system";
-    const displayName = kind === "provider" ? (providerNames.get(m.senderUserId ?? "") ?? "Provider") : kind === "staff" ? (orgNames.get(m.senderUserId ?? "") ?? "Lucha") : "Hasi";
-    return {
-      messageId: m.id, author: { kind, displayName }, text: masked(m.body) ?? "",
-      attachments: (await Promise.all(atts.filter((x) => x.messageId === m.id).map(async (x) => ({ url: await shortLink(x.storageKey), mediaType: x.mediaType }))))
-        .filter((x) => Boolean(x.url)),
-      createdAt: m.createdAt.toISOString(), delivery: "delivered",
-    };
-  }));
+  // The contract Message, as in the Provider conversation backfill (lib/orgCaseMessages).
+  const messages = await messageViews(msgs);
 
   // Evidence: the provider's completion photos, note and receipts per visit.
   const receipts = ids.length ? await db.select().from(directJobReceiptsTable).where(inArray(directJobReceiptsTable.assignmentId, ids)).orderBy(asc(directJobReceiptsTable.createdAt)) : [];

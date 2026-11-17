@@ -1393,6 +1393,11 @@ async function runSchemaMigrations(): Promise<void> {
   await db.execute(sql`CREATE UNIQUE INDEX IF NOT EXISTS direct_case_staff_actions_open_subject_idx ON direct_case_staff_actions(subject_key) WHERE status = 'open'`);
   await db.execute(sql`CREATE INDEX IF NOT EXISTS direct_case_staff_actions_case_idx ON direct_case_staff_actions(case_id)`);
   await db.execute(sql`CREATE INDEX IF NOT EXISTS direct_case_staff_actions_open_idx ON direct_case_staff_actions(status, due_at)`);
+
+  // Lucha API, Provider conversation (routes/org-api-messages.ts): a message Lucha sends through the
+  // API has no Hasi account as sender, so who wrote it (staff member or Lucha's AI), the label the
+  // provider sees, the subject and the last delivery state told to Lucha live on the message itself.
+  await db.execute(sql`ALTER TABLE job_messages ADD COLUMN IF NOT EXISTS org_meta jsonb`);
 }
 
 const SALT = process.env.PASSWORD_SALT ?? "hasi-aruba-salt";

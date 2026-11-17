@@ -1,4 +1,4 @@
-import { pgTable, text, boolean, timestamp, integer, index, uniqueIndex, check } from "drizzle-orm/pg-core";
+import { pgTable, text, boolean, timestamp, integer, index, uniqueIndex, check, jsonb } from "drizzle-orm/pg-core";
 import { sql } from "drizzle-orm";
 import { customerRequestsTable, secureTokensTable } from "./requests";
 import { directAssignmentsTable, luchaPropertiesTable } from "./direct";
@@ -112,6 +112,13 @@ export const jobMessagesTable = pgTable("job_messages", {
    * critical: always notify (e.g. approval required, cancellation).
    */
   notificationLevel: text("notification_level").notNull().default("normal"),
+  /**
+   * Set only on a message an organization sent through its server API (Lucha Portal's Provider
+   * conversation, routes/org-api-messages.ts): who wrote it (Lucha staff member or Lucha's AI), the
+   * label the provider sees ("Colin · Lucha"), the subject and the delivery state Lucha was last told.
+   * Why a column: job_messages has no place for a sender who is not a Hasi account. Null elsewhere.
+   */
+  orgMeta: jsonb("org_meta"),
 }, (t) => [
   index("job_messages_conversation_id_created_at_idx").on(t.conversationId, t.createdAt),
   uniqueIndex("job_messages_conversation_client_message_id_idx")

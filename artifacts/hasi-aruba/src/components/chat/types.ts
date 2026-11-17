@@ -27,6 +27,8 @@ export interface ChatMessage {
   editedAt: string | null;
   createdAt: string;
   attachments: ChatMessageAttachment[];
+  /** Sender name for a message an organization sent through its API ("Colin · Lucha"); null otherwise */
+  senderLabel?: string | null;
   /** Local-only: optimistic messages not yet confirmed by server */
   isOptimistic?: boolean;
   /** Local-only: send status for optimistic messages */

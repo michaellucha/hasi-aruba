@@ -322,33 +322,47 @@ type Fetcher = typeof fetch;
 let fetcher: Fetcher = (...a) => fetch(...a);
 export function setCasePhotoFetcherForTests(f?: Fetcher) { fetcher = f ?? ((...a) => fetch(...a)); }
 
+export type LuchaFileCopy = { ok: true; key: string; type: string } | { ok: false; reason: "host" | "rejected" | "failed" };
+
+/**
+ * Copies one file from a Lucha signed link into Hasi's private storage under `dir`. Only https links
+ * on hosts in LUCHA_MEDIA_HOSTS are fetched (no other server is ever called); the content type must
+ * match `types` and the file be at most 15 MB. "host": link not allowed; "rejected": wrong type, size
+ * or an error answer; "failed": the download or the save did not work (worth retrying).
+ */
+export async function copyLuchaFile(rawUrl: string, types: RegExp, dir: string, logCtx: Record<string, unknown> = {}): Promise<LuchaFileCopy> {
+  const hosts = (process.env.LUCHA_MEDIA_HOSTS ?? "").split(",").map((h) => h.trim().toLowerCase()).filter(Boolean);
+  let u: URL;
+  try { u = new URL(rawUrl); } catch { return { ok: false, reason: "host" }; }
+  if (u.protocol !== "https:" || !hosts.includes(u.hostname.toLowerCase())) {
+    logger.warn({ ...logCtx, host: u.hostname }, "Lucha file skipped: host not in LUCHA_MEDIA_HOSTS");
+    return { ok: false, reason: "host" };
+  }
+  try {
+    const r = await fetcher(u.toString(), { redirect: "error", signal: AbortSignal.timeout(20_000) });
+    const type = (r.headers.get("content-type") ?? "").split(";")[0].trim().toLowerCase();
+    const len = Number(r.headers.get("content-length") ?? 0);
+    if (!r.ok || !types.test(type) || len > PHOTO_MAX_BYTES) return { ok: false, reason: "rejected" };
+    const buf = Buffer.from(await r.arrayBuffer());
+    if (buf.length === 0 || buf.length > PHOTO_MAX_BYTES) return { ok: false, reason: "rejected" };
+    const ext = type.split("/")[1].replace("quicktime", "mov").replace("jpeg", "jpg");
+    const key = await storage().saveBufferAsPrivateObject(buf, `${dir}/${randomBytes(8).toString("hex")}.${ext}`, type, 30_000);
+    return { ok: true, key, type };
+  } catch (err) {
+    logger.warn({ err, ...logCtx }, "Lucha file copy failed");
+    return { ok: false, reason: "failed" };
+  }
+}
+
 /**
  * Lucha's photo links are signed and valid ~1 hour, so Hasi copies the files at once. Only https
  * links on hosts in LUCHA_MEDIA_HOSTS are fetched (no other server is ever called); others are skipped.
  */
 export async function copyCasePhotos(assignmentId: string, photos: { url: string; mediaType?: string }[]): Promise<number> {
-  const hosts = (process.env.LUCHA_MEDIA_HOSTS ?? "").split(",").map((h) => h.trim().toLowerCase()).filter(Boolean);
   const saved: { url: string; mediaType: string }[] = [];
   for (const p of photos.slice(0, 10)) {
-    let u: URL;
-    try { u = new URL(p.url); } catch { continue; }
-    if (u.protocol !== "https:" || !hosts.includes(u.hostname.toLowerCase())) {
-      logger.warn({ assignmentId, host: u.hostname }, "case photo skipped: host not in LUCHA_MEDIA_HOSTS");
-      continue;
-    }
-    try {
-      const r = await fetcher(u.toString(), { redirect: "error", signal: AbortSignal.timeout(20_000) });
-      const type = (r.headers.get("content-type") ?? "").split(";")[0].trim().toLowerCase();
-      const len = Number(r.headers.get("content-length") ?? 0);
-      if (!r.ok || !PHOTO_TYPES.test(type) || len > PHOTO_MAX_BYTES) continue;
-      const buf = Buffer.from(await r.arrayBuffer());
-      if (buf.length === 0 || buf.length > PHOTO_MAX_BYTES) continue;
-      const ext = type.split("/")[1].replace("quicktime", "mov").replace("jpeg", "jpg");
-      const key = await storage().saveBufferAsPrivateObject(buf, `direct-cases/${assignmentId}/${randomBytes(8).toString("hex")}.${ext}`, type, 30_000);
-      saved.push({ url: key, mediaType: type.startsWith("video/") ? "video" : "photo" });
-    } catch (err) {
-      logger.warn({ err, assignmentId }, "case photo copy failed");
-    }
+    const r = await copyLuchaFile(p.url, PHOTO_TYPES, `direct-cases/${assignmentId}`, { assignmentId });
+    if (r.ok) saved.push({ url: r.key, mediaType: r.type.startsWith("video/") ? "video" : "photo" });
   }
   if (saved.length > 0) {
     const { directAssignmentMediaTable } = await import("@workspace/db");

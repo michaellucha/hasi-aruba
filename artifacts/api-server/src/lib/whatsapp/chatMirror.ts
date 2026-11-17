@@ -17,6 +17,7 @@ import { normalizeWaId, whatsappEnabled } from "./config";
 import { sendImage, sendTemplate, sendText, uploadMedia, windowOpen, templateLang } from "./cloudApi";
 import { providerLinkSql } from "./providerLink";
 import { claimForHasi } from "./service";
+import { chatSenderLabel } from "../chatService";
 import { asLang, dbName, t, type Lang } from "./bot/messages";
 import { waIdsForRequest } from "./bot/contacts";
 
@@ -75,6 +76,9 @@ async function relayRef(conv: typeof jobConversationsTable.$inferSelect, lang: L
 }
 
 async function senderLabel(lang: Lang, msg: typeof jobMessagesTable.$inferSelect): Promise<string> {
+  // Sent by an organization through its API (Lucha staff or Lucha's AI): "Colin · Lucha" / "Lucha".
+  const org = chatSenderLabel(msg);
+  if (org) return org;
   if (msg.senderType === "provider" && msg.senderUserId) {
     const [p] = await db.select({ name: providerProfilesTable.displayName }).from(providerProfilesTable).where(eq(providerProfilesTable.id, msg.senderUserId)).limit(1);
     return p?.name ? `${p.name} (${t(lang, "word.provider")})` : t(lang, "chat.sender_provider");

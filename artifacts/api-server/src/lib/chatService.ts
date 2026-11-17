@@ -490,8 +490,17 @@ export async function markConversationCancelled(conversationId: string): Promise
 
 // ── Serialization helper ─────────────────────────────────────────────────────
 
+/**
+ * The sender name shown to the others for a message an organization sent through its server API
+ * (job_messages.org_meta, e.g. "Colin · Lucha" or "Lucha"); null for every other message.
+ */
+export function chatSenderLabel(msg: { orgMeta?: unknown }): string | null {
+  const m = msg.orgMeta as { label?: unknown } | null | undefined;
+  return m && typeof m.label === "string" && m.label ? m.label : null;
+}
+
 export function serializeMessage(
-  msg: { id: string; conversationId: string; senderType: string; senderUserId: string | null; senderGuestAccessId: string | null; clientMessageId: string | null; messageType: string; body: string | null; editedAt: Date | null; removedAt: Date | null; createdAt: Date; notificationLevel?: string | null },
+  msg: { id: string; conversationId: string; senderType: string; senderUserId: string | null; senderGuestAccessId: string | null; clientMessageId: string | null; messageType: string; body: string | null; editedAt: Date | null; removedAt: Date | null; createdAt: Date; notificationLevel?: string | null; orgMeta?: unknown },
   attachments: Array<{ id: string; storageKey: string; mediaType: string; originalFileName: string | null; fileSize: number | null; durationSeconds?: number | null }>,
 ) {
   return {
@@ -506,6 +515,8 @@ export function serializeMessage(
     editedAt: msg.editedAt,
     createdAt: msg.createdAt,
     notificationLevel: msg.notificationLevel ?? "normal",
+    // Only the label, never the rest of org_meta (who at the organization, proposal ids).
+    senderLabel: chatSenderLabel(msg),
     attachments,
   };
 }
