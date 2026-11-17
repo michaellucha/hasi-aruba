@@ -974,7 +974,14 @@ export async function checkProposal(c: DirectCase, action: string, params: Recor
       return {
         ok: true,
         run: async (by) => {
-          // Hasi admins send every offer today; the coordinator's choice reaches them as a bell.
+          // Hands-off organization: Hasi sends the offer itself (the named provider, or the next one).
+          const handsOff = await import("./orgHandsOff");
+          if (await handsOff.handsOffOn(c.orgId)) {
+            const sent = await handsOff.offerFromProposal(fresh, cur.id, params.providerId ? String(params.providerId).trim() : null);
+            if (!sent.ok) return sent;
+            return { ok: true, result: sent.result };
+          }
+          // Otherwise Hasi admins send every offer; the coordinator's choice reaches them as a bell.
           notifyAdmin({
             eventKey: `org-ai-offer:${proposalId}`,
             title: "Lucha's coordinator: offer this job",

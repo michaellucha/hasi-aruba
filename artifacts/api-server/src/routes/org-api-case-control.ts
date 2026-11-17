@@ -174,10 +174,13 @@ router.post("/cases/:caseId/reopen", async (req, res) => {
   });
   if (!made) return orgApiError(res, 409, "conflict", "The case changed meanwhile; read it and try again.");
   const view = await recordStageEvent(c.id, stage, "case.reopened", { reason, by: actor.displayName, visitId: made.id }, actor);
+  // Hands-off: Hasi offers the new visit itself, so the bell is a notice only.
+  const handsOff = await import("../lib/orgHandsOff");
+  const auto = await handsOff.handsOffOn(orgId);
   notifyAdmin({
     eventKey: `org-api:case-reopened:${c.id}:${made.id}`,
     title: "Lucha reopened a case",
-    body: `${view.number ?? c.id}: ${reason}. Visit ${made.number} is a draft${provider ? " for the same provider" : ""}; send it.`,
+    body: `${view.number ?? c.id}: ${reason}. Visit ${made.number} is a draft${provider ? " for the same provider" : ""}; ${auto ? handsOff.HANDS_OFF_NOTICE : "send it."}`,
     linkPath: `/admin/direct/assignments/${made.id}`,
   }).catch(() => {});
   res.json({ caseId: c.id, visitId: made.id, case: view });

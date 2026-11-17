@@ -43,8 +43,10 @@ type Assignment = typeof directAssignmentsTable.$inferSelect;
  * `case_review`: the coordinator is unavailable, so a person looks at the case instead (slice F).
  * `call_back`: the provider tapped "Call Lucha" and nobody at Lucha took the call (outside 08:00–17:00
  * or no answer); someone calls the provider back ("Call provider" in Lucha Portal) and marks it done (slice E).
+ * `no_provider`: hands-off offers (lib/orgHandsOff) reached every eligible provider and nobody accepted;
+ * the property manager decides the next step and marks it done (it closes by itself once a provider has it).
  */
-export const STAFF_ACTION_KINDS = ["entry_approval", "verification", "price_confirmation", "scope_change", "handover", "code_change", "question", "case_review", "call_back"] as const;
+export const STAFF_ACTION_KINDS = ["entry_approval", "verification", "price_confirmation", "scope_change", "handover", "code_change", "question", "case_review", "call_back", "no_provider"] as const;
 export type StaffActionKind = typeof STAFF_ACTION_KINDS[number];
 
 const MIN = 60_000, HOUR = 60 * MIN;
@@ -61,6 +63,7 @@ const WHAT: Record<StaffActionKind, { decision: string; consequence: string }> =
   question: { decision: "Answer the coordinator's question (in the Hasi AI conversation) and mark this done.", consequence: "The coordinator waits for the answer; nothing is decided without it." },
   case_review: { decision: "Lucha's AI coordinator is unavailable: read the case's latest updates, decide the next step and mark this done.", consequence: "Hasi's reminders keep running, but nothing else is decided on this case until a person or the coordinator does." },
   call_back: { decision: "Call the provider back (Call provider on the case) and mark this done.", consequence: "The provider was told Lucha will call back and waits for the call." },
+  no_provider: { decision: "Nobody accepted this job. Decide the next step (a provider to ask, another time, or cancel the case) and mark this done.", consequence: "Hasi does not offer the job again by itself; it waits for Lucha." },
 };
 
 /** The permission (and for guests staying, the roles) a person needs to take this decision. */
@@ -368,6 +371,12 @@ export async function staffActionSettled(a: DirectCaseStaffAction, c: DirectCase
     }
     case "handover": {
       if (!v || v.status !== "accepted" || (d.providerId && v.assignedProviderId !== d.providerId)) return hasi("not_needed");
+      return null;
+    }
+    case "no_provider": {
+      // A provider took the visit after all (an offer the coordinator or an admin sent), or it ended.
+      if (!v || ["cancelled"].includes(v.status)) return hasi("not_needed");
+      if (!["draft", "invited", "declined"].includes(v.status)) return hasi("provider_found");
       return null;
     }
     default:

@@ -67,6 +67,11 @@ export const directClientOrganizationsTable = pgTable("direct_client_organizatio
   aiCoordinationMode: text("ai_coordination_mode").notNull().default("off"),
   /** Outage bookkeeping for the coordinator: { failingSince?, unavailableSince? } (ISO times). */
   aiCoordinationState: jsonb("ai_coordination_state"),
+  /**
+   * Hands-off (Michael, 17 Nov 2026): Hasi offers this organization's case visits to providers by
+   * itself (lib/orgHandsOff.ts), one at a time on WhatsApp, instead of waiting for a Hasi admin. Set by a Hasi admin.
+   */
+  handsOff: boolean("hands_off").notNull().default(false),
   isActive: boolean("is_active").notNull().default(true),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow().$onUpdate(() => new Date()),

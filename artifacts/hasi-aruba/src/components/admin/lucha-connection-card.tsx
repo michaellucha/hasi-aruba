@@ -4,19 +4,20 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import { Switch } from '@/components/ui/switch';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import {
   AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription,
   AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
 } from '@/components/ui/alert-dialog';
 import {
-  Plug, KeyRound, Copy, Loader2, AlertCircle, CheckCircle2, Clock, RefreshCw, Plus, Ban, Globe, Bot,
+  Plug, KeyRound, Copy, Loader2, AlertCircle, CheckCircle2, Clock, RefreshCw, Plus, Ban, Globe, Bot, Send,
 } from 'lucide-react';
 import { useToast } from '@/hooks/use-toast';
 
 /**
  * Admin-only card on an organization's page: the secrets Lucha needs, where Hasi sends case
- * updates, the AI coordinator mode and the delivery status. Talks to the existing admin routes
+ * updates, the AI coordinator mode, hands-off offers and the delivery status. Talks to the existing admin routes
  * in routes/admin-direct.ts. A new secret lives only in component state while its dialog is open.
  */
 
@@ -37,14 +38,17 @@ export interface LuchaConnectionOrg {
   id: string; name: string;
   integrationBaseUrl?: string | null;
   aiCoordinationMode?: string | null;
+  handsOff?: boolean | null;
 }
 
 const HASI_BASE_URL = 'https://hasiaruba.com';
 
-const KINDS: Array<{ kind: KeyKind; secretName: string; label: string; purpose: string }> = [
+// Signing secrets also have a key ID (not secret): Lucha sends it as X-Hasi-Key-Id, so it goes into
+// Lucha's Replit Secrets next to the secret, under keyIdName.
+const KINDS: Array<{ kind: KeyKind; secretName: string; label: string; purpose: string; keyIdName?: string }> = [
   { kind: 'api_key', secretName: 'HASI_API_KEY', label: 'API key', purpose: 'Lucha sends it with every call to Hasi.' },
-  { kind: 'lucha_signing', secretName: 'LUCHA_SIGNING_SECRET', label: 'Lucha signing secret', purpose: 'Lucha signs its calls to Hasi with it.' },
-  { kind: 'hasi_signing', secretName: 'HASI_SIGNING_SECRET', label: 'Hasi signing secret', purpose: 'Hasi signs the case updates it sends to Lucha.' },
+  { kind: 'lucha_signing', secretName: 'LUCHA_SIGNING_SECRET', label: 'Lucha signing secret', purpose: 'Lucha signs its calls to Hasi with it.', keyIdName: 'LUCHA_SIGNING_KEY_ID' },
+  { kind: 'hasi_signing', secretName: 'HASI_SIGNING_SECRET', label: 'Hasi signing secret', purpose: 'Hasi signs the case updates it sends to Lucha.', keyIdName: 'HASI_SIGNING_KEY_ID' },
 ];
 const kindInfo = (kind: KeyKind) => KINDS.find(k => k.kind === kind)!;
 
@@ -78,7 +82,7 @@ async function errorText(res: Response, fallback: string): Promise<string> {
   return body.error ?? fallback;
 }
 
-interface Revealed { kind: KeyKind; secret: string; prefix: string; replaced: boolean }
+interface Revealed { kind: KeyKind; id: string; secret: string; prefix: string; replaced: boolean }
 type Confirm = { action: 'replace'; kind: KeyKind } | { action: 'revoke'; key: OrgKey };
 
 export function LuchaConnectionCard({ org, token, onOrgUpdated }: {
@@ -110,6 +114,8 @@ export function LuchaConnectionCard({ org, token, onOrgUpdated }: {
   const savedMode = (org.aiCoordinationMode ?? 'off') as AiMode;
   const [mode, setMode] = useState<AiMode>(savedMode);
   const [modeSaving, setModeSaving] = useState(false);
+
+  const [handsOffSaving, setHandsOffSaving] = useState(false);
 
   useEffect(() => { setUrl(org.integrationBaseUrl ?? ''); }, [org.integrationBaseUrl]);
   useEffect(() => { setMode((org.aiCoordinationMode ?? 'off') as AiMode); }, [org.aiCoordinationMode]);
@@ -152,8 +158,8 @@ export function LuchaConnectionCard({ org, token, onOrgUpdated }: {
         body: JSON.stringify(replace ? { kind, rotate: true } : { kind }),
       });
       if (!res.ok) throw new Error(await errorText(res, 'Could not create the secret'));
-      const body = await res.json() as { secret: string; prefix: string };
-      setRevealed({ kind, secret: body.secret, prefix: body.prefix, replaced: replace });
+      const body = await res.json() as { id: string; secret: string; prefix: string };
+      setRevealed({ kind, id: body.id, secret: body.secret, prefix: body.prefix, replaced: replace });
       void load();
     } catch (e) {
       toast({ title: `Could not ${replace ? 'replace' : 'create'} ${kindInfo(kind).secretName}`, description: e instanceof Error ? e.message : undefined, variant: 'destructive' });
@@ -228,6 +234,29 @@ export function LuchaConnectionCard({ org, token, onOrgUpdated }: {
       toast({ title: 'Could not save the AI coordinator mode', description: e instanceof Error ? e.message : undefined, variant: 'destructive' });
     } finally {
       setModeSaving(false);
+    }
+  };
+
+  const saveHandsOff = async (on: boolean) => {
+    setHandsOffSaving(true);
+    try {
+      const res = await fetch(base, {
+        method: 'PATCH', headers: { 'Content-Type': 'application/json', ...ah() },
+        body: JSON.stringify({ handsOff: on }),
+      });
+      if (!res.ok) throw new Error(await errorText(res, 'Could not save hands-off offers'));
+      const saved = await res.json() as { handsOff: boolean };
+      onOrgUpdated({ handsOff: saved.handsOff });
+      toast({
+        title: saved.handsOff ? 'Hands-off offers on' : 'Hands-off offers off',
+        description: saved.handsOff
+          ? 'Hasi now offers new drafts to providers by itself.'
+          : 'New drafts wait for a Hasi admin to send them again.',
+      });
+    } catch (e) {
+      toast({ title: 'Could not save hands-off offers', description: e instanceof Error ? e.message : undefined, variant: 'destructive' });
+    } finally {
+      setHandsOffSaving(false);
     }
   };
 
@@ -325,9 +354,9 @@ export function LuchaConnectionCard({ org, token, onOrgUpdated }: {
 
                 {noKeysYet && (
                   <ol className="rounded-lg border bg-muted/30 px-4 py-3 text-sm space-y-1.5 list-decimal list-inside marker:text-muted-foreground" data-testid="lucha-empty">
-                    <li>Create the three secrets below. Each one is shown once: paste it into Lucha's Replit Secrets under the name shown.</li>
+                    <li>Create the three secrets below. Each one is shown once: paste it into Lucha's Replit Secrets under the name shown, and for the two signing secrets also their key ID.</li>
                     <li>Add <span className="font-mono text-xs">HASI_BASE_URL</span> there too, with the value below.</li>
-                    <li>Enter Lucha's address and choose the AI coordinator mode at the bottom of this card.</li>
+                    <li>Enter Lucha's address, choose the AI coordinator mode and whether Hasi offers jobs by itself at the bottom of this card.</li>
                   </ol>
                 )}
 
@@ -358,6 +387,23 @@ export function LuchaConnectionCard({ org, token, onOrgUpdated }: {
                             {current.length ? 'Replace' : 'Create'}
                           </Button>
                         </div>
+
+                        {info.keyIdName && current[0] && (
+                          <div className="flex items-center justify-between gap-2 rounded-md border border-dashed pl-2.5 pr-1 py-1" data-testid={`lucha-key-id-${info.kind}`}>
+                            <div className="min-w-0 flex-1">
+                              <p className="font-mono text-[11px] font-medium text-muted-foreground break-all">{info.keyIdName}</p>
+                              <p className="font-mono text-sm break-all">{current[0].id}</p>
+                            </div>
+                            <Button
+                              variant="ghost"
+                              className="min-h-11 shrink-0"
+                              onClick={() => void copy(current[0].id, info.keyIdName!)}
+                              aria-label={`Copy ${info.keyIdName}`}
+                            >
+                              <Copy className="h-4 w-4" /> Copy
+                            </Button>
+                          </div>
+                        )}
 
                         {shown.length > 0 && (
                           <ul className="space-y-1.5">
@@ -478,6 +524,29 @@ export function LuchaConnectionCard({ org, token, onOrgUpdated }: {
                 </div>
                 <p className="text-xs text-muted-foreground">{modeInfo.detail}</p>
               </section>
+
+              {/* ── Hands-off offers ── */}
+              <section className="flex items-start justify-between gap-4 rounded-lg border bg-muted/30 px-3 py-3" aria-labelledby="lucha-handsoff-heading" data-testid="lucha-hands-off">
+                <div className="min-w-0">
+                  <Label id="lucha-handsoff-heading" htmlFor="lucha-hands-off" className="text-sm font-semibold flex items-center gap-2">
+                    <Send className="h-4 w-4 text-muted-foreground" /> Hands-off offers
+                  </Label>
+                  <p id="lucha-handsoff-detail" className="mt-1 text-xs text-muted-foreground">
+                    Hasi offers Lucha's jobs on WhatsApp to one provider at a time and moves on when nobody answers; admins only get notices.
+                  </p>
+                </div>
+                <div className="flex min-h-11 items-center gap-2 shrink-0">
+                  {handsOffSaving && <Loader2 className="h-4 w-4 animate-spin text-muted-foreground" aria-hidden="true" />}
+                  <Switch
+                    id="lucha-hands-off"
+                    className="relative after:absolute after:-inset-3 after:content-['']"
+                    aria-describedby="lucha-handsoff-detail"
+                    checked={org.handsOff ?? false}
+                    disabled={handsOffSaving}
+                    onCheckedChange={checked => void saveHandsOff(checked)}
+                  />
+                </div>
+              </section>
             </>
           )}
         </CardContent>
@@ -526,6 +595,16 @@ export function LuchaConnectionCard({ org, token, onOrgUpdated }: {
                 <Button variant="outline" className="min-h-11 w-full sm:w-auto" onClick={() => void copy(revealed.secret, kindInfo(revealed.kind).secretName)}>
                   <Copy className="h-4 w-4" /> Copy secret
                 </Button>
+                {kindInfo(revealed.kind).keyIdName && (
+                  <div className="rounded-md border bg-muted/20 px-3 py-2.5 space-y-2" data-testid="lucha-secret-key-id">
+                    <p className="text-sm">
+                      Also add <span className="font-mono font-semibold">{kindInfo(revealed.kind).keyIdName}</span> = <span className="font-mono break-all">{revealed.id}</span>
+                    </p>
+                    <Button variant="outline" className="min-h-11 w-full sm:w-auto" onClick={() => void copy(revealed.id, kindInfo(revealed.kind).keyIdName!)}>
+                      <Copy className="h-4 w-4" /> Copy key ID
+                    </Button>
+                  </div>
+                )}
                 {revealed.replaced && (
                   <p className="text-xs text-muted-foreground">
                     {revealed.kind === 'api_key'

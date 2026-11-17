@@ -39,6 +39,7 @@ import { revokeJobAccessGrants } from "../lib/propertyAccess";
 import { cancelDirectAssignment } from "../lib/directCancel";
 import { chargeFlagView, clearChargeFlag, lineDisputesFor, resolveLineDispute, syncCaseOf } from "../lib/orgChargeFlag";
 import { NOT_ENABLED_ERROR, providerEnabledForOrg } from "../lib/directAccess";
+import { inviteProvidersDb, notifyInvited, notifyProviderInvited, removePendingInvite } from "../lib/directInvite";
 import { allocateDirectInvoiceNumber, issuedDetailsSnapshot, templateForIssuedInvoice } from "../lib/directInvoiceIssue";
 import { sendEmail, directAssignmentInviteEmail, directChangesRequestedEmail, directCompletionApprovedEmail, directCompletionRejectedEmail, directAssignmentCancelledEmail } from "../lib/email";
 import type { Request } from "express";
@@ -88,44 +89,8 @@ router.post("/lucha-proof-sessions/revoke", async (req, res): Promise<void> => {
 });
 
 // ─── Provider invitation helper ───────────────────────────────────────────────
-async function notifyProviderInvited(
-  pid: string,
-  assignmentId: string,
-  assignmentNumber: string,
-  propertyName: string,
-  title: string,
-  orgName: string,
-): Promise<void> {
-  // Resolve provider email (prefer account email, fall back to profile email)
-  const [pRow] = await db
-    .select({ profileEmail: providerProfilesTable.email, accountEmail: providerAccountsTable.email })
-    .from(providerProfilesTable)
-    .leftJoin(providerAccountsTable, eq(providerProfilesTable.accountId, providerAccountsTable.id))
-    .where(eq(providerProfilesTable.id, pid))
-    .limit(1);
-  const email = pRow?.accountEmail ?? pRow?.profileEmail;
-
-  notify({
-    recipientType: "provider",
-    recipientId: pid,
-    eventKey: `direct:${assignmentId}:invite:${pid}`,
-    title: "New Hasi Direct Assignment",
-    body: `${assignmentNumber} — new private assignment`,
-    linkPath: `/provider/direct/${assignmentId}`,
-  }).catch(() => {});
-
-  if (email) {
-    const html = directAssignmentInviteEmail(
-      "en", assignmentNumber, propertyName, title, orgName,
-      `${process.env.PUBLIC_APP_URL ?? "https://hasiaruba.com"}/provider/direct/${assignmentId}`,
-    );
-    sendEmail({
-      to: email,
-      subject: `New Hasi Direct assignment — ${assignmentNumber}`,
-      html,
-    }).catch(() => {});
-  }
-}
+// notifyProviderInvited and the invite itself live in lib/directInvite (moved unchanged) so hands-off
+// offers (lib/orgHandsOff) send the same invite.
 
 // ─── Sequence helper ──────────────────────────────────────────────────────────
 
@@ -474,6 +439,13 @@ router.patch("/client-orgs/:id", async (req, res) => {
     if (!["off", "supervised", "routine"].includes(req.body.aiCoordinationMode)) { res.status(400).json({ error: "aiCoordinationMode must be off, supervised or routine" }); return; }
     updates.aiCoordinationMode = req.body.aiCoordinationMode;
   }
+  // Hands-off (Michael, 17 Nov 2026): Hasi offers this organization's case visits to providers by itself
+  // (lib/orgHandsOff.ts) instead of waiting for a Hasi admin. Admins only.
+  if (req.body.handsOff !== undefined) {
+    if ((req as unknown as AuthenticatedRequest).auth.role !== "admin") { res.status(403).json({ error: "Admins only" }); return; }
+    if (typeof req.body.handsOff !== "boolean") { res.status(400).json({ error: "handsOff must be true or false" }); return; }
+    updates.handsOff = req.body.handsOff;
+  }
   if (Object.keys(updates).length === 0) { res.status(400).json({ error: "No fields to update" }); return; }
   if (updates.autoEnableHostfullyProperties !== undefined && typeof updates.autoEnableHostfullyProperties !== "boolean") {
     res.status(400).json({ error: "autoEnableHostfullyProperties must be a boolean" }); return;
@@ -483,7 +455,7 @@ router.patch("/client-orgs/:id", async (req, res) => {
   // Switching auto-enable on takes effect immediately instead of waiting for the next Hostfully sync.
   let autoAssigned = 0;
   if (updates.autoEnableHostfullyProperties === true) autoAssigned = await autoAssignHostfullyProperties(db, [org.id]);
-  await logAudit({ actor: actorEmail(req), actorRole: "admin", action: "update_direct_client_org", entityType: "direct_client_org", entityId: req.params.id, description: `Updated client org: ${org.name}${updates.autoEnableHostfullyProperties !== undefined ? ` (auto-enable Hostfully properties: ${updates.autoEnableHostfullyProperties ? "on" : "off"}, ${autoAssigned} assigned)` : ""}` });
+  await logAudit({ actor: actorEmail(req), actorRole: "admin", action: "update_direct_client_org", entityType: "direct_client_org", entityId: req.params.id, description: `Updated client org: ${org.name}${updates.autoEnableHostfullyProperties !== undefined ? ` (auto-enable Hostfully properties: ${updates.autoEnableHostfullyProperties ? "on" : "off"}, ${autoAssigned} assigned)` : ""}${updates.handsOff !== undefined ? ` (hands-off offers: ${updates.handsOff ? "on" : "off"})` : ""}` });
   res.json({ ...org, autoAssigned });
 });
 
@@ -1508,170 +1480,28 @@ router.post("/assignments/:id/invite", async (req, res) => {
     res.status(400).json({ error: "providerIds (non-empty array) is required" }); return;
   }
 
-  const [assignment] = await db.select().from(directAssignmentsTable).where(eq(directAssignmentsTable.id, req.params.id)).limit(1);
-  if (!assignment) { res.status(404).json({ error: "Not found" }); return; }
-
-  // Only allow inviting providers when the assignment is in draft or invited state.
-  // After acceptance, completion, cancellation, or invoicing, adding new invitees
-  // would expose private job data to providers who can never act on the assignment.
-  const INVITE_ALLOWED_STATES = ["draft", "invited"];
-  if (!INVITE_ALLOWED_STATES.includes(assignment.status)) {
-    res.status(409).json({ error: `Cannot add providers to an assignment in '${assignment.status}' state` }); return;
+  const r = await inviteProvidersDb(db, req.params.id, providerIds, { actor: actorEmail(req), actorRole: "admin" });
+  if (r.kind === "not_found") { res.status(404).json({ error: "Not found" }); return; }
+  if (r.kind === "bad_state") {
+    res.status(409).json({ error: `Cannot add providers to an assignment in '${r.status}' state` }); return;
   }
-
-  // Only providers on the organization's enabled list can be offered its jobs.
-  const notEnabled: string[] = [];
-  for (const p of providerIds) if (!(await providerEnabledForOrg(p, assignment.clientOrgId))) notEnabled.push(p);
-  if (notEnabled.length > 0) {
-    res.status(400).json({ error: `${NOT_ENABLED_ERROR}. Enable them for the organization first.`, code: "provider_not_enabled", providerIds: notEnabled }); return;
+  if (r.kind === "not_enabled") {
+    res.status(400).json({ error: `${NOT_ENABLED_ERROR}. Enable them for the organization first.`, code: "provider_not_enabled", providerIds: r.providerIds }); return;
   }
-
-  // Check which providers are already invited
-  const existing = await db.select({ pid: directAssignmentInvitesTable.providerId })
-    .from(directAssignmentInvitesTable)
-    .where(and(eq(directAssignmentInvitesTable.assignmentId, req.params.id), inArray(directAssignmentInvitesTable.providerId, providerIds)));
-  const existingPids = new Set(existing.map(e => e.pid));
-  const newProviders = providerIds.filter(p => !existingPids.has(p));
-
-  if (newProviders.length > 0) {
-    await db.insert(directAssignmentInvitesTable).values(
-      newProviders.map(pid => ({ id: generateId(), assignmentId: req.params.id, providerId: pid, status: "invited" }))
-    );
-  }
-
-  // Promote draft → invited if needed
-  if (assignment.status === "draft") {
-    await db.update(directAssignmentsTable).set({ status: "invited" }).where(eq(directAssignmentsTable.id, req.params.id));
-    // For all non-competitive (non-private_opportunity) assignments, pre-assign the first invited provider
-    if (assignment.assignmentType !== "private_opportunity" && !assignment.assignedProviderId && newProviders.length > 0) {
-      await db.update(directAssignmentsTable).set({ assignedProviderId: newProviders[0] }).where(eq(directAssignmentsTable.id, req.params.id));
-    }
-  }
-
-  await db.insert(directAssignmentAuditTable).values({
-    id: generateId(), assignmentId: req.params.id, actor: actorEmail(req), actorRole: "admin", action: "invite_providers",
-    description: `Invited ${newProviders.length} provider(s): ${newProviders.join(", ")}`,
-  });
 
   // Notify each newly invited provider (fire-and-forget)
-  if (newProviders.length > 0) {
-    const [aRow] = await db
-      .select({
-        assignmentNumber: directAssignmentsTable.assignmentNumber,
-        propertyName: directAssignmentsTable.propertyName,
-        title: directAssignmentsTable.title,
-        orgName: directClientOrganizationsTable.name,
-      })
-      .from(directAssignmentsTable)
-      .leftJoin(directClientOrganizationsTable, eq(directAssignmentsTable.clientOrgId, directClientOrganizationsTable.id))
-      .where(eq(directAssignmentsTable.id, req.params.id))
-      .limit(1);
-    if (aRow) {
-      for (const pid of newProviders) {
-        notifyProviderInvited(
-          pid, req.params.id, aRow.assignmentNumber, aRow.propertyName, aRow.title, aRow.orgName ?? "",
-        ).catch(() => {});
-      }
-    }
-  }
+  await notifyInvited(req.params.id, r.newProviders);
 
-  res.json({ invited: newProviders.length, alreadyExisted: existingPids.size });
+  res.json({ invited: r.newProviders.length, alreadyExisted: r.alreadyExisted });
 });
 
 // DELETE /api/admin/direct/assignments/:id/invites/:inviteId — remove a pending invite
 router.delete("/assignments/:id/invites/:inviteId", async (req, res) => {
-  const assignmentId = req.params.id;
-  const inviteId = req.params.inviteId;
-  const actor = actorEmail(req);
-
-  // Existence pre-check outside the transaction so we can return 404 vs 409 clearly.
-  // The invite status may change between here and the transaction, but that is handled
-  // inside the transaction via conditional DELETE + returning().
-  const [existing] = await db
-    .select({ id: directAssignmentInvitesTable.id })
-    .from(directAssignmentInvitesTable)
-    .where(and(
-      eq(directAssignmentInvitesTable.id, inviteId),
-      eq(directAssignmentInvitesTable.assignmentId, assignmentId),
-    ))
-    .limit(1);
-  if (!existing) { res.status(404).json({ error: "Invite not found" }); return; }
-
-  try {
-    await db.transaction(async (tx) => {
-      // ── Step 1: Lock assignment row FIRST and enforce state guard ──────────────
-      // This matches the assignment-then-invite lock order used by the provider
-      // accept/decline path, preventing deadlock on concurrent operations.
-      // Touching updatedAt acquires a real row lock without changing business state.
-      const now = new Date();
-      const [lockedAssignment] = await tx
-        .update(directAssignmentsTable)
-        .set({ updatedAt: now })
-        .where(and(
-          eq(directAssignmentsTable.id, assignmentId),
-          inArray(directAssignmentsTable.status, ["draft", "invited"] as string[]),
-        ))
-        .returning({
-          status: directAssignmentsTable.status,
-          assignedProviderId: directAssignmentsTable.assignedProviderId,
-        });
-
-      if (!lockedAssignment) {
-        // Assignment is in a terminal/active state where invite removal is not allowed.
-        throw Object.assign(new Error("INVALID_STATE"), { httpStatus: 409 });
-      }
-
-      // ── Step 2: Conditionally delete the invite (still holding the assignment lock) ──
-      // If the provider responded concurrently, the DELETE returns 0 rows → 409.
-      const deleted = await tx
-        .delete(directAssignmentInvitesTable)
-        .where(and(
-          eq(directAssignmentInvitesTable.id, inviteId),
-          eq(directAssignmentInvitesTable.assignmentId, assignmentId),
-          eq(directAssignmentInvitesTable.status, "invited"),
-        ))
-        .returning({ providerId: directAssignmentInvitesTable.providerId });
-
-      if (deleted.length === 0) {
-        throw Object.assign(new Error("ALREADY_RESPONDED"), { httpStatus: 409 });
-      }
-
-      const removedProviderId = deleted[0].providerId;
-
-      // ── Step 3: Apply derived assignment state updates ─────────────────────────
-      const [{ remaining }] = await tx
-        .select({ remaining: count() })
-        .from(directAssignmentInvitesTable)
-        .where(eq(directAssignmentInvitesTable.assignmentId, assignmentId));
-
-      const asgUpdates: Record<string, unknown> = {};
-      if (remaining === 0 && lockedAssignment.status === "invited") asgUpdates.status = "draft";
-      if (lockedAssignment.assignedProviderId === removedProviderId) asgUpdates.assignedProviderId = null;
-
-      if (Object.keys(asgUpdates).length > 0) {
-        await tx
-          .update(directAssignmentsTable)
-          .set(asgUpdates as Partial<typeof directAssignmentsTable.$inferInsert>)
-          .where(eq(directAssignmentsTable.id, assignmentId));
-      }
-
-      // ── Step 4: Audit ──────────────────────────────────────────────────────────
-      await tx.insert(directAssignmentAuditTable).values({
-        id: generateId(), assignmentId, actor, actorRole: "admin",
-        action: "remove_invite",
-        description: `Removed invite for provider ${removedProviderId}`,
-      });
-    });
-  } catch (err: unknown) {
-    const httpStatus = (err as { httpStatus?: number }).httpStatus;
-    if (httpStatus === 409) {
-      const msg = (err as Error).message === "INVALID_STATE"
-        ? "Cannot remove providers from an assignment in its current state"
-        : "Provider has already responded to this invite and cannot be removed";
-      res.status(409).json({ error: msg }); return;
-    }
-    throw err;
-  }
+  // The removal itself lives in lib/directInvite (moved unchanged); hands-off offers withdraw the same way.
+  const r = await removePendingInvite(req.params.id, req.params.inviteId, { actor: actorEmail(req), actorRole: "admin" });
+  if (r.kind === "not_found") { res.status(404).json({ error: "Invite not found" }); return; }
+  if (r.kind === "invalid_state") { res.status(409).json({ error: "Cannot remove providers from an assignment in its current state" }); return; }
+  if (r.kind === "already_responded") { res.status(409).json({ error: "Provider has already responded to this invite and cannot be removed" }); return; }
 
   res.json({ ok: true });
 });

@@ -288,7 +288,7 @@ type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
  * A new draft visit under a case, copied from an earlier visit (job type, area, home, photos):
  * a corrective visit after "not fixed" or a reopen, or a normal visit when a cancelled case is
  * reopened. Runs inside the caller's transaction; returns the new id and HD number. A Hasi admin
- * sends the draft as with any new case.
+ * sends the draft as with any new case (hands-off organizations: Hasi offers it itself, lib/orgHandsOff).
  */
 export async function insertCaseVisit(tx: Tx, p: {
   caseId: string; orgId: string; from: Assignment; kind: "normal" | "corrective"; followsAssignmentId: string | null;

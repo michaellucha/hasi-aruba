@@ -202,10 +202,13 @@ export async function verifyVisit(orgId: string, visitId: string, actor: ApiActo
     actorKind: "staff", actorId: actor.luchaUserId,
   });
   await resolveOpenStaffActions(c.id, { kind: "verification", visitId: a.id }, { outcome: "not_fixed", by: actor.displayName, luchaUserId: actor.luchaUserId, channel });
+  // Hands-off: Hasi offers the corrective visit itself, so the bell is a notice only.
+  const handsOff = await import("./orgHandsOff");
+  const auto = await handsOff.handsOffOn(orgId);
   notifyAdmin({
     eventKey: `org-api:not-fixed:${a.id}:${correctiveId}`,
     title: "Lucha: not fixed",
-    body: `${a.assignmentNumber} was reported not fixed: ${reason}. Corrective visit ${created} is a draft${sameProvider ? " for the same provider" : " (the provider is no longer on the list)"}; send it.`,
+    body: `${a.assignmentNumber} was reported not fixed: ${reason}. Corrective visit ${created} is a draft${sameProvider ? " for the same provider" : " (the provider is no longer on the list)"}; ${auto ? handsOff.HANDS_OFF_NOTICE : "send it."}`,
     linkPath: `/admin/direct/assignments/${correctiveId}`,
   }).catch(() => {});
   return done({ visitId: a.id, result: "not_fixed", correctiveVisitId: correctiveId, case: await caseView(await fresh(c.id)) });
@@ -305,10 +308,13 @@ export async function decideHandover(orgId: string, caseId: string, actor: ApiAc
   });
   const view = await caseView(await fresh(c.id));
   await db.update(directCasesTable).set({ syncState: stateOf(view), syncedAt: new Date() }).where(eq(directCasesTable.id, c.id));
+  // Hands-off: Hasi offers the new visit to another provider itself, so the bell is a notice only.
+  const handsOff = await import("./orgHandsOff");
+  const auto = await handsOff.handsOffOn(c.orgId);
   notifyAdmin({
     eventKey: `org-api:provider-released:${cur.id}`,
     title: "Lucha released the provider",
-    body: `${cur.assignmentNumber}: ${reason ?? "no reason given"}. Visit ${made.number} is a draft; offer it to another provider.`,
+    body: `${cur.assignmentNumber}: ${reason ?? "no reason given"}. Visit ${made.number} is a draft; ${auto ? handsOff.HANDS_OFF_NOTICE : "offer it to another provider."}`,
     linkPath: `/admin/direct/assignments/${made.id}`,
   }).catch(() => {});
   return done({ caseId: c.id, decision: "released", visitId: made.id, case: view });

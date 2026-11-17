@@ -27,7 +27,7 @@ interface ClientOrg {
   paymentProcessingNotes: string | null; invoiceRequirements: string | null;
   adminNotes: string | null; isActive: boolean; createdAt: string;
   autoEnableHostfullyProperties: boolean;
-  integrationBaseUrl?: string | null; aiCoordinationMode?: string | null;
+  integrationBaseUrl?: string | null; aiCoordinationMode?: string | null; handsOff?: boolean | null;
 }
 
 interface OrgUser {

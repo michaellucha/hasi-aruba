@@ -1494,6 +1494,8 @@ async function runSchemaMigrations(): Promise<void> {
   await db.execute(sql`CREATE INDEX IF NOT EXISTS direct_case_calls_case_idx ON direct_case_calls(case_id, created_at)`);
   // A provider's consent to night dispatch calls (null = no night calls).
   await db.execute(sql`ALTER TABLE provider_profiles ADD COLUMN IF NOT EXISTS night_calls_at timestamptz`);
+  // Hands-off (Michael, 17 Nov 2026): Hasi offers this organization's case visits to providers by itself.
+  await db.execute(sql`ALTER TABLE direct_client_organizations ADD COLUMN IF NOT EXISTS hands_off boolean NOT NULL DEFAULT false`);
 }
 
 const SALT = process.env.PASSWORD_SALT ?? "hasi-aruba-salt";

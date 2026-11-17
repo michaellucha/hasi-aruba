@@ -6,7 +6,9 @@
  * When: a Lucha case's current visit is ready to offer (a draft: a new case, or a new visit after Lucha
  * released the provider; nobody invited by an admin yet), it was made during tonight's window
  * (17:00–08:00 Aruba time, every day, no quiet hours) and the urgency is one Michael dials for (urgent).
- * Daytime visits stay with Hasi admins as today (admin invites).
+ * Daytime visits stay with Hasi admins as today (admin invites), or, for a hands-off organization, with
+ * Hasi's WhatsApp offers (lib/orgHandsOff); there the night calls also take an urgent draft from before
+ * the window, and when the window ends the WhatsApp offers carry on instead of dispatch_exhausted.
  *
  * Who: providers on the organization's enabled list, Direct-approved, with a provider account, who agreed to
  * night calls (provider_profiles.night_calls_at), on their VERIFIED WhatsApp number only, not paused and
@@ -110,13 +112,16 @@ export interface Candidate { id: string; displayName: string; digits: string }
  * Providers Hasi may dial for this visit, best first. Eligible: on the organization's enabled list,
  * Direct-approved, a provider account (the accept runs as them), night calls agreed, verified WhatsApp
  * number, not paused, not on another urgent job right now, not called for this visit before.
+ * Hands-off daytime offers (lib/orgHandsOff) use the same list and order without the night-call
+ * consent (`nightCalls: false`), with the provider already on a draft visit (`first`, e.g. the same
+ * provider for a corrective visit) ahead of everyone.
  */
-export async function rankCandidates(c: DirectCase, a: Assignment, exclude: Set<string>): Promise<Candidate[]> {
+export async function rankCandidates(c: DirectCase, a: Assignment, exclude: Set<string>, opts: { nightCalls?: boolean; first?: string | null } = {}): Promise<Candidate[]> {
   const rows = (await pool.query(
     `SELECT p.id, p.display_name, p.whatsapp, p.whatsapp_verified_number, p.serves_all_aruba
        FROM direct_client_org_providers op JOIN provider_profiles p ON p.id = op.provider_id
       WHERE op.client_org_id = $1 AND op.enabled AND p.has_direct_approved AND NOT p.is_paused
-        AND p.night_calls_at IS NOT NULL AND p.account_id IS NOT NULL AND p.whatsapp_verified_number IS NOT NULL`, [c.orgId],
+        ${opts.nightCalls === false ? "" : "AND p.night_calls_at IS NOT NULL"} AND p.account_id IS NOT NULL AND p.whatsapp_verified_number IS NOT NULL`, [c.orgId],
   )).rows as { id: string; display_name: string; whatsapp: string | null; whatsapp_verified_number: string; serves_all_aruba: boolean }[];
   const ok = rows.filter((r) => !exclude.has(r.id) && whatsappVerified({ whatsapp: r.whatsapp, whatsappVerifiedNumber: r.whatsapp_verified_number }));
   if (ok.length === 0) return [];
@@ -137,7 +142,7 @@ export async function rankCandidates(c: DirectCase, a: Assignment, exclude: Set<
       GROUP BY assigned_provider_id`, [ids]);
   return ok.filter((r) => !busy.has(r.id))
     .map((r) => ({
-      r, key: [r.id === c.preferredProviderId ? 0 : 1, inArea.has(r.id) || r.serves_all_aruba ? 0 : 1, -(trade.get(r.id) ?? 0), load.get(r.id) ?? 0],
+      r, key: [opts.first && r.id === opts.first ? 0 : 1, r.id === c.preferredProviderId ? 0 : 1, inArea.has(r.id) || r.serves_all_aruba ? 0 : 1, -(trade.get(r.id) ?? 0), load.get(r.id) ?? 0],
     }))
     .sort((x, y) => {
       for (let i = 0; i < x.key.length; i++) if (x.key[i] !== y.key[i]) return x.key[i] - y.key[i];
@@ -164,6 +169,12 @@ async function escalated(assignmentId: string): Promise<boolean> {
   const [e] = await db.select({ id: directCaseEventsTable.id }).from(directCaseEventsTable)
     .where(eq(directCaseEventsTable.uniqueKey, `escalation.raised:dispatch_exhausted:${assignmentId}`)).limit(1);
   return !!e;
+}
+
+/** Hands-off is on for the organization (lib/orgHandsOff). */
+async function handsOffOrg(orgId: string): Promise<boolean> {
+  const r = await pool.query("SELECT hands_off FROM direct_client_organizations WHERE id = $1", [orgId]);
+  return (r.rows[0] as { hands_off?: boolean } | undefined)?.hands_off === true;
 }
 
 async function luchaConfigured(orgId: string): Promise<boolean> {
@@ -200,11 +211,15 @@ export async function stepVisit(c: DirectCase, a: Assignment, now = new Date(), 
   if (attempts.some((x) => x.status === "refused") || attempts.some((x) => x.accepted !== null && x.result === "accept")) return "done";
   if (await escalated(a.id)) return "done";
   if (!isNight(now, s)) {
+    // Hands-off organization: the daytime WhatsApp offers (lib/orgHandsOff) carry on from here.
+    if (await handsOffOrg(c.orgId)) return "done";
     // The window ended while providers were still being called: nobody took it tonight.
     return attempts.length > 0 ? (await exhausted(c, a, attempts.length, true), "exhausted") : "done";
   }
   if (attempts.length >= s.maxAttempts) return (await exhausted(c, a, attempts.length, false), "exhausted");
-  const next = (await rankCandidates(c, a, new Set(attempts.map((x) => x.providerId ?? ""))))[0];
+  // Not called before, and (hands-off) not offered this visit on WhatsApp before (declined or withdrawn).
+  const offered = await db.select({ p: directAssignmentInvitesTable.providerId }).from(directAssignmentInvitesTable).where(eq(directAssignmentInvitesTable.assignmentId, a.id));
+  const next = (await rankCandidates(c, a, new Set([...attempts.map((x) => x.providerId ?? ""), ...offered.map((x) => x.p)])))[0];
   if (!next) return (await exhausted(c, a, attempts.length, false), "exhausted");
   return (await dial(c, a, next, attempts.length + 1)) ? "dialed" : "done";
 }
@@ -284,12 +299,17 @@ export async function nightDispatchTick(now = new Date(), opts: { orgId?: string
   const ids = new Set<string>();
   if (isNight(now, s) && s.urgencies.length > 0) {
     // Ready tonight: a draft visit of an open Lucha case, made since the window opened, nobody invited.
+    // Hands-off organization: also a draft visit from before the window that the daytime WhatsApp
+    // offers did not place (no live or accepted invite): the night calls take over until 08:00.
     const ready = await db.select({ id: directAssignmentsTable.id }).from(directAssignmentsTable)
       .innerJoin(directCasesTable, eq(directCasesTable.id, directAssignmentsTable.caseId))
       .where(and(
         eq(directAssignmentsTable.status, "draft"), isNull(directCasesTable.cancelledAt), isNull(directCasesTable.blockedReason),
-        inArray(directCasesTable.urgency, s.urgencies), gte(directAssignmentsTable.createdAt, nightStart(now, s)),
-        sql`NOT EXISTS (SELECT 1 FROM direct_assignment_invites i WHERE i.assignment_id = ${directAssignmentsTable.id})`,
+        inArray(directCasesTable.urgency, s.urgencies),
+        sql`((${directAssignmentsTable.createdAt} >= ${nightStart(now, s).toISOString()}::timestamptz
+              AND NOT EXISTS (SELECT 1 FROM direct_assignment_invites i WHERE i.assignment_id = ${directAssignmentsTable.id}))
+          OR (EXISTS (SELECT 1 FROM direct_client_organizations o WHERE o.id = ${directCasesTable.orgId} AND o.hands_off)
+              AND NOT EXISTS (SELECT 1 FROM direct_assignment_invites i WHERE i.assignment_id = ${directAssignmentsTable.id} AND i.status IN ('invited', 'accepted'))))`,
         ...(opts.orgId ? [eq(directCasesTable.orgId, opts.orgId)] : []),
       )).limit(200);
     for (const r of ready) ids.add(r.id);
