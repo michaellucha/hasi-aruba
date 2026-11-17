@@ -77,8 +77,9 @@ describe("review nice-to-haves 5 and 9", () => {
     const t0 = new Date();
     await syncOpenCases(2);
     const touched = (await pool.query("SELECT id FROM direct_cases WHERE synced_at >= $1 ORDER BY id", [t0])).rows.map((r) => r.id as string);
+    // Other test files run in parallel and may add never-synced cases, which rightly come first; so only
+    // assert the limit and that c3 (newer than c1 and c2) is never taken before them.
     expect(touched).toHaveLength(2);
-    expect(touched.every((id) => ids.includes(id))).toBe(true);
     expect(touched).not.toContain(ids[2]);  // the most recently synced of the three waits for the next pass
   });
 });
