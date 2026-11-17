@@ -36,7 +36,7 @@ export async function chargeFlagView(a: Pick<DirectAssignment, "id" | "chargeFla
  * (already cleared: nothing written). The API DELETE and the admin route both use this.
  */
 export async function clearChargeFlag(assignmentId: string, by: { actor: string; actorRole: string; description: string }): Promise<boolean> {
-  return db.transaction(async (tx) => {
+  const cleared = await db.transaction(async (tx) => {
     const done = await tx.update(directAssignmentsTable).set({ chargeFlaggedAt: null, chargeFlagReason: null })
       .where(and(eq(directAssignmentsTable.id, assignmentId), isNotNull(directAssignmentsTable.chargeFlaggedAt)))
       .returning({ id: directAssignmentsTable.id });
@@ -46,6 +46,13 @@ export async function clearChargeFlag(assignmentId: string, by: { actor: string;
     });
     return true;
   });
+  // Hands-off organizations: the flag was the last thing holding Hasi's approval (lib/orgHandsOffApproval
+  // checks the organization and everything else; for other organizations it does nothing).
+  if (cleared) {
+    const { approveAndSync } = await import("./orgHandsOffApproval");
+    await approveAndSync(assignmentId);
+  }
+  return cleared;
 }
 
 export type LineDisputeView = {
@@ -70,8 +77,15 @@ export async function lineDisputesFor(assignmentId: string): Promise<LineDispute
 
 export type ResolveDisputeResult = { ok: true; dispute: LineDisputeView } | { ok: false; status: 404 | 409; error: string };
 
-/** A Hasi admin records that an open dispute on this job's invoice line is settled (with how). */
-export async function resolveLineDispute(assignmentId: string, disputeId: string, adminEmail: string, resolution: string): Promise<ResolveDisputeResult> {
+/**
+ * A Hasi admin records that an open dispute on this job's invoice line is settled (with how). `by`
+ * (hands-off organizations): the organization's own manager settles it through the API instead
+ * (POST /api/v1/org/invoice-lines/:lineId/dispute/resolve); same record, their role and wording.
+ */
+export async function resolveLineDispute(
+  assignmentId: string, disputeId: string, adminEmail: string, resolution: string,
+  by: { actorRole: string; who: string } = { actorRole: "admin", who: "Hasi admin" },
+): Promise<ResolveDisputeResult> {
   const [d] = await db.select().from(orgInvoiceLineDisputesTable)
     .where(and(eq(orgInvoiceLineDisputesTable.id, disputeId), eq(orgInvoiceLineDisputesTable.assignmentId, assignmentId))).limit(1);
   if (!d) return { ok: false, status: 404, error: "Dispute not found on this job" };
@@ -83,8 +97,8 @@ export async function resolveLineDispute(assignmentId: string, disputeId: string
     if (rows.length === 0) return false;
     const [inv] = await tx.select({ number: directInvoicesTable.invoiceNumber }).from(directInvoicesTable).where(eq(directInvoicesTable.id, d.invoiceId)).limit(1);
     await tx.insert(directAssignmentAuditTable).values({
-      id: generateId(), assignmentId, actor: adminEmail, actorRole: "admin", action: "org_invoice_line_dispute_resolved",
-      description: `Hasi admin resolved the organization's dispute on invoice ${inv?.number ?? d.invoiceId}: ${resolution}`,
+      id: generateId(), assignmentId, actor: adminEmail, actorRole: by.actorRole, action: "org_invoice_line_dispute_resolved",
+      description: `${by.who} resolved the organization's dispute on invoice ${inv?.number ?? d.invoiceId}: ${resolution}`,
     });
     return true;
   });

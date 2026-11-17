@@ -155,6 +155,16 @@ export function stageFor(c: Pick<DirectCase, "blockedReason" | "cancelledAt">, c
   return STAGE[current.status] ?? "received";
 }
 
+/**
+ * Hands-off organizations (lib/orgHandsOffApproval): the property manager confirmed the work of the
+ * provider's CURRENT report. A confirmation given for an earlier report (before changes were requested
+ * and the provider reported again) does not count.
+ */
+export function verifiedForCurrentReport(a: Pick<Assignment, "orgVerification" | "orgVerifiedAt" | "completionSubmittedAt">): boolean {
+  return a.orgVerification === "confirmed" && !!a.orgVerifiedAt && !!a.completionSubmittedAt
+    && a.orgVerifiedAt.getTime() >= a.completionSubmittedAt.getTime();
+}
+
 /** The visit the case is about now: the newest one that is not cancelled, else the newest. */
 export function currentVisit(visits: Assignment[]): Assignment | undefined {
   const sorted = [...visits].sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime());

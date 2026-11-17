@@ -55,6 +55,8 @@ const T = {
   otherTime: { en: "Choose another time in Lucha Portal; the provider waits for your approval.", es: "Elige otro horario en Lucha Portal; el proveedor espera tu aprobación." },
   okFixed: { en: "Thank you. The work is confirmed and the case closes.", es: "Gracias. El trabajo queda confirmado y el caso se cierra." },
   okNotFixed: { en: "Noted: not fixed. Hasi arranges a return visit.", es: "Anotado: no arreglado. Hasi organiza una nueva visita." },
+  okFixedWaiting: { en: "Thank you. The work is confirmed. Hasi approves it once the price is confirmed and no charge is questioned.", es: "Gracias. El trabajo queda confirmado. Hasi lo aprueba cuando el precio esté confirmado y no haya un cobro cuestionado." },
+  okNotFixedReported: { en: "Noted: not fixed. Hasi asks the provider to fix it and report again; you get the check again then.", es: "Anotado: no arreglado. Hasi le pide al proveedor que lo arregle y lo reporte otra vez; entonces te llega la revisión de nuevo." },
   okEvidence: { en: "Hasi asks the provider for it. You get the check again when it comes in.", es: "Hasi se lo pide al proveedor. Te llega la revisión otra vez cuando lo envíe." },
   okKeep: { en: "The provider stays on the job and is asked to confirm the arrival time.", es: "El proveedor sigue en el trabajo y se le pide confirmar la hora de llegada." },
   okRelease: { en: "The provider is released. Hasi offers the job to another provider.", es: "El proveedor quedó liberado. Hasi ofrece el trabajo a otro proveedor." },
@@ -156,9 +158,13 @@ export async function handleStaff(c: Contact, staff: OrgStaffMember[], m: WaInbo
       }
       case "eo":
         return void (await sendText(c.waId, `${L(lang(), T.otherTime)}\n${await portalLine(lang(), me.orgId)}`));
-      case "vf":
+      case "vf": {
         if (a.kind !== "verification" || !a.assignmentId) break;
-        return reply(c, me, await verifyVisit(me.orgId, a.assignmentId, actor, { result: "confirm" }, "whatsapp"), T.okFixed);
+        const r = await verifyVisit(me.orgId, a.assignmentId, actor, { result: "confirm" }, "whatsapp");
+        // Hands-off, at the report: the case closes only once Hasi approved (price confirmed, no charge questioned).
+        const waiting = r.ok && (r.body.approval as { approved?: boolean } | undefined)?.approved === false;
+        return reply(c, me, r, waiting ? T.okFixedWaiting : T.okFixed);
+      }
       case "vn":
       case "ve":
         if (a.kind !== "verification" || !a.assignmentId) break;
@@ -208,7 +214,7 @@ export async function handleStaff(c: Contact, staff: OrgStaffMember[], m: WaInbo
       const r = st.step === "not_fixed"
         ? await verifyVisit(me.orgId, found.a.assignmentId, actorOf(me), { result: "not_fixed", reason: words }, "whatsapp")
         : await verifyVisit(me.orgId, found.a.assignmentId, actorOf(me), { result: "request_evidence", evidenceItems: [words.slice(0, 200)], reason: words.length > 200 ? words : null }, "whatsapp");
-      return reply(c, me, r, st.step === "not_fixed" ? T.okNotFixed : T.okEvidence);
+      return reply(c, me, r, st.step === "not_fixed" ? (r.ok && r.body.changesRequested ? T.okNotFixedReported : T.okNotFixed) : T.okEvidence);
     }
     if (found && st.step === "answer") {
       me = found.me;

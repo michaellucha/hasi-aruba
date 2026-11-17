@@ -6,7 +6,7 @@
  */
 import { and, asc, eq, isNull, or, sql, gt } from "drizzle-orm";
 import { db, directCaseCallsTable, directCasesTable, type DirectCase } from "@workspace/db";
-import { appendCaseEvent, caseView, caseVisits, currentVisit } from "./orgCases";
+import { appendCaseEvent, caseView, caseVisits, currentVisit, verifiedForCurrentReport } from "./orgCases";
 import { raiseScopeChanges, requestVerification, requireStaffAction } from "./orgStaffActions";
 import { masked } from "./customerPrivacy";
 import { recordCaseMessageEvents } from "./orgCaseMessages";
@@ -38,7 +38,15 @@ const money = (n: number) => Math.round(n * 100) / 100;
 
 /** Records events for the differences between what Lucha was told (prev) and now. Returns how many. */
 export async function syncCase(c: DirectCase): Promise<number> {
-  const visits = await caseVisits(c.id);
+  let visits = await caseVisits(c.id);
+  // Hands-off (lib/orgHandsOffApproval): a reported visit the property manager already confirmed is
+  // approved as soon as the rest is settled (a decided scope change, a trigger that was missed). Before the
+  // state is read, so Lucha gets the approval in this same pass.
+  const pre = currentVisit(visits);
+  if (pre && pre.status === "provider_marked_complete" && verifiedForCurrentReport(pre)) {
+    const { maybeHandsOffApprove } = await import("./orgHandsOffApproval");
+    if ((await maybeHandsOffApprove(pre.id)).approved) visits = await caseVisits(c.id);
+  }
   const view = await caseView(c, visits);
   const now = stateOf(view);
   const prev = (c.syncState as SyncState | null) ?? { stage: "received", financialStatus: "none", providerId: null, visits: {}, priceTotal: null, priceConfirmedTotal: null };
@@ -89,11 +97,16 @@ export async function syncCase(c: DirectCase): Promise<number> {
   if (cur && now.financialStatus !== prev.financialStatus) {
     await add({ type: "visit.financial_status_changed", stateKind: "financial", data: { visitId: cur.visitId, from: prev.financialStatus, to: now.financialStatus } });
   }
-  // Decisions Lucha must take that Hasi only sees here: verification after Hasi's approval, and extra
-  // work a provider asked for (a labour price change request). Each is a staff action, once.
+  // Decisions Lucha must take that Hasi only sees here: verification after Hasi's approval (hands-off
+  // organizations: as soon as the provider reports the work), and extra work a provider asked for (a
+  // labour price change request). Each is a staff action, once.
   for (const step of staffSteps) await step();
   const raw = currentVisit(visits);
   if (raw && now.stage === "verifying" && (await requestVerification(c, raw))) count++;
+  if (raw && now.stage === "work_reported" && raw.status === "provider_marked_complete" && !verifiedForCurrentReport(raw)) {
+    const { handsOffOn } = await import("./orgHandsOff");
+    if ((await handsOffOn(c.orgId)) && (await requestVerification(c, raw, new Date(), { atReport: true }))) count++;
+  }
   count += await raiseScopeChanges(c, visits);
   await db.update(directCasesTable).set({ syncState: now, syncedAt: new Date() }).where(eq(directCasesTable.id, c.id));
   // Provider conversation: message.created for new chat messages (any writer) and delivery changes of

@@ -51,6 +51,7 @@ export const STAFF_TEXT = {
   entry: { en: "The provider needs entry for {window}. Approve it, or choose another time.", es: "El proveedor necesita entrar el {window}. Apruébalo o elige otro horario." },
   entryNoWindow: { en: "The provider needs entry approval for this visit.", es: "El proveedor necesita aprobación de entrada para esta visita." },
   verification: { en: "Hasi approved the provider's work. Is it fixed?", es: "Hasi aprobó el trabajo del proveedor. Quedó arreglado?" },
+  verificationReported: { en: "The provider reported the work done. Is it fixed? Hasi approves the work once you confirm.", es: "El proveedor reportó el trabajo terminado. Quedó arreglado? Hasi aprueba el trabajo cuando lo confirmes." },
   price: { en: "The provider's price is waiting for your confirmation.", es: "El precio del proveedor espera tu confirmación." },
   scope: { en: "The provider asks to do extra work. Approve or decline it.", es: "El proveedor pide hacer trabajo extra. Apruébalo o recházalo." },
   handover: { en: "The provider has not arrived and has not started. Keep them, or release them so Hasi finds another provider?", es: "El proveedor no llegó y no empezó. Lo mantienes, o lo liberas para que Hasi busque otro?" },
@@ -142,7 +143,7 @@ export async function staffActionCard(s: OrgStaffMember, a: DirectCaseStaffActio
       if (win) buttons = [{ id: `ls:ea:${a.id}`, title: L(lang, STAFF_TEXT.btnApproveEntry) }, { id: `ls:eo:${a.id}`, title: L(lang, STAFF_TEXT.btnOtherTime) }];
       break;
     case "verification":
-      what = L(lang, STAFF_TEXT.verification);
+      what = L(lang, d.stage === "work_reported" ? STAFF_TEXT.verificationReported : STAFF_TEXT.verification);
       buttons = [{ id: `ls:vf:${a.id}`, title: L(lang, STAFF_TEXT.btnFixed) }, { id: `ls:vn:${a.id}`, title: L(lang, STAFF_TEXT.btnNotFixed) }, { id: `ls:ve:${a.id}`, title: L(lang, STAFF_TEXT.btnEvidence) }];
       break;
     case "handover":

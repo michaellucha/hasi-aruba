@@ -15,8 +15,10 @@ import {
 } from "@workspace/db";
 import {
   apiActorTag, appendCaseEvent, caseView, caseVisits, checkStaffActor, currentVisit, insertCaseVisit, orgCaseVisit, stageFor,
-  type ApiActor,
+  verifiedForCurrentReport, type ApiActor,
 } from "./orgCases";
+
+type Assignment = typeof directAssignmentsTable.$inferSelect;
 import { stateOf, syncCase } from "./orgCaseSync";
 import { cancelDirectAssignment } from "./directCancel";
 import { formatWindow, guestsStayingDuring, type OccupancySnapshot } from "./orgOccupancy";
@@ -128,7 +130,13 @@ export async function verifyVisit(orgId: string, visitId: string, actor: ApiActo
   if (c.cancelledAt) return fail(409, "case_closed", "The case is cancelled.");
   const visits = await caseVisits(c.id);
   if (currentVisit(visits)?.id !== a.id) return fail(409, "stale_state", "A newer visit exists for this case; verify that one.");
-  if (!APPROVED.has(a.status)) return fail(409, "stale_state", "Hasi has not approved this visit's work yet.");
+  // Hands-off organizations verify as soon as the provider reported the work (lib/orgHandsOffApproval).
+  if (!APPROVED.has(a.status)) {
+    const { handsOffOn } = await import("./orgHandsOff");
+    const on = await handsOffOn(orgId);
+    if (on && a.status === "provider_marked_complete") return verifyAtReport(a, c, actor, p, channel);
+    return fail(409, "stale_state", on ? "The provider has not reported this visit's work yet." : "Hasi has not approved this visit's work yet.");
+  }
   if (a.orgVerification === "confirmed") return fail(409, "stale_state", "This visit's work was already confirmed.");
 
   const by = apiActorTag(actor);
@@ -167,10 +175,20 @@ export async function verifyVisit(orgId: string, visitId: string, actor: ApiActo
     });
     // The verification is still to come: its deadline starts again while Hasi collects the evidence.
     await restartStaffActionClock(c.id, "verification", a.id);
+    // Hands-off: Lucha's request goes to the provider in the job chat (masked), so the bell is a notice only.
+    const { handsOffOn } = await import("./orgHandsOff");
+    const auto = await handsOffOn(orgId);
+    if (auto) {
+      publishJobEvent({
+        directAssignmentId: a.id, side: "provider", eventKey: `lucha_evidence:${a.id}:${Date.now()}`,
+        body: `Lucha asks for more evidence for ${a.assignmentNumber}: ${items.join("; ")}${reason ? ` (${reason})` : ""}. Please send it in this chat.`,
+        notificationLevel: "normal",
+      }).catch(() => {});
+    }
     notifyAdmin({
       eventKey: `org-api:evidence:${a.id}:${Date.now()}`,
       title: "Lucha asks for more evidence",
-      body: `${a.assignmentNumber}: ${items.join("; ")}. Ask the provider and add it to the job.`,
+      body: `${a.assignmentNumber}: ${items.join("; ")}. ${auto ? "Hasi asked the provider in the job chat (hands-off); nothing to do." : "Ask the provider and add it to the job."}`,
       linkPath: `/admin/direct/assignments/${a.id}`,
     }).catch(() => {});
     return done({ visitId: a.id, result: "request_evidence", case: await caseView(await fresh(c.id)) });
@@ -212,6 +230,74 @@ export async function verifyVisit(orgId: string, visitId: string, actor: ApiActo
     linkPath: `/admin/direct/assignments/${correctiveId}`,
   }).catch(() => {});
   return done({ visitId: a.id, result: "not_fixed", correctiveVisitId: correctiveId, case: await caseView(await fresh(c.id)) });
+}
+
+/**
+ * Hands-off organizations (lib/orgHandsOffApproval): the verification at the provider's report, before
+ * Hasi's approval. confirm → recorded for this report; Hasi approves the work at once through the admin
+ * approve path when the price is settled and no charge is questioned, else when the last of those comes
+ * (`approval` in the answer says which). request_evidence / not_fixed → the admin "request changes" path
+ * (changes_requested; the provider is told on WhatsApp and the portal, with Lucha's masked words as the
+ * notes) instead of a corrective visit; the provider reports again and the manager is asked again.
+ */
+async function verifyAtReport(a: Assignment, c: DirectCase, actor: ApiActor, p: VerificationInput, channel: DecisionChannel): Promise<DecisionOutcome> {
+  if (verifiedForCurrentReport(a)) return fail(409, "stale_state", "This visit's work was already confirmed.");
+  const by = apiActorTag(actor);
+  const reason = typeof p.reason === "string" && p.reason.trim() ? masked(p.reason.trim())! : null;
+  const via = channel === "whatsapp" ? " (on WhatsApp)" : "";
+
+  if (p.result === "confirm") {
+    const ok = await db.transaction(async (tx) => {
+      const rows = await tx.update(directAssignmentsTable).set({ orgVerification: "confirmed", orgVerifiedAt: new Date() })
+        .where(and(
+          eq(directAssignmentsTable.id, a.id), eq(directAssignmentsTable.status, "provider_marked_complete"),
+          sql`(${directAssignmentsTable.orgVerification} IS DISTINCT FROM 'confirmed' OR ${directAssignmentsTable.orgVerifiedAt} IS NULL OR ${directAssignmentsTable.orgVerifiedAt} < ${directAssignmentsTable.completionSubmittedAt})`,
+        ))
+        .returning({ id: directAssignmentsTable.id });
+      if (rows.length === 0) return false;
+      await tx.insert(directAssignmentAuditTable).values({
+        id: generateId(), assignmentId: a.id, actor: by, actorRole: "org_api", action: "org_verification:confirmed",
+        description: `Property manager confirmed the work at the provider's report, before Hasi's approval${reason ? `: ${reason}` : ""}${via}`,
+      });
+      return true;
+    });
+    if (!ok) return fail(409, "stale_state", "This visit's work was already confirmed, or its report changed meanwhile.");
+    await appendCaseEvent(c.id, {
+      type: "verification.confirmed", data: { visitId: a.id, by: actor.displayName, stage: "work_reported" }, actorKind: "staff", actorId: actor.luchaUserId,
+    });
+    await resolveOpenStaffActions(c.id, { kind: "verification", visitId: a.id }, { outcome: "confirmed", by: actor.displayName, luchaUserId: actor.luchaUserId, channel });
+    const { approveAndSync } = await import("./orgHandsOffApproval");
+    const r = await approveAndSync(a.id);
+    const approval = r.approved
+      ? { approved: true, waitingFor: [] as string[] }
+      : { approved: false, waitingFor: r.refused ? ["hasi_review"] : r.waitingFor };
+    return done({ visitId: a.id, result: "confirm", approval, case: await caseView(await fresh(c.id)) });
+  }
+
+  // request_evidence / not_fixed: back to the provider through the admin "request changes" path.
+  const items = p.result === "request_evidence" ? (p.evidenceItems ?? []).map((i) => masked(i.trim())!) : [];
+  const notes = p.result === "request_evidence"
+    ? `Lucha asks for more evidence: ${items.join("; ")}${reason ? ` (${reason})` : ""}`
+    : `Lucha says the work is not fixed: ${reason ?? ""}`;
+  const { requestDirectCompletionChanges } = await import("./directCompletionReview");
+  const r = await requestDirectCompletionChanges(a.id, notes, { actor: by, actorRole: "org_api" });
+  if (r.status !== 200) return fail(409, "stale_state", "The provider's report changed meanwhile; read the case and try again.");
+  const outcome = p.result === "request_evidence" ? "evidence_requested" : "not_fixed";
+  await db.insert(directAssignmentAuditTable).values({
+    id: generateId(), assignmentId: a.id, actor: by, actorRole: "org_api", action: `org_verification:${outcome}`,
+    description: `${p.result === "request_evidence" ? `Property manager asked for more evidence: ${items.join("; ")}${reason ? ` (${reason})` : ""}` : `Property manager reported not fixed: ${reason}`}, before Hasi's approval. Changes requested from the provider.${via}`,
+  });
+  await appendCaseEvent(c.id, p.result === "request_evidence"
+    ? { type: "verification.evidence_requested", data: { visitId: a.id, items, ...(reason ? { reason } : {}), by: actor.displayName, stage: "work_reported", changesRequested: true }, actorKind: "staff", actorId: actor.luchaUserId }
+    : { type: "verification.not_fixed", data: { visitId: a.id, reason, correctiveVisitId: null, by: actor.displayName, stage: "work_reported", changesRequested: true }, actorKind: "staff", actorId: actor.luchaUserId });
+  await resolveOpenStaffActions(c.id, { kind: "verification", visitId: a.id }, { outcome, by: actor.displayName, luchaUserId: actor.luchaUserId, channel });
+  notifyAdmin({
+    eventKey: `org-api:changes-by-lucha:${a.id}:${Date.now()}`,
+    title: p.result === "request_evidence" ? "Lucha asks for more evidence" : "Lucha: not fixed",
+    body: `${a.assignmentNumber}: ${notes}. Hasi sent the report back to the provider (changes requested, hands-off); nothing to do.`,
+    linkPath: `/admin/direct/assignments/${a.id}`,
+  }).catch(() => {});
+  return done({ visitId: a.id, result: p.result, changesRequested: true, case: await caseView(await fresh(c.id)) });
 }
 
 // ─── Handover (POST /cases/:caseId/handover-decisions) ───────────────────────

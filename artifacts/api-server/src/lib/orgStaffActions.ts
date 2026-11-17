@@ -30,7 +30,7 @@ import {
   db, directAssignmentsTable, directCaseStaffActionsTable, directCasesTable, directEntryApprovalsTable, directLabourPriceRequestsTable,
   orgStaffMembersTable, type DirectCase, type DirectCaseStaffAction, type OrgStaffMember,
 } from "@workspace/db";
-import { appendCaseEvent, type StaffPermission } from "./orgCases";
+import { appendCaseEvent, verifiedForCurrentReport, type StaffPermission } from "./orgCases";
 import { orgPriceConfirmation } from "./directPriceConfirm";
 import { masked } from "./customerPrivacy";
 import { notifyAdmin } from "./notify";
@@ -346,6 +346,12 @@ export async function staffActionSettled(a: DirectCaseStaffAction, c: DirectCase
       return conf ? { outcome: "confirmed", by: conf.by.replace(/^lucha:\S+\s*/, "") || "Lucha" } : null;
     }
     case "verification": {
+      // Asked at the report (hands-off): needed until the manager confirms this report; a newer report asks again.
+      if (v && d.stage === "work_reported" && v.status === "provider_marked_complete") {
+        if (verifiedForCurrentReport(v)) return { outcome: "confirmed", by: "Lucha" };
+        if (typeof d.reportedAt === "string" && v.completionSubmittedAt && v.completionSubmittedAt.toISOString() !== d.reportedAt) return hasi("superseded");
+        return null;
+      }
       if (!v || !APPROVED.includes(v.status)) return hasi("not_needed");
       if (v.orgVerification === "confirmed") return { outcome: "confirmed", by: "Lucha" };
       if (v.orgVerification === "not_fixed") return { outcome: "not_fixed", by: "Lucha" };
@@ -464,17 +470,27 @@ export async function raiseScopeChanges(c: DirectCase, visits: Assignment[], now
   return n;
 }
 
-/** Verification after Hasi's approval: a staff action and `verification.requested` (once per visit). */
-export async function requestVerification(c: DirectCase, v: Assignment, now = new Date()): Promise<boolean> {
-  if (!APPROVED.includes(v.status) || v.orgVerification === "confirmed" || v.orgVerification === "not_fixed") return false;
+/**
+ * Verification after Hasi's approval: a staff action and `verification.requested` (once per visit).
+ * `atReport` (hands-off organizations, lib/orgHandsOffApproval): asked as soon as the provider reports the
+ * work, before Hasi's approval; once per report (stage work_reported in the event and the action's data).
+ */
+export async function requestVerification(c: DirectCase, v: Assignment, now = new Date(), opts: { atReport?: boolean } = {}): Promise<boolean> {
+  if (opts.atReport) {
+    if (v.status !== "provider_marked_complete" || !v.completionSubmittedAt || verifiedForCurrentReport(v)) return false;
+  } else if (!APPROVED.includes(v.status) || v.orgVerification === "confirmed" || v.orgVerification === "not_fixed") return false;
+  const reportedAt = v.completionSubmittedAt?.toISOString() ?? null;
   const { action, created } = await requireStaffAction(c, {
     kind: "verification", subjectKey: `verification:${v.id}`, visitId: v.id, now,
-    data: { text: "Hasi approved the provider's work. Check it and confirm it is fixed." },
+    data: opts.atReport
+      ? { text: "The provider reported the work done. Check it and confirm it is fixed: Hasi approves the work once you confirm, the price is confirmed and no charge is questioned.", stage: "work_reported", reportedAt }
+      : { text: "Hasi approved the provider's work. Check it and confirm it is fixed." },
   });
   if (!created) return false;
   await appendCaseEvent(c.id, {
-    type: "verification.requested", data: { visitId: v.id, staffActionId: action.id, dueAt: action.dueAt.toISOString() },
-    uniqueKey: `verification.requested:${v.id}`,
+    type: "verification.requested",
+    data: { visitId: v.id, staffActionId: action.id, dueAt: action.dueAt.toISOString(), ...(opts.atReport ? { stage: "work_reported" } : {}) },
+    uniqueKey: opts.atReport ? `verification.requested:${v.id}:${v.completionSubmittedAt!.getTime()}` : `verification.requested:${v.id}`,
   });
   return true;
 }

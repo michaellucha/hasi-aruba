@@ -15,6 +15,7 @@ import { NOT_ENABLED_ERROR, providerEnabledForOrg } from "../lib/directAccess";
 import { allocateDirectInvoiceNumber, issuedDetailsSnapshot, templateForIssuedInvoice } from "../lib/directInvoiceIssue";
 import { notify, notifyAdmin, notifyOrgAssignmentParticipants } from "../lib/notify";
 import { needsOrgPriceConfirmation, orgPriceChanged } from "../lib/directPriceConfirm";
+import { handsOffOn } from "../lib/orgHandsOff";
 import { openJobConversation, postSystemMessage, publishJobEvent } from "../lib/chatService";
 import { logger } from "../lib/logger";
 import { logAudit } from "../lib/audit";
@@ -1852,11 +1853,14 @@ router.post("/assignments/:id/complete", async (req, res) => {
       + (stillEnabled ? "" : ". Submitted by a provider no longer enabled for this organization: review before approving"),
   });
 
-  // Notify admin
+  // Notify admin. Hands-off organizations (a Lucha case): Lucha's property manager verifies and Hasi
+  // approves by itself (lib/orgHandsOffApproval), so the bell is a notice only.
+  const handsOff = row.assignment.caseId ? await handsOffOn(row.assignment.clientOrgId) : false;
   notifyAdmin({
     eventKey: `direct:${req.params.id}:completion_submitted:${now.getTime()}`,
     title: stillEnabled ? "Hasi Direct — Completion Submitted" : "Hasi Direct — Completion from a removed provider",
-    body: `${row.assignment.assignmentNumber} — completion submitted${stillEnabled ? "" : " by a provider no longer enabled for this organization"}`,
+    body: `${row.assignment.assignmentNumber} — completion submitted${stillEnabled ? "" : " by a provider no longer enabled for this organization"}`
+      + (handsOff ? ". Hasi approves it by itself once Lucha confirms the work and the price, with no charge questioned (hands-off); nothing to do." : ""),
     linkPath: `/admin/direct/assignments/${req.params.id}`,
   }).catch(() => {});
   // Price after the work: the organization's manager confirms the provider's price first.
@@ -2003,6 +2007,7 @@ router.post("/assignments/:id/price-change-request", async (req, res) => {
 
   const requestId = generateId();
   let assignmentNumber: string | null = null;
+  let pcrJob: { caseId: string | null; clientOrgId: string | null } | null = null;
 
   try {
     await db.transaction(async (tx) => {
@@ -2028,6 +2033,7 @@ router.post("/assignments/:id/price-change-request", async (req, res) => {
       const currentLabourPrice = current.approvedLabourPrice ?? current.labourPrice ?? 0;
       const proposedTotal = currentLabourPrice + parsed;
       assignmentNumber = current.assignmentNumber;
+      pcrJob = { caseId: current.caseId, clientOrgId: current.clientOrgId };
 
       // 3. Insert the PCR. The partial unique index (dlpr_one_pending_per_assignment_idx)
       //    prevents a second concurrent pending request; map 23505 → PendingConflictError.
@@ -2070,11 +2076,14 @@ router.post("/assignments/:id/price-change-request", async (req, res) => {
     throw e;
   }
 
-  // Notify admin — best-effort, outside the transaction.
+  // Notify admin — best-effort, outside the transaction. Hands-off organizations (a Lucha case): Lucha's
+  // manager decides the extra work through the API (scope-decisions), so the bell is a notice only.
+  const job = pcrJob as { caseId: string | null; clientOrgId: string | null } | null;
+  const pcrHandsOff = job?.caseId ? await handsOffOn(job.clientOrgId) : false;
   notifyAdmin({
     eventKey: `direct:${req.params.id}:price-change-request:${Date.now()}`,
     title: "Hasi Direct — Labour Price Change Request",
-    body: `${assignmentNumber ?? req.params.id}: provider requested a labour price change`,
+    body: `${assignmentNumber ?? req.params.id}: provider requested a labour price change${pcrHandsOff ? ". Lucha's manager approves or declines it (hands-off); nothing to do." : ""}`,
     linkPath: `/admin/direct/assignments/${req.params.id}`,
   }).catch(() => {});
 

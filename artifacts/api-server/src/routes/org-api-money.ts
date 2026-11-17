@@ -6,7 +6,12 @@
  *   DELETE /visits/:visitId/charge-flag          clear it (?actorLuchaUserId=, a manager with the home)
  *   GET    /invoices?period=YYYY-MM · /invoices/:invoiceId
  *   POST   /invoice-lines/:lineId/dispute        (financialStatus disputed)
+ *   POST   /invoice-lines/:lineId/dispute/resolve hands-off organizations: Lucha's manager settles its own dispute
  *   GET    /providers                            the organization's enabled providers, no phone or email
+ *
+ * Hands-off organizations (direct_client_organizations.hands_off, lib/orgHandsOffApproval): verification is
+ * asked at the provider's report and "fixed" + a settled price + no charge flag approves the work through
+ * the admin approve path; the admin bells below are notices only.
  *
  * Mounted inside routes/org-api.ts (auth, signature, replay and Idempotency-Key already applied).
  * Nothing here changes an amount, a fee, an invoice or a settlement: a flag or a dispute is recorded,
@@ -33,7 +38,8 @@ import { generateId } from "../lib/tokens";
 import { logger } from "../lib/logger";
 import { resolveOpenStaffActions } from "../lib/orgStaffActions";
 import { verifyVisit } from "../lib/orgStaffDecisions";
-import { clearChargeFlag } from "../lib/orgChargeFlag";
+import { clearChargeFlag, resolveLineDispute, syncCaseOf } from "../lib/orgChargeFlag";
+import { handsOffOn } from "../lib/orgHandsOff";
 
 const router = Router();
 
@@ -91,6 +97,8 @@ router.post("/visits/:visitId/price-confirmation", async (req, res) => {
 // After Hasi approved the work (case stage verifying). confirm → the case closes; request_evidence →
 // Hasi admins collect it from the provider; not_fixed → a corrective visit for the same provider
 // (draft, like a new case, for an admin to send). The approved visit's money is never touched.
+// Hands-off organizations: also at the provider's report (stage work_reported), before approval; see
+// lib/orgStaffDecisions `verifyAtReport` (confirm may approve the work; the others request changes).
 
 router.post("/visits/:visitId/verification", async (req, res) => {
   const orgId = orgOf(req);
@@ -142,12 +150,18 @@ router.post("/visits/:visitId/charge-flag", async (req, res) => {
         description: `Organization questioned the charge: ${reason}`,
       });
     });
+    // Hands-off organizations: Lucha settles its question with the provider and clears the flag itself
+    // (Hasi's approval waits for that), so the bell is a notice only.
+    const auto = await handsOffOn(orgId);
+    const approved = a.status === "admin_approved" || a.status === "ready_for_invoice";
     notifyAdmin({
       eventKey: `org-api:charge-flag:${a.id}:${at.getTime()}`,
       title: "Lucha questioned a charge",
-      body: a.status === "admin_approved" || a.status === "ready_for_invoice"
-        ? `${a.assignmentNumber}: ${reason}. This job is already approved: leave it out of invoicing until the flag is cleared (by Lucha, or with Clear flag on the job page).`
-        : `${a.assignmentNumber}: ${reason}. Approval of this job is blocked until the flag is cleared (by Lucha, or with Clear flag on the job page).`,
+      body: auto
+        ? `${a.assignmentNumber}: ${reason}. ${approved ? "This job was already approved." : "Hasi's approval waits until the flag is cleared."} Lucha settles it with the provider and clears the flag (hands-off); nothing to do.`
+        : approved
+          ? `${a.assignmentNumber}: ${reason}. This job is already approved: leave it out of invoicing until the flag is cleared (by Lucha, or with Clear flag on the job page).`
+          : `${a.assignmentNumber}: ${reason}. Approval of this job is blocked until the flag is cleared (by Lucha, or with Clear flag on the job page).`,
       linkPath: `/admin/direct/assignments/${a.id}`,
     }).catch(() => {});
   }
@@ -284,12 +298,11 @@ router.get("/invoices/:invoiceId", async (req, res) => {
 
 // ─── POST /invoice-lines/:lineId/dispute ─────────────────────────────────────
 
-router.post("/invoice-lines/:lineId/dispute", async (req, res) => {
-  const orgId = orgOf(req);
-  const b = (req.body ?? {}) as Record<string, any>;
-  const actor = actorOf(b.actor);
-  if (!actor) return bad(res, "actor needs luchaUserId and displayName.");
-  if (!str(b.reason, 1000)) return bad(res, "reason is required (at most 1000 characters).");
+/**
+ * One of this organization's invoice lines (issued AWG invoices only) with its case and the home in
+ * scope: the case's home, else the organization's id for the job's home. Null → 404.
+ */
+async function orgInvoiceLine(orgId: string, lineId: string) {
   const [row] = await db.select({
     lineId: directInvoiceJobsTable.id, invoiceId: directInvoicesTable.id, invoiceNumber: directInvoicesTable.invoiceNumber,
     assignmentId: directAssignmentsTable.id, number: directAssignmentsTable.assignmentNumber,
@@ -297,11 +310,8 @@ router.post("/invoice-lines/:lineId/dispute", async (req, res) => {
   }).from(directInvoiceJobsTable)
     .innerJoin(directInvoicesTable, eq(directInvoicesTable.id, directInvoiceJobsTable.invoiceId))
     .innerJoin(directAssignmentsTable, eq(directAssignmentsTable.id, directInvoiceJobsTable.assignmentId))
-    .where(and(eq(directInvoiceJobsTable.id, String(req.params.lineId)), visibleInvoice(orgId))).limit(1);
-  if (!row) return orgApiError(res, 404, "not_found", "No such invoice line.");
-
-  // The home in scope: the case's home, else the organization's id for the job's home. A job without
-  // a known home can be disputed by a property or operations manager.
+    .where(and(eq(directInvoiceJobsTable.id, lineId), visibleInvoice(orgId))).limit(1);
+  if (!row) return null;
   let home: string | null = null;
   let c: DirectCase | undefined;
   if (row.caseId) {
@@ -313,6 +323,20 @@ router.post("/invoice-lines/:lineId/dispute", async (req, res) => {
       .where(and(eq(directClientOrgPropertiesTable.clientOrgId, orgId), eq(directClientOrgPropertiesTable.luchaPropertyId, row.luchaPropertyId))).limit(1);
     home = rel?.ext ?? null;
   }
+  return { row, home, c };
+}
+
+router.post("/invoice-lines/:lineId/dispute", async (req, res) => {
+  const orgId = orgOf(req);
+  const b = (req.body ?? {}) as Record<string, any>;
+  const actor = actorOf(b.actor);
+  if (!actor) return bad(res, "actor needs luchaUserId and displayName.");
+  if (!str(b.reason, 1000)) return bad(res, "reason is required (at most 1000 characters).");
+  const found = await orgInvoiceLine(orgId, String(req.params.lineId));
+  if (!found) return orgApiError(res, 404, "not_found", "No such invoice line.");
+  const { row, home, c } = found;
+
+  // A job without a known home can be disputed by a property or operations manager.
   if (!(await checkStaffActor(orgId, actor.luchaUserId, home, home ? {} : { roles: [...MANAGERS] }))) {
     return orgApiError(res, 403, "forbidden", "This person may not dispute charges for this home.");
   }
@@ -337,14 +361,65 @@ router.post("/invoice-lines/:lineId/dispute", async (req, res) => {
       actorKind: "staff", actorId: actor.luchaUserId, uniqueKey: `invoice_line.disputed:${id}`,
     });
   }
+  const auto = await handsOffOn(orgId);
   notifyAdmin({
     eventKey: `org-api:line-dispute:${row.assignmentId}:${id}`,
     title: "Lucha disputed an invoice line",
-    body: `Invoice ${row.invoiceNumber ?? ""} · ${row.number}: ${reason}. Resolve it with a corrected invoice or a credit note, then mark it resolved on the job page.`,
+    body: `Invoice ${row.invoiceNumber ?? ""} · ${row.number}: ${reason}. ${auto
+      ? "Lucha's manager settles it with the provider and marks it resolved (hands-off); nothing to do."
+      : "Resolve it with a corrected invoice or a credit note, then mark it resolved on the job page."}`,
     linkPath: `/admin/direct/assignments/${row.assignmentId}`,
     type: "invoice",
   }).catch(() => {});
   res.json({ lineId: row.lineId, disputed: true, disputeId: id, reason });
+});
+
+// ─── POST /invoice-lines/:lineId/dispute/resolve ─────────────────────────────
+// Hands-off organizations: Lucha's property or operations manager with the home settles its own dispute
+// (with the provider) and records it here with a note, so financialStatus leaves `disputed`. Same record
+// as an admin's Resolve on the job page (lib/orgChargeFlag `resolveLineDispute`); Hasi admins get a notice.
+// No amount, fee, invoice or settlement changes. Other organizations: 422 rule (a Hasi admin resolves).
+
+router.post("/invoice-lines/:lineId/dispute/resolve", async (req, res) => {
+  const orgId = orgOf(req);
+  const b = (req.body ?? {}) as Record<string, any>;
+  const actor = actorOf(b.actor);
+  if (!actor) return bad(res, "actor needs luchaUserId and displayName.");
+  if (!str(b.note, 1000)) return bad(res, "note is required: how the dispute was settled (at most 1000 characters).");
+  const found = await orgInvoiceLine(orgId, String(req.params.lineId));
+  if (!found) return orgApiError(res, 404, "not_found", "No such invoice line.");
+  const { row, home, c } = found;
+  if (!(await checkStaffActor(orgId, actor.luchaUserId, home, { roles: [...MANAGERS] }))) {
+    return orgApiError(res, 403, "forbidden", "Only a property or operations manager with this home can resolve a dispute.");
+  }
+  if (!(await handsOffOn(orgId))) {
+    return orgApiError(res, 422, "rule", "Hasi resolves disputes for this organization; you are told when it is resolved.");
+  }
+  const [open] = await db.select().from(orgInvoiceLineDisputesTable)
+    .where(and(eq(orgInvoiceLineDisputesTable.orgId, orgId), eq(orgInvoiceLineDisputesTable.lineId, row.lineId), isNull(orgInvoiceLineDisputesTable.resolvedAt))).limit(1);
+  if (!open) return orgApiError(res, 409, "conflict", "This line has no open dispute.");
+  const note = masked(b.note.trim())!;
+  const r = await resolveLineDispute(row.assignmentId, open.id, actorTag(actor), note, { actorRole: "org_api", who: `Organization (${actor.displayName})` });
+  if (!r.ok) return orgApiError(res, 409, "conflict", "This dispute is already resolved.");
+  if (c) {
+    await appendCaseEvent(c.id, {
+      type: "invoice_line.dispute_resolved", data: { lineId: row.lineId, invoiceId: row.invoiceId, disputeId: open.id, note, by: actor.displayName },
+      actorKind: "staff", actorId: actor.luchaUserId, uniqueKey: `invoice_line.dispute_resolved:${open.id}`,
+    });
+  }
+  // financialStatus leaves `disputed`: visit.financial_status_changed at once.
+  await syncCaseOf(row.assignmentId);
+  notifyAdmin({
+    eventKey: `org-api:line-dispute-resolved:${row.assignmentId}:${open.id}`,
+    title: "Lucha resolved an invoice-line dispute",
+    body: `Invoice ${row.invoiceNumber ?? ""} · ${row.number}: ${actor.displayName} marked it resolved: ${note}. No amount changed; nothing to do.`,
+    linkPath: `/admin/direct/assignments/${row.assignmentId}`,
+    type: "invoice",
+  }).catch(() => {});
+  res.json({
+    lineId: row.lineId, disputed: false, disputeId: open.id, note, resolvedAt: r.dispute.resolvedAt,
+    ...(c ? { case: await caseView(await fresh(c.id)) } : {}),
+  });
 });
 
 // ─── GET /providers ──────────────────────────────────────────────────────────

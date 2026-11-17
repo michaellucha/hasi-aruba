@@ -84,7 +84,7 @@ export async function orgPriceChanged(assignmentId: string): Promise<void> {
  * provider_marked_complete, a price given, not already confirmed).
  */
 export async function recordOrgPriceConfirmation(
-  a: Pick<typeof directAssignmentsTable.$inferSelect, "id" | "assignmentNumber" | "completionSubmittedAt">,
+  a: Pick<typeof directAssignmentsTable.$inferSelect, "id" | "assignmentNumber" | "completionSubmittedAt"> & { clientOrgId?: string | null },
   amounts: { labour: number; materials: number; total: number },
   actor: string,
   actorRole: string,
@@ -93,12 +93,20 @@ export async function recordOrgPriceConfirmation(
     id: generateId(), assignmentId: a.id, actor, actorRole, action: orgPriceConfirmedAction(amounts.total),
     description: `Organization confirmed the price: AWG ${amounts.total.toFixed(2)} (labour ${amounts.labour.toFixed(2)}, materials ${amounts.materials.toFixed(2)})`,
   });
+  // Hands-off organizations (lib/orgHandsOffApproval): Hasi approves by itself once the property manager
+  // has confirmed the work too, so the bell is a notice only, and the approval is tried now.
+  const { handsOffOn } = await import("./orgHandsOff");
+  const auto = await handsOffOn(a.clientOrgId);
   notifyAdmin({
     eventKey: `direct:${a.id}:org-price-confirmed:${a.completionSubmittedAt?.getTime() ?? 0}:${amounts.total.toFixed(2)}`,
     title: "Price confirmed by the organization",
-    body: `${a.assignmentNumber}: AWG ${amounts.total.toFixed(2)} confirmed. Ready for your review.`,
+    body: `${a.assignmentNumber}: AWG ${amounts.total.toFixed(2)} confirmed. ${auto ? "Hasi approves it by itself once the property manager confirms the work is fixed (hands-off); nothing to do." : "Ready for your review."}`,
     linkPath: `/admin/direct/assignments/${a.id}`,
   }).catch(() => {});
+  if (auto) {
+    const { approveAndSync } = await import("./orgHandsOffApproval");
+    await approveAndSync(a.id);
+  }
 }
 
 /** What the organization pays for this job, as the invoice will show it. */
