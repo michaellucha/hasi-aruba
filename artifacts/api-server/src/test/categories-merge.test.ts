@@ -261,8 +261,8 @@ describe("Service categories: nine public, seven Hasi Direct", () => {
     expect(described.sort()).toEqual(PUBLIC_CATEGORIES.map((c) => c.id).sort());
     expect(Object.keys(CATEGORY_HINTS).sort()).toEqual(PUBLIC_CATEGORIES.map((c) => c.id).sort());
     // Michael's wording for Cleaning.
-    expect(SITE_LIB).toContain("en: 'Home and deep cleaning: sofas, mattresses, carpets, upholstery'");
-    expect(SITE_LIB).toContain("es: 'Limpieza de casa y limpieza profunda: sofás, colchones, alfombras, tapicería'");
+    expect(SITE_LIB).toContain("en: 'Home cleaning and deep cleaning of sofas, mattresses, carpets and upholstery'");
+    expect(SITE_LIB).toContain("es: 'Limpieza de casa y limpieza profunda de sofás, colchones, alfombras y tapicería'");
     for (const target of Object.values(PUBLIC_CATEGORY_MERGES)) expect(PUBLIC_CATEGORIES.some((c) => c.id === target)).toBe(true);
   });
 });

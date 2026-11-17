@@ -667,7 +667,7 @@ export const TITLES_ES: Record<string, string> = {
  */
 export const CATEGORY_LIST_NAMES: Record<string, { en: string; es: string; pap?: string }> = {
   // The nine active categories (17 Nov 2026, lib/serviceCategories.ts).
-  "cat-000": { en: "Handyman & maintenance", es: "Mantenimiento general" },
+  "cat-000": { en: "Handyman & maintenance", es: "Arreglos y mantenimiento" },
   "cat-001": { en: "Plumbing", es: "Plomería" },
   "cat-002": { en: "Electrical", es: "Electricidad" },
   "cat-003": { en: "Air conditioning", es: "Aire acondicionado" },

@@ -8,7 +8,7 @@
 export const CATEGORY_DESCRIPTIONS: Record<string, { en: string; es: string }> = {
   'cat-000': {
     en: 'Repairs, painting, tiling, carpentry, masonry, moving, TV mounting and odd jobs',
-    es: 'Reparaciones, pintura, azulejos, carpintería, albañilería, mudanzas, montaje de TV y trabajos varios',
+    es: 'Reparaciones, pintura, azulejos, carpintería, albañilería, mudanzas, instalación de TV y trabajos varios',
   },
   'cat-001': {
     en: 'Leaks, drains, toilets, water heaters and pipes',
@@ -31,16 +31,16 @@ export const CATEGORY_DESCRIPTIONS: Record<string, { en: string; es: string }> =
     es: 'Mantenimiento de piscinas, paisajismo y jardinería',
   },
   'cat-010': {
-    en: 'Home and deep cleaning: sofas, mattresses, carpets, upholstery',
-    es: 'Limpieza de casa y limpieza profunda: sofás, colchones, alfombras, tapicería',
+    en: 'Home cleaning and deep cleaning of sofas, mattresses, carpets and upholstery',
+    es: 'Limpieza de casa y limpieza profunda de sofás, colchones, alfombras y tapicería',
   },
   'cat-016': {
-    en: 'Insects, termites, rodents and prevention',
-    es: 'Insectos, termitas, roedores y prevención',
+    en: 'Cockroaches, ants, termites, rodents and prevention',
+    es: 'Cucarachas, hormigas, termitas, roedores y prevención',
   },
   'cat-015': {
     en: 'Roof repairs, leaks and waterproofing',
-    es: 'Reparación de techos, filtraciones e impermeabilización',
+    es: 'Reparación de techos, goteras e impermeabilización',
   },
 };
 

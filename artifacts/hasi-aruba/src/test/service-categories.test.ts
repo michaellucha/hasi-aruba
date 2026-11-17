@@ -21,8 +21,8 @@ describe('service categories (nine since 17 Nov 2026)', () => {
   });
 
   it('describes Cleaning in Michael\'s words, in English and Spanish', () => {
-    expect(categoryDescription('cat-010', 'en')).toBe('Home and deep cleaning: sofas, mattresses, carpets, upholstery');
-    expect(categoryDescription('cat-010', 'es')).toBe('Limpieza de casa y limpieza profunda: sofás, colchones, alfombras, tapicería');
+    expect(categoryDescription('cat-010', 'en')).toBe('Home cleaning and deep cleaning of sofas, mattresses, carpets and upholstery');
+    expect(categoryDescription('cat-010', 'es')).toBe('Limpieza de casa y limpieza profunda de sofás, colchones, alfombras y tapicería');
     expect(categoryDescription('cat-000', 'en')).toMatch(/painting/);
     expect(categoryDescription('cat-004', 'en')).toBeUndefined();
     expect(categoryDescription(undefined, 'en')).toBeUndefined();
