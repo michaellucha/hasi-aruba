@@ -165,6 +165,57 @@ export const directEntryApprovalsTable = pgTable("direct_entry_approvals", {
   index("direct_entry_approvals_grant_idx").on(t.grantId),
 ]);
 
+/**
+ * Staff actions (plan §8.2 and §14 "direct_case_staff_actions"): a decision a named Lucha person must
+ * take (entry, verification, price, scope, handover, code change), with an owner (the home's property
+ * manager), backups (operations managers, D5b), a deadline per urgency (D1), reminder and escalation
+ * steps and the outcome. Silence never decides anything: an open action only reminds and escalates.
+ * One open action per subject (partial unique index); `generation` grows when the clock restarts
+ * (reassign, new evidence), so reminder and escalation events stay run-once per step.
+ */
+export const directCaseStaffActionsTable = pgTable("direct_case_staff_actions", {
+  id: text("id").primaryKey(),
+  orgId: text("org_id").notNull().references(() => directClientOrganizationsTable.id),
+  caseId: text("case_id").notNull().references(() => directCasesTable.id, { onDelete: "cascade" }),
+  /** The visit (direct_assignments.id) the decision is about, if any. */
+  assignmentId: text("assignment_id"),
+  /** 'entry_approval' | 'verification' | 'price_confirmation' | 'scope_change' | 'handover' | 'code_change' */
+  kind: text("kind").notNull(),
+  /** What the action is about, e.g. "verification:<visitId>"; at most one open action per subject. */
+  subjectKey: text("subject_key").notNull(),
+  /** The thing decided, e.g. the labour price change request (scope) or entry approval (code change). */
+  refId: text("ref_id"),
+  /** Details shown to Lucha (window, total, text); never a code, a phone number or Hasi's fee. */
+  data: jsonb("data").notNull().default({}),
+  ownerLuchaUserId: text("owner_lucha_user_id"),
+  backupLuchaUserIds: jsonb("backup_lucha_user_ids").notNull().default([]),
+  /** Who it is with now (owner, a backup after escalation, or whoever it was reassigned to). */
+  assignedLuchaUserId: text("assigned_lucha_user_id"),
+  /** 'open' | 'resolved' */
+  status: text("status").notNull().default("open"),
+  generation: integer("generation").notNull().default(1),
+  remindAt: timestamp("remind_at", { withTimezone: true }),
+  dueAt: timestamp("due_at", { withTimezone: true }).notNull(),
+  reminderCount: integer("reminder_count").notNull().default(0),
+  remindedAt: timestamp("reminded_at", { withTimezone: true }),
+  escalationCount: integer("escalation_count").notNull().default(0),
+  escalatedAt: timestamp("escalated_at", { withTimezone: true }),
+  resolvedAt: timestamp("resolved_at", { withTimezone: true }),
+  /** Display name of who resolved it ("Hasi" when Hasi saw it was no longer needed). */
+  resolvedBy: text("resolved_by"),
+  resolvedByLuchaUserId: text("resolved_by_lucha_user_id"),
+  /** e.g. 'completed', 'confirmed', 'approved', 'declined', 'released', 'keep_provider', 'not_needed', 'superseded' */
+  outcome: text("outcome"),
+  note: text("note"),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow().$onUpdate(() => new Date()),
+}, (t) => [
+  uniqueIndex("direct_case_staff_actions_open_subject_idx").on(t.subjectKey).where(sql`status = 'open'`),
+  index("direct_case_staff_actions_case_idx").on(t.caseId),
+  index("direct_case_staff_actions_open_idx").on(t.status, t.dueAt),
+]);
+
 export type DirectCase = typeof directCasesTable.$inferSelect;
+export type DirectCaseStaffAction = typeof directCaseStaffActionsTable.$inferSelect;
 export type DirectEntryApproval = typeof directEntryApprovalsTable.$inferSelect;
 export type OrgStaffMember = typeof orgStaffMembersTable.$inferSelect;

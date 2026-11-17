@@ -161,13 +161,13 @@ export function currentVisit(visits: Assignment[]): Assignment | undefined {
   return sorted.find((v) => v.status !== "cancelled") ?? sorted[0];
 }
 
-function parseMedia(json: string | null | undefined): { url: string; mediaType?: string }[] {
+export function parseMedia(json: string | null | undefined): { url: string; mediaType?: string }[] {
   try { const v = JSON.parse(json || "[]"); return Array.isArray(v) ? v : []; } catch { return []; }
 }
 
 const storage = () => new ObjectStorageService();
 /** A link valid ≥15 minutes (contract); private objects get a 20-minute signed URL. */
-async function shortLink(url: string): Promise<string | null> {
+export async function shortLink(url: string): Promise<string | null> {
   if (!url.startsWith("/objects/")) return url.startsWith("https://") ? url : null;
   try { return await storage().getSignedDownloadURL(url, 1200); } catch { return null; }
 }

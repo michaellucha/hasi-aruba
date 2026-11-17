@@ -91,7 +91,10 @@ describe("case events: from visit changes to Lucha", () => {
     expect(ev.map((e) => e[1])).toEqual([
       "case.created", "case.stage_changed", "provider.confirmed", "visit.scheduled", "case.stage_changed", "visit.started", "case.stage_changed",
       "visit.report_submitted", "evidence.added", "case.stage_changed", "price.confirmation_needed", "visit.financial_status_changed",
+      // A Lucha manager must confirm the price: a staff action, after the state events (slice C2).
+      "staff_action.required",
     ]);
+    expect(ev[12][3]).toMatchObject({ kind: "price_confirmation", visitId: a.id, channel: "portal" });
     expect(ev.map((e) => e[0])).toEqual(ev.map((_, i) => i + 1));
     expect(ev[1][3]).toEqual({ from: "received", to: "offered" });
     expect(ev[2][3]).toEqual({ providerId: PROV, providerDisplayName: "Ruiz Plumbing" });
@@ -99,23 +102,27 @@ describe("case events: from visit changes to Lucha", () => {
     expect(ev[10]).toEqual([11, "price.confirmation_needed", "financial", { visitId: a.id, total: 90, reason: "new" }]);
     expect(ev[11][3]).toEqual({ visitId: a.id, from: "none", to: "price_to_confirm" });
 
-    // A receipt changes the total: confirmation needed again with reason "changed".
+    // A receipt changes the total: confirmation needed again with reason "changed" (the open staff action is replaced).
     await db.insert(directJobReceiptsTable).values({ id: `oae-rc-${tag}`, assignmentId: a.id, amountLocal: 25, storageKey: `/objects/oae-${tag}`, mimeType: "image/jpeg" });
     await syncCase(await fresh(c.id));
-    expect((await types(c.id)).slice(-1)[0]).toEqual([13, "price.confirmation_needed", "financial", { visitId: a.id, total: 115, reason: "changed" }]);
+    const changed = (await types(c.id)).slice(-3);
+    expect(changed[0]).toEqual([14, "price.confirmation_needed", "financial", { visitId: a.id, total: 115, reason: "changed" }]);
+    expect(changed.slice(1).map((e) => [e[1], (e[3] as any).outcome ?? null])).toEqual([["staff_action.resolved", "superseded"], ["staff_action.required", null]]);
 
     // A manager confirms (as the portal does): price.confirmed and financial status back to none.
     await db.insert(directAssignmentAuditTable).values({ id: `oae-au-${tag}`, assignmentId: a.id, actor: "lucha:u-colin Colin", actorRole: "org_api", action: orgPriceConfirmedAction(115), description: "confirmed" });
     await syncCase(await fresh(c.id));
     const last = (await types(c.id)).slice(-2);
-    expect(last[0]).toEqual([14, "price.confirmed", "financial", { visitId: a.id, total: 115, by: "Colin" }]);
+    expect(last[0]).toEqual([17, "price.confirmed", "financial", { visitId: a.id, total: 115, by: "Colin" }]);
     expect(last[1][1]).toBe("visit.financial_status_changed");
 
     await setVisit(a.id, { status: "admin_approved" });
     await syncCase(await fresh(c.id));
     await setVisit(a.id, { status: "invoiced" });
     await syncCase(await fresh(c.id));
-    const tail = (await types(c.id)).slice(-5).map((e) => [e[1], e[3]]);
+    // Verification after Hasi's approval is asked once (slice C2 staff events are left out of this list).
+    expect((await types(c.id)).filter((e) => e[1] === "verification.requested").map((e) => (e[3] as any).visitId)).toEqual([a.id]);
+    const tail = (await types(c.id)).filter((e) => !/^(staff_action\.|verification\.requested)/.test(e[1] as string)).slice(-5).map((e) => [e[1], e[3]]);
     expect(tail).toEqual([
       ["visit.completed", { visitId: a.id }],
       ["case.stage_changed", { from: "work_reported", to: "verifying" }],

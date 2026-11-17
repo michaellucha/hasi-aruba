@@ -5,6 +5,7 @@
 import { Router } from "express";
 import { db, directClientOrganizationsTable, directClientOrgProvidersTable, directClientOrgPropertiesTable, directAssignmentsTable, directAssignmentInvitesTable, directAssignmentAuditTable, directAssignmentSequenceTable, directAssignmentMediaTable, providerProfilesTable, providerAccountsTable, providerFeeEntriesTable, providerFeeRulesTable, pricingTiersTable, platformSettingsTable, directEligibleJobsTable, directInvoicesTable, directInvoiceJobsTable, providerInvoiceTemplatesTable, reviewsTable, directLabourPriceRequestsTable, directJobReceiptsTable, mediaUploadTokensTable, serviceCategoriesTable, directCategoriesTable, luchaPropertiesTable, jobPropertyAccessGrantsTable, directProofTokensTable, directInvoiceProofTokensTable , hostfullyPropertyLinksTable, orgApiKeysTable } from "@workspace/db";
 import { eq, desc, and, or, inArray, not, sql, isNull, count, avg, sum, ne, gte, lt, lte, notInArray } from "drizzle-orm";
+import { PcrConflictError, PcrNotFoundError, PcrTerminalStateError, VALID_PCR_LIFECYCLE_STATES, approveLabourPriceRequest, rejectLabourPriceRequest } from "../lib/directLabourPriceRequests";
 import { ObjectStorageService, ObjectNotFoundError } from "../lib/objectStorage";
 import { generateProofOfWorkPdf, generateInvoicePdf, generateWorkReportPdf } from "../lib/directInvoicePdf";
 import {
@@ -1616,189 +1617,37 @@ router.get("/pending-completions", async (_req, res) => {
 // The DB-level partial unique index (dlpr_one_pending_per_assignment_idx) prevents
 // two concurrent PCR inserts from both succeeding.
 
-const VALID_PCR_LIFECYCLE_STATES = ["in_progress", "changes_requested", "provider_marked_complete"];
+// Approve and reject live in lib/directLabourPriceRequests (moved unchanged) so the Lucha API's scope
+// decision uses the same path.
 
 // POST /api/admin/direct/assignments/:id/price-change-request/:requestId/approve
 router.post("/assignments/:id/price-change-request/:requestId/approve", async (req, res) => {
-  // Pre-tx fast 404 check — only for a quick response before entering the tx.
-  // Lifecycle check moves inside the tx so it is evaluated on the locked row.
-  const [preCheck] = await db
-    .select({ id: directAssignmentsTable.id, assignedProviderId: directAssignmentsTable.assignedProviderId, assignmentNumber: directAssignmentsTable.assignmentNumber })
-    .from(directAssignmentsTable)
-    .where(eq(directAssignmentsTable.id, req.params.id))
-    .limit(1);
-  if (!preCheck) { res.status(404).json({ error: "Assignment not found" }); return; }
-
-  const actor = actorEmail(req);
-  const now = new Date();
-
-  class PcrConflictError extends Error {}
-  class PcrNotFoundError extends Error {}
-  class TerminalStateError extends Error {}
-
-  let approvedTotal!: number;
+  let done: { approvedTotal: number } | null;
   try {
-    await db.transaction(async (tx) => {
-      // 1. Lock assignment row — serializes with concurrent completion approval.
-      const [current] = await tx
-        .select()
-        .from(directAssignmentsTable)
-        .where(eq(directAssignmentsTable.id, req.params.id))
-        .for("update")
-        .limit(1);
-
-      // 2. Lifecycle check on the locked row (not the pre-tx snapshot).
-      if (!current || !VALID_PCR_LIFECYCLE_STATES.includes(current.status)) {
-        throw new TerminalStateError();
-      }
-
-      // 3. Conditionally mark PCR pending → approved; get full row back atomically.
-      const [updated] = await tx
-        .update(directLabourPriceRequestsTable)
-        .set({ status: "approved", resolvedByAdminEmail: actor, resolvedAt: now, updatedAt: now })
-        .where(and(
-          eq(directLabourPriceRequestsTable.id, req.params.requestId),
-          eq(directLabourPriceRequestsTable.assignmentId, req.params.id),
-          eq(directLabourPriceRequestsTable.status, "pending"),
-        ))
-        .returning();
-
-      if (!updated) {
-        const [exists] = await tx
-          .select({ id: directLabourPriceRequestsTable.id })
-          .from(directLabourPriceRequestsTable)
-          .where(and(
-            eq(directLabourPriceRequestsTable.id, req.params.requestId),
-            eq(directLabourPriceRequestsTable.assignmentId, req.params.id),
-          ))
-          .limit(1);
-        throw exists ? new PcrConflictError() : new PcrNotFoundError();
-      }
-
-      approvedTotal = updated.proposedTotal;
-
-      // 4. Update assignment — originalLabourPrice frozen on first approval only.
-      //    Uses current.originalLabourPrice from the locked row (not the pre-tx snapshot).
-      const originalLabourPrice =
-        current.originalLabourPrice ?? current.labourPrice ?? updated.currentLabourPrice;
-      await tx
-        .update(directAssignmentsTable)
-        .set({ approvedLabourPrice: updated.proposedTotal, originalLabourPrice })
-        .where(eq(directAssignmentsTable.id, req.params.id));
-
-      // 5. Audit.
-      await tx.insert(directAssignmentAuditTable).values({
-        id: generateId(), assignmentId: req.params.id, actor, actorRole: "admin",
-        action: "price_change_approved",
-        description: `Labour price change approved. Original: ${originalLabourPrice}, Additional: ${updated.additionalAmount}, Approved total: ${updated.proposedTotal}`,
-      });
-    });
+    done = await approveLabourPriceRequest({ assignmentId: req.params.id, requestId: req.params.requestId, actor: actorEmail(req), actorRole: "admin" });
   } catch (e) {
     if (e instanceof PcrNotFoundError) { res.status(404).json({ error: "Price change request not found" }); return; }
     if (e instanceof PcrConflictError) { res.status(409).json({ error: "Price change request is no longer pending" }); return; }
-    if (e instanceof TerminalStateError) { res.status(409).json({ error: "Labour price change requests cannot be modified after the assignment has been completed or cancelled" }); return; }
+    if (e instanceof PcrTerminalStateError) { res.status(409).json({ error: "Labour price change requests cannot be modified after the assignment has been completed or cancelled" }); return; }
     throw e;
   }
-
-  // Notify — best-effort, outside tx.
-  if (preCheck.assignedProviderId) {
-    notify({
-      recipientType: "provider",
-      recipientId: preCheck.assignedProviderId,
-      eventKey: `direct:${req.params.id}:price-change-approved:${now.getTime()}`,
-      title: "Labour Price Increase Approved",
-      body: `${preCheck.assignmentNumber} — your labour price change request has been approved`,
-      linkPath: `/provider/direct/${req.params.id}`,
-    }).catch(() => {});
-  }
-
-  res.json({ ok: true, approvedTotal });
+  if (!done) { res.status(404).json({ error: "Assignment not found" }); return; }
+  res.json({ ok: true, approvedTotal: done.approvedTotal });
 });
 
 // POST /api/admin/direct/assignments/:id/price-change-request/:requestId/reject
 router.post("/assignments/:id/price-change-request/:requestId/reject", async (req, res) => {
-  const [preCheck] = await db
-    .select({ id: directAssignmentsTable.id, assignedProviderId: directAssignmentsTable.assignedProviderId, assignmentNumber: directAssignmentsTable.assignmentNumber })
-    .from(directAssignmentsTable)
-    .where(eq(directAssignmentsTable.id, req.params.id))
-    .limit(1);
-  if (!preCheck) { res.status(404).json({ error: "Assignment not found" }); return; }
-
   const { adminNotes } = req.body as { adminNotes?: string };
-  const actor = actorEmail(req);
-  const now = new Date();
-
-  class PcrConflictError extends Error {}
-  class PcrNotFoundError extends Error {}
-  class TerminalStateError extends Error {}
-
-  let resolvedProposedTotal!: number;
+  let done: { proposedTotal: number } | null;
   try {
-    await db.transaction(async (tx) => {
-      // 1. Lock assignment row.
-      const [current] = await tx
-        .select({ status: directAssignmentsTable.status })
-        .from(directAssignmentsTable)
-        .where(eq(directAssignmentsTable.id, req.params.id))
-        .for("update")
-        .limit(1);
-
-      // 2. Lifecycle check on the locked row.
-      if (!current || !VALID_PCR_LIFECYCLE_STATES.includes(current.status)) {
-        throw new TerminalStateError();
-      }
-
-      // 3. Conditionally update PCR.
-      const [updated] = await tx
-        .update(directLabourPriceRequestsTable)
-        .set({ status: "rejected", adminNotes: adminNotes?.trim() ?? null, resolvedByAdminEmail: actor, resolvedAt: now, updatedAt: now })
-        .where(and(
-          eq(directLabourPriceRequestsTable.id, req.params.requestId),
-          eq(directLabourPriceRequestsTable.assignmentId, req.params.id),
-          eq(directLabourPriceRequestsTable.status, "pending"),
-        ))
-        .returning();
-
-      if (!updated) {
-        const [exists] = await tx
-          .select({ id: directLabourPriceRequestsTable.id })
-          .from(directLabourPriceRequestsTable)
-          .where(and(
-            eq(directLabourPriceRequestsTable.id, req.params.requestId),
-            eq(directLabourPriceRequestsTable.assignmentId, req.params.id),
-          ))
-          .limit(1);
-        throw exists ? new PcrConflictError() : new PcrNotFoundError();
-      }
-
-      resolvedProposedTotal = updated.proposedTotal;
-
-      // 4. Audit.
-      await tx.insert(directAssignmentAuditTable).values({
-        id: generateId(), assignmentId: req.params.id, actor, actorRole: "admin",
-        action: "price_change_rejected",
-        description: `Labour price change rejected. Proposed total was: ${updated.proposedTotal}${adminNotes?.trim() ? `. Notes: ${adminNotes.trim().slice(0, 200)}` : ""}`,
-      });
-    });
+    done = await rejectLabourPriceRequest({ assignmentId: req.params.id, requestId: req.params.requestId, actor: actorEmail(req), actorRole: "admin", adminNotes });
   } catch (e) {
     if (e instanceof PcrNotFoundError) { res.status(404).json({ error: "Price change request not found" }); return; }
     if (e instanceof PcrConflictError) { res.status(409).json({ error: "Price change request is no longer pending" }); return; }
-    if (e instanceof TerminalStateError) { res.status(409).json({ error: "Labour price change requests cannot be modified after the assignment has been completed or cancelled" }); return; }
+    if (e instanceof PcrTerminalStateError) { res.status(409).json({ error: "Labour price change requests cannot be modified after the assignment has been completed or cancelled" }); return; }
     throw e;
   }
-
-  // Notify — best-effort, outside tx.
-  if (preCheck.assignedProviderId) {
-    notify({
-      recipientType: "provider",
-      recipientId: preCheck.assignedProviderId,
-      eventKey: `direct:${req.params.id}:price-change-rejected:${now.getTime()}`,
-      title: "Labour Price Request Declined",
-      body: `${preCheck.assignmentNumber} — your labour price change request was not approved`,
-      linkPath: `/provider/direct/${req.params.id}`,
-    }).catch(() => {});
-  }
-
+  if (!done) { res.status(404).json({ error: "Assignment not found" }); return; }
   res.json({ ok: true });
 });
 

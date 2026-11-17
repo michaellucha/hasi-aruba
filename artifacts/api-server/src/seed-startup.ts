@@ -1356,6 +1356,43 @@ async function runSchemaMigrations(): Promise<void> {
   await db.execute(sql`CREATE INDEX IF NOT EXISTS direct_entry_approvals_assignment_idx ON direct_entry_approvals(assignment_id)`);
   await db.execute(sql`CREATE INDEX IF NOT EXISTS direct_entry_approvals_active_idx ON direct_entry_approvals(ended_at)`);
   await db.execute(sql`CREATE INDEX IF NOT EXISTS direct_entry_approvals_grant_idx ON direct_entry_approvals(grant_id)`);
+
+  // Lucha API staff actions (slice C2, plan §8.2 and §14): one small table for the decisions a named
+  // Lucha person must take, with owner, backups, deadline, reminder/escalation steps and outcome. No
+  // existing table holds a per-person deadline with reminders and escalations.
+  await db.execute(sql`
+    CREATE TABLE IF NOT EXISTS direct_case_staff_actions (
+      id text PRIMARY KEY,
+      org_id text NOT NULL REFERENCES direct_client_organizations(id),
+      case_id text NOT NULL REFERENCES direct_cases(id) ON DELETE CASCADE,
+      assignment_id text,
+      kind text NOT NULL,
+      subject_key text NOT NULL,
+      ref_id text,
+      data jsonb NOT NULL DEFAULT '{}'::jsonb,
+      owner_lucha_user_id text,
+      backup_lucha_user_ids jsonb NOT NULL DEFAULT '[]'::jsonb,
+      assigned_lucha_user_id text,
+      status text NOT NULL DEFAULT 'open',
+      generation integer NOT NULL DEFAULT 1,
+      remind_at timestamptz,
+      due_at timestamptz NOT NULL,
+      reminder_count integer NOT NULL DEFAULT 0,
+      reminded_at timestamptz,
+      escalation_count integer NOT NULL DEFAULT 0,
+      escalated_at timestamptz,
+      resolved_at timestamptz,
+      resolved_by text,
+      resolved_by_lucha_user_id text,
+      outcome text,
+      note text,
+      created_at timestamptz NOT NULL DEFAULT now(),
+      updated_at timestamptz NOT NULL DEFAULT now()
+    )
+  `);
+  await db.execute(sql`CREATE UNIQUE INDEX IF NOT EXISTS direct_case_staff_actions_open_subject_idx ON direct_case_staff_actions(subject_key) WHERE status = 'open'`);
+  await db.execute(sql`CREATE INDEX IF NOT EXISTS direct_case_staff_actions_case_idx ON direct_case_staff_actions(case_id)`);
+  await db.execute(sql`CREATE INDEX IF NOT EXISTS direct_case_staff_actions_open_idx ON direct_case_staff_actions(status, due_at)`);
 }
 
 const SALT = process.env.PASSWORD_SALT ?? "hasi-aruba-salt";

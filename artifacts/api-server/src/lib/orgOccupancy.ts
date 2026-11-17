@@ -8,6 +8,7 @@
 import { and, eq, inArray, isNull } from "drizzle-orm";
 import { db, directAssignmentsTable, directEntryApprovalsTable, type DirectCase } from "@workspace/db";
 import { appendCaseEvent } from "./orgCases";
+import { requireStaffAction } from "./orgStaffActions";
 import { publishJobEvent } from "./chatService";
 import { notifyAdmin } from "./notify";
 
@@ -161,9 +162,15 @@ export async function recheckOccupancy(c: DirectCase, occ: OccupancySnapshot, no
       });
       if (!added) continue;
       count++;
-      // Staff decision needed: entry for that visit and window, with guests staying.
+      // Staff decision needed: entry for that visit and window, with guests staying (a staff action
+      // for the property manager; resolved when an entry approval covers the window).
+      const { action } = await requireStaffAction(c, {
+        kind: "entry_approval", subjectKey: `entry:${key}`, visitId: v.id, now,
+        data: { text: `${k.detail} Approve entry for this time (guests staying) or arrange another time.`, window: k.window, guestsStaying: true },
+      });
       await appendCaseEvent(c.id, {
-        type: "entry_approval.needed", data: { visitId: v.id, window: k.window, guestsStaying: true }, uniqueKey: `entry_approval.needed:${key}`,
+        type: "entry_approval.needed", data: { visitId: v.id, window: k.window, guestsStaying: true, staffActionId: action.id, dueAt: action.dueAt.toISOString() },
+        uniqueKey: `entry_approval.needed:${key}`,
       });
       notifyAdmin({
         eventKey: `org-api:occupancy-conflict:${key}`,

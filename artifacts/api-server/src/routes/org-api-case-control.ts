@@ -27,6 +27,7 @@ import { masked } from "../lib/customerPrivacy";
 import { publishJobEvent } from "../lib/chatService";
 import { notifyAdmin } from "../lib/notify";
 import { generateId } from "../lib/tokens";
+import { resolveOpenStaffActions } from "../lib/orgStaffActions";
 
 const router = Router();
 
@@ -275,6 +276,15 @@ router.post("/visits/:visitId/entry-approvals", async (req, res) => {
   }).catch(() => {});
   // A window that is already open shows the access card now; later ones open with the 15 s job.
   await openEntryAccess(row);
+  // Entry asked for this visit (staff actions) whose window this approval overlaps is settled.
+  await resolveOpenStaffActions(c.id, {
+    kind: "entry_approval", visitId: a.id,
+    match: (sa) => {
+      const d = (sa.data ?? {}) as { window?: { from?: string; to?: string }; guestsStaying?: boolean };
+      if (d.guestsStaying && !staying) return false;
+      return !d.window?.from || !d.window?.to || (Date.parse(d.window.from) < to.getTime() && from.getTime() < Date.parse(d.window.to));
+    },
+  }, { outcome: "approved", by: actor.displayName, luchaUserId: actor.luchaUserId });
   res.status(201).json({ approvalId: id });
 });
 

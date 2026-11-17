@@ -6,7 +6,8 @@
  */
 import { eq, isNull, or, sql, gt } from "drizzle-orm";
 import { db, directCasesTable, type DirectCase } from "@workspace/db";
-import { appendCaseEvent, caseView, caseVisits } from "./orgCases";
+import { appendCaseEvent, caseView, caseVisits, currentVisit } from "./orgCases";
+import { raiseScopeChanges, requestVerification, requireStaffAction } from "./orgStaffActions";
 import { masked } from "./customerPrivacy";
 import { logger } from "./logger";
 
@@ -41,8 +42,9 @@ export async function syncCase(c: DirectCase): Promise<number> {
   const now = stateOf(view);
   const prev = (c.syncState as SyncState | null) ?? { stage: "received", financialStatus: "none", providerId: null, visits: {}, priceTotal: null, priceConfirmedTotal: null };
   let count = 0;
-  const add = async (e: Parameters<typeof appendCaseEvent>[1]) => { if (await appendCaseEvent(c.id, e)) count++; };
+  const add = async (e: Parameters<typeof appendCaseEvent>[1]) => { if (await appendCaseEvent(c.id, e)) { count++; return true; } return false; };
   const cur = view.visits[view.visits.length - 1];
+  const staffSteps: (() => Promise<void>)[] = [];
 
   if (now.providerId && now.providerId !== prev.providerId) {
     await add({ type: "provider.confirmed", data: { providerId: now.providerId, providerDisplayName: view.provider?.displayName ?? null }, actorKind: "provider", actorId: now.providerId });
@@ -64,10 +66,15 @@ export async function syncCase(c: DirectCase): Promise<number> {
   }
   if (cur && now.priceTotal !== null && now.priceConfirmedTotal === null
       && (prev.priceTotal === null || money(prev.priceTotal) !== money(now.priceTotal) || prev.priceConfirmedTotal !== null)) {
-    await add({
-      type: "price.confirmation_needed", stateKind: "financial",
-      data: { visitId: cur.visitId, total: now.priceTotal, reason: prev.priceTotal === null ? "new" : "changed" },
-    });
+    const reason = prev.priceTotal === null ? "new" : "changed";
+    if (await add({ type: "price.confirmation_needed", stateKind: "financial", data: { visitId: cur.visitId, total: now.priceTotal, reason } })) {
+      // A Lucha manager must confirm it: a staff action (a changed total replaces the open one), after the state events.
+      const visitId = cur.visitId, total = money(now.priceTotal);
+      staffSteps.push(() => requireStaffAction(c, {
+        kind: "price_confirmation", subjectKey: `price:${visitId}`, visitId, replaceOpen: true,
+        data: { text: `The provider's price is AWG ${total.toFixed(2)} (work and materials)${reason === "changed" ? "; it changed since it was last shown" : ""}. Confirm it.`, total, currency: "AWG" },
+      }).then(() => undefined));
+    }
   }
   if (cur && now.priceConfirmedTotal !== null && now.priceConfirmedTotal !== prev.priceConfirmedTotal) {
     await add({ type: "price.confirmed", stateKind: "financial", data: { visitId: cur.visitId, total: now.priceConfirmedTotal, by: view.priceToConfirm?.confirmedBy ?? null } });
@@ -75,6 +82,12 @@ export async function syncCase(c: DirectCase): Promise<number> {
   if (cur && now.financialStatus !== prev.financialStatus) {
     await add({ type: "visit.financial_status_changed", stateKind: "financial", data: { visitId: cur.visitId, from: prev.financialStatus, to: now.financialStatus } });
   }
+  // Decisions Lucha must take that Hasi only sees here: verification after Hasi's approval, and extra
+  // work a provider asked for (a labour price change request). Each is a staff action, once.
+  for (const step of staffSteps) await step();
+  const raw = currentVisit(visits);
+  if (raw && now.stage === "verifying" && (await requestVerification(c, raw))) count++;
+  count += await raiseScopeChanges(c, visits);
   await db.update(directCasesTable).set({ syncState: now, syncedAt: new Date() }).where(eq(directCasesTable.id, c.id));
   return count;
 }

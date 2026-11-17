@@ -32,6 +32,7 @@ import { ObjectStorageService } from "../lib/objectStorage";
 import { notifyAdmin } from "../lib/notify";
 import { generateId } from "../lib/tokens";
 import { logger } from "../lib/logger";
+import { resolveOpenStaffActions, restartStaffActionClock } from "../lib/orgStaffActions";
 
 const router = Router();
 
@@ -82,6 +83,7 @@ router.post("/visits/:visitId/price-confirmation", async (req, res) => {
     return orgApiError(res, 409, "stale_state", "The price changed since the manager saw it. Show the new total and confirm again.", { total: money(amounts.total) });
   }
   if (!(await orgPriceConfirmation(a))) await recordOrgPriceConfirmation(a, amounts, actorTag(actor), "org_api");
+  await resolveOpenStaffActions(v.c.id, { kind: "price_confirmation", visitId: a.id }, { outcome: "confirmed", by: actor.displayName, luchaUserId: actor.luchaUserId });
   res.json(await priceToConfirmView(a));
 });
 
@@ -134,6 +136,7 @@ router.post("/visits/:visitId/verification", async (req, res) => {
     await appendCaseEvent(c.id, {
       type: "verification.confirmed", data: { visitId: a.id, by: actor.displayName }, actorKind: "staff", actorId: actor.luchaUserId,
     });
+    await resolveOpenStaffActions(c.id, { kind: "verification", visitId: a.id }, { outcome: "confirmed", by: actor.displayName, luchaUserId: actor.luchaUserId });
     return res.json({ visitId: a.id, result: "confirm", case: await caseView(await fresh(c.id)) });
   }
 
@@ -147,6 +150,8 @@ router.post("/visits/:visitId/verification", async (req, res) => {
       type: "verification.evidence_requested", data: { visitId: a.id, items, ...(reason ? { reason } : {}), by: actor.displayName },
       actorKind: "staff", actorId: actor.luchaUserId,
     });
+    // The verification is still to come: its deadline starts again while Hasi collects the evidence.
+    await restartStaffActionClock(c.id, "verification", a.id);
     notifyAdmin({
       eventKey: `org-api:evidence:${a.id}:${Date.now()}`,
       title: "Lucha asks for more evidence",
@@ -181,6 +186,7 @@ router.post("/visits/:visitId/verification", async (req, res) => {
     type: "verification.not_fixed", data: { visitId: a.id, reason, correctiveVisitId: correctiveId, by: actor.displayName },
     actorKind: "staff", actorId: actor.luchaUserId,
   });
+  await resolveOpenStaffActions(c.id, { kind: "verification", visitId: a.id }, { outcome: "not_fixed", by: actor.displayName, luchaUserId: actor.luchaUserId });
   notifyAdmin({
     eventKey: `org-api:not-fixed:${a.id}:${correctiveId}`,
     title: "Lucha: not fixed",

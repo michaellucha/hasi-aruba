@@ -15,6 +15,7 @@ import {
 import { decryptCredential, encryptCredential } from "./credential-crypto";
 import { fanOutSse, openJobConversation, publishJobEvent, serializeMessage } from "./chatService";
 import { appendCaseEvent } from "./orgCases";
+import { requireStaffAction } from "./orgStaffActions";
 import { formatWindow } from "./orgOccupancy";
 import { notify } from "./notify";
 import { providerEnabledForOrg } from "./directAccess";
@@ -112,11 +113,14 @@ export async function endEntryApproval(ap: DirectEntryApproval, reason: string, 
       });
     }
     if (viewed && CODE_CHANGE_REASONS.has(reason)) {
-      await appendCaseEvent(ap.caseId, {
-        type: "access.code_change_needed",
-        data: { visitId: ap.assignmentId, reason: `The provider viewed the access for this visit and the entry approval ended (${reason.replace(/_/g, " ")}). Change the code.` },
+      const text = `The provider viewed the access for this visit and the entry approval ended (${reason.replace(/_/g, " ")}). Change the code.`;
+      const added = await appendCaseEvent(ap.caseId, {
+        type: "access.code_change_needed", data: { visitId: ap.assignmentId, reason: text },
         uniqueKey: `access.code_change_needed:${ap.id}`,
       });
+      // A Lucha person changes the code and marks the staff action done (POST .../staff-actions/{id}).
+      const [c] = added ? await db.select().from(directCasesTable).where(eq(directCasesTable.id, ap.caseId)).limit(1) : [];
+      if (c) await requireStaffAction(c, { kind: "code_change", subjectKey: `code_change:${ap.id}`, visitId: ap.assignmentId, refId: ap.id, data: { text } });
     }
   } catch (err) {
     logger.warn({ err: String(err), approvalId: ap.id }, "entry approval end: case event not recorded");

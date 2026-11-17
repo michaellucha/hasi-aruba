@@ -23,6 +23,7 @@ import { logger } from "../lib/logger";
 import { sanitizeOccupancy, type OccupancySnapshot } from "../lib/orgOccupancy";
 import orgApiMoneyRouter from "./org-api-money";
 import orgApiCaseControlRouter from "./org-api-case-control";
+import orgApiStaffRouter from "./org-api-staff";
 
 const router = Router();
 router.use(requireOrgApi(), orgIdempotency());
@@ -385,6 +386,8 @@ router.put("/staff", async (req, res) => {
 router.use(orgApiMoneyRouter);
 // Case control, occupancy and entry (cancel, reopen, occupancy, entry approvals).
 router.use(orgApiCaseControlRouter);
+// Staff actions, scope and handover decisions, coordinator context (slice C2).
+router.use(orgApiStaffRouter);
 
 router.use((_req, res) => orgApiError(res, 404, "not_found", "No such endpoint."));
 
