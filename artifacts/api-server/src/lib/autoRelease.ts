@@ -267,7 +267,7 @@ export async function checkAndReleaseExpiredRequests(): Promise<void> {
  * safe to call at any point when the customer wants more options.
  * Returns the count of newly invited providers.
  */
-export async function inviteMoreProviders(requestId: string): Promise<number> {
+export async function inviteMoreProviders(requestId: string, opts: { anyArea?: boolean } = {}): Promise<number> {
   const [request] = await db.select()
     .from(customerRequestsTable)
     .where(eq(customerRequestsTable.id, requestId))
@@ -327,7 +327,9 @@ export async function inviteMoreProviders(requestId: string): Promise<number> {
 
     const candidateIds = [...catIds].filter(id => areaIds.has(id) && !alreadyInvitedIds.has(id));
     const catAllAruba = [...catIds].filter(id => allArubaIds.has(id) && !alreadyInvitedIds.has(id));
-    const allCandidates = [...new Set([...candidateIds, ...catAllAruba])];
+    // anyArea (lib/publicRequestFollowUp: nobody in the area answered or matched): the category only,
+    // the area's own providers first.
+    const allCandidates = [...new Set([...candidateIds, ...catAllAruba, ...(opts.anyArea ? [...catIds].filter(id => !alreadyInvitedIds.has(id)) : [])])];
 
     // Re-read pause flag before the loop to catch any inspection acceptance that occurred
     // during the setup queries above (candidate discovery, settings fetch, etc.)
@@ -397,6 +399,11 @@ export async function inviteMoreProviders(requestId: string): Promise<number> {
           sendEmail({ to: acct.email, subject: lang === "es" ? `Nueva oportunidad — ${request.requestNumber}` : `New opportunity — ${request.requestNumber}`, html }).catch(() => {});
         }
       }
+      // The bell and the WhatsApp job card, as for the first release (same event key, so never twice).
+      notify({
+        recipientType: "provider", recipientId: pid, eventKey: `generalrelease:${requestId}:${pid}`,
+        title: "New opportunity", body: `A new ${categoryRow?.name ?? "service"} request is available for you.`, linkPath: `/provider/invites`,
+      }).catch(() => {});
       invited++;
     }
 

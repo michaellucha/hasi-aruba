@@ -1231,3 +1231,51 @@ export function directCompletionRejectedEmail(
     : `Completion rejected — ${assignmentNumber}`;
   return buildEmail(lang, subject, lang === "es" ? es : en);
 }
+
+// ─── Unanswered Public requests (lib/publicRequestFollowUp.ts) ───────────────
+
+/** No provider has answered yet: Hasi invited more providers. */
+export function requestMoreProvidersEmail(lang: "en" | "es", requestNumber: string, statusUrl: string): { subject: string; html: string } {
+  const n = escHtml(requestNumber), url = escHtml(statusUrl);
+  if (lang === "es") {
+    return {
+      subject: `Estamos buscando más proveedores — ${requestNumber}`,
+      html: buildEmail("es", `Solicitud ${n}`, `
+    <h2>Seguimos buscando — ${n}</h2>
+    <p>Ningún proveedor ha respondido todavía a tu solicitud, así que la enviamos a más proveedores.</p>
+    <p>Te avisamos en cuanto llegue una respuesta. Puedes seguir tu solicitud aquí:</p>
+    <p><a href="${url}" class="btn">Ver mi solicitud</a></p>`),
+    };
+  }
+  return {
+    subject: `We're asking more providers — ${requestNumber}`,
+    html: buildEmail("en", `Request ${n}`, `
+    <h2>Still looking — ${n}</h2>
+    <p>No provider has answered your request yet, so we sent it to more providers.</p>
+    <p>We'll let you know as soon as one answers. You can follow your request here:</p>
+    <p><a href="${url}" class="btn">View my request</a></p>`),
+  };
+}
+
+/** Seven days without an answer: the request is closed; the customer can send it again. */
+export function requestExpiredEmail(lang: "en" | "es", requestNumber: string, againUrl: string): { subject: string; html: string } {
+  const n = escHtml(requestNumber), url = escHtml(againUrl);
+  if (lang === "es") {
+    return {
+      subject: `Cerramos tu solicitud ${requestNumber}`,
+      html: buildEmail("es", `Solicitud ${n}`, `
+    <h2>Ningún proveedor respondió — ${n}</h2>
+    <p>Lo sentimos: en 7 días ningún proveedor respondió a tu solicitud, así que la cerramos.</p>
+    <p>Si todavía necesitas ayuda, envíala de nuevo. Solo toma un minuto:</p>
+    <p><a href="${url}" class="btn">Enviar de nuevo</a></p>`),
+    };
+  }
+  return {
+    subject: `We closed your request ${requestNumber}`,
+    html: buildEmail("en", `Request ${n}`, `
+    <h2>No provider answered — ${n}</h2>
+    <p>We're sorry: no provider answered your request within 7 days, so we closed it.</p>
+    <p>If you still need help, send it again. It only takes a minute:</p>
+    <p><a href="${url}" class="btn">Send it again</a></p>`),
+  };
+}

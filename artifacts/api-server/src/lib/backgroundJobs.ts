@@ -912,6 +912,10 @@ export function startBackgroundJobs(): void {
     await sendAntiBypassReminders().catch(err =>
       logger.error({ err }, "Anti-bypass reminder job failed"),
     );
+    // Unanswered public requests: widen, invite more and tell the customer, close after 7 days.
+    await import("./publicRequestFollowUp").then(m => m.followUpUnansweredRequests()).catch(err =>
+      logger.error({ err }, "Public request follow-up job failed"),
+    );
     await sendGroupedOptionNotifications().catch(err =>
       logger.error({ err }, "Grouped option notifications job failed"),
     );

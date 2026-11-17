@@ -658,6 +658,9 @@ export const TITLES_ES: Record<string, string> = {
   // WhatsApp link messages (customers without email)
   "A question about your job": "Una pregunta sobre tu trabajo",
   "How did it go?": "Qué tal salió?",
+  // Unanswered public requests (lib/publicRequestFollowUp.ts)
+  "We're asking more providers": "Estamos buscando más proveedores",
+  "Your request was closed": "Cerramos tu solicitud",
 };
 
 /**
