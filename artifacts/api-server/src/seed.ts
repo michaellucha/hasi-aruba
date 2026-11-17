@@ -5,6 +5,7 @@
 import { db, serviceCategoriesTable, arubaAreasTable, adminAccountsTable, platformSettingsTable, pricingTiersTable } from "@workspace/db";
 import { eq } from "drizzle-orm";
 import { createHash } from "crypto";
+import { SERVICE_CATEGORY_SEED } from "./lib/serviceCategories";
 
 const SALT = process.env.PASSWORD_SALT ?? "hasi-aruba-salt";
 
@@ -16,33 +17,8 @@ function makeId(prefix: string, i: number) {
   return `${prefix}-${String(i).padStart(3, "0")}`;
 }
 
-const CATEGORIES: Array<{ id: string; name: string; nameEs: string; slug: string; sortOrder: number; isActive?: boolean }> = [
-  // ── Active property-maintenance categories (launch order) ──────────────
-  { id: "cat-000", name: "General Handyman & Maintenance", nameEs: "Mantenimiento General del Hogar", slug: "general-handyman-maintenance", sortOrder: 1 },
-  { id: "cat-001", name: "Plumbing", nameEs: "Plomería", slug: "plumbing", sortOrder: 2 },
-  { id: "cat-002", name: "Electrical", nameEs: "Electricidad", slug: "electrical", sortOrder: 3 },
-  { id: "cat-003", name: "Air Conditioning & Refrigeration", nameEs: "Aire Acondicionado y Refrigeración", slug: "ac-refrigeration", sortOrder: 4 },
-  { id: "cat-012", name: "Appliance Repair", nameEs: "Reparación de Electrodomésticos", slug: "appliance-repair", sortOrder: 5 },
-  { id: "cat-004", name: "Painting", nameEs: "Pintura", slug: "painting", sortOrder: 6 },
-  { id: "cat-005", name: "Tiling & Flooring", nameEs: "Azulejos y Pisos", slug: "tiling-flooring", sortOrder: 7 },
-  { id: "cat-006", name: "Carpentry & Woodwork", nameEs: "Carpintería", slug: "carpentry", sortOrder: 8 },
-  { id: "cat-007", name: "Masonry & Construction", nameEs: "Albañilería y Construcción", slug: "masonry", sortOrder: 9 },
-  { id: "cat-015", name: "Roofing & Waterproofing", nameEs: "Techos e Impermeabilización", slug: "roofing", sortOrder: 10 },
-  { id: "cat-008", name: "Landscaping & Gardening", nameEs: "Jardinería y Paisajismo", slug: "landscaping", sortOrder: 11 },
-  { id: "cat-009", name: "Pool Maintenance", nameEs: "Mantenimiento de Piscinas", slug: "pool-maintenance", sortOrder: 12 },
-  { id: "cat-010", name: "Cleaning Services", nameEs: "Servicios de Limpieza", slug: "cleaning", sortOrder: 13 },
-  { id: "cat-016", name: "Pest Control", nameEs: "Control de Plagas", slug: "pest-control", sortOrder: 14 },
-  { id: "cat-014", name: "Security Systems", nameEs: "Sistemas de Seguridad", slug: "security", sortOrder: 15 },
-  { id: "cat-011", name: "Moving & Hauling", nameEs: "Mudanzas y Transporte", slug: "moving", sortOrder: 16 },
-  { id: "cat-013", name: "Home Electronics & Installation", nameEs: "Electrónica del Hogar e Instalación", slug: "home-electronics-installation", sortOrder: 17 },
-  { id: "cat-099", name: "Other Property Maintenance", nameEs: "Otro Mantenimiento de Propiedad", slug: "other-property-maintenance", sortOrder: 18 },
-  // ── Hidden (non-property) — preserved for possible future re-activation ──
-  { id: "cat-017", name: "Vehicle Repair & Services", nameEs: "Reparación de Vehículos", slug: "vehicle-repair", sortOrder: 19, isActive: false },
-  { id: "cat-018", name: "Healthcare & Wellness", nameEs: "Salud y Bienestar", slug: "healthcare", sortOrder: 20, isActive: false },
-  { id: "cat-019", name: "Beauty & Personal Care", nameEs: "Belleza y Cuidado Personal", slug: "beauty", sortOrder: 21, isActive: false },
-  { id: "cat-020", name: "Photography & Video", nameEs: "Fotografía y Video", slug: "photography", sortOrder: 22, isActive: false },
-  { id: "cat-021", name: "Event Services", nameEs: "Servicios para Eventos", slug: "events", sortOrder: 23, isActive: false },
-];
+// Nine active public categories; the merged and non-property ones are seeded inactive (lib/serviceCategories.ts).
+const CATEGORIES = SERVICE_CATEGORY_SEED;
 
 const AREAS = [
   { name: "Oranjestad", nameEs: "Oranjestad" },

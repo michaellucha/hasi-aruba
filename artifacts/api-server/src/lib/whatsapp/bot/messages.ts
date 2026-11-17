@@ -666,20 +666,22 @@ export const TITLES_ES: Record<string, string> = {
  * A category not listed here (e.g. newly re-enabled by an admin): database name, cut to 24.
  */
 export const CATEGORY_LIST_NAMES: Record<string, { en: string; es: string; pap?: string }> = {
-  "cat-000": { en: "General handyman", es: "Mantenimiento general" },
+  // The nine active categories (17 Nov 2026, lib/serviceCategories.ts).
+  "cat-000": { en: "Handyman & maintenance", es: "Mantenimiento general" },
   "cat-001": { en: "Plumbing", es: "Plomería" },
   "cat-002": { en: "Electrical", es: "Electricidad" },
   "cat-003": { en: "Air conditioning", es: "Aire acondicionado" },
-  "cat-012": { en: "Appliance repair", es: "Electrodomésticos" },
+  "cat-012": { en: "Appliances", es: "Electrodomésticos" },
+  "cat-009": { en: "Pool & garden", es: "Piscina y jardín" },
+  "cat-010": { en: "Cleaning", es: "Limpieza" },
+  "cat-016": { en: "Pest control", es: "Control de plagas" },
+  "cat-015": { en: "Roofing", es: "Techos" },
+  // Merged (inactive) categories, still named on their old requests.
   "cat-004": { en: "Painting", es: "Pintura" },
   "cat-005": { en: "Tiling & flooring", es: "Azulejos y pisos" },
   "cat-006": { en: "Carpentry", es: "Carpintería" },
   "cat-007": { en: "Masonry & construction", es: "Albañilería y obra" },
-  "cat-015": { en: "Roofing & waterproofing", es: "Techos e impermeabilizar" },
   "cat-008": { en: "Garden & landscaping", es: "Jardinería y paisajismo" },
-  "cat-009": { en: "Pool maintenance", es: "Piscinas" },
-  "cat-010": { en: "Cleaning", es: "Limpieza" },
-  "cat-016": { en: "Pest control", es: "Control de plagas" },
   "cat-014": { en: "Security systems", es: "Sistemas de seguridad" },
   "cat-011": { en: "Moving & hauling", es: "Mudanzas y transporte" },
   "cat-013": { en: "Home electronics", es: "Electrónica del hogar" },

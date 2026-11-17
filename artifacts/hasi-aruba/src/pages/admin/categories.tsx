@@ -6,6 +6,10 @@ import { Label } from '@/components/ui/label';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { useAuth } from '@/contexts/auth-context';
 import { Loader2, Plus, Check, X, Pencil, FolderOpen } from 'lucide-react';
+import { MERGED_CATEGORIES, MERGED_DIRECT_CATEGORIES } from '@/lib/service-categories';
+
+/** The category that took a merged one over (17 Nov 2026), if any. */
+const mergedInto = (id: string): string | undefined => MERGED_CATEGORIES[id] ?? MERGED_DIRECT_CATEGORIES[id];
 
 interface Category {
   id: string;
@@ -294,7 +298,14 @@ export default function AdminCategoriesPage() {
                       </tr>
                     ) : (
                       <tr key={cat.id} className="hover:bg-muted/30 transition-colors">
-                        <td className="px-4 py-3 font-medium">{cat.name}</td>
+                        <td className="px-4 py-3 font-medium">
+                          {cat.name}
+                          {mergedInto(cat.id) && (
+                            <span className="block text-xs font-normal text-muted-foreground">
+                              Merged into {categories.find(c => c.id === mergedInto(cat.id))?.name ?? mergedInto(cat.id)} (17 Nov 2026)
+                            </span>
+                          )}
+                        </td>
                         <td className="px-4 py-3 text-muted-foreground">{cat.nameEs}</td>
                         <td className="px-4 py-3">
                           <code className="text-xs bg-muted px-1.5 py-0.5 rounded">{cat.slug}</code>

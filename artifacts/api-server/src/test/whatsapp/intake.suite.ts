@@ -5,7 +5,9 @@ import request from "supertest";
 import { desc, eq, inArray, like } from "drizzle-orm";
 import { db, pool, arubaAreasTable, customerRequestsTable, waContactsTable, waMessagesTable, mediaUploadTokensTable } from "@workspace/db";
 import { sendCustomerLink } from "../../lib/whatsapp/customerNotify.js";
-import { t } from "../../lib/whatsapp/bot/messages.js";
+import { categoryShortName, t } from "../../lib/whatsapp/bot/messages.js";
+import { seedCategories } from "../../seed-startup.js";
+import { PUBLIC_CATEGORIES } from "../../lib/serviceCategories.js";
 import app from "../../app.js";
 import { resetWhatsappConfigCache } from "../../lib/whatsapp/config.js";
 import { setAssistForTests } from "../../lib/whatsapp/bot/assist.js";
@@ -16,7 +18,8 @@ const DUP = "2975550103";
 const PHOTO = "2975550104";
 const VOICE = "2975550105";
 const GREET = "2975550106";
-const ALL = [CUSTOMER, AT_LEARNER, DUP, PHOTO, VOICE, GREET];
+const CATS = "2975550107";
+const ALL = [CUSTOMER, AT_LEARNER, DUP, PHOTO, VOICE, GREET, CATS];
 
 async function cleanup() {
   await pool.query("DELETE FROM wa_router_assignments WHERE wa_id = ANY($1)", [ALL]);
@@ -291,6 +294,44 @@ describe("WhatsApp phases 0-1", () => {
         h.extra = null;
         await db.delete(mediaUploadTokensTable).where(inArray(mediaUploadTokensTable.id, uploads.length ? uploads : ["none"]));
       }
+    });
+  });
+
+  describe("the nine categories (17 Nov 2026)", () => {
+    let offered: { id: string; name: string }[] = [];
+    beforeAll(async () => {
+      await seedCategories(); // the database has the nine (as after a start)
+      setAssistForTests({ classify: async (_d, cats) => { offered = cats; return null; } });
+    });
+    afterAll(() => setAssistForTests({ classify: null }));
+
+    it("lists the nine to pick from; painting goes to Handyman & Maintenance", async () => {
+      configure(false);
+      const p = person(CATS);
+      await p.say("My kitchen wall needs painting");
+      let b = buttonIds(p.last());
+      if (b.includes("lang:en")) { await p.tap("lang:en"); b = buttonIds(p.last()); }
+      if (!b.includes("area:area-001")) { await p.say("My kitchen wall needs painting"); b = buttonIds(p.last()); }
+      expect(b).toContain("area:area-001");
+      await p.pick("area:area-001");
+      await p.tap("urg:no");
+      // Hasi Assist is told what each category covers; without a guess it is Handyman & Maintenance.
+      expect(offered.map((c) => c.id)).toEqual(PUBLIC_CATEGORIES.map((c) => c.id));
+      expect(offered.find((c) => c.id === "cat-000")?.name).toMatch(/painting/);
+      expect(offered.find((c) => c.id === "cat-010")?.name).toMatch(/sofas/);
+      const [contact] = await db.select().from(waContactsTable).where(eq(waContactsTable.waId, CATS));
+      const lang = contact.language as "en" | "es" | "pap";
+      expect(textOf(p.last())).toContain(categoryShortName(lang, "cat-000", "", ""));
+
+      await p.tap("confirm:change");
+      await p.tap("chg:type");
+      expect(buttonIds(p.last())).toEqual(PUBLIC_CATEGORIES.map((c) => `cat:${c.id}`)); // nine rows, no "More"
+      await p.pick("cat:cat-009");
+      expect(textOf(p.last())).toContain(categoryShortName(lang, "cat-009", "", ""));
+      await p.tap("confirm:send");
+      const [req] = await db.select().from(customerRequestsTable)
+        .where(eq(customerRequestsTable.whatsapp, `+${CATS}`)).orderBy(desc(customerRequestsTable.createdAt)).limit(1);
+      expect(req.categoryId).toBe("cat-009");
     });
   });
 });

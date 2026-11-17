@@ -22,6 +22,7 @@ import {
   Wrench,
   ExternalLink,
 } from 'lucide-react';
+import { categoryDescription } from '@/lib/service-categories';
 
 const ORG_SCHEMA = {
   '@context': 'https://schema.org',
@@ -431,27 +432,32 @@ export default function LandingPage() {
             </div>
 
             {isLoading ? (
-              <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-4">
-                {Array.from({ length: 8 }).map((_, i) => (
-                  <div key={i} className="h-24 rounded-2xl animate-pulse" style={{ background: 'rgba(6,43,79,0.06)' }} />
+              <div className="grid grid-cols-2 md:grid-cols-3 gap-4 max-w-5xl mx-auto">
+                {Array.from({ length: 9 }).map((_, i) => (
+                  <div key={i} className={`h-24 rounded-2xl animate-pulse${i === 8 ? ' col-span-2 md:col-span-1' : ''}`} style={{ background: 'rgba(6,43,79,0.06)' }} />
                 ))}
               </div>
             ) : (
-              <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-4">
-                {categories?.slice(0, 8).map((category) => (
-                  <Link key={category.id} href={`/request?category=${category.id}`}>
+              // Nine categories: three rows of three; on a phone the odd last card takes the full row.
+              <div className="grid grid-cols-2 md:grid-cols-3 gap-4 max-w-5xl mx-auto">
+                {categories?.slice(0, 9).map((category, i, shown) => (
+                  <Link
+                    key={category.id}
+                    href={`/request?category=${category.id}`}
+                    className={i === shown.length - 1 && shown.length % 2 === 1 ? 'col-span-2 md:col-span-1' : undefined}
+                  >
                     <div
                       className="group rounded-2xl p-5 cursor-pointer transition-all hover:shadow-md hover:-translate-y-0.5 h-full flex flex-col"
                       style={{ background: 'white', border: '1.5px solid rgba(16,166,166,0.12)' }}
                     >
                       <span className="text-2xl mb-2">
-                        {categoryIcon(lang === 'es' ? category.nameEs : category.name)}
+                        {categoryIcon(category.name)}
                       </span>
                       <p className="font-semibold text-sm leading-snug" style={{ color: '#062B4F' }}>
                         {lang === 'es' ? category.nameEs : category.name}
                       </p>
                       <p className="text-xs mt-1" style={{ color: '#60758A' }}>
-                        {category.subcategories?.length || 0} {t('landing.services.options')}
+                        {categoryDescription(category.id, lang) ?? `${category.subcategories?.length || 0} ${t('landing.services.options')}`}
                       </p>
                     </div>
                   </Link>

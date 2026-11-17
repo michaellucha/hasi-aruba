@@ -413,22 +413,27 @@ export const PAP_MONTHS = ["januari", "februari", "maart", "april", "mei", "juni
  */
 export const PAP_WEEKDAYS = ["diadomingo", "dialuna", "diamars", "diaranson", "diahuebs", "diabierna", "diasabra"];
 
-/** Same ids as CATEGORY_LIST_NAMES; list row titles ≤ 24. */
+/**
+ * Same ids as CATEGORY_LIST_NAMES; list row titles ≤ 24. The nine active categories first (17 Nov 2026);
+ * the merged ones stay for their old requests. "Piscina y hardin" is new (Pool & Garden, from the
+ * existing "Piscina" and "Hardin").
+ */
 export const CATEGORY_LIST_NAMES_PAP: Record<string, string> = {
   "cat-000": "Mantenemento general",
   "cat-001": "Plomeria",
   "cat-002": "Electricidad",
   "cat-003": "Airco",
   "cat-012": "Aparato di cas",
+  "cat-009": "Piscina y hardin",
+  "cat-010": "Limpiesa",
+  "cat-016": "Control di plaga",
+  "cat-015": "Dak",
+  // Merged (inactive) categories.
   "cat-004": "Pintura",
   "cat-005": "Tegel y vloer",
   "cat-006": "Carpinteria",
   "cat-007": "Construccion",
-  "cat-015": "Dak",
   "cat-008": "Hardin",
-  "cat-009": "Piscina",
-  "cat-010": "Limpiesa",
-  "cat-016": "Control di plaga",
   "cat-014": "Sistema di seguridad",
   "cat-011": "Mudansa y transporte",
   "cat-013": "Electronica di cas",

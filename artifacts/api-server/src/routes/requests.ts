@@ -6,6 +6,7 @@ import { db, customerRequestsTable, requestStatusHistoryTable, requestSequenceTa
 import { eq, and, sql, avg, count, or, isNull } from "drizzle-orm";
 import { ObjectStorageService, ObjectNotFoundError } from "../lib/objectStorage";
 import { AGREEMENT_VERSION } from "../lib/agreement";
+import { currentCategoryId } from "../lib/serviceCategories";
 
 const objectStorageService = new ObjectStorageService();
 
@@ -103,6 +104,9 @@ router.post("/", async (req, res) => {
     res.status(400).json({ error: "inspectionAccepted is required and must be a boolean" });
     return;
   }
+
+  // A category merged into another (17 Nov 2026), e.g. from a page opened before: the one that took it over.
+  if (typeof body.categoryId === "string") body.categoryId = await currentCategoryId(body.categoryId);
 
   // AC-specific validation: numAcUnits is required and must be a positive integer
   if (body.categoryId === "cat-003") {

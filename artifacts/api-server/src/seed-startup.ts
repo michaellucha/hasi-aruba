@@ -2,12 +2,16 @@
  * Startup seed — runs on every server boot, idempotent.
  * Only inserts if tables are empty.
  */
-import { db, serviceCategoriesTable, directCategoriesTable, arubaAreasTable, adminAccountsTable, platformSettingsTable, pricingTiersTable, directClientOrganizationsTable, directAssignmentSequenceTable, directAssignmentsTable, directEligibleJobsTable, directInvoiceJobsTable, directInvoicesTable, providerInvoiceTemplatesTable, providerProfilesTable, luchaPropertiesTable, luchaPropertyCredentialsTable, orgAccountsTable, providerFeeRulesTable } from "@workspace/db";
+import { db, pool, serviceCategoriesTable, directCategoriesTable, arubaAreasTable, adminAccountsTable, platformSettingsTable, pricingTiersTable, directClientOrganizationsTable, directAssignmentSequenceTable, directAssignmentsTable, directEligibleJobsTable, directInvoiceJobsTable, directInvoicesTable, providerInvoiceTemplatesTable, providerProfilesTable, luchaPropertiesTable, luchaPropertyCredentialsTable, orgAccountsTable, providerFeeRulesTable } from "@workspace/db";
 import { eq, and, isNull, inArray, sql, count } from "drizzle-orm";
 import { createHash, randomBytes, randomUUID } from "crypto";
 import { logger } from "./lib/logger";
 import { encryptCredential } from "./lib/credential-crypto";
 import { ensureWhatsappTables } from "./lib/whatsapp/migrate";
+import { categoryShortName, asLang } from "./lib/whatsapp/bot/messages";
+import {
+  DIRECT_CATEGORIES as DIRECT_LIST, DIRECT_CATEGORY_MERGES, DIRECT_CATEGORY_SEED, PUBLIC_CATEGORIES, PUBLIC_CATEGORY_MERGES, SERVICE_CATEGORY_SEED,
+} from "./lib/serviceCategories";
 
 // ── Idempotent schema migrations ─────────────────────────────────────────────
 // These run on every boot and are safe to re-run (IF NOT EXISTS / IF column
@@ -1525,33 +1529,8 @@ function hashPassword(plain: string): string {
   return createHash("sha256").update(`${SALT}:${plain}`).digest("hex");
 }
 
-const CATEGORIES = [
-  // ── Active property-maintenance categories (launch order) ──────────────
-  { id: "cat-000", name: "General Handyman & Maintenance", nameEs: "Mantenimiento General del Hogar", slug: "general-handyman-maintenance", sortOrder: 1, isActive: true },
-  { id: "cat-001", name: "Plumbing", nameEs: "Plomería", slug: "plumbing", sortOrder: 2, isActive: true },
-  { id: "cat-002", name: "Electrical", nameEs: "Electricidad", slug: "electrical", sortOrder: 3, isActive: true },
-  { id: "cat-003", name: "Air Conditioning & Refrigeration", nameEs: "Aire Acondicionado y Refrigeración", slug: "ac-refrigeration", sortOrder: 4, isActive: true },
-  { id: "cat-012", name: "Appliance Repair", nameEs: "Reparación de Electrodomésticos", slug: "appliance-repair", sortOrder: 5, isActive: true },
-  { id: "cat-004", name: "Painting", nameEs: "Pintura", slug: "painting", sortOrder: 6, isActive: true },
-  { id: "cat-005", name: "Tiling & Flooring", nameEs: "Azulejos y Pisos", slug: "tiling-flooring", sortOrder: 7, isActive: true },
-  { id: "cat-006", name: "Carpentry & Woodwork", nameEs: "Carpintería", slug: "carpentry", sortOrder: 8, isActive: true },
-  { id: "cat-007", name: "Masonry & Construction", nameEs: "Albañilería y Construcción", slug: "masonry", sortOrder: 9, isActive: true },
-  { id: "cat-015", name: "Roofing & Waterproofing", nameEs: "Techos e Impermeabilización", slug: "roofing", sortOrder: 10, isActive: true },
-  { id: "cat-008", name: "Landscaping & Gardening", nameEs: "Jardinería y Paisajismo", slug: "landscaping", sortOrder: 11, isActive: true },
-  { id: "cat-009", name: "Pool Maintenance", nameEs: "Mantenimiento de Piscinas", slug: "pool-maintenance", sortOrder: 12, isActive: true },
-  { id: "cat-010", name: "Cleaning Services", nameEs: "Servicios de Limpieza", slug: "cleaning", sortOrder: 13, isActive: true },
-  { id: "cat-016", name: "Pest Control", nameEs: "Control de Plagas", slug: "pest-control", sortOrder: 14, isActive: true },
-  { id: "cat-014", name: "Security Systems", nameEs: "Sistemas de Seguridad", slug: "security", sortOrder: 15, isActive: true },
-  { id: "cat-011", name: "Moving & Hauling", nameEs: "Mudanzas y Transporte", slug: "moving", sortOrder: 16, isActive: true },
-  { id: "cat-013", name: "Home Electronics & Installation", nameEs: "Electrónica del Hogar e Instalación", slug: "home-electronics-installation", sortOrder: 17, isActive: true },
-  { id: "cat-099", name: "Other Property Maintenance", nameEs: "Otro Mantenimiento de Propiedad", slug: "other-property-maintenance", sortOrder: 18, isActive: true },
-  // ── Hidden (non-property) — preserved for possible future re-activation ──
-  { id: "cat-017", name: "Vehicle Repair & Services", nameEs: "Reparación de Vehículos", slug: "vehicle-repair", sortOrder: 19, isActive: false },
-  { id: "cat-018", name: "Healthcare & Wellness", nameEs: "Salud y Bienestar", slug: "healthcare", sortOrder: 20, isActive: false },
-  { id: "cat-019", name: "Beauty & Personal Care", nameEs: "Belleza y Cuidado Personal", slug: "beauty", sortOrder: 21, isActive: false },
-  { id: "cat-020", name: "Photography & Video", nameEs: "Fotografía y Video", slug: "photography", sortOrder: 22, isActive: false },
-  { id: "cat-021", name: "Event Services", nameEs: "Servicios para Eventos", slug: "events", sortOrder: 23, isActive: false },
-];
+// The category lists live in lib/serviceCategories.ts (nine public, seven Hasi Direct; the merged ones inactive).
+const CATEGORIES = SERVICE_CATEGORY_SEED;
 
 const AREAS = [
   { id: "area-001", name: "Oranjestad", nameEs: "Oranjestad" },
@@ -1568,18 +1547,52 @@ const AREAS = [
   { id: "area-012", name: "Anywhere in Aruba", nameEs: "Cualquier lugar en Aruba" },
 ];
 
-const DIRECT_CATEGORIES = [
-  { id: "dcat-001", name: "General Maintenance", nameEs: "Mantenimiento General", slug: "general-maintenance", sortOrder: 1, isActive: true },
-  { id: "dcat-002", name: "Air Conditioning", nameEs: "Aire Acondicionado", slug: "air-conditioning", sortOrder: 2, isActive: true },
-  { id: "dcat-003", name: "Plumbing", nameEs: "Plomería", slug: "plumbing", sortOrder: 3, isActive: true },
-  { id: "dcat-004", name: "Electrical", nameEs: "Electricidad", slug: "electrical", sortOrder: 4, isActive: true },
-  { id: "dcat-005", name: "Appliance Repair", nameEs: "Reparación de Electrodomésticos", slug: "appliance-repair", sortOrder: 5, isActive: true },
-  { id: "dcat-006", name: "Painting & Finishing", nameEs: "Pintura y Acabados", slug: "painting-finishing", sortOrder: 6, isActive: true },
-  { id: "dcat-007", name: "Cleaning", nameEs: "Limpieza", slug: "cleaning", sortOrder: 7, isActive: true },
-  { id: "dcat-008", name: "Pool & Outdoor", nameEs: "Piscina y Exteriores", slug: "pool-outdoor", sortOrder: 8, isActive: true },
-  { id: "dcat-009", name: "Security & Access", nameEs: "Seguridad y Acceso", slug: "security-access", sortOrder: 9, isActive: true },
-  { id: "dcat-010", name: "Other Direct Work", nameEs: "Otro Trabajo Directo", slug: "other-direct-work", sortOrder: 10, isActive: true },
-];
+const DIRECT_CATEGORIES = DIRECT_CATEGORY_SEED;
+
+/**
+ * The public categories and Hasi Direct job types: seeded when missing, then the 17 Nov 2026 lists
+ * (nine public, seven Direct) and the merged categories' references. Safe to run on every start.
+ */
+export async function seedCategories(): Promise<void> {
+  const existingCats = await db.select({ id: serviceCategoriesTable.id }).from(serviceCategoriesTable).limit(1);
+  if (existingCats.length === 0) {
+    await db.insert(serviceCategoriesTable).values(CATEGORIES);
+    logger.info(`Seeded ${CATEGORIES.length} categories`);
+  }
+
+  // ── Category lists ──────────────────────────────────────────────────────────
+  // Runs on every boot; all operations are safe to re-run. Never re-creates or switches back on a
+  // merged category (they are seeded inactive; an admin may still switch one back on by hand).
+  {
+    // Handyman & Maintenance if missing (installs from before it existed).
+    const handyman = PUBLIC_CATEGORIES.find((c) => c.id === "cat-000")!;
+    await db.insert(serviceCategoriesTable).values(handyman).onConflictDoNothing();
+
+    // Legacy seed.ts used sequential IDs, so "Other" may be cat-022 (not cat-099): rename it by slug.
+    // It is merged into Handyman & Maintenance, so it is not switched on.
+    await db.update(serviceCategoriesTable)
+      .set({ name: "Other Property Maintenance", nameEs: "Otro Mantenimiento de Propiedad", slug: "other-property-maintenance" })
+      .where(eq(serviceCategoriesTable.slug, "other"));
+
+    // Hide non-property categories (preserved in DB; admin can re-enable)
+    await db.update(serviceCategoriesTable)
+      .set({ isActive: false })
+      .where(inArray(serviceCategoriesTable.id, ["cat-017", "cat-018", "cat-019", "cat-020", "cat-021"]));
+  }
+
+  await db.insert(directCategoriesTable)
+    .values(DIRECT_CATEGORIES)
+    .onConflictDoNothing();
+
+  // Nine public categories / seven Direct job types (17 Nov 2026): names and order once, then the
+  // merged categories' references move over (every boot, idempotent).
+  try {
+    await applyCategoryLists();
+    await mergeCategoryReferences();
+  } catch (err) {
+    logger.error({ err }, "Category merge failed; it is retried on the next start");
+  }
+}
 
 export async function runSeed(): Promise<void> {
   // WhatsApp channel tables first and on their own, so a failure in a later seed step can't leave
@@ -1588,77 +1601,7 @@ export async function runSeed(): Promise<void> {
   // Run schema migrations first (idempotent)
   await runSchemaMigrations();
 
-  const existingCats = await db.select({ id: serviceCategoriesTable.id }).from(serviceCategoriesTable).limit(1);
-  if (existingCats.length === 0) {
-    await db.insert(serviceCategoriesTable).values(CATEGORIES);
-    logger.info(`Seeded ${CATEGORIES.length} categories`);
-  }
-
-  // ── Category migration: property-maintenance launch list ──────────────────
-  // Runs on every boot; all operations are safe to re-run.
-  {
-    // Insert new General Handyman & Maintenance category if not present
-    await db.insert(serviceCategoriesTable)
-      .values({ id: "cat-000", name: "General Handyman & Maintenance", nameEs: "Mantenimiento General del Hogar", slug: "general-handyman-maintenance", sortOrder: 1, isActive: true })
-      .onConflictDoNothing();
-
-    // Rename IT & Electronics → Home Electronics & Installation
-    await db.update(serviceCategoriesTable)
-      .set({ name: "Home Electronics & Installation", nameEs: "Electrónica del Hogar e Instalación", slug: "home-electronics-installation", sortOrder: 17 })
-      .where(eq(serviceCategoriesTable.id, "cat-013"));
-
-    // Rename "Other" → "Other Property Maintenance"
-    // Legacy seed.ts used sequential IDs so "Other" may be cat-022 (not cat-099).
-    // Locate it by slug to cover both ID layouts, then fall back to inserting cat-099.
-    const legacyOther = await db
-      .select({ id: serviceCategoriesTable.id })
-      .from(serviceCategoriesTable)
-      .where(eq(serviceCategoriesTable.slug, "other"))
-      .limit(1);
-    if (legacyOther.length > 0) {
-      await db.update(serviceCategoriesTable)
-        .set({ name: "Other Property Maintenance", nameEs: "Otro Mantenimiento de Propiedad", slug: "other-property-maintenance", sortOrder: 18, isActive: true })
-        .where(eq(serviceCategoriesTable.id, legacyOther[0].id));
-    } else {
-      // cat-099 already has the right data (fresh install from new seed); ensure sortOrder is correct
-      await db.update(serviceCategoriesTable)
-        .set({ name: "Other Property Maintenance", nameEs: "Otro Mantenimiento de Propiedad", slug: "other-property-maintenance", sortOrder: 18 })
-        .where(eq(serviceCategoriesTable.id, "cat-099"));
-    }
-
-    // Update sort orders for reordered active categories
-    const sortUpdates: Array<{ id: string; sortOrder: number }> = [
-      { id: "cat-001", sortOrder: 2 },   // Plumbing
-      { id: "cat-002", sortOrder: 3 },   // Electrical
-      { id: "cat-003", sortOrder: 4 },   // Air Conditioning
-      { id: "cat-012", sortOrder: 5 },   // Appliance Repair
-      { id: "cat-004", sortOrder: 6 },   // Painting
-      { id: "cat-005", sortOrder: 7 },   // Tiling & Flooring
-      { id: "cat-006", sortOrder: 8 },   // Carpentry & Woodwork
-      { id: "cat-007", sortOrder: 9 },   // Masonry & Construction
-      { id: "cat-015", sortOrder: 10 },  // Roofing & Waterproofing
-      { id: "cat-008", sortOrder: 11 },  // Landscaping & Gardening
-      { id: "cat-009", sortOrder: 12 },  // Pool Maintenance
-      { id: "cat-010", sortOrder: 13 },  // Cleaning Services
-      { id: "cat-016", sortOrder: 14 },  // Pest Control
-      { id: "cat-014", sortOrder: 15 },  // Security Systems
-      { id: "cat-011", sortOrder: 16 },  // Moving & Hauling
-    ];
-    for (const { id, sortOrder } of sortUpdates) {
-      await db.update(serviceCategoriesTable).set({ sortOrder }).where(eq(serviceCategoriesTable.id, id));
-    }
-
-    // Hide non-property categories (preserved in DB; admin can re-enable)
-    await db.update(serviceCategoriesTable)
-      .set({ isActive: false })
-      .where(inArray(serviceCategoriesTable.id, ["cat-017", "cat-018", "cat-019", "cat-020", "cat-021"]));
-
-    logger.info("Category migration applied: property-maintenance launch list");
-  }
-
-  await db.insert(directCategoriesTable)
-    .values(DIRECT_CATEGORIES)
-    .onConflictDoNothing();
+  await seedCategories();
 
   const existingAreas = await db.select({ id: arubaAreasTable.id }).from(arubaAreasTable).limit(1);
   if (existingAreas.length === 0) {
@@ -2526,4 +2469,234 @@ export async function runSeed(): Promise<void> {
         SELECT 1 FROM direct_assignments WHERE lucha_property_id = lucha_properties.id
       )
   `);
+}
+
+
+// ── Category merge (17 Nov 2026): nine public categories, seven Hasi Direct job types ──────────
+// See lib/serviceCategories.ts for the lists and which category took over which.
+
+const CATEGORY_LISTS_MARKER = "migration_categories_9";
+const FEE_RULE_MOVED = "category_merge_fee_rule_moved";
+
+/**
+ * One time (marker row in audit_logs, like the other one-time migrations): the nine public categories
+ * and seven Direct job types get their new names and order, and the merged ones are switched off.
+ * After that an admin's own edits on the categories page are left alone. Returns true when it ran.
+ */
+export async function applyCategoryLists(): Promise<boolean> {
+  const done = await pool.query("SELECT 1 FROM audit_logs WHERE action = $1 LIMIT 1", [CATEGORY_LISTS_MARKER]);
+  if (done.rowCount) return false;
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    for (const [table, active, merges, seed] of [
+      ["service_categories", PUBLIC_CATEGORIES, PUBLIC_CATEGORY_MERGES, SERVICE_CATEGORY_SEED],
+      ["direct_categories", DIRECT_LIST, DIRECT_CATEGORY_MERGES, DIRECT_CATEGORY_SEED],
+    ] as const) {
+      for (const c of active) {
+        await client.query(
+          `INSERT INTO ${table} (id, name, name_es, slug, sort_order, is_active) VALUES ($1, $2, $3, $4, $5, true)
+           ON CONFLICT (id) DO UPDATE SET name = EXCLUDED.name, name_es = EXCLUDED.name_es, sort_order = EXCLUDED.sort_order, is_active = true`,
+          [c.id, c.name, c.nameEs, c.slug, c.sortOrder],
+        );
+      }
+      for (const id of Object.keys(merges)) {
+        const sortOrder = seed.find((c) => c.id === id)?.sortOrder ?? 100;
+        await client.query(`UPDATE ${table} SET is_active = false, sort_order = $2 WHERE id = $1`, [id, sortOrder]);
+      }
+    }
+    await client.query(
+      `INSERT INTO audit_logs (id, actor, actor_role, action, entity_type, entity_id, description)
+       VALUES (md5($1), 'system', 'system', $1, 'migration', NULL, $2) ON CONFLICT (id) DO NOTHING`,
+      [CATEGORY_LISTS_MARKER, "Service categories reduced to nine (public) and seven (Hasi Direct); the merged ones switched off (one time)"],
+    );
+    await client.query("COMMIT");
+    logger.info("Category lists applied: nine public categories, seven Hasi Direct job types");
+    return true;
+  } catch (err) {
+    await client.query("ROLLBACK").catch(() => {});
+    throw err;
+  } finally {
+    client.release();
+  }
+}
+
+export type FeeRuleMergeNote = {
+  ruleId: string; providerId: string; clientOrgId: string | null; name: string | null; percentage: number;
+  isActive: boolean; from: string; to: string; reason?: string;
+};
+export type CategoryMergeReport = {
+  /** Rows moved per table.column. */
+  moved: Record<string, number>;
+  /** provider_services rows that duplicated a link the provider already had (removed). */
+  providerLinksDeduped: number;
+  /** Fee rules moved to the surviving category (nothing else changed on them). */
+  feeRulesMoved: FeeRuleMergeNote[];
+  /** Fee rules left on the merged (inactive) category because moving them would give two rules for the same slot. */
+  feeRuleConflicts: FeeRuleMergeNote[];
+  /** Direct jobs left on a merged category so their fee rule stays exactly the one they had. */
+  assignmentsKept: Array<{ id: string; assignmentNumber: string; categoryId: string }>;
+};
+
+/**
+ * Moves every reference of a merged category to the category that took it over. Runs on every
+ * start and is idempotent; only merged categories that are switched off are moved (an admin who
+ * switches one back on keeps it). Nothing is deleted except provider_services rows that would
+ * duplicate a link the provider already has.
+ *
+ * Money safety (provider_fee_rules): a fee rule is chosen for a Direct job by provider + organization
+ * + the job's category (newest first), and the same rules pre-select the provider for new jobs of an
+ * organization + category. So a merged category's rule moves only when the surviving category has no
+ * rule at all for that organization and it is the only merged rule heading there: then new jobs in
+ * the surviving category find no different rule than before for anything that already existed there.
+ * Otherwise it stays on the merged (inactive) category, is logged and reported as a conflict for
+ * Michael, and the Direct jobs it could apply to stay on the merged category too, so no job's fee
+ * changes. Fee amounts, percentages and fee entries are never touched.
+ */
+export async function mergeCategoryReferences(plan: { publicMerges?: Record<string, string>; directMerges?: Record<string, string> } = {}): Promise<CategoryMergeReport> {
+  const publicMerges = plan.publicMerges ?? PUBLIC_CATEGORY_MERGES;
+  const directMerges = plan.directMerges ?? DIRECT_CATEGORY_MERGES;
+  const report: CategoryMergeReport = { moved: {}, providerLinksDeduped: 0, feeRulesMoved: [], feeRuleConflicts: [], assignmentsKept: [] };
+  const add = (key: string, n: number | null) => { if (n) report.moved[key] = (report.moved[key] ?? 0) + n; };
+
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    // Only merged categories that are switched off, and only into a category that exists.
+    const inactive = async (table: string, merges: Record<string, string>) => {
+      const ids = Object.keys(merges);
+      if (!ids.length) return new Map<string, string>();
+      const r = await client.query<{ id: string }>(
+        `SELECT m.id FROM ${table} m WHERE m.id = ANY($1) AND m.is_active = false`, [ids]);
+      const targets = await client.query<{ id: string }>(`SELECT id FROM ${table} WHERE id = ANY($1)`, [[...new Set(Object.values(merges))]]);
+      const exists = new Set(targets.rows.map((x) => x.id));
+      return new Map(r.rows.filter((x) => exists.has(merges[x.id]!)).map((x) => [x.id, merges[x.id]!]));
+    };
+    const pub = await inactive("service_categories", publicMerges);
+    const dir = await inactive("direct_categories", directMerges);
+    const pubIds = [...pub.keys()];
+
+    // 1. Fee rules.
+    if (pubIds.length) {
+      const rules = await client.query<{ id: string; provider_id: string; client_org_id: string | null; category_id: string; name: string | null; percentage: number; is_active: boolean }>(
+        `SELECT id, provider_id, client_org_id, category_id, name, percentage, is_active FROM provider_fee_rules
+         WHERE category_id = ANY($1) ORDER BY created_at, id`, [pubIds]);
+      const groups = new Map<string, typeof rules.rows>();
+      for (const r of rules.rows) {
+        const key = `${r.client_org_id ?? ""}\u0000${pub.get(r.category_id)}`;
+        groups.set(key, [...(groups.get(key) ?? []), r]);
+      }
+      for (const group of groups.values()) {
+        const to = pub.get(group[0]!.category_id)!;
+        const existing = await client.query<{ id: string }>(
+          "SELECT id FROM provider_fee_rules WHERE category_id = $1 AND client_org_id IS NOT DISTINCT FROM $2", [to, group[0]!.client_org_id]);
+        const note = (r: typeof group[number], reason?: string): FeeRuleMergeNote => ({
+          ruleId: r.id, providerId: r.provider_id, clientOrgId: r.client_org_id, name: r.name, percentage: Number(r.percentage),
+          isActive: r.is_active, from: r.category_id, to, ...(reason ? { reason } : {}),
+        });
+        if (existing.rowCount === 0 && group.length === 1) {
+          const r = group[0]!;
+          await client.query("UPDATE provider_fee_rules SET category_id = $2, updated_at = now() WHERE id = $1", [r.id, to]);
+          await client.query(
+            `INSERT INTO audit_logs (id, actor, actor_role, action, entity_type, entity_id, description, metadata)
+             VALUES ($1, 'system', 'system', $2, 'provider_fee_rule', $3, $4, $5)`,
+            [randomUUID(), FEE_RULE_MOVED, r.id, `Fee rule moved from merged category ${r.category_id} to ${to} (amounts unchanged)`, JSON.stringify({ from: r.category_id, to })],
+          );
+          report.feeRulesMoved.push(note(r));
+        } else {
+          const reason = existing.rowCount
+            ? `the organization already has ${existing.rowCount} fee rule(s) on ${to} (${existing.rows.map((x) => x.id).join(", ")})`
+            : `${group.length} merged fee rules would land on ${to} for the same organization`;
+          for (const r of group) report.feeRuleConflicts.push(note(r, reason));
+        }
+      }
+      if (report.feeRuleConflicts.length) {
+        logger.warn({ conflicts: report.feeRuleConflicts },
+          `Category merge: ${report.feeRuleConflicts.length} fee rule(s) left on their merged (inactive) category; Michael decides which rule applies`);
+      }
+      add("provider_fee_rules.category_id", report.feeRulesMoved.length);
+    }
+
+    // Rules moved by this migration (now or on an earlier start), per merged category.
+    const movedLog = await client.query<{ entity_id: string; metadata: string | null }>(
+      "SELECT entity_id, metadata FROM audit_logs WHERE action = $1", [FEE_RULE_MOVED]);
+    const movedFrom = new Map<string, string[]>();
+    for (const row of movedLog.rows) {
+      try {
+        const m = JSON.parse(row.metadata ?? "{}") as { from?: string };
+        if (m.from) movedFrom.set(m.from, [...(movedFrom.get(m.from) ?? []), row.entity_id]);
+      } catch { /* not ours */ }
+    }
+
+    for (const [from, to] of pub) {
+      // 2. Direct jobs (public category column). A job stays when a rule that could apply to it is
+      // still on the merged category, or when the surviving category has a rule for it that it did
+      // not have before (so the rule found at approval is exactly the one it had).
+      const kept = await client.query<{ id: string; assignment_number: string }>(
+        `SELECT a.id, a.assignment_number FROM direct_assignments a WHERE a.category_id = $1 AND (
+           EXISTS (SELECT 1 FROM provider_fee_rules r WHERE r.category_id = $1 AND r.client_org_id = a.client_org_id
+                   AND (a.assigned_provider_id IS NULL OR r.provider_id = a.assigned_provider_id))
+           OR EXISTS (SELECT 1 FROM provider_fee_rules r WHERE r.category_id = $2 AND r.client_org_id = a.client_org_id
+                   AND (a.assigned_provider_id IS NULL OR r.provider_id = a.assigned_provider_id) AND NOT (r.id = ANY($3))))`,
+        [from, to, movedFrom.get(from) ?? []]);
+      for (const k of kept.rows) report.assignmentsKept.push({ id: k.id, assignmentNumber: k.assignment_number, categoryId: from });
+      add("direct_assignments.category_id", (await client.query(
+        "UPDATE direct_assignments SET category_id = $2 WHERE category_id = $1 AND NOT (id = ANY($3))",
+        [from, to, kept.rows.map((k) => k.id)])).rowCount);
+
+      // 3. Public requests (their fee comes from the pricing tiers, not the category).
+      add("customer_requests.category_id", (await client.query("UPDATE customer_requests SET category_id = $2 WHERE category_id = $1", [from, to])).rowCount);
+      // 4. Subcategories go with their category, so a request's subcategory still belongs to its category.
+      add("service_subcategories.category_id", (await client.query("UPDATE service_subcategories SET category_id = $2 WHERE category_id = $1", [from, to])).rowCount);
+      // 5. Hostfully review suggestions.
+      add("hostfully_reviews.suggested_category_id", (await client.query("UPDATE hostfully_reviews SET suggested_category_id = $2 WHERE suggested_category_id = $1", [from, to])).rowCount);
+    }
+
+    // 6. Provider service links: one link per provider and category.
+    for (const to of new Set(pub.values())) {
+      const froms = pubIds.filter((id) => pub.get(id) === to);
+      const dupOfTarget = await client.query(
+        `DELETE FROM provider_services m WHERE m.category_id = ANY($1)
+         AND EXISTS (SELECT 1 FROM provider_services o WHERE o.provider_id = m.provider_id AND o.category_id = $2)`, [froms, to]);
+      const dupOfEachOther = await client.query(
+        `DELETE FROM provider_services m WHERE m.category_id = ANY($1)
+         AND EXISTS (SELECT 1 FROM provider_services o WHERE o.provider_id = m.provider_id AND o.category_id = ANY($1) AND o.id < m.id)`, [froms]);
+      report.providerLinksDeduped += (dupOfTarget.rowCount ?? 0) + (dupOfEachOther.rowCount ?? 0);
+      add("provider_services.category_id", (await client.query("UPDATE provider_services SET category_id = $2 WHERE category_id = ANY($1)", [froms, to])).rowCount);
+    }
+
+    // 7. WhatsApp intake drafts still holding a merged category.
+    const waTable = await client.query<{ t: string | null }>("SELECT to_regclass('public.wa_contacts')::text AS t");
+    if (pubIds.length && waTable.rows[0]?.t) {
+      const drafts = await client.query<{ wa_id: string; language: string | null; state: { data?: Record<string, unknown> } }>(
+        "SELECT wa_id, language, state FROM wa_contacts WHERE state->'data'->>'categoryId' = ANY($1)", [pubIds]);
+      for (const d of drafts.rows) {
+        const to = pub.get(String(d.state.data?.["categoryId"]))!;
+        const [cat] = (await client.query<{ name: string; name_es: string }>("SELECT name, name_es FROM service_categories WHERE id = $1", [to])).rows;
+        const data = { ...(d.state.data ?? {}), categoryId: to, categoryName: categoryShortName(asLang(d.language), to, cat?.name ?? "", cat?.name_es ?? "") };
+        await client.query("UPDATE wa_contacts SET state = $2::jsonb WHERE wa_id = $1", [d.wa_id, JSON.stringify({ ...d.state, data })]);
+      }
+      add("wa_contacts.state.data.categoryId", drafts.rowCount);
+    }
+
+    // 8. Hasi Direct job types.
+    for (const [from, to] of dir) {
+      add("direct_assignments.direct_category_id", (await client.query("UPDATE direct_assignments SET direct_category_id = $2 WHERE direct_category_id = $1", [from, to])).rowCount);
+    }
+
+    await client.query("COMMIT");
+  } catch (err) {
+    await client.query("ROLLBACK").catch(() => {});
+    throw err;
+  } finally {
+    client.release();
+  }
+
+  if (Object.keys(report.moved).length || report.providerLinksDeduped) {
+    logger.info({ moved: report.moved, deduped: report.providerLinksDeduped, feeRulesMoved: report.feeRulesMoved }, "Category merge: references moved to the surviving categories");
+  }
+  if (report.assignmentsKept.length) {
+    logger.warn({ kept: report.assignmentsKept }, `Category merge: ${report.assignmentsKept.length} Direct job(s) kept on a merged category so their fee rule does not change`);
+  }
+  return report;
 }

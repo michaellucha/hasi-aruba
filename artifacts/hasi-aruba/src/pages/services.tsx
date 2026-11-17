@@ -8,6 +8,7 @@ import { Footer } from '@/components/footer';
 import { Input } from '@/components/ui/input';
 import { Button } from '@/components/ui/button';
 import { Search, ArrowRight } from 'lucide-react';
+import { categoryDescription } from '@/lib/service-categories';
 
 export default function ServicesPage() {
   const { t, lang } = useI18n();
@@ -15,8 +16,9 @@ export default function ServicesPage() {
   const [search, setSearch] = useState('');
 
   const filteredCategories = categories?.filter((cat) => {
-    const name = lang === 'es' ? cat.nameEs : cat.name;
-    return name.toLowerCase().includes(search.toLowerCase());
+    // Name or what it covers ("painting" finds Handyman & Maintenance).
+    const name = `${lang === 'es' ? cat.nameEs : cat.name} ${categoryDescription(cat.id, lang) ?? ''}`;
+    return name.toLowerCase().includes(search.trim().toLowerCase());
   });
 
   return (
@@ -76,8 +78,8 @@ export default function ServicesPage() {
                     <h3 className="font-display font-bold text-lg mb-1" style={{ color: '#062B4F' }}>
                       {lang === 'es' ? category.nameEs : category.name}
                     </h3>
-                    <p className="text-sm mb-4" style={{ color: '#60758A' }}>
-                      {category.subcategories?.length || 0} {t('services.subcategories')}
+                    <p className="text-sm mb-4" style={{ color: '#60758A' }} data-testid={`text-category-description-${category.slug}`}>
+                      {categoryDescription(category.id, lang) ?? `${category.subcategories?.length || 0} ${t('services.subcategories')}`}
                     </p>
 
                     {category.subcategories && category.subcategories.length > 0 && (

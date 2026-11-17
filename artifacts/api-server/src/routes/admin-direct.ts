@@ -28,6 +28,7 @@ import { calculateDirectBreakdown } from "../lib/pricing";
 import { calculateRuleFee } from "../lib/providerFeeSettlement";
 import { generateId } from "../lib/tokens";
 import { logAudit } from "../lib/audit";
+import { currentCategoryId, currentDirectCategoryId } from "../lib/serviceCategories";
 import { findQuickLink, issueQuickLink, revokeQuickLink } from "../lib/direct-quick-link";
 import { requireAuth, type AuthenticatedRequest } from "../lib/auth";
 import { notify, notifyOrgAssignmentParticipants } from "../lib/notify";
@@ -531,7 +532,7 @@ router.get("/assignments", async (req, res) => {
 router.post("/assignments", async (req, res) => {
   const {
     clientOrgId, assignmentType, propertyName, title, description,
-    categoryId, directCategoryId, areaId, priority, labourPrice, requestedCompletionDate,
+    categoryId: rawCategoryId, directCategoryId: rawDirectCategoryId, areaId, priority, labourPrice, requestedCompletionDate,
     appointmentDatetime, mapLink, locationNote, adminNotes, mediaJson,
     providerIds, // array of provider IDs to invite
     sendToAll,   // broadcast to all approved Hasi Direct providers
@@ -541,6 +542,10 @@ router.post("/assignments", async (req, res) => {
     hostfullyReviewId, // optional safe source link from Hostfully Reviews
     uploadTokenIds,  // optional: pre-uploaded media token IDs
   } = req.body as Record<string, any>;
+  // A category merged into another (17 Nov 2026), e.g. from a page opened before: the one that took it over.
+  const categoryId = typeof rawCategoryId === "string" && rawCategoryId ? await currentCategoryId(rawCategoryId) : rawCategoryId;
+  const directCategoryId = typeof rawDirectCategoryId === "string" && rawDirectCategoryId.trim()
+    ? await currentDirectCategoryId(rawDirectCategoryId.trim()) : rawDirectCategoryId;
 
   // Validate optional URL field
   if (mapLink && typeof mapLink === "string" && mapLink.trim()) {

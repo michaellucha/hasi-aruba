@@ -60,6 +60,7 @@ import { providerEnabledForOrg } from "../lib/directAccess";
 import { addOrgUserToExistingConversations, fanOutSse, serializeMessage } from "../lib/chatService";
 import { logAudit } from "../lib/audit";
 import { logger } from "../lib/logger";
+import { currentCategoryId } from "../lib/serviceCategories";
 import { ObjectStorageService, ObjectNotFoundError } from "../lib/objectStorage";
 import { notifyAdmin } from "../lib/notify";
 import { getOperationalContexts, guestInHouseAuthorizationAction } from "../lib/hostfully";
@@ -546,7 +547,7 @@ router.post("/assignments", requireOrgAuth(), async (req, res) => {
     propertyName,
     title,
     description,
-    categoryId,
+    categoryId: rawCategoryId,
     areaId,
     priority,
     labourPrice,
@@ -560,6 +561,8 @@ router.post("/assignments", requireOrgAuth(), async (req, res) => {
     hostfullyReviewId,
     uploadTokenIds, // array of server-issued upload token IDs for media files
   } = req.body as Record<string, any>;
+  // A category merged into another (17 Nov 2026), e.g. from a page opened before: the one that took it over.
+  const categoryId = typeof rawCategoryId === "string" && rawCategoryId ? await currentCategoryId(rawCategoryId) : rawCategoryId;
 
   if (!propertyName || !title || !description) {
     res.status(400).json({ error: "propertyName, title, and description are required" });

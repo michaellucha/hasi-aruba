@@ -9,6 +9,7 @@ import { randomBytes } from "crypto";
 import { eq, desc, and, isNull, inArray, sql, or, ne, gte, lt, lte, notInArray, ilike } from "drizzle-orm";
 import { requireAuth, type AuthenticatedRequest } from "../lib/auth";
 import { generateId } from "../lib/tokens";
+import { currentDirectCategoryId } from "../lib/serviceCategories";
 import { tokenFresh, tokenUsableBy } from "../lib/uploadTokens";
 import { revokeJobAccessGrants } from "../lib/propertyAccess";
 import { NOT_ENABLED_ERROR, providerEnabledForOrg } from "../lib/directAccess";
@@ -450,10 +451,12 @@ router.post("/assignments/create", async (req, res) => {
 
   let resolvedDirectCategoryId: string | null = null;
   if (directCategoryId !== undefined && directCategoryId !== null && String(directCategoryId).trim()) {
+    // A job type merged into another (17 Nov 2026), from a page opened before: the one that took it over.
+    const wantedDirectCategoryId = await currentDirectCategoryId(String(directCategoryId).trim());
     const [directCategory] = await db.select({ id: directCategoriesTable.id })
       .from(directCategoriesTable)
       .where(and(
-        eq(directCategoriesTable.id, String(directCategoryId).trim()),
+        eq(directCategoriesTable.id, wantedDirectCategoryId),
         eq(directCategoriesTable.isActive, true),
       ))
       .limit(1);

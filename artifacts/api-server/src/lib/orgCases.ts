@@ -24,8 +24,15 @@ export const TRADES = ["general", "ac", "plumbing", "electrical", "appliance", "
 export const AREAS = ["oranjestad", "noord", "eagle_beach", "palm_beach", "santa_cruz", "savaneta", "san_nicolas", "paradera", "tanki_leendert", "bubali", "piedra_plat", "anywhere"] as const;
 export const URGENCIES = ["routine", "priority", "urgent"] as const;
 
-/** Trade → Hasi Direct job type (dcat-001…010), in contract order. */
-export const tradeToDirectCategory = (t: string) => `dcat-${String(TRADES.indexOf(t as never) + 1).padStart(3, "0")}`;
+/**
+ * Trade → Hasi Direct job type (the seven of 17 Nov 2026, lib/serviceCategories.ts). The contract's
+ * trades stay as they are: painting, security and other are Handyman & Maintenance; pool is Pool & Garden.
+ */
+export const TRADE_DIRECT_CATEGORY: Record<typeof TRADES[number], string> = {
+  general: "dcat-001", ac: "dcat-002", plumbing: "dcat-003", electrical: "dcat-004", appliance: "dcat-005",
+  painting: "dcat-001", cleaning: "dcat-007", pool: "dcat-008", security: "dcat-001", other: "dcat-001",
+};
+export const tradeToDirectCategory = (t: string) => TRADE_DIRECT_CATEGORY[t as typeof TRADES[number]] ?? "dcat-001";
 /** Area code → Hasi area (area-001…012), in contract order. */
 export const areaToAreaId = (a: string) => `area-${String(AREAS.indexOf(a as never) + 1).padStart(3, "0")}`;
 /** Urgency → existing assignment priority. */

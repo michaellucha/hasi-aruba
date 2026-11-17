@@ -17,7 +17,8 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Checkbox } from '@/components/ui/checkbox';
 import { ArrowRight, ArrowLeft, CheckCircle2, MessageCircle, ImagePlus, X, Loader2, AlertCircle, BadgeCheck, Clock } from 'lucide-react';
 import { InstallBanner } from '@/components/install-banner';
-import { Link, useSearch } from 'wouter';
+import { Link, useLocation, useSearch } from 'wouter';
+import { categoryDescription, currentCategoryFor } from '@/lib/service-categories';
 import { saveRequest } from '@/hooks/useRequestHistory';
 
 // ── Schema ─────────────────────────────────────────────────────────────────
@@ -251,6 +252,7 @@ function PhotoUpload({
 export default function RequestPage() {
   const { t, lang } = useI18n();
   const search = useSearch();
+  const [, navigate] = useLocation();
   const searchParams = new URLSearchParams(search);
   const preferredProviderId = searchParams.get('provider') ?? undefined;
   const preferredProviderName = searchParams.get('providerName') ?? undefined;
@@ -315,7 +317,16 @@ export default function RequestPage() {
       item.id === requestedCategory || item.slug === requestedCategory || normalizeServiceValue(item.name) === normalizeServiceValue(requestedCategory)
     );
 
-    if (!category) return;
+    if (!category) {
+      // An old category link (merged on 17 Nov 2026) or a plain word: go to the category that has it now.
+      const current = currentCategoryFor(requestedCategory);
+      if (current && current !== requestedCategory && categories.some((item) => item.id === current)) {
+        const params = new URLSearchParams(search);
+        params.set('category', current);
+        navigate(`/request?${params.toString()}`, { replace: true });
+      }
+      return;
+    }
 
     form.setValue('categoryId', category.id, { shouldValidate: true });
 
@@ -326,7 +337,7 @@ export default function RequestPage() {
       );
       form.setValue('subcategoryId', matchingSubcategory?.id);
     }
-  }, [categories, form, requestedCategory, requestedIssue]);
+  }, [categories, form, requestedCategory, requestedIssue, search, navigate]);
 
   const step1Fields: Array<keyof RequestFormData> = [
     'categoryId', 'areaId', 'description', 'inspectionAccepted',
@@ -578,6 +589,9 @@ export default function RequestPage() {
                               ))}
                             </SelectContent>
                           </Select>
+                          <FormDescription className="text-xs" data-testid="text-category-help">
+                            {categoryDescription(field.value, lang) ?? t('request.category.hint')}
+                          </FormDescription>
                           <FormMessage />
                         </FormItem>
                       )}

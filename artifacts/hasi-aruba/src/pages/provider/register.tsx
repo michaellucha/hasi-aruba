@@ -14,6 +14,7 @@ import { useAuth } from '@/contexts/auth-context';
 import { CheckCircle2, ChevronLeft, ChevronRight, Eye, EyeOff } from 'lucide-react';
 import { useQuery } from '@tanstack/react-query';
 import { AGREEMENT_VERSION, AGREEMENT_TEXT } from '@/lib/agreement';
+import { categoryDescription } from '@/lib/service-categories';
 import {
   hasAcCategory,
   questionsFor,
@@ -670,18 +671,23 @@ export default function ProviderRegisterPage() {
                           ? 'Elige todo en lo que eres bueno. Solo recibes trabajos de lo que marques.'
                           : 'Pick everything you are good at. You only get jobs in what you choose.'}
                       </p>
-                      <div className="border rounded-md p-3 max-h-56 overflow-y-auto grid grid-cols-1 sm:grid-cols-2 gap-1">
+                      {/* Nine categories with what each covers: all visible, no inner scroll. */}
+                      <div className="border rounded-md p-3 grid grid-cols-1 sm:grid-cols-2 gap-1">
                         {categories.map(cat => (
                           <label
                             key={cat.id}
-                            className="flex items-center gap-2.5 cursor-pointer hover:bg-muted/50 rounded px-2 py-2 transition-colors"
+                            className="flex items-start gap-2.5 cursor-pointer hover:bg-muted/50 rounded px-2 py-2 transition-colors"
                           >
                             <Checkbox
+                              className="mt-0.5"
                               checked={form.categoriesServed.includes(cat.id)}
                               onCheckedChange={() => toggleCategory(cat.id)}
                             />
                             <span className="text-sm leading-tight">
                               {lang === 'es' ? cat.nameEs : cat.name}
+                              {categoryDescription(cat.id, lang) && (
+                                <span className="block text-xs text-muted-foreground mt-0.5">{categoryDescription(cat.id, lang)}</span>
+                              )}
                             </span>
                           </label>
                         ))}

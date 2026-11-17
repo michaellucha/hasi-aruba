@@ -22,6 +22,7 @@ import { guessCategory, MAX_VOICE_BYTES, tidyVoiceText, transcribeVoice } from "
 import { normalizeWaId as normalizeFrom } from "../config";
 import { langParam } from "./util";
 import { ensureAccount } from "./account";
+import { CATEGORY_HINTS } from "../../serviceCategories";
 
 const AC_CATEGORY_ID = "cat-003"; // same rule as POST /api/requests: AC jobs need a unit count
 const GENERAL_CATEGORY_ID = "cat-000"; // when Hasi Assist can't tell
@@ -73,7 +74,7 @@ async function categoryRows(lang: Lang): Promise<ListRow[]> {
   return (await activeCategories()).map((r) => {
     const full = dbName(lang, r.name, r.nameEs);
     const short = categoryShortName(lang, r.id, r.name, r.nameEs);
-    return { id: `cat:${r.id}`, title: short, ...(short !== full ? { description: full } : {}) };
+    return { id: `cat:${r.id}`, title: short, ...(short.toLowerCase() !== full.toLowerCase() ? { description: full } : {}) };
   });
 }
 
@@ -222,7 +223,8 @@ async function takeVoice(msg: WaInboundMessage, lang: Lang): Promise<string | "t
 /** Hasi Assist's category, else General handyman, else the first active category. */
 async function chooseCategory(c: Contact, d: IntakeData): Promise<void> {
   const cats = await activeCategories();
-  const guessed = await guessCategory(d.description ?? "", cats.map((x) => ({ id: x.id, name: x.name })));
+  // What each category covers goes with its name (Handyman now includes painting, tiling, carpentry…).
+  const guessed = await guessCategory(d.description ?? "", cats.map((x) => ({ id: x.id, name: CATEGORY_HINTS[x.id] ? `${x.name} (${CATEGORY_HINTS[x.id]})` : x.name })));
   const cat = cats.find((x) => x.id === guessed) ?? cats.find((x) => x.id === GENERAL_CATEGORY_ID) ?? cats[0];
   if (!cat) return;
   d.categoryId = cat.id;
