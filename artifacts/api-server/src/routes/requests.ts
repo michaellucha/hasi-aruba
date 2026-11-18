@@ -1621,7 +1621,8 @@ router.post("/confirm/:token", async (req, res) => {
             ? `Pregunta sobre su experiencia — ${request.requestNumber}`
             : `A question about your experience — ${request.requestNumber}`,
           html,
-        }, { key: "cust.link_antibypass", title: "A question about your job", path: `/anti-bypass/${antiBypassToken}` });
+        }, { key: "cust.link_antibypass", title: "A question about your job", path: `/anti-bypass/${antiBypassToken}` },
+          { idempotencyKey: `antibypass:${job.id}:initial` });
         if (!delivered) throw new Error("anti-bypass question not delivered (will be retried)");
         // Atomically record delivery state + response row AFTER durable acceptance
         const sentAt = new Date();

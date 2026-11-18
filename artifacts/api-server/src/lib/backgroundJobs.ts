@@ -48,7 +48,7 @@ async function getPublicUrl(): Promise<string> {
 export async function sendCompletionReminders(): Promise<void> {
   const cutoff = new Date(Date.now() - 24 * 60 * 60 * 1000);
   const jobs = await db
-    .select({ id: jobsTable.id, requestId: jobsTable.requestId, providerId: jobsTable.providerId })
+    .select({ id: jobsTable.id, requestId: jobsTable.requestId, providerId: jobsTable.providerId, completionPendingAt: jobsTable.completionPendingAt })
     .from(jobsTable)
     .where(and(
       eq(jobsTable.status, "completion_pending"),
@@ -84,7 +84,8 @@ export async function sendCompletionReminders(): Promise<void> {
           ? `Recordatorio: Confirma el trabajo — ${request.requestNumber}`
           : `Reminder: Confirm job completion — ${request.requestNumber}`,
         html,
-      }, { key: "cust.link_confirm_reminder", title: "Please confirm work completion", path: `/confirm/${request.confirmationToken}` });
+      }, { key: "cust.link_confirm_reminder", title: "Please confirm work completion", path: `/confirm/${request.confirmationToken}` },
+        { idempotencyKey: `completion-reminder:${job.id}:${job.completionPendingAt?.getTime() ?? 0}` });
       if (!delivered) continue;
 
       // Record delivery AFTER the email is durably accepted
@@ -335,7 +336,8 @@ export async function retryPendingAntiBypassInitialSends(): Promise<void> {
           ? `Pregunta sobre su experiencia — ${request.requestNumber}`
           : `A question about your experience — ${request.requestNumber}`,
         html,
-      }, { key: "cust.link_antibypass", title: "A question about your job", path: `/anti-bypass/${job.antiBypassToken}` });
+      }, { key: "cust.link_antibypass", title: "A question about your job", path: `/anti-bypass/${job.antiBypassToken}` },
+        { idempotencyKey: `antibypass:${job.id}:initial` });
       if (!delivered) continue;
 
       // Atomically record delivery state + response row AFTER durable acceptance
@@ -406,7 +408,8 @@ export async function sendAntiBypassReminders(): Promise<void> {
           ? `Pregunta sobre su experiencia — ${request.requestNumber}`
           : `A question about your experience — ${request.requestNumber}`,
         html,
-      }, { key: "cust.link_antibypass", title: "A question about your job", path: `/anti-bypass/${job.antiBypassToken}` });
+      }, { key: "cust.link_antibypass", title: "A question about your job", path: `/anti-bypass/${job.antiBypassToken}` },
+        { idempotencyKey: `antibypass:${job.id}:reminder` });
       if (!delivered) continue;
 
       // Record delivery AFTER the email is durably accepted
@@ -919,6 +922,10 @@ export function startBackgroundJobs(): void {
     // Provider applications waiting more than 48 hours: one admin bell a day.
     await import("./providerApplications").then(m => m.applicationDigest()).catch(err =>
       logger.error({ err }, "Provider application digest failed"),
+    );
+    // Failed emails: tried again from the outbox (same key, never twice); a daily bell for what stayed undelivered.
+    await import("./emailRetry").then(async m => { await m.retryFailedEmails(); await m.undeliveredEmailDigest(); }).catch(err =>
+      logger.error({ err }, "Email retry job failed"),
     );
     await sendGroupedOptionNotifications().catch(err =>
       logger.error({ err }, "Grouped option notifications job failed"),

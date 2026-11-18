@@ -112,6 +112,7 @@ async function sendEmailInternal(options: EmailWithAttachmentsOptions): Promise<
           resendMessageId,
           sentAt: new Date(),
           attemptCount: 1,
+          attachmentCount: options.attachments?.length ?? 0,
         });
         return { status: "sent", outboxId, resendMessageId, senderAddress: fromEmail, errorMessage: null };
       }
@@ -120,20 +121,20 @@ async function sendEmailInternal(options: EmailWithAttachmentsOptions): Promise<
       const rawBody = await response.text().catch(() => "");
       const safeError = extractSafeResendError(response.status, rawBody);
       logger.error({ status: response.status, subject: options.subject }, "Resend API error");
-      await storeInOutbox(outboxId, options, "failed", { errorMessage: safeError, attemptCount: 1 });
+      await storeInOutbox(outboxId, options, "failed", { errorMessage: safeError, attemptCount: 1, attachmentCount: options.attachments?.length ?? 0 });
       return { status: "failed", outboxId, resendMessageId: null, senderAddress: fromEmail, errorMessage: safeError };
 
     } catch (err) {
       const safeError = err instanceof Error ? err.message.slice(0, 200) : "Network error contacting Resend";
       logger.error({ subject: options.subject }, "Failed to reach Resend");
       // throws if DB write fails — propagates to caller
-      await storeInOutbox(outboxId, options, "failed", { errorMessage: safeError, attemptCount: 1 });
+      await storeInOutbox(outboxId, options, "failed", { errorMessage: safeError, attemptCount: 1, attachmentCount: options.attachments?.length ?? 0 });
       return { status: "failed", outboxId, resendMessageId: null, senderAddress: fromEmail, errorMessage: safeError };
     }
   }
 
   // Dev mode: RESEND_API_KEY absent or set to "dev" — queue in outbox only
-  await storeInOutbox(outboxId, options, "queued", { attemptCount: 0 });
+  await storeInOutbox(outboxId, options, "queued", { attemptCount: 0, attachmentCount: options.attachments?.length ?? 0 });
   logger.info({ subject: options.subject }, "Email stored in dev outbox (Resend not configured)");
   return { status: "queued", outboxId, resendMessageId: null, senderAddress: fromEmail, errorMessage: null };
 }
@@ -165,6 +166,7 @@ interface OutboxExtras {
   sentAt?: Date;
   errorMessage?: string;
   attemptCount?: number;
+  attachmentCount?: number;
 }
 
 /**
@@ -190,6 +192,7 @@ async function storeInOutbox(
       sentAt: extras.sentAt ?? null,
       errorMessage: extras.errorMessage ?? null,
       attemptCount: extras.attemptCount ?? 0,
+      attachmentCount: extras.attachmentCount ?? 0,
     }).onConflictDoUpdate({
       // A retry with the same idempotency key after a failed try: the record shows the retry's outcome.
       // A sent (or queued) record is never overwritten.
@@ -200,6 +203,8 @@ async function storeInOutbox(
         sentAt: extras.sentAt ?? null,
         errorMessage: extras.errorMessage ?? null,
         attemptCount: sql`${emailOutboxTable.attemptCount} + ${extras.attemptCount ?? 0}`,
+        // When this try happened (the retry schedule in lib/emailRetry counts from it).
+        updatedAt: new Date(),
       },
       setWhere: eq(emailOutboxTable.status, "failed"),
     });
