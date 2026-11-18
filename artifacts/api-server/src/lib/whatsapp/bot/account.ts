@@ -76,8 +76,10 @@ export async function handleAccount(c: Contact, text: string): Promise<boolean> 
     const { result, providerId } = await verifyProviderWhatsapp(verify[1], c.waId);
     if ((result === "verified" || result === "already") && providerId) {
       // This number now acts as the provider (also when verification is required).
-      await pool.query("UPDATE wa_contacts SET provider_id = $2, updated_at = now() WHERE wa_id = $1", [c.waId, providerId]);
+      // Connecting also turns job alerts on: offers, reminders and Lucha's messages come here (Michael, 18 Nov).
+      await pool.query("UPDATE wa_contacts SET provider_id = $2, provider_alerts_opt_in = coalesce(provider_alerts_opt_in, now()), updated_at = now() WHERE wa_id = $1", [c.waId, providerId]);
       c.providerId = providerId;
+      c.providerAlertsOptIn = c.providerAlertsOptIn ?? new Date();
     }
     await sendText(c.waId, t(c.language,
       result === "verified" || result === "already" ? "prov.verify_ok"

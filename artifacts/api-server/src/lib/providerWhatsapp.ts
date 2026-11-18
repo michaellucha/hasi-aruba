@@ -15,6 +15,15 @@ import { normalizeWaId } from "./whatsapp/config";
 const VERIFY = "provider_wa_verify";
 const VERIFY_MINUTES = 15;
 
+/**
+ * Michael, 18 Nov 2026: "Make the WhatsApp mandatory for Hasi providers". The provider portal asks every
+ * provider to connect (verify) their WhatsApp before they can work in it; connecting also turns job
+ * alerts on. On unless PROVIDER_WHATSAPP_REQUIRED=false.
+ */
+export function providerWhatsappRequired(): boolean {
+  return process.env["PROVIDER_WHATSAPP_REQUIRED"] !== "false";
+}
+
 export function providerWhatsappVerificationRequired(): boolean {
   return process.env["PROVIDER_WHATSAPP_VERIFICATION_REQUIRED"] === "true";
 }

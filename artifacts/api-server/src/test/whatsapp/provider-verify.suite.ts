@@ -60,6 +60,11 @@ describe("WhatsApp: provider number verification", () => {
     expect(textOf(own.last())).toBe(t("en", "prov.verify_ok"));
     const profile = await request(app).get("/api/provider/me/profile").set(auth);
     expect(profile.body.whatsappVerified).toBe(true);
+    // WhatsApp is required for providers (18 Nov) and connecting turns job alerts on.
+    expect(profile.body.whatsappRequired).toBe(true);
+    const contact = (await pool.query("SELECT provider_id, provider_alerts_opt_in FROM wa_contacts WHERE wa_id = $1", [OWN])).rows[0];
+    expect(contact.provider_id).toBe(PID);
+    expect(contact.provider_alerts_opt_in).not.toBeNull();
     // A code works once.
     await own.say(`Hasi: verify ${code}`);
     expect(textOf(own.last())).toBe(t("en", "prov.verify_bad"));

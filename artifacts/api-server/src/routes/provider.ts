@@ -12,7 +12,7 @@ import { triggerGeneralRelease } from "../lib/autoRelease";
 import { sendEmail, completionConfirmationEmail, antiBypassQuestionEmail, inspectionCompletedEmail, onCallProviderFirstResponseEmail, onCallProviderAdditionalResponseEmail, adminOnCallResponseEmail, appointmentProposedEmail } from "../lib/email";
 import { logAudit } from "../lib/audit";
 import { logger } from "../lib/logger";
-import { createProviderVerifyCode, waDigits, whatsappVerified } from "../lib/providerWhatsapp";
+import { createProviderVerifyCode, providerWhatsappRequired, waDigits, whatsappVerified } from "../lib/providerWhatsapp";
 import { notify, notifyAdmin, notifyCustomersByRequest } from "../lib/notify";
 import { submitToIndexNow, providerProfileUrl } from "../lib/indexnow";
 import { openJobConversation, publishJobEvent } from "../lib/chatService";
@@ -162,6 +162,7 @@ router.get("/me", async (req, res) => {
     logoUrl: profile.logoUrl,
     whatsapp: profile.whatsapp,
     whatsappVerified: whatsappVerified(profile),
+    whatsappRequired: providerWhatsappRequired(),
     email: profile.email ?? account?.email ?? null,
     minimumCallout: profile.minimumCallout,
     quotesFromPhotos: profile.quotesFromPhotos,
@@ -195,7 +196,7 @@ router.get("/me/profile", async (req, res) => {
   const areas = await db.select().from(providerAreasTable).where(eq(providerAreasTable.providerId, pid));
   const legalFullName = [profile.legalFirstName, profile.legalLastName].filter(Boolean).join(" ") || null;
   res.json({
-    ...profile, legalFullName, whatsappVerified: whatsappVerified(profile),
+    ...profile, legalFullName, whatsappVerified: whatsappVerified(profile), whatsappRequired: providerWhatsappRequired(),
     categoriesServed: services.map(s => s.categoryId), areasServed: areas.map(a => a.areaId),
   });
 });

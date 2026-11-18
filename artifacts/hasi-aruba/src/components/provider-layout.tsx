@@ -9,6 +9,7 @@ import { NotificationBell } from '@/components/notification-bell';
 import { PushOnboardingBanner } from '@/components/push-onboarding-banner';
 import { usePushNotifications } from '@/hooks/use-push-notifications';
 import { useProviderWork } from '@/lib/provider-work';
+import { WhatsappGate } from '@/components/provider/whatsapp-gate';
 
 interface ProviderLayoutProps {
   children: ReactNode;
@@ -129,7 +130,7 @@ export function ProviderLayout({ children }: ProviderLayoutProps) {
       <div className="lg:pl-60">
         <PushOnboardingBanner recipientType="provider" push={push} />
         <main className="mx-auto max-w-6xl px-4 pt-4 sm:px-6 sm:pt-6 lg:px-10 lg:pt-8 pb-[calc(6rem+env(safe-area-inset-bottom))] lg:pb-12">
-          {children}
+          <WhatsappGate path={location}>{children}</WhatsappGate>
         </main>
       </div>
 
