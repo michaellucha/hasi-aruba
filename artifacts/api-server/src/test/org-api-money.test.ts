@@ -505,8 +505,9 @@ describe("org API: money and verification", () => {
     const all = bodies.join("\n");
     expect(all).not.toContain(PROV_EMAIL);
     expect(all).not.toContain("5550177");
-    // Random ids (UUIDs) can contain the letters "fee"; they are not money words.
-    expect(all.replace(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi, "<id>")).not.toMatch(/fee|earning|commission|amountDueToHasi|payout/i);
+    // Random ids (UUIDs, hex ids like cs_…/evt_…) can contain the letters "fee"; they are not money
+    // words. Every token with a digit in it is an id, never a field name.
+    expect(all.replace(/[A-Za-z0-9_-]*\d[A-Za-z0-9_-]*/g, "<id>")).not.toMatch(/fee|earning|commission|amountDueToHasi|payout/i);
     expect(all).not.toMatch(/"(email|phone|whatsapp)"/i);
     expect(bodies.length).toBeGreaterThan(40);
   });
