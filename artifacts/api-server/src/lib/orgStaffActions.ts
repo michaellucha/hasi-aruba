@@ -107,7 +107,9 @@ const halfWay = (from: Date, due: Date) => new Date(from.getTime() + Math.floor(
 async function eligibleStaff(orgId: string, home: string | null, kind: StaffActionKind, data: Record<string, unknown>): Promise<OrgStaffMember[]> {
   const rows = await db.select().from(orgStaffMembersTable).where(eq(orgStaffMembersTable.orgId, orgId)).orderBy(asc(orgStaffMembersTable.name));
   const n = needs(kind, data);
-  return rows.filter((s) => (!home || (Array.isArray(s.homes) && (s.homes as string[]).includes(home)))
+  // A case without a linked home ("") goes to operations managers only (permissions are per home).
+  return rows.filter((s) => (home !== "" || s.role === "operations_manager")
+    && (!home || (Array.isArray(s.homes) && (s.homes as string[]).includes(home)))
     && (!n.permission || s[n.permission]) && (!n.roles || n.roles.includes(s.role)));
 }
 

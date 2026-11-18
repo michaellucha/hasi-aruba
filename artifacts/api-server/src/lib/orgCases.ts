@@ -77,6 +77,10 @@ export async function checkStaffActor(orgId: string, luchaUserId: string | undef
   const [s] = await db.select().from(orgStaffMembersTable)
     .where(and(eq(orgStaffMembersTable.orgId, orgId), eq(orgStaffMembersTable.luchaUserId, luchaUserId))).limit(1);
   if (!s) return null;
+  // A case whose home is not linked to the organization's own home id ("" — e.g. a Hasi-portal job of a
+  // hands-off org) may only be handled by operations managers: the organization's permissions are per home
+  // (Lucha Lead, 18 Nov). null means "not about one case" (a general question) and keeps the list check only.
+  if (externalPropertyId === "" && s.role !== "operations_manager") return null;
   if (externalPropertyId && !(Array.isArray(s.homes) && (s.homes as string[]).includes(externalPropertyId))) return null;
   if (opts.permission && !s[opts.permission]) return null;
   if (opts.roles && !opts.roles.includes(s.role)) return null;
