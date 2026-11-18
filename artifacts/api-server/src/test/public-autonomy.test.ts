@@ -320,11 +320,23 @@ describe("Hasi Public autonomy", () => {
       expect((await request(app).post(`/api/requests/confirm/${token}`).send({ outcome: "confirmed" })).status).toBe(200);
       const fees = async () => db.select().from(providerFeeEntriesTable).where(eq(providerFeeEntriesTable.jobId, jobId));
       expect((await fees()).map((f) => [f.entryType, f.amountAwg])).toEqual([["hasi_fee", 15]]);
-      // The provider's complete has no status guard: the completed job is marked done again and confirmed again.
+      // A completed job cannot be marked done again: no new confirmation, no reopening, no second fee.
       const again = await request(app).post(`/api/provider/jobs/${jobId}/complete`).set(bearer(P1)).send({});
-      expect(again.status).toBe(200);
-      expect((await request(app).post(`/api/requests/confirm/${again.body.confirmationToken}`).send({ outcome: "confirmed" })).status).toBe(200);
+      expect(again.status).toBe(409);
+      expect(await jobStatus(jobId)).toBe("completed");
+      expect(await statusOf(id)).toBe("completed");
       expect((await fees()).map((f) => [f.entryType, f.amountAwg])).toEqual([["hasi_fee", 15]]);
+    });
+
+    it("marking a job done twice while the customer is still asked sends nothing new", async () => {
+      const { id, jobId, token } = await doneJob();
+      const again = await request(app).post(`/api/provider/jobs/${jobId}/complete`).set(bearer(P1)).send({ finalPrice: 999 });
+      expect(again.status).toBe(409);
+      expect(again.body.status).toBe("completion_pending");
+      const [job] = await db.select().from(jobsTable).where(eq(jobsTable.id, jobId));
+      expect(job.finalPrice).toBe(150); // amount unchanged
+      const [req] = await db.select().from(customerRequestsTable).where(eq(customerRequestsTable.id, id));
+      expect(req.confirmationToken).toBe(token); // the customer's link still works
     });
 
     it("Issue sent back to the provider: work in progress again and the provider is asked to fix it", async () => {

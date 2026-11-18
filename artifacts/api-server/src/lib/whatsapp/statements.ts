@@ -56,7 +56,7 @@ export async function sendStatementOnWhatsapp(statementId: string): Promise<void
       const lang: Lang = asLang(row.language);
       await claimForHasi(row.wa_id);
       if (windowOpen(row.last_inbound_at)) await sendCard(row.wa_id, lang, s);
-      else await sendTemplate(row.wa_id, STATEMENT_TEMPLATE, templateLang(lang), [s.statementNumber, money(Number(s.totalDueAwg))], { quickReplyPayloads: [`st:show:${s.id}`] });
+      else await sendTemplate(row.wa_id, STATEMENT_TEMPLATE, templateLang(lang, STATEMENT_TEMPLATE), [s.statementNumber, money(Number(s.totalDueAwg))], { quickReplyPayloads: [`st:show:${s.id}`] });
     }
   } catch (err) {
     logger.warn({ err: String(err), statementId }, "WhatsApp: statement not sent");

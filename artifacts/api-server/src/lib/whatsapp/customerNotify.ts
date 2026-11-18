@@ -9,7 +9,7 @@ import { eq } from "drizzle-orm";
 import type { CustomerNotifyOptions } from "../notify";
 import { logger } from "../logger";
 import { normalizeWaId, whatsappEnabled } from "./config";
-import { sendTemplate, sendText, windowOpen, templateLang, templateViaNotice, templateNameFor, NOTICE_TEMPLATE } from "./cloudApi";
+import { sendTemplate, sendText, windowOpen, chooseTemplate } from "./cloudApi";
 import { claimForHasi } from "./service";
 import { getContact, waIdsForRequest, type Contact } from "./bot/contacts";
 import { sendQuotes } from "./bot/quotes";
@@ -37,14 +37,14 @@ export function sendRequestTemplate(
   title: string,
   quickReplyPayloads: string[],
 ) {
-  const tl = templateLang(asLang(language));
-  const name = CUSTOMER_TEMPLATES[kind];
-  if (templateViaNotice(name, tl)) {
+  const ch = chooseTemplate(CUSTOMER_TEMPLATES[kind], asLang(language), { allowNotice: true });
+  const tl = ch.lang;
+  if (ch.viaNotice) {
     const what = titleFor(tl, kind === "quotesReady" ? "New quote available" : title);
-    return sendTemplate(waId, NOTICE_TEMPLATE, tl, [`${what} (${requestNumber})`], { quickReplyPayloads });
+    return sendTemplate(waId, ch.name, tl, [`${what} (${requestNumber})`], { quickReplyPayloads });
   }
   const params = kind === "quotesReady" ? [requestNumber] : [requestNumber, titleFor(tl, title)];
-  return sendTemplate(waId, templateNameFor(name, tl), tl, params, { quickReplyPayloads });
+  return sendTemplate(waId, ch.name, tl, params, { quickReplyPayloads });
 }
 
 /**

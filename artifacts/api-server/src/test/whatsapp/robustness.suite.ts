@@ -728,6 +728,52 @@ describe("WhatsApp wording helpers", () => {
     await sendRequestTemplate(WA, "quotesReady", "pap", "HA-1042", "New quote available", ["cq:list:r1"]);
     expect(last().name).toBe("hasi_quotes_ready");
     expect(last().language.code).toBe("en");
+
+    // Without the fixed list Hasi follows Meta's own status: only versions approved as Utility are used.
+    const { setTemplateStatusForTests, refreshTemplateStatus } = await import("../../lib/whatsapp/cloudApi.js");
+    const ok = (name: string, language: string, category = "UTILITY", status = "APPROVED") => ({ name, language, status, category });
+    try {
+      setTemplateStatusForTests([
+        ok("hasi_update", "es"), ok("hasi_update", "nl_BE", "UTILITY", "PENDING"),
+        ok("hasi_quotes_ready", "es", "MARKETING"), ok("hasi_quotes_update", "es"),
+        ok("hasi_request_update", "es"), ok("hasi_notice", "nl_BE"),
+      ]);
+      expect(templateLang("es", "hasi_update")).toBe("es");
+      expect(templateLang("pap", "hasi_update")).toBe("en"); // still in review
+      expect(templateLang("es", "hasi_new_message")).toBe("en"); // not approved in Spanish
+      await sendRequestTemplate(WA, "quotesReady", "es", "HA-1042", "New quote available", ["cq:list:r1"]);
+      expect(last().name).toBe("hasi_quotes_update"); // the Marketing version is never used
+      await sendRequestTemplate(WA, "update", "pap", "HA-1042", "Appointment confirmed", ["menu:mine"]);
+      expect(last().name).toBe("hasi_notice");
+      expect(last().language.code).toBe("nl_BE");
+      expect(last().components[0].parameters[0].text).toBe("Bishita confirma (HA-1042)");
+      await sendRequestTemplate(WA, "update", "es", "HA-1042", "Appointment confirmed", ["menu:mine"]);
+      expect(last().name).toBe("hasi_request_update");
+      expect(last().language.code).toBe("es");
+      // Meta's list is read from the account (paged); an error keeps the last good list.
+      const calls: string[] = [];
+      const { setWhatsappFetch, whatsappFetch } = await import("../../lib/whatsapp/cloudApi.js");
+      const prev = whatsappFetch();
+      setWhatsappFetch((async (u: string | URL | Request) => {
+        const url = String(u);
+        calls.push(url);
+        if (url.includes("after=p2")) return new Response(JSON.stringify({ data: [ok("hasi_new_message", "es")] }), { status: 200 });
+        return new Response(JSON.stringify({ data: [ok("hasi_update", "es")], paging: { next: "https://graph.facebook.com/v23.0/x/message_templates?after=p2" } }), { status: 200 });
+      }) as typeof fetch);
+      try {
+        expect(await refreshTemplateStatus(true)).toBe(true);
+        expect(calls[0]).toContain("/message_templates?fields=name,language,status,category");
+        expect(templateLang("es", "hasi_new_message")).toBe("es");
+        expect(templateLang("es", "hasi_request_update")).toBe("en"); // no longer in Meta's list
+        setWhatsappFetch((async () => new Response(JSON.stringify({ error: { message: "no permission" } }), { status: 403 })) as typeof fetch);
+        expect(await refreshTemplateStatus(true)).toBe(false);
+        expect(templateLang("es", "hasi_new_message")).toBe("es"); // last good list kept
+      } finally {
+        setWhatsappFetch(prev);
+      }
+    } finally {
+      setTemplateStatusForTests(null);
+    }
     expect(fmtDate("pap", new Date("2026-11-14T14:30:00Z"), { timeZone: "America/Aruba", day: "numeric", month: "long", hour: "numeric", minute: "2-digit" })).toBe("14 november, 10:30");
     expect(guessLang("Bon dia, mi airco ta kore awa")).toBe("pap");
     expect(guessLang("Hola, necesito ayuda")).toBe("es");

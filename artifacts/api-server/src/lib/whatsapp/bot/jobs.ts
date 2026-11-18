@@ -252,9 +252,16 @@ export async function handleJobs(c: Contact, text: string, rid: string): Promise
           })
         : { ok: false, status: 0, data: { error: "no provider account" } };
       await setFlow(c);
+      // 409: the job was already marked done (still waiting for the customer), or is finished or cancelled.
+      // Said in their language with existing copy, never the API's English error.
+      const already = (res.data as { status?: string }).status;
       await sendText(c.waId, res.ok
         ? `${t(lang, "job.marked_done", { price: money(Number(d["price"])) })}\n\n${t(lang, "job.invoice_hint", { link: `${await publicUrl()}/provider/invoices` })}`
-        : t(lang, "job.failed", { reason: res.data.error ?? `HTTP ${res.status}`, link: portal }));
+        : res.status === 409
+          ? already === "completion_pending"
+            ? t(lang, "job.marked_done", { price: money(Number(v.job.finalPrice ?? d["price"])) })
+            : t(lang, "job.not_yours")
+          : t(lang, "job.failed", { reason: res.data.error ?? `HTTP ${res.status}`, link: portal }));
       return true;
     }
   }

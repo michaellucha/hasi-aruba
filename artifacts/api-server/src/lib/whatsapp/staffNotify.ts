@@ -235,7 +235,7 @@ export async function notifyStaffOnWhatsapp(n: StaffActionNotice): Promise<Staff
       // Outside the 24-hour window: the approved Utility template; its "Show me" opens the card.
       const [c] = await db.select().from(directCasesTable).where(eq(directCasesTable.id, a.caseId)).limit(1);
       const number = c ? (await caseLabel(c)).number : "";
-      const tl = templateLang(lang);
+      const tl = templateLang(lang, TEMPLATES.update);
       const r = await sendTemplate(waId, TEMPLATES.update, tl, [L(tl === "es" ? "es" : "en", STAFF_TEXT.templateTitle, { number })], { quickReplyPayloads: [`ls:open:${a.id}`] });
       if (r.ok) sentTo.push(s.luchaUserId);
       else logger.info({ staffActionId: a.id, step: n.step, error: r.error }, "staff notice: template not sent; Lucha's bell covers it");

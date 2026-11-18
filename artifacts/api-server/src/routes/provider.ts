@@ -1544,9 +1544,27 @@ router.post("/jobs/:id/complete", async (req, res) => {
   // customer's push, WhatsApp card and chat note go out again (lib/publicCompletion).
   const { completionRound, roundSuffix } = await import("../lib/publicCompletion");
   const round = roundSuffix(await completionRound(job.id));
-  await db.update(customerRequestsTable).set({ status: "completion_pending", confirmationToken }).where(eq(customerRequestsTable.id, request.id));
-  await db.update(jobsTable).set({ status: "completion_pending", finalPrice, completionNotes: body.completionNotes, warrantyInfo: body.warrantyInfo, completionPendingAt: new Date() }).where(eq(jobsTable.id, job.id));
-  await db.insert(requestStatusHistoryTable).values({ id: generateId(), requestId: request.id, status: "completion_pending", changedBy: pid });
+  // Only an open job can be marked done: a job already waiting for the customer, finished, in dispute or
+  // cancelled is left alone (no second confirmation card, no reopening). Same set as the admin path (chat.ts).
+  const moved = await db.transaction(async (tx) => {
+    const [u] = await tx.update(jobsTable)
+      .set({ status: "completion_pending", finalPrice, completionNotes: body.completionNotes, warrantyInfo: body.warrantyInfo, completionPendingAt: new Date() })
+      .where(and(eq(jobsTable.id, job.id), sql`${jobsTable.status} NOT IN ('completed','dispute','cancelled','completion_pending')`))
+      .returning({ id: jobsTable.id });
+    if (!u) return false;
+    await tx.update(customerRequestsTable).set({ status: "completion_pending", confirmationToken }).where(eq(customerRequestsTable.id, request.id));
+    await tx.insert(requestStatusHistoryTable).values({ id: generateId(), requestId: request.id, status: "completion_pending", changedBy: pid });
+    return true;
+  });
+  if (!moved) {
+    res.status(409).json({
+      error: job.status === "completion_pending"
+        ? "This job is already marked done. The customer has been asked to confirm."
+        : "This job can no longer be marked done.",
+      status: job.status,
+    });
+    return;
+  }
 
   const [profile] = await db.select().from(providerProfilesTable).where(eq(providerProfilesTable.id, pid)).limit(1);
   const [settings] = await db.select().from(platformSettingsTable).where(eq(platformSettingsTable.id, "singleton")).limit(1).catch(() => [null]);

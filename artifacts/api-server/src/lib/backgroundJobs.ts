@@ -899,6 +899,10 @@ export async function sendChatFallbackEmails(): Promise<void> {
 /** Start all background jobs (call once on server startup). */
 export function startBackgroundJobs(): void {
   const run = async () => {
+    // WhatsApp templates: which Spanish and Papiamento versions Meta approved (read at most every 30 minutes).
+    await import("./whatsapp/cloudApi").then(m => m.refreshTemplateStatus()).catch(err =>
+      logger.error({ err }, "WhatsApp template status job failed"),
+    );
     await sendCompletionReminders().catch(err =>
       logger.error({ err }, "Completion reminder job failed"),
     );

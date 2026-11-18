@@ -452,7 +452,7 @@ async function sendJobCardOnWhatsapp(pid: string, aId: string): Promise<void> {
     await claimForHasi(waId);
     if (windowOpen(contact?.lastInboundAt)) await sendDirectCard(waId, lang, pid, aId);
     // Outside the 24-hour window: the Utility update template; its "Show me" opens the card.
-    else await sendTemplate(waId, TEMPLATES.update, templateLang(lang), [titleFor(templateLang(lang), "New Hasi Direct Assignment")], { quickReplyPayloads: [`dj:view:${aId}`] });
+    else await sendTemplate(waId, TEMPLATES.update, templateLang(lang, TEMPLATES.update), [titleFor(templateLang(lang, TEMPLATES.update), "New Hasi Direct Assignment")], { quickReplyPayloads: [`dj:view:${aId}`] });
   } catch (err) {
     logger.warn({ err: String(err), assignmentId: aId }, "night dispatch: WhatsApp job card failed");
   }

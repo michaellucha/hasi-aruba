@@ -175,7 +175,7 @@ export async function mirrorJobMessage(conversationId: string, senderParticipant
         await pool.query("UPDATE wa_contacts SET active_conversation_id = $2, updated_at = now() WHERE wa_id = $1", [target.waId, conversationId]);
         if (!windowOpen(target.lastInboundAt)) {
           if (!(await templatePending(target.waId, conversationId))) {
-            await sendTemplate(target.waId, CHAT_TEMPLATE, templateLang(target.language), [ref], { quickReplyPayloads: [`chat:open:${conversationId}`], extra: { conversationId } });
+            await sendTemplate(target.waId, CHAT_TEMPLATE, templateLang(target.language, CHAT_TEMPLATE), [ref], { quickReplyPayloads: [`chat:open:${conversationId}`], extra: { conversationId } });
           }
           return;
         }

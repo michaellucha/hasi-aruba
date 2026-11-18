@@ -10,6 +10,7 @@ import crypto from "node:crypto";
 import { requireAuth } from "../lib/auth";
 import { configProblems, whatsappConfig, whatsappEnabled } from "../lib/whatsapp/config";
 import { deliverNow, getFrontDoor } from "../lib/whatsapp/service";
+import { refreshTemplateStatus, templateStatusSummary } from "../lib/whatsapp/cloudApi";
 
 const router = Router();
 
@@ -52,6 +53,7 @@ router.get("/status", requireAuth("admin"), async (_req: Request, res: Response)
     problems,
     services: whatsappConfig().services.map((s) => ({ id: s.id, label: s.label, internal: s.webhookUrl.startsWith("internal:") })),
     pendingDeliveries: pending,
+    templates: whatsappEnabled() ? await refreshTemplateStatus().then(() => templateStatusSummary()).catch(() => templateStatusSummary()) : null,
   });
 });
 

@@ -64,7 +64,7 @@ export async function sendDirectDigest(providerId: string, items: DigestItem[]):
         // The list shows at most 10 rows; the count matches what is shown.
         await sendList(c.waId, t(c.language, "dj.digest", { count: rows.length }), t(c.language, "intake.list_button"), [{ rows }], { header: "Hasi Aruba" });
       } else {
-        await sendTemplate(c.waId, TEMPLATES.update, templateLang(c.language), [titleFor(templateLang(c.language), DIGEST_TITLE)], { quickReplyPayloads: ["prov:invites"] });
+        await sendTemplate(c.waId, TEMPLATES.update, templateLang(c.language, TEMPLATES.update), [titleFor(templateLang(c.language, TEMPLATES.update), DIGEST_TITLE)], { quickReplyPayloads: ["prov:invites"] });
       }
     } catch (err) {
       logger.warn({ err: String(err), providerId }, "WhatsApp: Direct reminder digest failed");
@@ -92,7 +92,7 @@ export async function mirrorProviderNotification(opts: NotifyOptions): Promise<v
         if (open) await sendJobCard(c.waId, c.language, inv);
         // Outside the 24-hour window: the Utility update template (Meta rates a dedicated job-alert
         // template as Marketing, which costs more). "Show me" opens the job card, free from then on.
-        else await sendTemplate(c.waId, TEMPLATES.update, templateLang(c.language), [titleFor(templateLang(c.language), opts.title)],
+        else await sendTemplate(c.waId, TEMPLATES.update, templateLang(c.language, TEMPLATES.update), [titleFor(templateLang(c.language, TEMPLATES.update), opts.title)],
           { quickReplyPayloads: [`pv:${inv.inviteId}`] });
         continue;
       }
@@ -108,7 +108,7 @@ export async function mirrorProviderNotification(opts: NotifyOptions): Promise<v
             if (change) await sendText(c.waId, tidy(t(c.language, "prov.update", { title: titleFor(c.language, opts.title), body: bodyFor(c.language, opts.body), link: "" })));
             await sendProviderJobCard(c.waId, c.language, job.id, !!chosen);
           } else {
-            await sendTemplate(c.waId, TEMPLATES.update, templateLang(c.language), [titleFor(templateLang(c.language), opts.title)], { quickReplyPayloads: [`pj:view:${job.id}`] });
+            await sendTemplate(c.waId, TEMPLATES.update, templateLang(c.language, TEMPLATES.update), [titleFor(templateLang(c.language, TEMPLATES.update), opts.title)], { quickReplyPayloads: [`pj:view:${job.id}`] });
           }
           continue;
         }
@@ -123,14 +123,14 @@ export async function mirrorProviderNotification(opts: NotifyOptions): Promise<v
             await sendText(c.waId, tidy(t(c.language, "prov.update", { title: titleFor(c.language, opts.title), body: "", link: "" })));
             await sendDirectCard(c.waId, c.language, opts.recipientId, direct[1]);
           } else {
-            await sendTemplate(c.waId, TEMPLATES.update, templateLang(c.language), [titleFor(templateLang(c.language), opts.title)], { quickReplyPayloads: [`dj:view:${direct[1]}`] });
+            await sendTemplate(c.waId, TEMPLATES.update, templateLang(c.language, TEMPLATES.update), [titleFor(templateLang(c.language, TEMPLATES.update), opts.title)], { quickReplyPayloads: [`dj:view:${direct[1]}`] });
           }
           continue;
         }
       }
       const link = opts.linkPath ? `\n${await publicUrl()}${opts.linkPath}` : "";
       if (open) await sendText(c.waId, tidy(t(c.language, "prov.update", { title: titleFor(c.language, opts.title), body: bodyFor(c.language, opts.body), link })));
-      else await sendTemplate(c.waId, TEMPLATES.update, templateLang(c.language), [titleFor(templateLang(c.language), opts.title)], { quickReplyPayloads: ["prov:invites"] });
+      else await sendTemplate(c.waId, TEMPLATES.update, templateLang(c.language, TEMPLATES.update), [titleFor(templateLang(c.language, TEMPLATES.update), opts.title)], { quickReplyPayloads: ["prov:invites"] });
     } catch (err) {
       logger.warn({ err: String(err), eventKey: opts.eventKey }, "WhatsApp: provider mirror failed");
     }

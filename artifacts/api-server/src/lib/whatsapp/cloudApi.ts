@@ -145,14 +145,116 @@ export function sendList(waId: string, body: string, buttonLabel: string, sectio
 }
 
 /**
- * The language to send a template in. A template only exists in the languages Meta approved
- * (WHATSAPP_TEMPLATE_LANGS, default "en"; e.g. "en,es,pap" once those versions are approved).
- * Anything else gets English, including the words filled into it. Meta has no Papiamento: like
- * Aruba Theory on this number, Hasi's Papiamento versions sit in the "Dutch (BEL)" slot (nl_BE).
+ * The language to send a template in. A template version is used only when Meta approved it as
+ * Utility; anything else gets English, including the words filled into it. Meta has no Papiamento:
+ * like Aruba Theory on this number, Hasi's Papiamento versions sit in the "Dutch (BEL)" slot (nl_BE).
+ *
+ * Which versions are approved comes from Meta itself (refreshTemplateStatus, every 30 minutes), so a
+ * version starts being used as soon as Meta approves it and stops if Meta pauses it or moves it to
+ * Marketing. WHATSAPP_TEMPLATE_LANGS (e.g. "en,es,pap") overrides that with a fixed list.
+ * Pass the template name; without it only the fixed list counts.
  */
-export function templateLang<L extends string>(lang: L): L | "en" {
-  const approved = (process.env["WHATSAPP_TEMPLATE_LANGS"] || "en").split(",").map((s) => s.trim()).filter(Boolean);
-  return approved.includes(lang) ? lang : "en";
+export function templateLang<L extends string>(lang: L, name?: string): L | "en" {
+  if (name) {
+    const ch = chooseTemplate(name, lang);
+    return ch.name === name ? ch.lang : "en";
+  }
+  return envLangs()?.includes(lang) ? lang : "en";
+}
+
+const metaCode = (lang: string) => (lang === "pap" ? "nl_BE" : lang);
+
+/** Meta's list of this account's templates, "name|language code" → status and category. */
+const live = new Map<string, { status: string; category: string }>();
+let liveAt = 0;
+let liveError: string | null = null;
+
+function envLangs(): string[] | null {
+  const v = process.env["WHATSAPP_TEMPLATE_LANGS"];
+  return v && v.trim() ? v.split(",").map((s) => s.trim()).filter(Boolean) : null;
+}
+
+function usable(name: string, lang: string): boolean {
+  const i = live.get(`${name}|${metaCode(lang)}`);
+  return !!i && i.status === "APPROVED" && i.category === "UTILITY";
+}
+
+/**
+ * Read the account's templates from Meta (at most every 30 minutes unless forced). Keeps the last good
+ * list when Meta cannot be reached. WHATSAPP_BUSINESS_ACCOUNT_ID: the WhatsApp Business Account that
+ * owns the number (Sync Technologies by default).
+ */
+export async function refreshTemplateStatus(force = false): Promise<boolean> {
+  if (!whatsappEnabled()) return false;
+  if (!force && liveAt && Date.now() - liveAt < 30 * 60e3) return true;
+  const c = whatsappConfig();
+  const waba = process.env["WHATSAPP_BUSINESS_ACCOUNT_ID"] || "1474797974558850";
+  const next = new Map<string, { status: string; category: string }>();
+  let url = `https://graph.facebook.com/${c.graphVersion}/${waba}/message_templates?fields=name,language,status,category&limit=200`;
+  try {
+    for (let page = 0; url && page < 20; page++) {
+      const r = await fetchImpl(url, { headers: { authorization: `Bearer ${c.accessToken}` }, signal: AbortSignal.timeout(15e3) });
+      const j = (await r.json().catch(() => ({}))) as { data?: Array<{ name?: string; language?: string; status?: string; category?: string }>; paging?: { next?: string }; error?: { message?: string } };
+      if (!r.ok || !Array.isArray(j.data)) {
+        liveError = `Meta ${r.status}: ${j.error?.message ?? "no template list"}`.slice(0, 200);
+        logger.warn({ status: r.status, error: j.error?.message }, "WhatsApp: could not read template status from Meta");
+        return false;
+      }
+      for (const t of j.data) {
+        if (t.name && t.language) next.set(`${t.name}|${t.language}`, { status: String(t.status ?? "").toUpperCase(), category: String(t.category ?? "").toUpperCase() });
+      }
+      url = j.paging?.next ?? "";
+    }
+  } catch (err) {
+    liveError = String(err).slice(0, 200);
+    logger.warn({ err: String(err) }, "WhatsApp: template status check failed");
+    return false;
+  }
+  live.clear();
+  for (const [k, v] of next) live.set(k, v);
+  liveAt = Date.now();
+  liveError = null;
+  return true;
+}
+
+/** For the admin status page: when Meta's list was last read, the Hasi versions in use, the last error. */
+export function templateStatusSummary(): { checkedAt: string | null; usable: string[]; notUsable: string[]; error: string | null } {
+  const hasi = [...live.entries()].filter(([k]) => k.startsWith("hasi_"));
+  return {
+    checkedAt: liveAt ? new Date(liveAt).toISOString() : null,
+    usable: hasi.filter(([, v]) => v.status === "APPROVED" && v.category === "UTILITY").map(([k]) => k).sort(),
+    notUsable: hasi.filter(([, v]) => !(v.status === "APPROVED" && v.category === "UTILITY")).map(([k, v]) => `${k} (${v.status.toLowerCase()}, ${v.category.toLowerCase()})`).sort(),
+    error: liveError,
+  };
+}
+
+/** For tests: set Meta's template list directly (null forgets it). */
+export function setTemplateStatusForTests(entries: Array<{ name: string; language: string; status: string; category: string }> | null): void {
+  live.clear();
+  liveAt = entries ? Date.now() : 0;
+  for (const e of entries ?? []) live.set(`${e.name}|${e.language}`, { status: e.status, category: e.category });
+}
+
+/**
+ * The template to send for this name and language. In order: a Utility replacement under another
+ * name, the template itself, the universal hasi_notice (only where the caller can fill it,
+ * allowNotice), else the English template. Never a version Meta filed as Marketing.
+ */
+export function chooseTemplate<L extends string>(name: string, lang: L, opts: { allowNotice?: boolean } = {}): { name: string; lang: L | "en"; viaNotice: boolean } {
+  const english = { name, lang: "en" as const, viaNotice: false };
+  if (lang === "en") return english;
+  const fixed = envLangs();
+  if (fixed) {
+    if (!fixed.includes(lang)) return english;
+    if (NOT_UTILITY[name]?.includes(lang)) return opts.allowNotice ? { name: NOTICE_TEMPLATE, lang, viaNotice: true } : english;
+    return { name: UTILITY_REPLACEMENT[name]?.[lang] ?? name, lang, viaNotice: false };
+  }
+  if (!liveAt) return english;
+  const replacement = UTILITY_REPLACEMENT[name]?.[lang];
+  if (replacement && usable(replacement, lang)) return { name: replacement, lang, viaNotice: false };
+  if (usable(name, lang)) return { name, lang, viaNotice: false };
+  if (opts.allowNotice && usable(NOTICE_TEMPLATE, lang)) return { name: NOTICE_TEMPLATE, lang, viaNotice: true };
+  return english;
 }
 
 /**
@@ -180,16 +282,6 @@ const NOT_UTILITY: Record<string, readonly string[]> = {
 const UTILITY_REPLACEMENT: Record<string, Readonly<Record<string, string>>> = {
   hasi_quotes_ready: { es: "hasi_quotes_update" },
 };
-
-/** The template name to send in this language (the replacement where Meta filed the original as Marketing). */
-export function templateNameFor(name: string, language: string): string {
-  return UTILITY_REPLACEMENT[name]?.[language] ?? name;
-}
-
-/** True when this template must go out as hasi_notice in this (already approved) language. */
-export function templateViaNotice(name: string, language: string): boolean {
-  return NOT_UTILITY[name]?.includes(language) ?? false;
-}
 
 /** An approved template; needed when the person has not written in the last 24 hours. */
 export function sendTemplate(waId: string, name: string, language: string, bodyParams: string[], opts: { buttonUrlSuffix?: string; quickReplyPayloads?: string[]; extra?: { conversationId?: string } } = {}) {
