@@ -52,6 +52,9 @@ export const STAFF_TEXT = {
   entryNoWindow: { en: "The provider needs entry approval for this visit.", es: "El proveedor necesita aprobación de entrada para esta visita." },
   verification: { en: "Hasi approved the provider's work. Is it fixed?", es: "Hasi aprobó el trabajo del proveedor. Quedó arreglado?" },
   verificationReported: { en: "The provider reported the work done. Is it fixed? Hasi approves the work once you confirm.", es: "El proveedor reportó el trabajo terminado. Quedó arreglado? Hasi aprueba el trabajo cuando lo confirmes." },
+  verificationPriced: { en: "The provider reported the work done. Price: AWG {total}{parts}. If it is fixed and the price is right, tap *Fixed · AWG {total}*: Hasi approves it at once.", es: "El proveedor reportó el trabajo terminado. Precio: AWG {total}{parts}. Si quedó arreglado y el precio está bien, toca *Listo · AWG {total}*: Hasi lo aprueba enseguida." },
+  priceParts: { en: " (work {labour}, materials {materials})", es: " (mano de obra {labour}, materiales {materials})" },
+  btnFixedPrice: { en: "Fixed · AWG {total}", es: "Listo · AWG {total}" },
   price: { en: "The provider's price is waiting for your confirmation.", es: "El precio del proveedor espera tu confirmación." },
   scope: { en: "The provider asks to do extra work. Approve or decline it.", es: "El proveedor pide hacer trabajo extra. Apruébalo o recházalo." },
   handover: { en: "The provider has not arrived and has not started. Keep them, or release them so Hasi finds another provider?", es: "El proveedor no llegó y no empezó. Lo mantienes, o lo liberas para que Hasi busque otro?" },
@@ -102,6 +105,15 @@ export function staffWindow(lang: StaffLang, from: Date, to: Date): string {
   return day(from) === day(to) ? `${staffWhen(lang, from)} – ${time.format(to)}` : `${staffWhen(lang, from)} – ${staffWhen(lang, to)}`;
 }
 
+/** The price a reported visit still needs Lucha to confirm (null: an agreed price, already confirmed, or no price yet). */
+async function priceToConfirmFor(assignmentId: string): Promise<{ labour: number; materials: number; total: number } | null> {
+  const { orgPriceConfirmation, orgPriceConfirmationRequired, orgPriceToConfirm } = await import("../directPriceConfirm");
+  const [v] = await db.select().from(directAssignmentsTable).where(eq(directAssignmentsTable.id, assignmentId)).limit(1);
+  if (!v || v.status !== "provider_marked_complete") return null;
+  if (!(await orgPriceConfirmationRequired(v)) || (await orgPriceConfirmation(v))) return null;
+  return orgPriceToConfirm(v);
+}
+
 /** The organization's Lucha Portal address (its integration base URL), https only. */
 export async function portalUrl(orgId: string): Promise<string | null> {
   const [o] = await db.select({ url: directClientOrganizationsTable.integrationBaseUrl }).from(directClientOrganizationsTable)
@@ -149,10 +161,22 @@ export async function staffActionCard(s: OrgStaffMember, a: DirectCaseStaffActio
       what = win ? L(lang, d.guestsStaying ? STAFF_TEXT.entryGuests : STAFF_TEXT.entry, { window: win }) : L(lang, STAFF_TEXT.entryNoWindow);
       if (win) buttons = [{ id: `ls:ea:${a.id}`, title: L(lang, STAFF_TEXT.btnApproveEntry) }, { id: `ls:eo:${a.id}`, title: L(lang, STAFF_TEXT.btnOtherTime) }];
       break;
-    case "verification":
+    case "verification": {
       what = L(lang, d.stage === "work_reported" ? STAFF_TEXT.verificationReported : STAFF_TEXT.verification);
-      buttons = [{ id: `ls:vf:${a.id}`, title: L(lang, STAFF_TEXT.btnFixed) }, { id: `ls:vn:${a.id}`, title: L(lang, STAFF_TEXT.btnNotFixed) }, { id: `ls:ve:${a.id}`, title: L(lang, STAFF_TEXT.btnEvidence) }];
+      let fixed: Button = { id: `ls:vf:${a.id}`, title: L(lang, STAFF_TEXT.btnFixed) };
+      // At the report (hands-off): when the price still needs Lucha's confirmation and this person may give it,
+      // one tap says "fixed, and this price is right" (Michael, 18 Nov). The total rides in the button id, so
+      // a price that changed after the card was sent is refused, never approved.
+      const price = d.stage === "work_reported" && s.canConfirmPrice && a.assignmentId ? await priceToConfirmFor(a.assignmentId) : null;
+      if (price) {
+        const total = price.total.toFixed(2);
+        const parts = price.materials > 0 ? L(lang, STAFF_TEXT.priceParts, { labour: price.labour.toFixed(2), materials: price.materials.toFixed(2) }) : "";
+        what = L(lang, STAFF_TEXT.verificationPriced, { total, parts });
+        fixed = { id: `ls:vp:${a.id}:${Math.round(price.total * 100)}`, title: L(lang, STAFF_TEXT.btnFixedPrice, { total }) };
+      }
+      buttons = [fixed, { id: `ls:vn:${a.id}`, title: L(lang, STAFF_TEXT.btnNotFixed) }, { id: `ls:ve:${a.id}`, title: L(lang, STAFF_TEXT.btnEvidence) }];
       break;
+    }
     case "handover":
       what = L(lang, STAFF_TEXT.handover);
       buttons = [{ id: `ls:hk:${a.id}`, title: L(lang, STAFF_TEXT.btnKeep) }, { id: `ls:hr:${a.id}`, title: L(lang, STAFF_TEXT.btnRelease) }];

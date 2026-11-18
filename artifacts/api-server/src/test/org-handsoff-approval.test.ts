@@ -308,6 +308,38 @@ describe("hands-off approval (verification at the report, approval without a Has
     expect(await visit(second.a.id)).toMatchObject({ status: "admin_approved", adminApprovedAmount: 90, adminApprovedBy: "system: Lucha verification by Olga" });
   });
 
+  it("one step (18 Nov): 'fixed' with confirmTotal confirms the price too and Hasi approves at once; a wrong total or a person who may not confirm prices changes nothing", async () => {
+    const { c, a } = await newCase();
+    await report(c, a.id, { completionFinalAmount: 65, completionBreakdownJson: "[]" });
+    // Vera may not verify; Olga may verify and confirm prices; a stale total is refused before anything is recorded.
+    expect((await verify(a.id, { result: "confirm", actor: vera, confirmTotal: 65 })).status).toBe(403);
+    const stale = await verify(a.id, { result: "confirm", actor: olga, confirmTotal: 60 });
+    expect(stale.status).toBe(409);
+    expect(stale.body.message).toContain("AWG 65.00");
+    expect(await visit(a.id)).toMatchObject({ status: "provider_marked_complete", orgVerification: null });
+    expect((await verify(a.id, { result: "not_fixed", reason: "x", actor: olga, confirmTotal: 65 })).status).toBe(400);
+    const r = await verify(a.id, { result: "confirm", actor: olga, confirmTotal: { amount: 65, currency: "AWG" } });
+    expect(r.status).toBe(200);
+    expect(r.body.approval).toEqual({ approved: true, waitingFor: [] });
+    expect(await visit(a.id)).toMatchObject({ status: "admin_approved", adminApprovedAmount: 65, adminApprovedBy: "system: Lucha verification by Olga" });
+    expect((await feeEntries(a.id))).toHaveLength(1);
+    expect((await priceActions(c.id)).every((x) => x.status === "resolved")).toBe(true);
+    expect((await events(c.id)).map((e) => e.type)).toEqual(expect.arrayContaining(["price.confirmed", "verification.confirmed", "case.closed"]));
+
+    // The WhatsApp card for a manager who may confirm prices: one button with the total.
+    const two = await newCase();
+    await report(two.c, two.a.id, { completionFinalAmount: 80, completionBreakdownJson: BREAKDOWN });
+    const { staffActionCard } = await import("../lib/whatsapp/staffNotify.js");
+    const [act] = await actions(two.c.id);
+    const pm = { orgId: ORG, luchaUserId: "u-pam", name: "Pam", phone: "+2975550901", role: "property_manager", homes: [EXT], canApproveEntry: true, canVerify: true, canConfirmPrice: true, language: "en" } as never;
+    const card = await staffActionCard(pm, act, "required");
+    expect(card.body).toContain("Price: AWG 95.00 (work 80.00, materials 15.00)");
+    expect(card.buttons[0]).toEqual({ id: `ls:vp:${act.id}:9500`, title: "Fixed · AWG 95.00" });
+    // Someone who may verify but not confirm prices keeps the plain Fixed button.
+    const noPrice = await staffActionCard({ ...(pm as object), canConfirmPrice: false } as never, act, "required");
+    expect(noPrice.buttons[0]).toEqual({ id: `ls:vf:${act.id}`, title: "Fixed" });
+  });
+
   it("the confirmation is for the exact total: a receipt added afterwards needs a new one before Hasi approves", async () => {
     const { c, a } = await newCase({ agreedPrice: { amount: 100, currency: "AWG" } });
     await report(c, a.id);

@@ -119,6 +119,12 @@ export interface VerificationInput {
   evidenceItems?: string[];
   /** Required for not_fixed (checked by the caller). */
   reason?: string | null;
+  /**
+   * confirm only, hands-off at the report: "fixed, and this price is right" in one step (Michael, 18 Nov:
+   * approving should be one tap, in the chat). The total the manager saw; it must still be the current
+   * total, and the person needs canConfirmPrice too. Without it the price is confirmed separately as before.
+   */
+  confirmTotal?: number;
 }
 
 export async function verifyVisit(orgId: string, visitId: string, actor: ApiActor, p: VerificationInput, channel: DecisionChannel = "portal"): Promise<DecisionOutcome> {
@@ -241,6 +247,27 @@ export async function verifyVisit(orgId: string, visitId: string, actor: ApiActo
  * (changes_requested; the provider is told on WhatsApp and the portal, with Lucha's masked words as the
  * notes) instead of a corrective visit; the provider reports again and the manager is asked again.
  */
+/**
+ * "Fixed" with the price (VerificationInput.confirmTotal): the same rules as POST /visits/{id}/price-confirmation
+ * (canConfirmPrice, the exact current total), recorded before the work is confirmed so Hasi's approval runs
+ * once. Returns a refusal, or null to go on. Nothing to confirm (an agreed price, or already confirmed): go on.
+ */
+async function confirmPriceWithFix(a: Assignment, c: DirectCase, actor: ApiActor, total: number, channel: DecisionChannel): Promise<DecisionOutcome | null> {
+  const { orgPriceConfirmation, orgPriceConfirmationRequired, orgPriceToConfirm, recordOrgPriceConfirmation } = await import("./directPriceConfirm");
+  if (!(await orgPriceConfirmationRequired(a)) || (await orgPriceConfirmation(a))) return null;
+  if (!(await checkStaffActor(c.orgId, actor.luchaUserId, c.externalPropertyId, { permission: "canConfirmPrice" }))) {
+    return fail(403, "forbidden", "This person may not confirm prices for this home. Say fixed without the price; a manager who may confirm prices does that.");
+  }
+  const amounts = await orgPriceToConfirm(a);
+  if (!amounts) return fail(409, "stale_state", "The provider has not given a price yet.");
+  if (Math.abs(amounts.total - total) >= 0.005) {
+    return fail(409, "stale_state", `The price changed to AWG ${amounts.total.toFixed(2)} since it was shown. Check it and confirm again.`);
+  }
+  await recordOrgPriceConfirmation(a, amounts, apiActorTag(actor), channel === "whatsapp" ? "org_whatsapp" : "org_api");
+  await resolveOpenStaffActions(c.id, { kind: "price_confirmation", visitId: a.id }, { outcome: "confirmed", by: actor.displayName, luchaUserId: actor.luchaUserId, channel });
+  return null;
+}
+
 async function verifyAtReport(a: Assignment, c: DirectCase, actor: ApiActor, p: VerificationInput, channel: DecisionChannel): Promise<DecisionOutcome> {
   if (verifiedForCurrentReport(a)) return fail(409, "stale_state", "This visit's work was already confirmed.");
   const by = apiActorTag(actor);
@@ -248,6 +275,11 @@ async function verifyAtReport(a: Assignment, c: DirectCase, actor: ApiActor, p: 
   const via = channel === "whatsapp" ? " (on WhatsApp)" : "";
 
   if (p.result === "confirm") {
+    // The price in the same step (checked before anything is recorded, so a refusal changes nothing).
+    if (typeof p.confirmTotal === "number") {
+      const priced = await confirmPriceWithFix(a, c, actor, p.confirmTotal, channel);
+      if (priced) return priced;
+    }
     const ok = await db.transaction(async (tx) => {
       const rows = await tx.update(directAssignmentsTable).set({ orgVerification: "confirmed", orgVerifiedAt: new Date() })
         .where(and(

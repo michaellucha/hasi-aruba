@@ -115,7 +115,21 @@ router.post("/visits/:visitId/verification", async (req, res) => {
   if (b.result === "not_fixed" && !str(b.reason, 1000)) return bad(res, "reason is required for not_fixed (at most 1000 characters).");
   if (b.reason !== undefined && b.reason !== null && (typeof b.reason !== "string" || b.reason.length > 1000)) return bad(res, "reason: at most 1000 characters.");
 
-  const r = await verifyVisit(orgId, String(req.params.visitId), actor, { result: b.result, evidenceItems: b.evidenceItems, reason: b.reason });
+  // "Fixed, and this price is right" in one call (hands-off, at the report): the total the manager saw.
+  let confirmTotal: unknown = b.confirmTotal;
+  if (confirmTotal && typeof confirmTotal === "object") {
+    if ((confirmTotal as { currency?: unknown }).currency !== "AWG") return orgApiError(res, 422, "rule", "Job money is AWG only.");
+    confirmTotal = (confirmTotal as { amount?: unknown }).amount;
+  }
+  if (confirmTotal !== undefined && confirmTotal !== null) {
+    if (b.result !== "confirm") return bad(res, "confirmTotal goes with result confirm only.");
+    if (typeof confirmTotal !== "number" || !Number.isFinite(confirmTotal) || confirmTotal <= 0 || Math.abs(confirmTotal * 100 - Math.round(confirmTotal * 100)) > 1e-6) {
+      return bad(res, "confirmTotal: the total the manager saw, a positive amount with at most two decimals.");
+    }
+  }
+  const r = await verifyVisit(orgId, String(req.params.visitId), actor, {
+    result: b.result, evidenceItems: b.evidenceItems, reason: b.reason, ...(typeof confirmTotal === "number" ? { confirmTotal } : {}),
+  });
   if (!r.ok) return orgApiError(res, r.status, r.error, r.message, r.details);
   res.status(r.status).json(r.body);
 });

@@ -74,6 +74,7 @@ const T = {
   otherTime: { en: "Choose another time in Lucha Portal; the provider waits for your approval.", es: "Elige otro horario en Lucha Portal; el proveedor espera tu aprobación." },
   okFixed: { en: "Thank you. The work is confirmed and the case closes.", es: "Gracias. El trabajo queda confirmado y el caso se cierra." },
   okNotFixed: { en: "Noted: not fixed. Hasi arranges a return visit.", es: "Anotado: no arreglado. Hasi organiza una nueva visita." },
+  okFixedApproved: { en: "Thank you. Fixed and AWG {total} confirmed: Hasi approved the work and the case closes.", es: "Gracias. Arreglado y AWG {total} confirmado: Hasi aprobó el trabajo y el caso se cierra." },
   okFixedWaiting: { en: "Thank you. The work is confirmed. Hasi approves it once the price is confirmed and no charge is questioned.", es: "Gracias. El trabajo queda confirmado. Hasi lo aprueba cuando el precio esté confirmado y no haya un cobro cuestionado." },
   okNotFixedReported: { en: "Noted: not fixed. Hasi asks the provider to fix it and report again; you get the check again then.", es: "Anotado: no arreglado. Hasi le pide al proveedor que lo arregle y lo reporte otra vez; entonces te llega la revisión de nuevo." },
   okEvidence: { en: "Hasi asks the provider for it. You get the check again when it comes in.", es: "Hasi se lo pide al proveedor. Te llega la revisión otra vez cuando lo envíe." },
@@ -195,6 +196,15 @@ export async function handleStaff(c: Contact, staff: OrgStaffMember[], m: WaInbo
         // Hands-off, at the report: the case closes only once Hasi approved (price confirmed, no charge questioned).
         const waiting = r.ok && (r.body.approval as { approved?: boolean } | undefined)?.approved === false;
         return reply(c, me, r, waiting ? T.okFixedWaiting : T.okFixed);
+      }
+      case "vp": {
+        // "Fixed · AWG 65.00": the work is fixed and the price the card showed is right; Hasi approves at once.
+        if (a.kind !== "verification" || !a.assignmentId) break;
+        const cents = Number(rid.split(":")[3]);
+        if (!Number.isInteger(cents) || cents <= 0) break;
+        const r = await verifyVisit(me.orgId, a.assignmentId, actor, { result: "confirm", confirmTotal: cents / 100 }, "whatsapp");
+        const waiting = r.ok && (r.body.approval as { approved?: boolean } | undefined)?.approved === false;
+        return reply(c, me, r, waiting ? T.okFixedWaiting : T.okFixedApproved, { total: (cents / 100).toFixed(2) });
       }
       case "vn":
       case "ve":
