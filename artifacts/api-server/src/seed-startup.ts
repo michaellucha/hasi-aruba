@@ -40,7 +40,7 @@ async function runSchemaMigrations(): Promise<void> {
     JOIN provider_profiles p ON p.id = a.assigned_provider_id
     WHERE a.assigned_provider_id IS NOT NULL
       AND a.status IN ('accepted', 'in_progress', 'provider_marked_complete', 'changes_requested', 'completion_rejected', 'admin_approved', 'ready_for_invoice', 'invoiced', 'completed')
-    ON CONFLICT (client_org_id, provider_id) DO NOTHING
+    ON CONFLICT DO NOTHING -- any unique index (also the id) when two servers start at once
   `);
   // Once, when the provider list starts being enforced on accept: providers with a still-open
   // invite from before keep being able to accept it. A provider an admin took off the list

@@ -265,9 +265,8 @@ describe("Service categories: nine public, seven Hasi Direct", () => {
     for (const c of [...SERVICE_CATEGORY_SEED, ...DIRECT_CATEGORY_SEED]) {
       if (PUBLIC_CATEGORY_MERGES[c.id] || DIRECT_CATEGORY_MERGES[c.id]) expect(c.isActive).toBe(false);
     }
-    // No merged reference is left on the real categories unless a fee rule holds it.
-    const left = await pool.query("SELECT count(*)::int AS n FROM customer_requests WHERE category_id = ANY($1)", [Object.keys(PUBLIC_CATEGORY_MERGES)]);
-    expect(left.rows[0].n).toBe(0);
+    // (Reference moves are checked on this file's own rows above. A global count here would race with
+    // other test files that insert requests on "any category" at the same time.)
 
     // The public list (website, request form, provider application) shows the nine.
     const res = await request(app).get("/api/categories");

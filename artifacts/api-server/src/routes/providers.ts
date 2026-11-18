@@ -1,6 +1,7 @@
 import { masked, publicName } from "../lib/customerPrivacy";
 import { Router } from "express";
 import { Readable } from "stream";
+import { currentCategoryId } from "../lib/serviceCategories";
 import { db, providerProfilesTable, providerServicesTable, providerAreasTable, reviewsTable, serviceCategoriesTable, arubaAreasTable, providerWorkPhotosTable, providerAgreementsTable, providerInvoiceTemplatesTable } from "@workspace/db";
 import { AGREEMENT_VERSION } from "../lib/agreement";
 import { eq, and, avg, count, sql, inArray } from "drizzle-orm";
@@ -406,8 +407,10 @@ router.post("/apply", async (req, res) => {
   });
 
   if (body.categoriesServed?.length) {
+    // An application page opened before the category merge may still send a merged (old) id.
+    const served = [...new Set(await Promise.all(body.categoriesServed.map((c: string) => currentCategoryId(c))))];
     await db.insert(providerServicesTable).values(
-      body.categoriesServed.map(categoryId => ({ id: generateId(), providerId: profileId, categoryId }))
+      served.map(categoryId => ({ id: generateId(), providerId: profileId, categoryId }))
     );
   }
   if (body.areasServed?.length) {
