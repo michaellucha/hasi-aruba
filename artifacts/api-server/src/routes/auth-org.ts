@@ -205,6 +205,7 @@ router.post("/forgot-password", forgotPasswordLimiter, async (req, res) => {
     to: account.email,
     subject: "Reset your password — Hasi Aruba Property Operations",
     html,
+    retry: false, // a 1-hour link: never retried hours later from the outbox
   }).catch((err: unknown) => {
     logger.warn({ err }, "Failed to send org password reset email");
   });

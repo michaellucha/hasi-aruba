@@ -5,12 +5,20 @@
  * Resend is faked; nothing leaves the machine.
  */
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { readFileSync } from "fs";
 import { eq } from "drizzle-orm";
 import { db, pool } from "@workspace/db";
 import { emailOutboxTable, notificationsTable } from "@workspace/db/schema";
 import { sendEmail, sendEmailWithAttachments } from "../lib/email.js";
 import { retryFailedEmails, undeliveredEmailDigest } from "../lib/emailRetry.js";
 import { emailOrWhatsapp } from "../lib/customerContact.js";
+
+// The WhatsApp copy of a customer link (no WhatsApp in tests): answered by this switch.
+const wa = vi.hoisted(() => ({ ok: false, calls: 0 }));
+vi.mock("../lib/whatsapp/customerNotify.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  sendCustomerLink: async () => { wa.calls++; return wa.ok; },
+}));
 
 const tag = Math.random().toString(36).slice(2, 10);
 const MIN = 60_000;
@@ -31,7 +39,7 @@ describe("email retry from the outbox", () => {
     process.env.RESEND_API_KEY = "re_fake_for_tests";
     vi.stubGlobal("fetch", fakeFetch);
   });
-  beforeEach(() => { failing = true; calls.length = 0; });
+  beforeEach(() => { failing = true; calls.length = 0; wa.ok = false; wa.calls = 0; });
   afterAll(async () => {
     vi.unstubAllGlobals();
     if (prevKey === undefined) delete process.env.RESEND_API_KEY; else process.env.RESEND_API_KEY = prevKey;
@@ -61,7 +69,11 @@ describe("email retry from the outbox", () => {
     await sendEmail({ to: `er-${tag}@test.invalid`, subject: "Five", html: "<p>5</p>", idempotencyKey: five });
     await pool.query("UPDATE email_outbox SET attempt_count = 5, updated_at = now() - interval '1 day' WHERE id = $1", [five]);
     await sendEmail({ to: `er-${tag}@test.invalid`, subject: "Old", html: "<p>old</p>", idempotencyKey: old });
-    await pool.query("UPDATE email_outbox SET created_at = now() - interval '25 hours', updated_at = now() - interval '25 hours' WHERE id = $1", [old]);
+    // 25 hours before both the retry pass and the digest's noon below (the digest counted from noon, so a fixed
+    // "now - 25 h" missed the row when the suite ran after 16:00 UTC).
+    const noonBase = new Date(); noonBase.setUTCHours(16, 0, 0, 0);
+    const oldAt = new Date(Math.min(Date.now(), noonBase.getTime()) - 25 * 60 * MIN);
+    await pool.query("UPDATE email_outbox SET created_at = $2, updated_at = $2 WHERE id = $1", [old, oldAt]);
     await sendEmailWithAttachments({ to: `er-${tag}@test.invalid`, subject: "Invoice", html: "<p>pdf</p>", idempotencyKey: att, attachments: [{ filename: "a.pdf", content: "JVBERi0=" }] });
     expect((await row(att)).attachmentCount).toBe(1);
     calls.length = 0;
@@ -97,5 +109,54 @@ describe("email retry from the outbox", () => {
     calls.length = 0;
     expect(await emailOrWhatsapp(req, { subject: "Gone", html: "<p>g</p>" }, link, { idempotencyKey: gone })).toBe(true);
     expect(calls).toHaveLength(0);
+  });
+
+  it("nice-to-have 1: a failed row from before attachment_count existed (-1, not known) is treated as having attachments: never retried, listed in the daily bell", async () => {
+    const id = key("legacy");
+    await sendEmail({ to: `er-${tag}@test.invalid`, subject: "Legacy", html: "<p>l</p>", idempotencyKey: id });
+    // What the migration gives a row that existed before the column (ADD COLUMN ... DEFAULT -1, then DEFAULT 0).
+    await pool.query("UPDATE email_outbox SET attachment_count = -1, updated_at = now() - interval '2 hours' WHERE id = $1", [id]);
+    calls.length = 0;
+    expect((await retryFailedEmails(new Date(Date.now() + 7 * 60 * MIN), { ids: [id] })).retried).toBe(0);
+    expect(calls).toHaveLength(0);
+    const noon = new Date(); noon.setUTCHours(16, 0, 0, 0);
+    await pool.query("DELETE FROM notifications WHERE event_key = $1", [`email-outbox-undelivered:${new Intl.DateTimeFormat("en-CA", { timeZone: "America/Aruba" }).format(noon)}`]);
+    expect(await undeliveredEmailDigest(noon)).toBeGreaterThanOrEqual(1);
+    // New rows default to 0 (the column default after the migration).
+    const d = await pool.query("SELECT column_default FROM information_schema.columns WHERE table_name = 'email_outbox' AND column_name = 'attachment_count'");
+    expect(String(d.rows[0].column_default)).toBe("0");
+  });
+
+  it("nice-to-have 2: the email failed but the WhatsApp copy went out: the outbox row is closed (skipped) and never retried", async () => {
+    const req = { id: `er-req2-${tag}`, email: `er-${tag}-cust2@test.invalid` };
+    const link = { key: "cust.link_review" as const, title: "Leave your review", path: "/review/x" };
+    const id = key("wa");
+    wa.ok = true;
+    expect(await emailOrWhatsapp(req, { subject: "Review", html: "<p>r</p>" }, link, { idempotencyKey: id })).toBe(true);
+    expect(wa.calls).toBe(1);
+    expect(await row(id)).toMatchObject({ status: "skipped", errorMessage: "Sent on WhatsApp instead" });
+    calls.length = 0;
+    failing = false;
+    expect((await retryFailedEmails(new Date(Date.now() + 60 * MIN), { ids: [id] })).retried).toBe(0);
+    expect(calls).toHaveLength(0);
+    // WhatsApp not possible: the row stays failed for the outbox retry (unchanged).
+    const id2 = key("wa2");
+    wa.ok = false;
+    failing = true;
+    expect(await emailOrWhatsapp(req, { subject: "Review", html: "<p>r</p>" }, link, { idempotencyKey: id2 })).toBe(false);
+    expect((await row(id2)).status).toBe("failed");
+  });
+
+  it("nice-to-have 3: password reset links and sign-in codes are not retried from the outbox", async () => {
+    const id = key("code");
+    await sendEmail({ to: `er-${tag}@test.invalid`, subject: "Your code", html: "<p>123456</p>", idempotencyKey: id, retry: false });
+    expect(await row(id)).toMatchObject({ status: "failed", attachmentCount: -1 });
+    calls.length = 0;
+    failing = false;
+    expect((await retryFailedEmails(new Date(Date.now() + 60 * MIN), { ids: [id] })).retried).toBe(0);
+    expect(calls).toHaveLength(0);
+    // The real senders pass retry: false.
+    const src = (p: string) => readFileSync(new URL(p, import.meta.url), "utf8");
+    for (const f of ["../routes/auth.ts", "../routes/auth-org.ts", "../lib/lucha-proof-access.ts"]) expect([f, src(f).includes("retry: false")]).toEqual([f, true]);
   });
 });

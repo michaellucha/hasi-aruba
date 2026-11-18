@@ -49,7 +49,10 @@ import { pgTable, text, boolean, timestamp, real, integer, index } from "drizzle
     sentAt: timestamp("sent_at", { withTimezone: true }),
     errorMessage: text("error_message"),                // safe, non-sensitive error on failure
     attemptCount: integer("attempt_count").notNull().default(0),
-    /** Attachments are not kept in the outbox, so a failed email with attachments is not retried from here (lib/emailRetry). */
+    /**
+     * Attachments are not kept in the outbox, so a failed email with attachments is not retried from here (lib/emailRetry).
+     * -1: never retried from the outbox either (a row from before this column, attachments unknown; or a time-limited link or code).
+     */
     attachmentCount: integer("attachment_count").notNull().default(0),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).$onUpdate(() => new Date()),

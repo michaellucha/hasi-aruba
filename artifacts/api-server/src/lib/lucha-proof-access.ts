@@ -208,6 +208,7 @@ luchaProofAccessRouter.post("/request-code", async (req, res): Promise<void> => 
     subject: "Your Hasi Aruba proof access code",
     html: codeEmailHtml(code),
     idempotencyKey: `lucha-proof-code:${challengeId}`,
+    retry: false, // a short-lived code: never retried later from the outbox
   }).catch(() => {});
   await logAudit({
     actor: email,

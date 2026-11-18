@@ -12,10 +12,11 @@
  * a receipt added, changed or removed afterwards needs a new confirmation (orgPriceChanged).
  *
  * Hands-off organizations also confirm an agreed-price job's total when the provider added materials or
- * the total is not the agreed price (handsOffPriceToConfirm), because no Hasi admin looks before approval.
+ * the total is not the agreed price (handsOffPriceToConfirm), because no Hasi admin looks before approval;
+ * and always for a provider-created job's case (the price is the provider's own figure).
  */
 import { db, directAssignmentAuditTable, directJobReceiptsTable, directAssignmentsTable } from "@workspace/db";
-import { and, desc, eq, gte, like } from "drizzle-orm";
+import { and, desc, eq, gte, like, sql } from "drizzle-orm";
 import { calculateDirectInvoiceJobFinancials } from "./directInvoiceReconciliation";
 import { notifyAdmin, notifyOrgAssignmentParticipants } from "./notify";
 import { generateId } from "./tokens";
@@ -50,8 +51,22 @@ export async function handsOffPriceToConfirm(a: Assignment): Promise<boolean> {
   if (!(await handsOffOn(a.clientOrgId))) return false;
   const amounts = await orgPriceToConfirm(a);
   if (!amounts) return false;
+  // A provider-created job (Hasi Check M1, autonomy round): its price is the provider's own figure, which no
+  // one at the organization agreed to. On a hands-off case Lucha confirms the exact total before Hasi's
+  // automatic approval, as for a job without a price. (Org-portal, admin and Lucha API prices were set by
+  // the organization or Hasi: unchanged. The admin's manual approval is unchanged too.)
+  if (await providerCreatedCase(a.id)) return true;
   const agreed = Number(a.approvedLabourPrice ?? a.labourPrice ?? 0);
   return amounts.materials > 0.005 || Math.abs(amounts.total - agreed) >= 0.005;
+}
+
+/** The visit belongs to a case opened for a provider-created job (lib/orgHandsOffCases, `case.created` origin "provider"). */
+export async function providerCreatedCase(assignmentId: string): Promise<boolean> {
+  const r = await db.execute(sql`
+    SELECT 1 FROM direct_assignments a
+      JOIN direct_case_events e ON e.case_id = a.case_id AND e.type = 'case.created'
+     WHERE a.id = ${assignmentId} AND e.data->>'origin' = 'provider' LIMIT 1`);
+  return r.rows.length > 0;
 }
 
 /** The organization has to confirm this job's price: no agreed price, or (hands-off) an agreed price plus extras. */

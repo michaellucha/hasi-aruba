@@ -499,6 +499,7 @@ router.post("/forgot-password", async (req, res) => {
     to: account.email,
     subject: lang === "es" ? "Restablecer contraseña — Hasi Aruba" : "Reset your password — Hasi Aruba",
     html,
+    retry: false, // a 1-hour link: never retried hours later from the outbox
   }).catch(() => {}); // non-fatal
 
   await logAudit({

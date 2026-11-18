@@ -5,6 +5,7 @@ import { requireAuth, type AuthenticatedRequest } from "../lib/auth";
 import { generateId, generateSecureToken, formatStatementNumber } from "../lib/tokens";
 import { sendEmail, providerInviteEmail, quotesReadyEmail, reviewInvitationEmail, buildEmail, customerRequestStatusEmail, providerSettlementPaymentRequestEmail, providerSettlementPaidEmail } from "../lib/email";
 import { logAudit } from "../lib/audit";
+import { recordPublicHasiFee } from "../lib/publicFeeEntry";
 import { calculatePricingBreakdown } from "../lib/pricing";
 import { AGREEMENT_VERSION } from "../lib/agreement";
 import { deactivateCustomerPushSubscriptions } from "../lib/notify";
@@ -742,10 +743,10 @@ router.post("/jobs/:id/confirm", async (req, res) => {
     }
 
     // Record the platform fee owed to Hasi (estimatedHasiFee, NOT provider earnings)
+    // Once per job (lib/publicFeeEntry).
     if (amountOwedToHasi > 0) {
-      await tx.insert(providerFeeEntriesTable).values({
-        id: generateId(), providerId: job.providerId, jobId: job.id,
-        entryType: "hasi_fee", amountAwg: amountOwedToHasi, isBilled: false,
+      await recordPublicHasiFee(tx, {
+        providerId: job.providerId, jobId: job.id, amountAwg: amountOwedToHasi,
         description: `Hasi platform fee — job confirmed by admin`,
       });
     }

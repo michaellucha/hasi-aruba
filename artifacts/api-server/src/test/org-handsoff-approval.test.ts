@@ -21,7 +21,8 @@ import { syncCase } from "../lib/orgCaseSync.js";
 import { staffActionTick } from "../lib/orgStaffActions.js";
 import { signToken } from "../lib/auth.js";
 import { approveDirectCompletion } from "../lib/directCompletionReview.js";
-import { orgPriceChanged } from "../lib/directPriceConfirm.js";
+import { orgPriceChanged, orgPriceConfirmationRequired } from "../lib/directPriceConfirm.js";
+import { handsOffWaitingFor, maybeHandsOffApprove } from "../lib/orgHandsOffApproval.js";
 
 const tag = Math.random().toString(36).slice(2, 10);
 const ORG = `hoa-org-${tag}`, OTHER = `hoa-other-${tag}`, HOME = `hoa-home-${tag}`, EXT = `7d6c5b4a-${tag}`;
@@ -120,6 +121,9 @@ describe("hands-off approval (verification at the report, approval without a Has
     if (invoices.length) await db.delete(directInvoicesTable).where(inArray(directInvoicesTable.id, invoices)).catch(() => {});
     await db.delete(providerFeeEntriesTable).where(eq(providerFeeEntriesTable.providerId, PROV)).catch(() => {});
     if (jobs.length) {
+      await pool.query("DELETE FROM job_conversation_participants WHERE conversation_id IN (SELECT id FROM job_conversations WHERE direct_assignment_id = ANY($1))", [jobs]).catch(() => {});
+      await pool.query("DELETE FROM job_messages WHERE conversation_id IN (SELECT id FROM job_conversations WHERE direct_assignment_id = ANY($1))", [jobs]).catch(() => {});
+      await pool.query("DELETE FROM job_conversations WHERE direct_assignment_id = ANY($1)", [jobs]).catch(() => {});
       for (const t of ["direct_assignment_audit", "direct_assignment_media", "direct_job_receipts", "direct_assignment_invites", "direct_labour_price_requests"]) {
         await pool.query(`DELETE FROM ${t} WHERE assignment_id = ANY($1)`, [jobs]).catch(() => {});
       }
@@ -320,6 +324,48 @@ describe("hands-off approval (verification at the report, approval without a Has
     expect((await call("post", `/api/v1/org/visits/${a.id}/price-confirmation`, { total: 125, actor: pam })).status).toBe(200);
     // Approved with the same amount an admin approval gives (labour + breakdown; the receipt is added on the invoice).
     expect(await visit(a.id)).toMatchObject({ status: "admin_approved", adminApprovedAmount: 115 });
+  });
+
+  it("M1: a provider-created job's own price on a hands-off case waits for Lucha's price confirmation (as a job without a price); an admin may still approve by hand", async () => {
+    const providerJob = async () => {
+      const r = await request(app).post("/api/provider/direct/assignments/create")
+        .set("Authorization", `Bearer ${signToken({ sub: PROV, role: "provider", email: PROV_EMAIL, providerId: PROV }, 300)}`)
+        .send({ organizationId: ORG, propertyId: HOME, propertyName: "Safir 4", title: "Gate does not close", description: "The garden gate does not close",
+          directCategoryId: "dcat-001", priceMode: "custom", customPrice: 500 });
+      expect(r.status).toBe(201);
+      const a = await visit(r.body.id);
+      const c = await fresh(a.caseId!);
+      await setVisit(a.id, { status: "in_progress" });
+      await syncCase(await fresh(c.id));
+      await report(c, a.id, { completionFinalAmount: 500, completionBreakdownJson: "[]" });
+      return { a, c };
+    };
+    const { a, c } = await providerJob();
+    expect((await events(c.id, "case.created"))[0].data).toMatchObject({ origin: "provider" });
+    // Hasi Check's probe, now: "Lucha price confirmation required: true / waits for: [price_confirmation]".
+    expect(await orgPriceConfirmationRequired(await visit(a.id))).toBe(true);
+    expect((await events(c.id, "price.confirmation_needed")).map((e) => e.data)).toEqual([{ visitId: a.id, total: 500, reason: "new" }]);
+    expect((await priceActions(c.id)).map((x) => [x.status, (x.data as { total: number }).total])).toEqual([["open", 500]]);
+    const shown = await call("get", `/api/v1/org/cases/${c.id}`);
+    expect(shown.body.financialStatus).toBe("price_to_confirm");
+    expect(shown.body.priceToConfirm).toMatchObject({ work: 500, materials: 0, total: 500, confirmedAt: null });
+    const fixed = await verify(a.id, { result: "confirm", actor: pam });
+    expect(fixed.body.approval).toEqual({ approved: false, waitingFor: ["price_confirmation"] });
+    expect(await handsOffWaitingFor(await visit(a.id))).toEqual(["price_confirmation"]);
+    expect(await maybeHandsOffApprove(a.id)).toEqual({ approved: false, waitingFor: ["price_confirmation"] });
+    expect((await approveDirectCompletion(a.id, { actor: "system: test", actorRole: "system", handsOffPriceCheck: true })).body.code).toBe("org_price_unconfirmed");
+    expect(await visit(a.id)).toMatchObject({ status: "provider_marked_complete", adminApprovedAt: null });
+    expect(await eligible(a.id)).toEqual([]);
+    // Lucha confirms the exact total: approved, the amount unchanged.
+    const ok = await call("post", `/api/v1/org/visits/${a.id}/price-confirmation`, { total: 500, actor: olga });
+    expect(ok.status).toBe(200);
+    expect(await visit(a.id)).toMatchObject({ status: "admin_approved", adminApprovedAmount: 500, adminApprovedBy: "system: Lucha verification by Pam" });
+    expect((await priceActions(c.id))[0]).toMatchObject({ status: "resolved", outcome: "confirmed" });
+
+    // The admin's manual approval is unchanged (no Lucha confirmation needed there).
+    const twin = await providerJob();
+    const byAdmin = await admin(`/api/admin/direct/assignments/${twin.a.id}/approve`);
+    expect([byAdmin.status, byAdmin.body]).toEqual([200, { ok: true, approvedAmount: 500 }]);
   });
 
   it("a charge flag blocks the approval until Lucha clears it", async () => {

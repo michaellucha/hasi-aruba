@@ -281,6 +281,33 @@ describe("org API: staff actions, decisions and context", () => {
     }
   });
 
+  it("nice-to-have 5 (C6): when asking for a new entry time fails, marking the entry request done still answers 200 and the Hasi admin bell asks a person", async () => {
+    await db.update(directClientOrganizationsTable).set({ handsOff: true }).where(eq(directClientOrganizationsTable.id, ORG));
+    const fn = `osa_fail_retime_${tag}`;
+    try {
+      const { c, a } = await newCase();
+      const at = Date.now() + 26 * H;
+      await setVisit(a.id, { ...accepted(), appointmentDatetime: arubaLocal(at) });
+      await openChat(a.id);
+      const occ = { asOf: new Date().toISOString(), feedStatus: "ok", guestsStaying: false, stays: [{ checkIn: iso(20 * H), checkOut: iso(40 * H) }] };
+      expect((await call("post", `/api/v1/org/cases/${c.id}/occupancy`, occ)).status).toBe(204);
+      const [sa] = await actions(c.id);
+      // The new entry approval cannot be recorded (a database error on this visit's retime action).
+      await pool.query(`CREATE FUNCTION ${fn}() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN
+        IF NEW.subject_key LIKE 'entry_retime:${a.id}:%' THEN RAISE EXCEPTION 'test failure'; END IF; RETURN NEW; END $$`);
+      await pool.query(`CREATE TRIGGER ${fn} BEFORE INSERT ON direct_case_staff_actions FOR EACH ROW EXECUTE FUNCTION ${fn}()`);
+      const closed = await call("post", `/api/v1/org/cases/${c.id}/staff-actions/${sa.id}`, { result: "completed", note: "Guests until Friday", actor: pam });
+      expect(closed.status).toBe(200);
+      expect(closed.body.staffAction).toMatchObject({ status: "resolved", outcome: "completed" });
+      const bell = await pool.query("SELECT body FROM notifications WHERE event_key = $1", [`org-api:entry-closed:${sa.id}`]);
+      expect(bell.rows[0].body).toContain("agree another time with Lucha and the provider");
+    } finally {
+      await pool.query(`DROP TRIGGER IF EXISTS ${fn} ON direct_case_staff_actions`).catch(() => {});
+      await pool.query(`DROP FUNCTION IF EXISTS ${fn}()`).catch(() => {});
+      await db.update(directClientOrganizationsTable).set({ handsOff: false }).where(eq(directClientOrganizationsTable.id, ORG));
+    }
+  });
+
   it("access code change: a code_change action (never the code); staff mark it done with a masked note", async () => {
     const { c, a } = await newCase();
     await setVisit(a.id, accepted());

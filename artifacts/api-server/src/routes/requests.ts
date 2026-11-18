@@ -18,6 +18,7 @@ const ALLOWED_IMAGE_CONTENT_TYPES = new Set([
 const MAX_FILE_SIZE_BYTES = 100 * 1024 * 1024; // raised for video support
 import { generateId, generateSecureToken, formatRequestNumber } from "../lib/tokens";
 import { logAudit } from "../lib/audit";
+import { recordPublicHasiFee } from "../lib/publicFeeEntry";
 import { sendEmail, customerRequestConfirmation, completionConfirmationEmail, reviewInvitationEmail, providerSelectedEmail, customerSelectionConfirmationEmail, providerInviteEmail, inspectionScheduledEmail, antiBypassQuestionEmail, inspectionCompletedEmail, providerDeclinedByCustomerEmail, appointmentConfirmedEmail, appointmentChangeRequestedEmail } from "../lib/email";
 import { logger } from "../lib/logger";
 import { triggerGeneralRelease, inviteMoreProviders } from "../lib/autoRelease";
@@ -1516,10 +1517,10 @@ router.post("/confirm/:token", async (req, res) => {
 
     if (validOutcome === "confirmed") {
       // Record the fee Hasi retains from this job (estimatedHasiFee, e.g. AWG 15), not provider earnings
+      // Once per job (lib/publicFeeEntry): a job confirmed a second time gets no second fee entry.
       if (amountOwedToHasi > 0) {
-        await tx.insert(providerFeeEntriesTable).values({
-          id: generateId(), providerId: job.providerId, jobId: job.id,
-          entryType: "hasi_fee", amountAwg: amountOwedToHasi, isBilled: false,
+        await recordPublicHasiFee(tx, {
+          providerId: job.providerId, jobId: job.id, amountAwg: amountOwedToHasi,
           description: `Hasi platform fee — job confirmed by customer`,
         });
       }

@@ -12,7 +12,7 @@ import { db, pool } from "@workspace/db";
 import {
   directAssignmentInvitesTable, directAssignmentsTable, directCaseEventsTable, directCasesTable, directClientOrganizationsTable,
   directCaseStaffActionsTable, directClientOrgPropertiesTable, directClientOrgProvidersTable, jobConversationsTable, jobMessagesTable, luchaPropertiesTable, notificationsTable, orgAccountsTable,
-  providerAccountsTable, providerProfilesTable,
+  orgStaffMembersTable, providerAccountsTable, providerProfilesTable,
 } from "@workspace/db/schema";
 import app from "../app.js";
 import { signToken } from "../lib/auth.js";
@@ -20,7 +20,7 @@ import { arubaMinutes } from "../lib/orgNightDispatch.js";
 import { handsOffTick } from "../lib/orgHandsOff.js";
 import { areaOf, ensureHandsOffCase, tradeOf, urgencyOf } from "../lib/orgHandsOffCases.js";
 import { syncCase } from "../lib/orgCaseSync.js";
-import { staffActionTick } from "../lib/orgStaffActions.js";
+import { resolveStaffAction, staffActionTick } from "../lib/orgStaffActions.js";
 import { sendDirectNudges } from "../lib/directNudges.js";
 import { staffActionCard } from "../lib/whatsapp/staffNotify.js";
 
@@ -75,6 +75,7 @@ describe("hands-off cases for jobs made in Hasi (org portal, admin, provider)", 
     const jobs = (await db.select({ id: directAssignmentsTable.id }).from(directAssignmentsTable).where(inArray(directAssignmentsTable.clientOrgId, [ORG, OFF]))).map((r) => r.id);
     const cases = (await db.select({ id: directCasesTable.id }).from(directCasesTable).where(eq(directCasesTable.orgId, ORG))).map((r) => r.id);
     await pool.query("DELETE FROM direct_case_staff_actions WHERE org_id = $1", [ORG]).catch(() => {});
+    await pool.query("DELETE FROM org_staff_members WHERE org_id = $1", [ORG]).catch(() => {});
     if (jobs.length) {
       await pool.query("DELETE FROM job_conversation_participants WHERE conversation_id IN (SELECT id FROM job_conversations WHERE direct_assignment_id = ANY($1))", [jobs]).catch(() => {});
       await pool.query("DELETE FROM job_messages WHERE conversation_id IN (SELECT id FROM job_conversations WHERE direct_assignment_id = ANY($1))", [jobs]).catch(() => {});
@@ -243,11 +244,11 @@ describe("hands-off cases for jobs made in Hasi (org portal, admin, provider)", 
       organizationId: orgId, propertyId: HOME, propertyName: "Safir 4", title: "Gate motor", description: "The gate motor makes noise",
       priceMode: "tbd",
     })).body.id as string;
-    const lucha = await mk(ANA, ORG), other = await mk(BEN, OFF);
+    const lucha = await mk(ANA, ORG), other = await mk(BEN, OFF), lucha2 = await mk(ANA, ORG);
     // Ten o'clock in Aruba (14:00 UTC); due yesterday, three daily reminders already out.
     const now = new Date(); now.setUTCHours(14, 0, 0, 0);
     const yesterday = new Intl.DateTimeFormat("en-CA", { timeZone: "America/Aruba" }).format(new Date(now.getTime() - 86_400_000));
-    for (const [id, pid] of [[lucha, ANA], [other, BEN]]) {
+    for (const [id, pid] of [[lucha, ANA], [other, BEN], [lucha2, ANA]]) {
       await pool.query("UPDATE direct_assignments SET requested_completion_date = $2 WHERE id = $1", [id, yesterday]);
       for (const d of ["2000-01-01", "2000-01-02", "2000-01-03"]) {
         await db.insert(notificationsTable).values({ id: `hoc-n-${id}-${d}`, recipientType: "provider", recipientId: pid, eventKey: `direct:nudge:overdue:${id}:${pid}:${d}`, title: "x", body: "x" });
@@ -261,8 +262,8 @@ describe("hands-off cases for jobs made in Hasi (org portal, admin, provider)", 
     const pm = { orgId: ORG, luchaUserId: "u-x", name: "X", phone: "+2975550899", role: "property_manager", homes: [], canApproveEntry: true, canVerify: true, canConfirmPrice: true, language: "es" } as never;
     const card = await staffActionCard(pm, act, "required");
     expect(card.body).toContain("Hasi le recordó al proveedor 3 días seguidos que debe terminar el trabajo");
-    const [esc] = await eventsOf(c.id, "escalation.raised");
-    expect(esc.data).toMatchObject({ reason: "provider_unresponsive", visitId: lucha, staffActionId: act.id });
+    const esc = (await eventsOf(c.id, "escalation.raised")).find((e) => (e.data as { reason?: string }).reason === "provider_unresponsive");
+    expect(esc?.data).toMatchObject({ reason: "provider_unresponsive", visitId: lucha, staffActionId: act.id });
     expect(await db.select().from(notificationsTable).where(eq(notificationsTable.eventKey, `direct:nudge-stalled:overdue:${lucha}:${ANA}`))).toHaveLength(0);
     // The organization without hands-off: the Hasi admin bell as before.
     expect(await db.select().from(notificationsTable).where(eq(notificationsTable.eventKey, `direct:nudge-stalled:overdue:${other}:${BEN}`))).toHaveLength(1);
@@ -273,5 +274,61 @@ describe("hands-off cases for jobs made in Hasi (org portal, admin, provider)", 
     await staffActionTick(new Date(), { orgId: ORG });
     const [closed] = await db.select().from(directCaseStaffActionsTable).where(eq(directCaseStaffActionsTable.id, act.id));
     expect([closed.status, closed.outcome]).toEqual(["resolved", "provider_responded"]);
+
+    // Hasi Check M2: Lucha marks the call done while the visit's status stays the same ("he comes Thursday").
+    // The 5-minute passes never ask Lucha again: no new action, no new staff WhatsApp card (staff_action.required).
+    const c2 = (await caseOf(lucha2)).c;
+    const callBacks = async () => db.select().from(directCaseStaffActionsTable).where(and(eq(directCaseStaffActionsTable.caseId, c2.id), eq(directCaseStaffActionsTable.kind, "call_back")));
+    const [first] = await callBacks();
+    expect(first.status).toBe("open");
+    expect(await resolveStaffAction(first, { outcome: "completed", by: "Colin" })).toBe(true);
+    for (const at of [now, new Date(now.getTime() + 5 * 60_000), new Date(now.getTime() + 10 * 60_000)]) await sendDirectNudges(at);
+    expect((await callBacks()).map((x) => [x.id, x.status])).toEqual([[first.id, "resolved"]]);
+    const required = (await eventsOf(c2.id, "staff_action.required")).filter((e) => (e.data as { kind?: string }).kind === "call_back");
+    expect(required).toHaveLength(1);
+    expect((await eventsOf(c2.id, "escalation.raised")).filter((e) => (e.data as { reason?: string }).reason === "provider_unresponsive")).toHaveLength(1);
+    expect(await db.select().from(notificationsTable).where(eq(notificationsTable.eventKey, `direct:nudge-stalled:overdue:${lucha2}:${ANA}`))).toHaveLength(0);
+  });
+
+  it("nice-to-have 6: #9 only for hands-off organizations: a case of an organization without hands-off keeps the admin bell", async () => {
+    const r = await request(app).post("/api/provider/direct/assignments/create").set(provider(ANA)).send({
+      organizationId: ORG, propertyId: HOME, propertyName: "Safir 4", title: "Window stuck", description: "The bedroom window is stuck",
+      directCategoryId: "dcat-001", priceMode: "45",
+    });
+    const { a, c } = await caseOf(r.body.id);
+    expect(c).toBeTruthy();
+    await db.update(directClientOrganizationsTable).set({ handsOff: false }).where(eq(directClientOrganizationsTable.id, ORG));
+    try {
+      const p = await request(app).post(`/api/provider/direct/assignments/${a.id}/problem`).set(provider(ANA)).send({ message: "Need a ladder" });
+      expect(p.status).toBe(200);
+      expect(p.body.sentTo).toBeUndefined();
+      expect(await eventsOf(c.id, "problem.reported")).toHaveLength(0);
+    } finally {
+      await db.update(directClientOrganizationsTable).set({ handsOff: true }).where(eq(directClientOrganizationsTable.id, ORG));
+    }
+  });
+
+  it("nice-to-have 7: a case without a linked home and no operations manager on the list is never silently unowned (escalation.raised to Lucha + Hasi admin notice)", async () => {
+    // Only a property manager for another home on Lucha's staff list.
+    await db.insert(orgStaffMembersTable).values({ id: `hoc-staff-${tag}`, orgId: ORG, luchaUserId: `u-pm-${tag}`, name: "Pia", phone: "+2975550823", role: "property_manager", homes: [EXT], canApproveEntry: true, canVerify: true, canConfirmPrice: true });
+    try {
+      const r = await request(app).post("/api/provider/direct/assignments/create").set(provider(ANA)).send({
+        organizationId: ORG, propertyName: "Boca 12", propertyAddress: "Boca Catalina 12, Noord", title: "Shower drain", description: "The shower drain is slow",
+        directCategoryId: "dcat-003", priceMode: "45",
+      });
+      expect(r.status).toBe(201);
+      const { c } = await caseOf(r.body.id);
+      expect(c.externalPropertyId).toBe("");
+      const q = await request(app).post(`/api/provider/direct/assignments/${r.body.id}/clarification`).set(provider(ANA)).send({ message: "Where is the main valve?" });
+      expect(q.status).toBe(200);
+      const [act] = await db.select().from(directCaseStaffActionsTable).where(and(eq(directCaseStaffActionsTable.caseId, c.id), eq(directCaseStaffActionsTable.kind, "question")));
+      expect(act.ownerLuchaUserId).toBeNull();
+      const esc = (await eventsOf(c.id, "escalation.raised")).map((e) => e.data);
+      expect(esc).toContainEqual({ reason: "no_owner", staffActionId: act.id, kind: "question", visitId: r.body.id });
+      const [bell] = await db.select().from(notificationsTable).where(eq(notificationsTable.eventKey, `org-api:staff-action-no-owner:${act.id}`));
+      expect(bell.recipientType).toBe("admin");
+    } finally {
+      await db.delete(orgStaffMembersTable).where(eq(orgStaffMembersTable.id, `hoc-staff-${tag}`));
+    }
   });
 });

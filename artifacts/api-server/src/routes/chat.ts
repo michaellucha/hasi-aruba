@@ -61,6 +61,7 @@ import { endEntryApprovalForGrant, entryAccessForGrant } from "../lib/entryAppro
 import { providerEnabledForOrg } from "../lib/directAccess";
 import { sendEmail, completionConfirmationEmail, reviewInvitationEmail } from "../lib/email";
 import { logAudit } from "../lib/audit";
+import { recordPublicHasiFee } from "../lib/publicFeeEntry";
 import { deactivateCustomerPushSubscriptions } from "../lib/notify";
 import { logger } from "../lib/logger";
 import { ObjectStorageService } from "../lib/objectStorage";
@@ -2082,14 +2083,10 @@ router.post("/:jobId/actions/approval", async (req: Request, res: Response) => {
         manualConfirmReason: "admin approved via chat action",
       });
 
+      // Once per job (lib/publicFeeEntry).
       if (amountOwedToHasi > 0 && job.providerId) {
-        await tx.insert(providerFeeEntriesTable).values({
-          id: generateId(),
-          providerId: job.providerId,
-          jobId: job.id,
-          entryType: "hasi_fee",
-          amountAwg: amountOwedToHasi,
-          isBilled: false,
+        await recordPublicHasiFee(tx, {
+          providerId: job.providerId, jobId: job.id, amountAwg: amountOwedToHasi,
           description: "Hasi platform fee — admin approved via chat",
         });
       }

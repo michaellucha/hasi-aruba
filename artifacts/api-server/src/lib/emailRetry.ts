@@ -9,8 +9,11 @@
  * resend could arrive twice, so Hasi stops).
  *
  * Not retried here: emails with attachments (the outbox does not keep them; their senders retry themselves,
- * e.g. the hands-off invoices) and anything older than 24 hours. Once a day Hasi admins get one bell listing
- * how many emails stayed undelivered (Email outbox page).
+ * e.g. the hands-off invoices), rows from before attachment_count existed (-1: not known, so treated as having
+ * attachments), time-limited links and codes (sendEmail retry: false, also -1: a password reset or sign-in
+ * code hours later is stale), a row whose message went out on WhatsApp instead (status skipped,
+ * lib/customerContact) and anything older than 24 hours. Once a day Hasi admins get one bell listing how
+ * many emails stayed undelivered (Email outbox page).
  *
  * Callers that also retry by themselves (the reminders through lib/customerContact) use a fixed key per
  * message, so their retry and this one are the same message for Resend.
@@ -66,16 +69,16 @@ export async function undeliveredEmailDigest(now = new Date()): Promise<number> 
   const hour = Number(new Intl.DateTimeFormat("en-GB", { timeZone: ARUBA, hour: "2-digit", hourCycle: "h23" }).format(now));
   if (hour < 8) return 0;
   const r = await pool.query(
-    `SELECT count(*)::int AS n, count(*) FILTER (WHERE attachment_count > 0)::int AS att FROM email_outbox
+    `SELECT count(*)::int AS n, count(*) FILTER (WHERE attachment_count <> 0)::int AS att FROM email_outbox
       WHERE status = 'failed' AND created_at > $1
-        AND (attachment_count > 0 OR attempt_count >= $2 OR created_at <= $3)`,
+        AND (attachment_count <> 0 OR attempt_count >= $2 OR created_at <= $3)`,
     [new Date(now.getTime() - 2 * RETRY_WINDOW_MS), MAX_EMAIL_ATTEMPTS, new Date(now.getTime() - RETRY_WINDOW_MS)]);
   const { n, att } = r.rows[0] as { n: number; att: number };
   if (!n) return 0;
   await notifyAdmin({
     eventKey: `email-outbox-undelivered:${dayOf(now)}`,
     title: "Emails not delivered",
-    body: `${n} email${n === 1 ? "" : "s"} of the last two days could not be delivered after Hasi's retries${att ? ` (${att} with attachments, which are not retried from the outbox)` : ""}. See the Email outbox.`,
+    body: `${n} email${n === 1 ? "" : "s"} of the last two days could not be delivered after Hasi's retries${att ? ` (${att} not retried from the outbox: attachments, or a time-limited link or code)` : ""}. See the Email outbox.`,
     linkPath: "/admin/email-outbox",
   });
   return n;

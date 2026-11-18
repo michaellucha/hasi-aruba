@@ -28,6 +28,7 @@ import { masked } from "./customerPrivacy";
 import { publishJobEvent } from "./chatService";
 import { notifyAdmin } from "./notify";
 import { generateId } from "./tokens";
+import { logger } from "./logger";
 import {
   requireStaffAction, resolveOpenStaffActions, resolveStaffAction, restartStaffActionClock, staffActionSettled, staffActionView, type StaffActionKind,
 } from "./orgStaffActions";
@@ -477,7 +478,11 @@ export async function completeStaffAction(orgId: string, caseId: string, actionI
       if (!approved) {
         // Hands-off (autonomy round, audit C6): no Hasi admin arranges the new time. The provider is asked for
         // another time in the case conversation, and Lucha's property manager gets a new entry approval to take.
-        const auto = v ? await retimeEntryHandsOff(c, v, sa, note) : false;
+        // The action is already resolved: a failure here must not answer 500. The admin bell then asks a person.
+        const auto = v ? await retimeEntryHandsOff(c, v, sa, note).catch((err) => {
+          logger.warn({ err: String(err), staffActionId: sa.id }, "hands-off: new entry time could not be asked; Hasi admins arrange it");
+          return false;
+        }) : false;
         notifyAdmin({
           eventKey: `org-api:entry-closed:${sa.id}`,
           title: "Lucha closed an entry request without approving entry",

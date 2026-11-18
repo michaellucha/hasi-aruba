@@ -1522,7 +1522,10 @@ async function runSchemaMigrations(): Promise<void> {
   `);
   await db.execute(sql`CREATE UNIQUE INDEX IF NOT EXISTS direct_invoice_runs_uniq ON direct_invoice_runs(client_org_id, provider_id, period)`);
   // Autonomy round (A10): failed emails are retried from the outbox, except those with attachments (not kept there).
-  await db.execute(sql`ALTER TABLE email_outbox ADD COLUMN IF NOT EXISTS attachment_count integer NOT NULL DEFAULT 0`);
+  // Rows from before this column get -1 ("not known": treated as having attachments, so never retried without
+  // them; Hasi Check nice-to-have 1); new rows default to 0 (sendEmail always writes the real count).
+  await db.execute(sql`ALTER TABLE email_outbox ADD COLUMN IF NOT EXISTS attachment_count integer NOT NULL DEFAULT -1`);
+  await db.execute(sql`ALTER TABLE email_outbox ALTER COLUMN attachment_count SET DEFAULT 0`);
   await db.execute(sql`CREATE INDEX IF NOT EXISTS email_outbox_failed_idx ON email_outbox(status, created_at) WHERE status = 'failed'`);
 }
 

@@ -236,6 +236,16 @@ export async function requireStaffAction(c: DirectCase, p: RequireInput): Promis
     type: "staff_action.required", data: noticeData(row, owner, channelOf(forIds, sent)), uniqueKey: `staff_action.required:${row.id}:1`,
   });
   if (!owner) {
+    // Never silently unowned: a case without a linked home ("", operations managers only) and no operations
+    // manager on the list is also raised to Lucha as an escalation (its own WhatsApp + bell to its managers).
+    // Hasi admins get a notice to ask Lucha to complete its staff list (any action without an owner, as before).
+    if (c.externalPropertyId === "") {
+      await appendCaseEvent(c.id, {
+        type: "escalation.raised",
+        data: { reason: "no_owner", staffActionId: row.id, kind: p.kind, ...(p.visitId ? { visitId: p.visitId } : {}) },
+        uniqueKey: `escalation.raised:no_owner:${row.id}`,
+      });
+    }
     notifyAdmin({
       eventKey: `org-api:staff-action-no-owner:${row.id}`,
       title: "Lucha decision without an owner",

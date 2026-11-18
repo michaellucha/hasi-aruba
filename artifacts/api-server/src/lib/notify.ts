@@ -195,12 +195,14 @@ export interface CustomerNotifyOptions {
 
 /**
  * Send a push notification to every device subscribed to a specific request.
- * Silently skips if: request not found, status is cancelled/completed, no subs, or VAPID not set.
+ * Silently skips if: request not found, status is cancelled/completed (unless `evenIfClosed`: the one
+ * message that tells the customer it was closed), no subs, or VAPID not set.
  * Never throws.
  */
 export async function notifyCustomersByRequest(
   requestId: string,
   opts: CustomerNotifyOptions,
+  o: { evenIfClosed?: boolean } = {},
 ): Promise<void> {
   try {
     // Guard: skip for terminal states
@@ -210,7 +212,7 @@ export async function notifyCustomersByRequest(
       .where(eq(customerRequestsTable.id, requestId))
       .limit(1);
     if (!request) return;
-    if (request.status === "cancelled" || request.status === "completed") return;
+    if (!o.evenIfClosed && (request.status === "cancelled" || request.status === "completed")) return;
     if (!request.statusToken) return;
 
     const linkPath = `/status/${request.statusToken}`;

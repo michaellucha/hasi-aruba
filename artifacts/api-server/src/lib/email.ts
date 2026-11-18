@@ -13,7 +13,15 @@ interface EmailOptions {
    * repeated requests as one message and the local outbox keeps one record.
    */
   idempotencyKey?: string;
+  /**
+   * false: a failed send is not retried from the outbox (lib/emailRetry), e.g. a password reset link or a
+   * sign-in code that is stale hours later. Stored as attachment_count -1 ("not retried from the outbox").
+   */
+  retry?: boolean;
 }
+
+/** attachment_count of an outbox row that is never retried from the outbox (see EmailOptions.retry). */
+export const OUTBOX_NOT_RETRIED = -1;
 
 export interface EmailAttachment {
   filename: string;
@@ -192,7 +200,7 @@ async function storeInOutbox(
       sentAt: extras.sentAt ?? null,
       errorMessage: extras.errorMessage ?? null,
       attemptCount: extras.attemptCount ?? 0,
-      attachmentCount: extras.attachmentCount ?? 0,
+      attachmentCount: options.retry === false ? OUTBOX_NOT_RETRIED : extras.attachmentCount ?? 0,
     }).onConflictDoUpdate({
       // A retry with the same idempotency key after a failed try: the record shows the retry's outcome.
       // A sent (or queued) record is never overwritten.

@@ -10,7 +10,8 @@
  *  - a problem: `problem.reported` {visitId, text} (events.md "other");
  *  - a question: a `question` staff action for Lucha's person on the home (reminded and escalated as any
  *    decision), resolved by itself as soon as someone from the organization answers in that conversation.
- * Hasi admins keep a notice-only bell. A visit without a case is unchanged (the admin bell).
+ * Hasi admins keep a notice-only bell. A visit without a case, or of an organization without hands-off, is
+ * unchanged (the admin bell).
  */
 import { and, eq, sql } from "drizzle-orm";
 import {
@@ -37,6 +38,9 @@ export async function postProviderReportToCase(
   if (!a.caseId || !a.clientOrgId) return null;
   const [c] = await db.select().from(directCasesTable).where(eq(directCasesTable.id, a.caseId)).limit(1);
   if (!c) return null;
+  // Hands-off organizations only (autonomy round #9): otherwise the Hasi admin handles it, as before.
+  const { handsOffOn } = await import("./orgHandsOff");
+  if (!(await handsOffOn(c.orgId))) return null;
   const [org] = await db.select({ name: directClientOrganizationsTable.name }).from(directClientOrganizationsTable)
     .where(eq(directClientOrganizationsTable.id, c.orgId)).limit(1);
   const [existing] = await db.select().from(jobConversationsTable).where(and(

@@ -82,6 +82,11 @@ async function askLuchaToCall(r: Row, kind: Kind): Promise<boolean> {
   const { requireStaffAction } = await import("./orgStaffActions");
   const { appendCaseEvent } = await import("./orgCases");
   const subjectKey = `provider_unresponsive:${r.id}:${r.provider_id}:${kind}`;
+  // Once per subject, whatever became of it (Hasi Check M2): after Lucha marked the call done while the visit's
+  // status stayed the same ("he comes Thursday"), the reminder count still says 3, but Lucha is not asked again
+  // (no new action, no new staff WhatsApp card every 5 minutes), as the admin bell was once only.
+  const asked = await pool.query("SELECT 1 FROM direct_case_staff_actions WHERE subject_key = $1 LIMIT 1", [subjectKey]);
+  if (asked.rowCount) return true;
   const { action, created } = await requireStaffAction(c, {
     kind: "call_back", subjectKey, visitId: r.id, refId: r.provider_id,
     data: {

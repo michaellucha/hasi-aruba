@@ -16,7 +16,7 @@ import {
 import app from "../app.js";
 import { signToken } from "../lib/auth.js";
 import { AGREEMENT_VERSION } from "../lib/agreement.js";
-import { followUpSteps, followUpUnansweredRequests } from "../lib/publicRequestFollowUp.js";
+import { expireRequest, followUpSteps, followUpUnansweredRequests, setFollowUpCustomerSenderForTests } from "../lib/publicRequestFollowUp.js";
 
 const tag = Math.random().toString(36).slice(2, 10);
 const CATEGORY = "cat-016", AREA = "area-012";
@@ -55,6 +55,8 @@ const invite = (requestId: string, providerId: string) => db.insert(requestProvi
   expiresAt: new Date(Date.now() + 86_400_000), sentAt: new Date(), isEarlyAccess: false,
 });
 const H = 3_600_000;
+/** The follow-up cut-off for these tests (production: FOLLOW_UP_FROM, the deploy day). */
+const SINCE = new Date(Date.now() - 30 * 24 * H);
 const admin = { authorization: `Bearer ${signToken({ sub: `pa-admin-${tag}`, role: "admin", email: `pa-admin-${tag}@test.invalid` }, 600)}` };
 const jobIds: string[] = [];
 /** A job the provider marked done: the customer is asked to confirm (token returned). */
@@ -83,6 +85,7 @@ describe("Hasi Public autonomy", () => {
   afterAll(async () => {
     if (jobIds.length) {
       for (const t of ["completion_confirmations", "job_status_history", "provider_fee_entries"]) await pool.query(`DELETE FROM ${t} WHERE job_id = ANY($1)`, [jobIds]).catch(() => {});
+      await pool.query("UPDATE jobs SET response_id = NULL WHERE id = ANY($1)", [jobIds]).catch(() => {});
       await pool.query("DELETE FROM notifications WHERE event_key LIKE ANY($1)", [jobIds.map((j) => `%${j}%`)]).catch(() => {});
       await pool.query("DELETE FROM email_outbox WHERE id LIKE ANY($1)", [jobIds.map((j) => `%${j}%`)]).catch(() => {});
       await pool.query("DELETE FROM audit_logs WHERE entity_id = ANY($1)", [jobIds]).catch(() => {});
@@ -132,26 +135,26 @@ describe("Hasi Public autonomy", () => {
   describe("#5 unanswered requests", () => {
     it("nobody matched: widened to the category in any area, with a bell for Hasi admins; once", async () => {
       const id = await oldRequest(40 * 60_000);
-      await followUpUnansweredRequests(new Date(), { requestIds });
+      await followUpUnansweredRequests(new Date(), { requestIds, since: SINCE });
       expect(await followUpSteps(id)).toEqual(["auto_widened"]);
       const invited = (await db.select().from(requestProviderInvitesTable).where(eq(requestProviderInvitesTable.requestId, id))).map((i) => i.providerId);
       expect(invited.length).toBeGreaterThan(0);
       const [bell] = await db.select().from(notificationsTable).where(eq(notificationsTable.eventKey, `public-followup:widened:${id}`));
       expect(bell).toBeTruthy();
-      await followUpUnansweredRequests(new Date(), { requestIds });
+      await followUpUnansweredRequests(new Date(), { requestIds, since: SINCE });
       expect(await followUpSteps(id)).toEqual(["auto_widened"]);
     });
 
     it("no answer after 48 hours: more providers are invited and the customer is told in their language", async () => {
       const id = await oldRequest(49 * H);
       await invite(id, P1);
-      await followUpUnansweredRequests(new Date(), { requestIds });
+      await followUpUnansweredRequests(new Date(), { requestIds, since: SINCE });
       expect(await followUpSteps(id)).toEqual(["auto_more_invited"]);
       const [mail] = await db.select().from(emailOutboxTable).where(eq(emailOutboxTable.id, `public-followup:more:${id}`));
       expect(mail.subject).toContain("Estamos buscando más proveedores");
       expect(mail.htmlBody).toContain(`/status/pa-st-${tag}`);
       expect(await statusOf(id)).toBe("received");
-      await followUpUnansweredRequests(new Date(), { requestIds });
+      await followUpUnansweredRequests(new Date(), { requestIds, since: SINCE });
       expect((await followUpSteps(id)).filter((x) => x === "auto_more_invited")).toHaveLength(1);
     });
 
@@ -159,7 +162,7 @@ describe("Hasi Public autonomy", () => {
       const id = await oldRequest(8 * 24 * H);
       await invite(id, P2);
       await db.insert(providerResponsesTable).values({ id: `pa-resp-${id}`, requestId: id, providerId: P2, responseType: "quote", status: "submitted", totalClientPrice: 100 } as typeof providerResponsesTable.$inferInsert);
-      await followUpUnansweredRequests(new Date(), { requestIds });
+      await followUpUnansweredRequests(new Date(), { requestIds, since: SINCE });
       expect(await followUpSteps(id)).toEqual([]);
       expect(await statusOf(id)).toBe("received");
     });
@@ -167,7 +170,7 @@ describe("Hasi Public autonomy", () => {
     it("seven days without an answer: closed, open invites expired, the customer gets a send-it-again link, admins a notice", async () => {
       const id = await oldRequest(8 * 24 * H, { preferredLanguage: "en" });
       await invite(id, P1);
-      await followUpUnansweredRequests(new Date(), { requestIds });
+      await followUpUnansweredRequests(new Date(), { requestIds, since: SINCE });
       expect(await statusOf(id)).toBe("cancelled");
       expect(await followUpSteps(id)).toEqual(["auto_expired"]);
       const [inv] = await db.select().from(requestProviderInvitesTable).where(eq(requestProviderInvitesTable.requestId, id));
@@ -183,9 +186,88 @@ describe("Hasi Public autonomy", () => {
 
     it("a request an admin paused is left alone", async () => {
       const id = await oldRequest(8 * 24 * H, { autoReleasePaused: true });
-      await followUpUnansweredRequests(new Date(), { requestIds });
+      await followUpUnansweredRequests(new Date(), { requestIds, since: SINCE });
       expect(await followUpSteps(id)).toEqual([]);
       expect(await statusOf(id)).toBe("received");
+    });
+
+    it("M3: each step is claimed before anyone is told: passes running at once tell the customer once", async () => {
+      const sent: string[] = [];
+      setFollowUpCustomerSenderForTests(async (_id, o) => { sent.push(o.eventKey); });
+      try {
+        const id = await oldRequest(8 * 24 * H, { preferredLanguage: "en" });
+        const more = await oldRequest(49 * H);
+        await invite(more, P1);
+        const ids = [id, more];
+        await Promise.all([1, 2, 3].map(() => followUpUnansweredRequests(new Date(), { requestIds: ids, since: SINCE })));
+        expect(sent.filter((k) => k === `public-followup:expired:${id}`)).toHaveLength(1);
+        expect(sent.filter((k) => k === `public-followup:more:${more}`)).toHaveLength(1);
+        expect(await followUpSteps(id)).toEqual(["auto_expired"]);
+        expect(await followUpSteps(more)).toEqual(["auto_more_invited"]);
+        const hist = await db.select().from(requestStatusHistoryTable).where(and(eq(requestStatusHistoryTable.requestId, id), eq(requestStatusHistoryTable.status, "cancelled")));
+        expect(hist).toHaveLength(1);
+      } finally {
+        setFollowUpCustomerSenderForTests(null);
+      }
+    });
+
+    it("M3: a close that cannot be claimed (a provider answered, or the request moved on) never tells the customer it was closed", async () => {
+      const sent: string[] = [];
+      setFollowUpCustomerSenderForTests(async (_id, o) => { sent.push(o.eventKey); });
+      try {
+        const answered = await oldRequest(8 * 24 * H);
+        const [row] = await db.select().from(customerRequestsTable).where(eq(customerRequestsTable.id, answered));
+        // The provider answers after the pass read the request.
+        await db.insert(providerResponsesTable).values({ id: `pa-resp-${answered}`, requestId: answered, providerId: P2, responseType: "quote", status: "submitted", totalClientPrice: 90 } as typeof providerResponsesTable.$inferInsert);
+        expect(await expireRequest(row, new Date())).toBe(false);
+        const moved = await oldRequest(8 * 24 * H);
+        const [row2] = await db.select().from(customerRequestsTable).where(eq(customerRequestsTable.id, moved));
+        await db.update(customerRequestsTable).set({ status: "under_review" }).where(eq(customerRequestsTable.id, moved));
+        expect(await expireRequest(row2, new Date())).toBe(false);
+        expect(sent).toEqual([]);
+        expect([await statusOf(answered), await statusOf(moved)]).toEqual(["received", "under_review"]);
+        expect([...(await followUpSteps(answered)), ...(await followUpSteps(moved))]).toEqual([]);
+        expect(await db.select().from(emailOutboxTable).where(inArray(emailOutboxTable.id, [`public-followup:expired:${answered}`, `public-followup:expired:${moved}`]))).toHaveLength(0);
+      } finally {
+        setFollowUpCustomerSenderForTests(null);
+      }
+    });
+
+    it("nice-to-have 4: after 48 hours with nobody new to invite, the customer is not told 'more providers'; admins get a bell", async () => {
+      const sent: string[] = [];
+      setFollowUpCustomerSenderForTests(async (_id, o) => { sent.push(o.eventKey); });
+      try {
+        const id = await oldRequest(49 * H);
+        await invite(id, P1);
+        await invite(id, P2);
+        await followUpUnansweredRequests(new Date(), { requestIds: [id], since: SINCE });
+        expect(await followUpSteps(id)).toEqual(["auto_more_invited"]);
+        expect(sent).toEqual([]);
+        expect(await db.select().from(emailOutboxTable).where(eq(emailOutboxTable.id, `public-followup:more:${id}`))).toHaveLength(0);
+        expect((await bell(`public-followup:more-none:${id}`))?.recipientType).toBe("admin");
+      } finally {
+        setFollowUpCustomerSenderForTests(null);
+      }
+    });
+
+    it("D1: requests made before the cut-off are left untouched and listed once, in one admin notice bell", async () => {
+      const before = await oldRequest(8 * 24 * H), before2 = await oldRequest(3 * 24 * H);
+      const after = await oldRequest(40 * 60_000);
+      const cutoff = new Date(Date.now() - 2 * 24 * H);
+      const ids = [before, before2, after];
+      await followUpUnansweredRequests(new Date(), { requestIds: ids, since: cutoff });
+      await followUpUnansweredRequests(new Date(), { requestIds: ids, since: cutoff });
+      expect([await followUpSteps(before), await followUpSteps(before2)]).toEqual([[], []]);
+      expect([await statusOf(before), await statusOf(before2)]).toEqual(["received", "received"]);
+      expect(await followUpSteps(after)).toEqual(["auto_widened"]);
+      const bells = await db.select().from(notificationsTable).where(eq(notificationsTable.eventKey, `public-followup:backlog:${cutoff.toISOString()}`));
+      expect(bells).toHaveLength(1);
+      const number = async (id: string) => (await db.select({ n: customerRequestsTable.requestNumber }).from(customerRequestsTable).where(eq(customerRequestsTable.id, id)))[0].n;
+      expect(bells[0].body).toContain("2 open requests");
+      expect(bells[0].body).toContain(`${await number(before)}, ${await number(before2)}`);
+      expect(bells[0].body).not.toContain(await number(after));
+      expect(bells[0].recipientType).toBe("admin");
+      await pool.query("DELETE FROM notifications WHERE event_key = $1", [`public-followup:backlog:${cutoff.toISOString()}`]);
     });
   });
 
@@ -228,6 +310,21 @@ describe("Hasi Public autonomy", () => {
       expect(mail.htmlBody).toContain(`/confirm/${req.confirmationToken}`);
       // Not in dispute any more: nothing to resolve.
       expect((await request(app).post(`/api/admin/jobs/${jobId}/resolve-issue`).set(admin).send({ action: "confirm_again" })).status).toBe(409);
+    });
+
+    it("nice-to-have 8: a completed job marked done and confirmed again gets no second Hasi fee entry (same amount)", async () => {
+      const { id, jobId, token } = await doneJob();
+      const respId = `pa-resp-fee-${jobId}`;
+      await db.insert(providerResponsesTable).values({ id: respId, requestId: id, providerId: P1, responseType: "quote", status: "selected", totalClientPrice: 150, estimatedHasiFee: 15 } as typeof providerResponsesTable.$inferInsert);
+      await db.update(jobsTable).set({ responseId: respId }).where(eq(jobsTable.id, jobId));
+      expect((await request(app).post(`/api/requests/confirm/${token}`).send({ outcome: "confirmed" })).status).toBe(200);
+      const fees = async () => db.select().from(providerFeeEntriesTable).where(eq(providerFeeEntriesTable.jobId, jobId));
+      expect((await fees()).map((f) => [f.entryType, f.amountAwg])).toEqual([["hasi_fee", 15]]);
+      // The provider's complete has no status guard: the completed job is marked done again and confirmed again.
+      const again = await request(app).post(`/api/provider/jobs/${jobId}/complete`).set(bearer(P1)).send({});
+      expect(again.status).toBe(200);
+      expect((await request(app).post(`/api/requests/confirm/${again.body.confirmationToken}`).send({ outcome: "confirmed" })).status).toBe(200);
+      expect((await fees()).map((f) => [f.entryType, f.amountAwg])).toEqual([["hasi_fee", 15]]);
     });
 
     it("Issue sent back to the provider: work in progress again and the provider is asked to fix it", async () => {
