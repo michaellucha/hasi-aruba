@@ -339,7 +339,9 @@ async function askAi(c: Contact, me: OrgStaffMember, m: WaInboundMessage, questi
   }
   const [cs] = caseId ? await db.select().from(directCasesTable).where(eq(directCasesTable.id, caseId)).limit(1) : [];
   const head = cs ? L(lang, T.answerFor, { label: (await caseLabel(cs)).label }) : L(lang, T.answerGeneral);
-  await sendText(c.waId, `${head}\n${r.answer.trim() || L(lang, T.aiNoAnswer)}`, { logAs: "[Hasi AI answer]" });
+  // An offer the person asked for was sent in their name (lib/orgCoordination STAFF_ASKED_ACTIONS): say so plainly.
+  const done = (r.offered ?? []).filter((o) => o.provider).map((o) => L(lang, T.asDone, { number: o.number, provider: o.provider }));
+  await sendText(c.waId, `${head}\n${r.answer.trim() || L(lang, T.aiNoAnswer)}${done.length ? `\n\n✓ ${done.join("\n✓ ")}` : ""}`, { logAs: "[Hasi AI answer]" });
   if (cs) await setStaffState(c, { caseId: cs.id, at: Date.now() });
   // Answering the coordinator's question on WhatsApp is the answer in the Hasi AI conversation: done.
   if (answering) await completeStaffAction(me.orgId, answering.caseId, answering.id, actorOf(me), null, "whatsapp").catch(() => undefined);

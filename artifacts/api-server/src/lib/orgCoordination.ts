@@ -62,6 +62,8 @@ const modeOf = (v: unknown): AiMode => (AI_MODES.includes(v as AiMode) ? (v as A
 export const PROPOSAL_ACTIONS = ["message_provider", "offer_next_provider", "request_evidence", "ask_staff", "schedule_visit", "mark_blocked"] as const;
 /** Low-risk: in routine mode these run at once when they pass every check. The others always wait for a person. */
 export const ROUTINE_ACTIONS: ReadonlySet<string> = new Set(["message_provider", "request_evidence", "ask_staff"]);
+/** Proposed in answer to a manager's own question ("give it to …"): approved in that person's name at once. */
+export const STAFF_ASKED_ACTIONS: ReadonlySet<string> = new Set(["offer_next_provider"]);
 
 /** Case events that mean the case may need a next decision (plan §15: after every provider message, staff message, deadline or status change). */
 export const TRIGGER_TYPES = [
@@ -440,7 +442,7 @@ export async function coordinationTick(now = new Date(), opts: { orgId?: string 
 // ─── Staff question (slice D) ────────────────────────────────────────────────
 
 export type StaffAnswer =
-  | { ok: true; answer: string; results: ProposalResult[] }
+  | { ok: true; answer: string; results: ProposalResult[]; offered?: { number: string; provider: string }[] }
   | { ok: false; reason: "not_enabled" | "not_configured" | "forbidden" | "invalid" | "unavailable" | "timeout" | "failed"; since?: string; message: string };
 
 /**
@@ -483,11 +485,31 @@ export async function askLuchaCoordinator(orgId: string, caseId: string | null, 
     await record("answered", null);
     await noteSuccess(orgId, now);
     let results: ProposalResult[] = [];
+    const offered: { number: string; provider: string }[] = [];
     if (c && reply.body.decision) {
       const parsed = parseDecision(reply.body.decision);
       if (parsed.ok) {
         const applied = await applyDecision(c, parsed.value, { source: "staff_question" });
         if (applied.kind === "applied") results = applied.results;
+        // The person asked for it (Michael, 18 Nov: "I need to be able to talk to the AI or any Lucha staff to
+        // assign a provider or invite"): an offer to a provider that the coordinator proposed in answer to a
+        // manager of this home is approved in that person's name at once, through the same checks as a
+        // person's approval in Lucha Portal. Anything else still waits for a person.
+        if (who.role === "property_manager" || who.role === "operations_manager") {
+          for (const r of results) {
+            if (r.status !== "queued_for_approval") continue;
+            const [row] = await db.select().from(aiCoordinationProposalsTable)
+              .where(and(eq(aiCoordinationProposalsTable.orgId, orgId), eq(aiCoordinationProposalsTable.proposalId, r.proposalId))).limit(1);
+            if (!row || !STAFF_ASKED_ACTIONS.has(row.action)) continue;
+            const d = await decideProposal(orgId, r.proposalId, { decision: "approve", reason: "Asked for by this person on Hasi AI", actor: { luchaUserId, displayName: who.name.slice(0, 80) } });
+            if (d.kind !== "ok") continue;
+            r.status = "applied";
+            const pid = (d.proposal.result as { providerId?: string } | null)?.providerId ?? (row.params as { providerId?: string } | null)?.providerId ?? null;
+            const [p] = pid ? await db.select({ name: providerProfilesTable.displayName }).from(providerProfilesTable).where(eq(providerProfilesTable.id, pid)).limit(1) : [];
+            const v = currentVisit(await caseVisits(c.id));
+            offered.push({ number: v?.assignmentNumber ?? "", provider: p?.name ?? "" });
+          }
+        }
       } else {
         logger.warn({ caseId: c.id, message: parsed.message }, "staff question: decision not valid; ignored");
       }
@@ -498,7 +520,7 @@ export async function askLuchaCoordinator(orgId: string, caseId: string | null, 
       await appendCaseEvent(c.id, { type: "ai.staff_exchange", data: { luchaUserId, question, answer }, actorKind: "ai", actorId: luchaUserId })
         .catch((err: unknown) => logger.error({ caseId: c.id, code: (err as { code?: string })?.code ?? null }, "ai.staff_exchange event could not be saved"));
     }
-    return { ok: true, answer, results };
+    return { ok: true, answer, results, ...(offered.length ? { offered } : {}) };
   }
   if (isUnavailable(reply)) {
     const since = luchaSince(reply) || now.toISOString();

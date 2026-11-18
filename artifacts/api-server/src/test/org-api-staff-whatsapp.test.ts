@@ -87,6 +87,8 @@ async function call(method: "get" | "post" | "put", path: string, body?: unknown
 // ─── Fake Lucha: the coordinator and the events receiver ─────────────────────
 const asked: { body: Record<string, any>; signatureOk: boolean }[] = [];
 let answer = "Mark arrives at 3 PM.";
+/** When set, the fake coordinator also returns a decision for staff questions (built from the request). */
+let decisionFor: ((body: Record<string, any>) => Record<string, unknown>) | null = null;
 async function fakeLucha(input: string | URL | Request, init: RequestInit = {}): Promise<Response> {
   const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
   const headers = init.headers as Record<string, string>;
@@ -95,7 +97,7 @@ async function fakeLucha(input: string | URL | Request, init: RequestInit = {}):
   const body = JSON.parse(raw) as Record<string, any>;
   if (body.mode === "staff_question") {
     asked.push({ body, signatureOk: headers["X-Hasi-Signature"] === `v1=${expected}` });
-    return new Response(JSON.stringify({ answer }), { status: 200 });
+    return new Response(JSON.stringify(decisionFor ? { answer, decision: decisionFor(body) } : { answer }), { status: 200 });
   }
   return new Response("{}", { status: 202 });
 }
@@ -625,6 +627,37 @@ describe("org API slice D: Lucha staff on the Hasi WhatsApp number", () => {
     expect(p.whatsapp).toBe(`+297 ${PAM_WA.slice(3, 6)} ${PAM_WA.slice(6)}`);
     await db.update(providerProfilesTable).set({ whatsapp: null, whatsappVerifiedNumber: null }).where(eq(providerProfilesTable.id, PROV));
     await pool.query("UPDATE wa_contacts SET provider_id = NULL, provider_alerts_opt_in = NULL WHERE wa_id = $1", [PAM_WA]);
+  });
+
+  it("asking Hasi AI to give a job to a provider: the AI's offer is approved in the manager's name at once; an agent's still waits (18 Nov)", async () => {
+    await db.update(directClientOrganizationsTable).set({ handsOff: true, aiCoordinationMode: "routine" }).where(eq(directClientOrganizationsTable.id, ORG));
+    let n2 = 0;
+    decisionFor = (body) => ({ basedOnSequence: body.snapshot.sequence, proposals: [{ proposalId: `p-offer-${tag}-${++n2}`, action: "offer_next_provider", params: { providerId: PROV }, reason: "Asked by staff" }] });
+    try {
+      const { c, a } = await newCase();
+      await resetContext(PAM_WA);
+      answer = "I'll have Hasi offer it to Mark's Cooling.";
+      await pam.say(`Can Mark do ${a.assignmentNumber} please`);
+      expect((await visit(a.id)).status).toBe("invited");
+      expect((await eventsOf(c.id, "offer.sent"))[0].data).toMatchObject({ providerId: PROV });
+      const [prop] = await db.select().from(aiCoordinationProposalsTable).where(eq(aiCoordinationProposalsTable.caseId, c.id));
+      expect(prop).toMatchObject({ status: "applied", decision: "approve", decidedByLuchaUserId: "u-pam" });
+      expect(lastText(PAM_WA)).toContain(`✓ Offered ${a.assignmentNumber} to Mark's Cooling on WhatsApp.`);
+
+      // An agent (no manager role) asking the same: the offer waits for a manager.
+      const two = await newCase();
+      await resetContext(VERA_WA);
+      await vera.say(`Can Mark do ${two.a.assignmentNumber} please`);
+      expect((await visit(two.a.id)).status).toBe("draft");
+      const [waiting] = await db.select().from(aiCoordinationProposalsTable).where(eq(aiCoordinationProposalsTable.caseId, two.c.id));
+      expect(waiting?.status).toBe("queued_for_approval");
+      // This test's exchanges are not part of the later outbox check.
+      await pool.query("DELETE FROM direct_case_events WHERE case_id = ANY($1) AND type = 'ai.staff_exchange'", [[c.id, two.c.id]]);
+    } finally {
+      decisionFor = null;
+      answer = "Mark arrives at 3 PM.";
+      await db.update(directClientOrganizationsTable).set({ handsOff: false, aiCoordinationMode: "supervised" }).where(eq(directClientOrganizationsTable.id, ORG));
+    }
   });
 
   it("open cases list: each row says what the job is, not only the home (18 Nov)", async () => {
