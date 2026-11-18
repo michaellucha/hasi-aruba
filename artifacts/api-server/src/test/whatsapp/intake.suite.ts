@@ -316,7 +316,10 @@ describe("WhatsApp phases 0-1", () => {
       await p.pick("area:area-001");
       await p.tap("urg:no");
       // Hasi Assist is told what each category covers; without a guess it is Handyman & Maintenance.
-      expect(offered.map((c) => c.id)).toEqual(PUBLIC_CATEGORIES.map((c) => c.id));
+      // Other test files may add temporary categories at the same time (c9-…); only the real list counts.
+      const real = new Set(PUBLIC_CATEGORIES.map((c) => c.id));
+      expect(offered.map((c) => c.id).filter((id) => real.has(id))).toEqual(PUBLIC_CATEGORIES.map((c) => c.id));
+      expect(offered.map((c) => c.id).filter((id) => /^cat-/.test(id) && !real.has(id))).toEqual([]);
       expect(offered.find((c) => c.id === "cat-000")?.name).toMatch(/painting/);
       expect(offered.find((c) => c.id === "cat-010")?.name).toMatch(/sofas/);
       const [contact] = await db.select().from(waContactsTable).where(eq(waContactsTable.waId, CATS));
@@ -325,7 +328,8 @@ describe("WhatsApp phases 0-1", () => {
 
       await p.tap("confirm:change");
       await p.tap("chg:type");
-      expect(buttonIds(p.last())).toEqual(PUBLIC_CATEGORIES.map((c) => `cat:${c.id}`)); // nine rows, no "More"
+      // Nine rows, no "More" (temporary c9-… categories other test files add at the same time are ignored).
+      expect(buttonIds(p.last()).filter((id) => !id.startsWith("cat:c9-"))).toEqual(PUBLIC_CATEGORIES.map((c) => `cat:${c.id}`));
       await p.pick("cat:cat-009");
       expect(textOf(p.last())).toContain(categoryShortName(lang, "cat-009", "", ""));
       await p.tap("confirm:send");
