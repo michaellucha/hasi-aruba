@@ -43,9 +43,9 @@ export async function createProviderVerifyCode(providerId: string): Promise<stri
 export type VerifyResult = "verified" | "already" | "bad_code" | "number_mismatch" | "number_in_use";
 
 /**
- * Verify the number a code was sent from. `waId` must come from an inbound WhatsApp message. The
- * profile must already show this number (the provider types it in the portal first), and no other
- * provider may have verified it.
+ * Verify the number a code was sent from. `waId` must come from an inbound WhatsApp message. The code is
+ * only shown in the provider's signed-in portal, so whoever sends it does so for that account; the sender's
+ * number becomes the profile's WhatsApp. No other provider may hold it.
  */
 export async function verifyProviderWhatsapp(code: string, rawWaId: string): Promise<{ result: VerifyResult; providerId?: string }> {
   const waId = normalizeWaId(rawWaId);
@@ -54,16 +54,17 @@ export async function verifyProviderWhatsapp(code: string, rawWaId: string): Pro
   const p = (await pool.query("SELECT whatsapp, whatsapp_verified_number FROM provider_profiles WHERE id = $1", [providerId])).rows[0] as
     { whatsapp: string | null; whatsapp_verified_number: string | null } | undefined;
   if (!p) return { result: "bad_code" };
-  if (waDigits(p.whatsapp) !== waId) return { result: "number_mismatch", providerId };
-  if (p.whatsapp_verified_number === waId) return { result: "already", providerId };
+  if (p.whatsapp_verified_number === waId && waDigits(p.whatsapp) === waId) return { result: "already", providerId };
   // Only a provider who still has this number on their profile holds it.
   const other = await pool.query(
     `SELECT 1 FROM provider_profiles WHERE whatsapp_verified_number = $1 AND id <> $2
        AND regexp_replace(coalesce(whatsapp, ''), '\\D', '', 'g') IN ($1, substr($1, 4)) LIMIT 1`, [waId, providerId]);
   if ((other.rowCount ?? 0) > 0) return { result: "number_in_use", providerId };
+  // The sender's number becomes the profile's WhatsApp (18 Nov: one step, no typed number to get wrong).
+  const shown = waId.startsWith("297") && waId.length === 10 ? `+297 ${waId.slice(3, 6)} ${waId.slice(6)}` : `+${waId}`;
   await pool.query(
-    "UPDATE provider_profiles SET whatsapp_verified_number = $2, whatsapp_verified_at = now(), updated_at = now() WHERE id = $1",
-    [providerId, waId]);
+    "UPDATE provider_profiles SET whatsapp = $3, whatsapp_verified_number = $2, whatsapp_verified_at = now(), updated_at = now() WHERE id = $1",
+    [providerId, waId, waDigits(p.whatsapp) === waId ? p.whatsapp : shown]);
   await logAudit({
     actor: `whatsapp:${waId}`, actorRole: "provider", action: "provider_whatsapp_verified", entityType: "provider",
     entityId: providerId, description: `WhatsApp number …${waId.slice(-4)} verified by a code sent from it`,

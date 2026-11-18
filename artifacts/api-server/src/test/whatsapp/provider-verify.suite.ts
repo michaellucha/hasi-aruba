@@ -44,14 +44,21 @@ describe("WhatsApp: provider number verification", () => {
     await pool.query("UPDATE provider_profiles SET whatsapp = NULL, whatsapp_verified_number = NULL, status = 'application_incomplete' WHERE id = $1", [PID]);
   });
 
-  it("a code sent from another number is refused; a wrong code is refused", async () => {
-    const code = await newCode();
-    await other.say(`Hasi: verify ${code}`);
-    expect(textOf(other.last())).toBe(t("en", "prov.verify_mismatch"));
+  it("a wrong code is refused; the phone that sends a valid code becomes the provider's WhatsApp (a typo on the profile no longer blocks, 18 Nov)", async () => {
     await own.say("Hasi: verify ABCDEFGHJK");
     expect(textOf(own.last())).toBe(t("en", "prov.verify_bad"));
-    const p = (await pool.query("SELECT whatsapp_verified_number FROM provider_profiles WHERE id = $1", [PID])).rows[0];
+    let p = (await pool.query("SELECT whatsapp, whatsapp_verified_number FROM provider_profiles WHERE id = $1", [PID])).rows[0];
     expect(p.whatsapp_verified_number).toBeNull();
+    // The profile says 295 instead of 297: the code sent from the real phone connects it and fixes the number.
+    await pool.query("UPDATE provider_profiles SET whatsapp = '+295 555 0972' WHERE id = $1", [PID]);
+    const code = await newCode();
+    await other.say(`Hasi: verify ${code}`);
+    expect(textOf(other.last())).toBe(t("en", "prov.verify_ok"));
+    p = (await pool.query("SELECT whatsapp, whatsapp_verified_number FROM provider_profiles WHERE id = $1", [PID])).rows[0];
+    expect(p).toMatchObject({ whatsapp: "+297 555 0972", whatsapp_verified_number: OTHER });
+    // Back to the provider's own number for the next tests.
+    await pool.query("UPDATE provider_profiles SET whatsapp = '+297 555 0971', whatsapp_verified_number = NULL WHERE id = $1", [PID]);
+    await pool.query("UPDATE wa_contacts SET provider_id = NULL, provider_alerts_opt_in = NULL WHERE wa_id = $1", [OTHER]);
   });
 
   it("the code sent from the profile's own number verifies it", async () => {

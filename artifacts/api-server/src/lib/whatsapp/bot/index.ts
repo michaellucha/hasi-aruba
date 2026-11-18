@@ -309,6 +309,9 @@ async function dispatch(c: Contact, m: WaInboundMessage, seen: { staffFlow: bool
   // Lucha staff (slice D): "Hasi: staff CODE" proves a listed staff phone from any number; a verified
   // staff number then gets only the staff flow, before every customer or provider flow.
   if (!rid && isStaffCodeMessage(text)) { seen.staffFlow = true; return handleStaffCode(c, text); }
+  // "Hasi: verify CODE" (a provider connecting this number) comes before the staff flow: a Lucha manager who
+  // is also a Hasi provider connects their WhatsApp from the same phone (Michael, 18 Nov).
+  if (!rid && isVerifyMessage(text) && (await handleAccount(c, text))) return;
   const staff = await verifiedStaffForWa(c.waId);
   if (staff.length > 0) { seen.staffFlow = true; return handleStaff(c, staff, m, text, rid); }
 

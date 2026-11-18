@@ -611,6 +611,22 @@ describe("org API slice D: Lucha staff on the Hasi WhatsApp number", () => {
     }
   });
 
+  it("a Lucha staff phone can also connect as a Hasi provider: 'Hasi: verify CODE' is not sent to Hasi AI (18 Nov)", async () => {
+    const { signToken } = await import("../lib/auth.js");
+    const provAuth = { authorization: `Bearer ${signToken({ sub: PROV, role: "provider", email: `${PROV}@test.invalid`, providerId: PROV }, 300)}` };
+    const r = await request(app).post("/api/provider/me/whatsapp/verify-code").set(provAuth).send({});
+    expect(r.status).toBe(200); // no number on the profile needed: it comes from WhatsApp
+    await resetContext(PAM_WA);
+    asked.length = 0;
+    await pam.say(r.body.message);
+    expect(asked).toHaveLength(0);
+    const [p] = await db.select().from(providerProfilesTable).where(eq(providerProfilesTable.id, PROV));
+    expect(p.whatsappVerifiedNumber).toBe(PAM_WA);
+    expect(p.whatsapp).toBe(`+297 ${PAM_WA.slice(3, 6)} ${PAM_WA.slice(6)}`);
+    await db.update(providerProfilesTable).set({ whatsapp: null, whatsappVerifiedNumber: null }).where(eq(providerProfilesTable.id, PROV));
+    await pool.query("UPDATE wa_contacts SET provider_id = NULL, provider_alerts_opt_in = NULL WHERE wa_id = $1", [PAM_WA]);
+  });
+
   it("open cases list: each row says what the job is, not only the home (18 Nov)", async () => {
     const { a } = await newCase();
     await resetContext(PAM_WA);

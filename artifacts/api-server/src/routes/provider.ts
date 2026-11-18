@@ -209,7 +209,6 @@ router.post("/me/whatsapp/verify-code", async (req, res) => {
   const [profile] = await db.select({ whatsapp: providerProfilesTable.whatsapp }).from(providerProfilesTable)
     .where(eq(providerProfilesTable.id, pid)).limit(1);
   if (!profile) { res.status(404).json({ error: "Profile not found" }); return; }
-  if (!waDigits(profile.whatsapp)) { res.status(400).json({ error: "Add your WhatsApp number to your profile first" }); return; }
   const code = await createProviderVerifyCode(pid);
   const [s] = await db.select({ n: platformSettingsTable.hasiWhatsappNumber }).from(platformSettingsTable)
     .where(eq(platformSettingsTable.id, "singleton")).limit(1);
