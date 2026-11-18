@@ -521,6 +521,11 @@ describe("org API slice D: Lucha staff on the Hasi WhatsApp number", () => {
       await pam.tap("ls:nt:electrical", "Electrical");
       expect(JSON.stringify(toWa(PAM_WA).at(-1)!.body)).toContain("ls:nu:urgent");
       await pam.tap("ls:nu:urgent", "Today");
+      // Who should do it: Lucha's providers or "Hasi chooses".
+      const who = JSON.stringify(toWa(PAM_WA).at(-1)!.body);
+      expect(who).toContain("ls:np:any");
+      expect(who).toContain(`ls:np:${PROV}`);
+      await pam.tap("ls:np:any", "Hasi chooses");
       expect(asked).toHaveLength(0);
       const msg = lastText(PAM_WA);
       const number = /^(HD-\d{4,}) opened for Safir 4: /.exec(msg)?.[1];
@@ -547,6 +552,60 @@ describe("org API slice D: Lucha staff on the Hasi WhatsApp number", () => {
       expect(lastText(PAM_WA)).toBe("OK, no job was opened.");
       await pam.say("hi");
       expect(JSON.stringify(toWa(PAM_WA).at(-1)!.body)).toContain("ls:new");
+    } finally {
+      await db.update(directClientOrganizationsTable).set({ handsOff: false }).where(eq(directClientOrganizationsTable.id, ORG));
+    }
+  });
+
+  it("naming the provider (18 Nov): 'give it to …' on a case → one confirm tap → offered to that provider at once; new job can name one too", async () => {
+    await db.update(directClientOrganizationsTable).set({ handsOff: true }).where(eq(directClientOrganizationsTable.id, ORG));
+    try {
+      const { matchProviders } = await import("../lib/orgStaffAssign.js");
+      const list = [{ id: "p1", name: "The Handyman" }, { id: "p2", name: "Coolair Solution and Cleaning services" }, { id: "p3", name: "Antwan Jacobs" }];
+      expect(matchProviders(list, "gomes handymen").map((p) => p.id)).toEqual(["p1"]);
+      expect(matchProviders(list, "coolair").map((p) => p.id)).toEqual(["p2"]);
+      expect(matchProviders(list, "someone else")).toEqual([]);
+
+      const { c, a } = await newCase();
+      await resetContext(PAM_WA);
+      asked.length = 0;
+      await pam.say(`Give ${a.assignmentNumber} to marks cooling`);
+      expect(asked).toHaveLength(0); // not sent to Hasi AI
+      expect(lastText(PAM_WA)).toContain(`to Mark's Cooling now?`);
+      expect(buttonIds(pam.last())).toEqual([`ls:as:${c.id}:${PROV}`, "ls:ax"]);
+      await pam.tap(`ls:as:${c.id}:${PROV}`, "Yes, offer it");
+      expect(lastText(PAM_WA)).toBe(`Offered ${a.assignmentNumber} to Mark's Cooling on WhatsApp. You'll hear here when they accept.`);
+      expect((await visit(a.id)).status).toBe("invited");
+      expect((await eventsOf(c.id, "offer.sent"))[0].data).toMatchObject({ providerId: PROV, visitId: a.id });
+      // Again: already offered to that provider.
+      await pam.tap(`ls:as:${c.id}:${PROV}`, "Yes, offer it");
+      expect(lastText(PAM_WA)).toContain("is already offered to Mark's Cooling");
+      // Vera (an agent) may not send work to a provider.
+      const two = await newCase();
+      await resetContext(VERA_WA);
+      await vera.tap(`ls:as:${two.c.id}:${PROV}`, "Yes, offer it");
+      expect((await visit(two.a.id)).status).toBe("draft");
+      // An unknown name lists Lucha's providers; no case in context asks which job.
+      await resetContext(PAM_WA);
+      await pam.say(`assign ${two.a.assignmentNumber} to nobody special`);
+      expect(lastText(PAM_WA)).toContain("Mark's Cooling");
+      await resetContext(PAM_WA);
+      await pam.say("give it to marks cooling");
+      expect(lastText(PAM_WA)).toMatch(/^Which job\?/);
+
+      // New job: pick the provider in the flow → offered right away.
+      await resetContext(PAM_WA);
+      await pam.say("new job");
+      await pam.say("safir");
+      await pam.say("Pool pump is noisy");
+      await pam.tap("ls:nt:pool", "Pool & garden");
+      await pam.tap("ls:nu:priority", "In 2-3 days");
+      await pam.tap(`ls:np:${PROV}`, "Mark's Cooling");
+      const done = lastText(PAM_WA);
+      expect(done).toMatch(/^HD-\d{4,} opened for Safir 4: Pool pump is noisy\. Offered to Mark's Cooling on WhatsApp now/);
+      const number = /^(HD-\d{4,})/.exec(done)![1];
+      const [job] = await db.select().from(directAssignmentsTable).where(eq(directAssignmentsTable.assignmentNumber, number));
+      expect(job.status).toBe("invited");
     } finally {
       await db.update(directClientOrganizationsTable).set({ handsOff: false }).where(eq(directClientOrganizationsTable.id, ORG));
     }

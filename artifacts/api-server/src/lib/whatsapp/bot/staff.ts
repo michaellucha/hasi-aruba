@@ -22,6 +22,7 @@ import { caseVisits, currentVisit, stageFor, type ApiActor } from "../../orgCase
 import { approveEntry, completeStaffAction, decideHandover, verifyVisit, type DecisionOutcome } from "../../orgStaffDecisions";
 import { askLuchaCoordinator } from "../../orgCoordination";
 import { createStaffJob, homesForStaff, matchHomes, NEW_JOB_TRADES, type NewJobTrade, type NewJobUrgency } from "../../orgStaffNewJob";
+import { assignByStaff, matchProviders, providersForOrg } from "../../orgStaffAssign";
 import { verifyStaffWhatsapp } from "../../orgStaffWhatsapp";
 import { sendButtons, sendList, sendText } from "../cloudApi";
 import { L, STAFF_HEADER, STAFF_TEXT, caseLabel, portalLine, sendStaffCard, staffActionCard, staffLang, staffWindow, type StaffLang, type W } from "../staffNotify";
@@ -50,6 +51,23 @@ const T = {
   njDone: { en: "{number} opened for {home}: {title}. Hasi offers it to a provider now and tells you here when one accepts. Ask Hasi AI about {number} any time.", es: "{number} abierto para {home}: {title}. Hasi lo ofrece ahora a un proveedor y te avisa aquí cuando uno lo acepte. Pregunta a Hasi AI sobre {number} cuando quieras." },
   njDoneAdmin: { en: "{number} opened for {home}: {title}. Hasi's team sends it to a provider.", es: "{number} abierto para {home}: {title}. El equipo de Hasi lo envía a un proveedor." },
   njCancelled: { en: "OK, no job was opened.", es: "Bien, no se abrió ningún trabajo." },
+  njWho: { en: "Who should do it?", es: "Quién lo hace?" },
+  njWhoButton: { en: "Choose", es: "Elegir" },
+  njAnyone: { en: "Hasi chooses", es: "Hasi elige" },
+  njAnyoneDesc: { en: "Offered to Lucha's providers one by one", es: "Se ofrece a los proveedores de Lucha uno por uno" },
+  njDoneTo: { en: "{number} opened for {home}: {title}. Offered to {provider} on WhatsApp now; you'll hear here when they accept.", es: "{number} abierto para {home}: {title}. Ofrecido ahora a {provider} por WhatsApp; te avisamos aquí cuando lo acepte." },
+  asWhich: { en: "Which job? Tap *Open cases*, pick the job, then write it again.", es: "Qué trabajo? Toca *Casos abiertos*, elige el trabajo y escríbelo otra vez." },
+  asNone: { en: "I can't find \"{q}\" on Lucha's provider list. Providers: {names}.", es: "No encuentro \"{q}\" en la lista de proveedores de Lucha. Proveedores: {names}." },
+  asConfirm: { en: "Offer {label} to {provider} now?", es: "Ofrecer {label} a {provider} ahora?" },
+  asPick: { en: "Which provider for {label}?", es: "Qué proveedor para {label}?" },
+  btnOffer: { en: "Yes, offer it", es: "Sí, ofrecer" },
+  btnNo: { en: "No", es: "No" },
+  asDone: { en: "Offered {number} to {provider} on WhatsApp. You'll hear here when they accept.", es: "Ofrecido {number} a {provider} por WhatsApp. Te avisamos aquí cuando lo acepte." },
+  asAlready: { en: "{number} is already offered to {provider}. You'll hear here when they accept.", es: "{number} ya está ofrecido a {provider}. Te avisamos aquí cuando lo acepte." },
+  asHasProvider: { en: "This job already has a provider or is past that step, so it can't be offered again here. Please use Lucha Portal.", es: "Este trabajo ya tiene proveedor o pasó ese paso, así que no se puede ofrecer otra vez aquí. Usa Lucha Portal, por favor." },
+  asNotEnabled: { en: "That provider is not on Lucha's provider list.", es: "Ese proveedor no está en la lista de proveedores de Lucha." },
+  asFailed: { en: "It could not be offered: {why}", es: "No se pudo ofrecer: {why}" },
+  asCancelled: { en: "OK, nothing was sent.", es: "Bien, no se envió nada." },
   njTooShort: { en: "Please describe the problem in a few words.", es: "Describe el problema en unas palabras, por favor." },
   btnCases: { en: "Open cases", es: "Casos abiertos" },
   listButton: { en: "Choose a case", es: "Elegir caso" },
@@ -114,6 +132,8 @@ const staffCodeOf = (text: string) => { const m = STAFF_CODE_RE.exec(strip(text)
 const CASES_RE = /^(cases|open cases|my cases|casos|casos abiertos|mis casos)$/;
 const MENU_RE = /^(hi|hello|hola|hasi|help|ayuda|start|inicio|buenos dias|good morning|bon dia)$/;
 const CANCEL_RE = /^(cancel|cancelar|stop)$/;
+/** "Give it to the handyman", "assign it to Gomes handymen", "asígnalo a Coolair" (accents already removed): the provider words. */
+const ASSIGN_RE = /^(?:please |pls |can you |could you |ok |okay )?(?:assign|give|send|offer|pass)(?: it| this| the job| this job| that| that job| hd \d{1,6})? to (.{2,60}?)(?: please| pls)?$|^(?:por favor )?(?:asignalo|asignarlo|asigna(?: el trabajo)?|daselo|dale el trabajo|mandalo|envialo|ofrecelo)(?: hd \d{1,6})? a (.{2,60}?)(?: por favor)?$/;
 /** Starting a job: "new job", "open a new case", "can we create a case", "nuevo trabajo", "abrir un caso"... (the whole message). */
 const NEW_JOB_RE = /^(?:(?:can (?:we|i) |i want to |i would like to |please |lets |let s )?(?:open|create|start|make|add)(?: up)?(?: a| an)?(?: new)? (?:case|job|work order|ticket)|new (?:case|job)|(?:quiero |puedo |podemos )?(?:abrir|crear|empezar)(?: un| una)?(?: nuevo| nueva)? (?:caso|trabajo|orden)|nuevo (?:caso|trabajo))(?: please| por favor)?$/;
 /** A picked case (or the question being answered) counts as the context for this long. */
@@ -136,7 +156,7 @@ export async function handleStaffCode(c: Contact, text: string): Promise<void> {
   await sendText(c.waId, L(c.language === "es" ? "es" : "en", T.codeBad));
 }
 
-type NewJobDraft = { homeId?: string; home?: string; problem?: string; trade?: NewJobTrade };
+type NewJobDraft = { homeId?: string; home?: string; problem?: string; trade?: NewJobTrade; urgency?: NewJobUrgency };
 type StaffState = { step?: string; actionId?: string; caseId?: string; at?: number; nj?: NewJobDraft };
 const stateOf = (c: Contact): StaffState => (c.state.flow === "staff" ? ((c.state.data ?? {}) as StaffState) : {});
 async function setStaffState(c: Contact, data: StaffState): Promise<void> {
@@ -169,7 +189,9 @@ export async function handleStaff(c: Contact, staff: OrgStaffMember[], m: WaInbo
     if (op === "cases") return sendCases(c, me);
     if (op === "case") return pickCase(c, staff, id);
     if (op === "new") return startNewJob(c, me);
-    if (op === "nh" || op === "nt" || op === "nu") return newJobButton(c, me, st, op, id ?? "");
+    if (op === "nh" || op === "nt" || op === "nu" || op === "np") return newJobButton(c, me, st, op, id ?? "");
+    if (op === "as") return assignTap(c, staff, id ?? "", rid.split(":")[3] ?? "");
+    if (op === "ax") return void (await sendText(c.waId, L(lang(), T.asCancelled)));
     const found = id ? await actionFor(staff, id) : null;
     if (!found) return void (await sendText(c.waId, L(lang(), T.gone)));
     const { a } = found;
@@ -284,6 +306,14 @@ export async function handleStaff(c: Contact, staff: OrgStaffMember[], m: WaInbo
     return void (await sendButtons(c.waId, L(lang(), T.menu, { name: me.name.split(/\s+/)[0] }), [
       { id: "ls:cases", title: L(lang(), T.btnCases) }, { id: "ls:new", title: L(lang(), T.btnNewJob) },
     ], { header: STAFF_HEADER }));
+  }
+
+  // "Give it to the handyman": a person names the provider; Hasi offers it after one confirmation tap.
+  const named = ASSIGN_RE.exec(lower);
+  if (named) {
+    const who = (named[1] ?? named[2] ?? "").trim();
+    const target = await caseFromText(staff, text) ?? (st.caseId && Date.now() - Number(st.at ?? 0) < CONTEXT_MS ? st.caseId : null);
+    return assignAsk(c, staff, target, who);
   }
 
   // A question for Hasi AI, about the case from the context.
@@ -422,15 +452,75 @@ async function newJobButton(c: Contact, me: OrgStaffMember, st: StaffState, op: 
       { id: "ls:nu:urgent", title: L(lang, T.njToday) }, { id: "ls:nu:priority", title: L(lang, T.njSoon) }, { id: "ls:nu:routine", title: L(lang, T.njNoRush) },
     ], { header: STAFF_HEADER }));
   }
-  // nu: the job is opened.
-  const nj = st.nj ?? {};
-  if (st.step !== "nj_urgency" || !nj.homeId || !nj.problem || !nj.trade || !["urgent", "priority", "routine"].includes(value)) {
-    return void (await sendText(c.waId, L(lang, T.gone)));
+  if (op === "nu") {
+    const nj = st.nj ?? {};
+    if (st.step !== "nj_urgency" || !nj.homeId || !nj.problem || !nj.trade || !["urgent", "priority", "routine"].includes(value)) {
+      return void (await sendText(c.waId, L(lang, T.gone)));
+    }
+    // Who should do it: one of Lucha's providers, or Hasi chooses (the hands-off offers).
+    const providers = (await providersForOrg(me.orgId)).slice(0, 9);
+    if (providers.length === 0) return openNewJob(c, me, { ...nj, urgency: value as NewJobUrgency }, null);
+    await setStaffState(c, { step: "nj_provider", at: Date.now(), nj: { ...nj, urgency: value as NewJobUrgency } });
+    return void (await sendList(c.waId, L(lang, T.njWho), L(lang, T.njWhoButton), [{ rows: [
+      { id: "ls:np:any", title: L(lang, T.njAnyone), description: L(lang, T.njAnyoneDesc) },
+      ...providers.map((p) => ({ id: `ls:np:${p.id}`, title: p.name.slice(0, 24) })),
+    ] }], { header: STAFF_HEADER }));
   }
+  // np: the job is opened (and offered to the chosen provider).
+  const nj = st.nj ?? {};
+  if (st.step !== "nj_provider" || !nj.homeId || !nj.problem || !nj.trade || !nj.urgency) return void (await sendText(c.waId, L(lang, T.gone)));
+  const chosen = value === "any" ? null : (await providersForOrg(me.orgId)).find((p) => p.id === value) ?? null;
+  if (value !== "any" && !chosen) return void (await sendText(c.waId, L(lang, T.asNotEnabled)));
+  return openNewJob(c, me, nj, chosen);
+}
+
+async function openNewJob(c: Contact, me: OrgStaffMember, nj: NewJobDraft, chosen: { id: string; name: string } | null): Promise<void> {
+  const lang = staffLang(me);
   await setStaffState(c, {});
-  const r = await createStaffJob(me, { homeId: nj.homeId, problem: nj.problem, trade: nj.trade, urgency: value as NewJobUrgency });
+  const r = await createStaffJob(me, { homeId: nj.homeId!, problem: nj.problem!, trade: nj.trade!, urgency: nj.urgency! });
   if (!r.ok) return void (await sendText(c.waId, L(lang, T.notAllowed)));
-  const title = nj.problem.split(/\n/)[0].slice(0, 80);
-  await sendText(c.waId, L(lang, r.caseId ? T.njDone : T.njDoneAdmin, { number: r.number, home: nj.home ?? "", title }));
+  const title = nj.problem!.split(/\n/)[0].slice(0, 80);
+  if (r.caseId && chosen) {
+    const a = await assignByStaff(me, r.caseId, chosen.id);
+    await sendText(c.waId, a.ok
+      ? L(lang, T.njDoneTo, { number: r.number, home: nj.home ?? "", title, provider: chosen.name })
+      : `${L(lang, T.njDone, { number: r.number, home: nj.home ?? "", title })}\n${L(lang, T.asFailed, { why: a.detail ?? a.reason })}`);
+  } else {
+    await sendText(c.waId, L(lang, r.caseId ? T.njDone : T.njDoneAdmin, { number: r.number, home: nj.home ?? "", title }));
+  }
   if (r.caseId) await setStaffState(c, { caseId: r.caseId, at: Date.now() });
+}
+
+// ─── "Give it to <provider>" ─────────────────────────────────────────────────
+
+async function assignAsk(c: Contact, staff: OrgStaffMember[], caseId: string | null, who: string): Promise<void> {
+  let me = staff[0];
+  if (!caseId) return void (await sendText(c.waId, L(staffLang(me), T.asWhich)));
+  const [cs] = await db.select().from(directCasesTable).where(and(eq(directCasesTable.id, caseId), inArray(directCasesTable.orgId, staff.map((s) => s.orgId)))).limit(1);
+  if (!cs) return void (await sendText(c.waId, L(staffLang(me), T.asWhich)));
+  me = staff.find((s) => s.orgId === cs.orgId) ?? me;
+  const lang = staffLang(me);
+  const list = await providersForOrg(me.orgId);
+  const found = matchProviders(list, who);
+  const { full } = await caseLabel(cs);
+  if (found.length === 0) return void (await sendText(c.waId, L(lang, T.asNone, { q: who, names: list.map((p) => p.name).join(", ") || "-" })));
+  await setStaffState(c, { caseId: cs.id, at: Date.now() });
+  if (found.length === 1) {
+    return void (await sendButtons(c.waId, L(lang, T.asConfirm, { label: full, provider: found[0].name }), [
+      { id: `ls:as:${cs.id}:${found[0].id}`, title: L(lang, T.btnOffer) }, { id: "ls:ax", title: L(lang, T.btnNo) },
+    ], { header: STAFF_HEADER }));
+  }
+  await sendList(c.waId, L(lang, T.asPick, { label: full }), L(lang, T.njWhoButton),
+    [{ rows: found.slice(0, 10).map((p) => ({ id: `ls:as:${cs.id}:${p.id}`, title: p.name.slice(0, 24) })) }], { header: STAFF_HEADER });
+}
+
+async function assignTap(c: Contact, staff: OrgStaffMember[], caseId: string, providerId: string): Promise<void> {
+  const [cs] = caseId ? await db.select().from(directCasesTable).where(and(eq(directCasesTable.id, caseId), inArray(directCasesTable.orgId, staff.map((s) => s.orgId)))).limit(1) : [];
+  const me = staff.find((s) => s.orgId === cs?.orgId) ?? staff[0];
+  const lang = staffLang(me);
+  if (!cs || !providerId) return void (await sendText(c.waId, L(lang, T.gone)));
+  const r = await assignByStaff(me, cs.id, providerId);
+  if (r.ok) return void (await sendText(c.waId, L(lang, r.already ? T.asAlready : T.asDone, { number: r.number, provider: r.provider })));
+  const msg = r.reason === "not_allowed" ? T.notAllowed : r.reason === "has_provider" ? T.asHasProvider : r.reason === "not_enabled" ? T.asNotEnabled : r.reason === "no_case" ? T.gone : null;
+  await sendText(c.waId, msg ? L(lang, msg) : L(lang, T.asFailed, { why: r.detail ?? r.reason }));
 }
