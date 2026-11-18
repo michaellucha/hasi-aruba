@@ -9,20 +9,43 @@ import { eq } from "drizzle-orm";
 import type { CustomerNotifyOptions } from "../notify";
 import { logger } from "../logger";
 import { normalizeWaId, whatsappEnabled } from "./config";
-import { sendTemplate, sendText, windowOpen, templateLang } from "./cloudApi";
+import { sendTemplate, sendText, windowOpen, templateLang, templateViaNotice, NOTICE_TEMPLATE } from "./cloudApi";
 import { claimForHasi } from "./service";
 import { getContact, waIdsForRequest, type Contact } from "./bot/contacts";
 import { sendQuotes } from "./bot/quotes";
 import { sendAppointmentCard, sendCompletionCard } from "./bot/jobs";
 import { jobsTable } from "@workspace/db";
 import { and, ne } from "drizzle-orm";
-import { bodyFor, t, tidy, titleFor } from "./bot/messages";
+import { asLang, bodyFor, t, tidy, titleFor } from "./bot/messages";
 import { langParam, publicUrl } from "./bot/util";
 
 export const CUSTOMER_TEMPLATES = {
   quotesReady: "hasi_quotes_ready", // {{1}} request number; quick reply: See options
   update: "hasi_request_update",    // {{1}} request number, {{2}} short title; quick reply: Show me
 };
+
+/**
+ * A request template outside the 24-hour window. Where Meta only takes that template's version
+ * as Marketing (templateViaNotice), the same news goes out as hasi_notice in the same language:
+ * "<title> (<request number>)", with the same quick-reply payload.
+ */
+export function sendRequestTemplate(
+  waId: string,
+  kind: "quotesReady" | "update",
+  language: string,
+  requestNumber: string,
+  title: string,
+  quickReplyPayloads: string[],
+) {
+  const tl = templateLang(asLang(language));
+  const name = CUSTOMER_TEMPLATES[kind];
+  if (templateViaNotice(name, tl)) {
+    const what = titleFor(tl, kind === "quotesReady" ? "New quote available" : title);
+    return sendTemplate(waId, NOTICE_TEMPLATE, tl, [`${what} (${requestNumber})`], { quickReplyPayloads });
+  }
+  const params = kind === "quotesReady" ? [requestNumber] : [requestNumber, titleFor(tl, title)];
+  return sendTemplate(waId, name, tl, params, { quickReplyPayloads });
+}
 
 /**
  * For WhatsApp customers without an email: a message with its own link (anti-bypass question,
@@ -45,8 +68,7 @@ export async function sendCustomerLink(
       await claimForHasi(contact.waId);
       const r = windowOpen(contact.lastInboundAt)
         ? await sendText(contact.waId, t(contact.language, o.key, { requestNumber: req.requestNumber, link: `${await publicUrl()}${o.path}`, ...(o.vars ?? {}) }))
-        : await sendTemplate(contact.waId, CUSTOMER_TEMPLATES.update, templateLang(contact.language),
-          [req.requestNumber, titleFor(templateLang(contact.language), o.title)], { quickReplyPayloads: [`go:${o.path}`] });
+        : await sendRequestTemplate(contact.waId, "update", contact.language, req.requestNumber, o.title, [`go:${o.path}`]);
       // Only a message Meta accepted counts; otherwise the caller does not mark it sent and retries later.
       if (r.ok) sent++;
       else logger.warn({ error: r.error, key: o.key }, "WhatsApp: customer link not accepted by Meta");
@@ -79,7 +101,7 @@ async function mirrorTo(contact: Contact, req: typeof customerRequestsTable.$inf
     const appt = /^appointment:proposed:([^:]+):/.exec(opts.eventKey);
     if (appt) {
       if (open) await sendAppointmentCard(contact.waId, contact.language, appt[1]);
-      else await sendTemplate(contact.waId, CUSTOMER_TEMPLATES.update, templateLang(contact.language), [req.requestNumber, titleFor(templateLang(contact.language), opts.title)], { quickReplyPayloads: [`ap:card:${appt[1]}`] });
+      else await sendRequestTemplate(contact.waId, "update", contact.language, req.requestNumber, opts.title, [`ap:card:${appt[1]}`]);
       return;
     }
     // Provider marked the job done: confirm the amount paid, or report a problem.
@@ -88,19 +110,19 @@ async function mirrorTo(contact: Contact, req: typeof customerRequestsTable.$inf
         .where(and(eq(jobsTable.requestId, requestId), ne(jobsTable.status, "cancelled"))).limit(1);
       if (job) {
         if (open) await sendCompletionCard(contact.waId, contact.language, job.id);
-        else await sendTemplate(contact.waId, CUSTOMER_TEMPLATES.update, templateLang(contact.language), [req.requestNumber, titleFor(templateLang(contact.language), opts.title)], { quickReplyPayloads: [`cd:card:${job.id}`] });
+        else await sendRequestTemplate(contact.waId, "update", contact.language, req.requestNumber, opts.title, [`cd:card:${job.id}`]);
         return;
       }
     }
     const isQuote = opts.type === "quote" || QUOTE_EVENT.test(opts.eventKey);
     if (isQuote) {
       if (open) await sendQuotes(contact, requestId);
-      else await sendTemplate(contact.waId, CUSTOMER_TEMPLATES.quotesReady, templateLang(contact.language), [req.requestNumber], { quickReplyPayloads: [`cq:list:${requestId}`] });
+      else await sendRequestTemplate(contact.waId, "quotesReady", contact.language, req.requestNumber, opts.title, [`cq:list:${requestId}`]);
       return;
     }
     const link = `${await publicUrl()}/status/${req.statusToken}${langParam(contact.language)}`;
     if (open) await sendText(contact.waId, tidy(t(contact.language, "update.generic", { requestNumber: req.requestNumber, title: titleFor(contact.language, opts.title), body: bodyFor(contact.language, opts.body), link })));
-    else await sendTemplate(contact.waId, CUSTOMER_TEMPLATES.update, templateLang(contact.language), [req.requestNumber, titleFor(templateLang(contact.language), opts.title)], { quickReplyPayloads: ["menu:mine"] });
+    else await sendRequestTemplate(contact.waId, "update", contact.language, req.requestNumber, opts.title, ["menu:mine"]);
   } catch (err) {
     logger.warn({ err: String(err), eventKey: opts.eventKey }, "WhatsApp: customer mirror failed");
   }

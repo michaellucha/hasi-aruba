@@ -693,6 +693,40 @@ describe("WhatsApp wording helpers", () => {
     expect(templateLang("pap")).toBe("pap"); // sent in the Dutch (BEL) slot, like Aruba Theory
     expect(templateLang("es")).toBe("en");
     delete process.env["WHATSAPP_TEMPLATE_LANGS"];
+    // Versions Meta only takes as Marketing go out as the universal hasi_notice, same language and button.
+    const { sendRequestTemplate } = await import("../../lib/whatsapp/customerNotify.js");
+    const WA = "2975550699";
+    const last = () => h.sent.filter((s) => s.to === WA && s.body["type"] === "template").at(-1)!.body["template"] as {
+      name: string; language: { code: string }; components: { type: string; parameters: { text?: string; payload?: string }[] }[];
+    };
+    process.env["WHATSAPP_TEMPLATE_LANGS"] = "en,es,pap";
+    try {
+      await sendRequestTemplate(WA, "quotesReady", "es", "HA-1042", "New quote available", ["cq:list:r1"]);
+      expect(last().name).toBe("hasi_notice");
+      expect(last().language.code).toBe("es");
+      expect(last().components[0].parameters[0].text).toBe("Nueva cotización disponible (HA-1042)");
+      expect(last().components[1].parameters[0].payload).toBe("cq:list:r1");
+      await sendRequestTemplate(WA, "quotesReady", "pap", "HA-1042", "New quote available", ["cq:list:r1"]);
+      expect(last().name).toBe("hasi_notice");
+      expect(last().language.code).toBe("nl_BE");
+      expect(last().components[0].parameters[0].text).toBe("Oferta nobo disponibel (HA-1042)");
+      await sendRequestTemplate(WA, "update", "pap", "HA-1042", "Appointment confirmed", ["menu:mine"]);
+      expect(last().name).toBe("hasi_notice");
+      expect(last().components[0].parameters[0].text).toBe("Bishita confirma (HA-1042)");
+      // Spanish request updates and English keep their own templates.
+      await sendRequestTemplate(WA, "update", "es", "HA-1042", "Appointment confirmed", ["menu:mine"]);
+      expect(last().name).toBe("hasi_request_update");
+      expect(last().components[0].parameters.map((p) => p.text)).toEqual(["HA-1042", "Visita confirmada"]);
+      await sendRequestTemplate(WA, "quotesReady", "en", "HA-1042", "New quote available", ["cq:list:r1"]);
+      expect(last().name).toBe("hasi_quotes_ready");
+      expect(last().language.code).toBe("en");
+    } finally {
+      delete process.env["WHATSAPP_TEMPLATE_LANGS"];
+    }
+    // Before Spanish and Papiamento are approved everything stays English, with the usual templates.
+    await sendRequestTemplate(WA, "quotesReady", "pap", "HA-1042", "New quote available", ["cq:list:r1"]);
+    expect(last().name).toBe("hasi_quotes_ready");
+    expect(last().language.code).toBe("en");
     expect(fmtDate("pap", new Date("2026-11-14T14:30:00Z"), { timeZone: "America/Aruba", day: "numeric", month: "long", hour: "numeric", minute: "2-digit" })).toBe("14 november, 10:30");
     expect(guessLang("Bon dia, mi airco ta kore awa")).toBe("pap");
     expect(guessLang("Hola, necesito ayuda")).toBe("es");

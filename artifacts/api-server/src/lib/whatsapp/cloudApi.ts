@@ -155,6 +155,28 @@ export function templateLang<L extends string>(lang: L): L | "en" {
   return approved.includes(lang) ? lang : "en";
 }
 
+/**
+ * Universal Utility template, one body variable: "There's an update for you from Hasi Aruba: {{1}}.
+ * Tap below to see it." with one quick-reply button. Used where Meta would only take a template
+ * version as Marketing (never accepted for Hasi): see templateViaNotice().
+ */
+export const NOTICE_TEMPLATE = "hasi_notice";
+
+/**
+ * Template versions Meta files as Marketing (18 Nov 2026): Spanish hasi_quotes_ready was moved to
+ * Marketing, and the Papiamento hasi_quotes_ready and hasi_request_update were refused as Utility.
+ * These go out as hasi_notice in the same language instead.
+ */
+const NOT_UTILITY: Record<string, readonly string[]> = {
+  hasi_quotes_ready: ["es", "pap"],
+  hasi_request_update: ["pap"],
+};
+
+/** True when this template must go out as hasi_notice in this (already approved) language. */
+export function templateViaNotice(name: string, language: string): boolean {
+  return NOT_UTILITY[name]?.includes(language) ?? false;
+}
+
 /** An approved template; needed when the person has not written in the last 24 hours. */
 export function sendTemplate(waId: string, name: string, language: string, bodyParams: string[], opts: { buttonUrlSuffix?: string; quickReplyPayloads?: string[]; extra?: { conversationId?: string } } = {}) {
   const components: unknown[] = [];
