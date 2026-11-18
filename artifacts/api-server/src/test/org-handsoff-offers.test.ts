@@ -374,6 +374,29 @@ describe("hands-off offers (automatic daytime offers on WhatsApp)", () => {
     expect((await visit(routine.a.id)).assignedProviderId).toBe(P.ana.id);
   });
 
+  it("autonomy C2: a night with nobody accepting does not stop the morning WhatsApp offers; admins get a notice, no WhatsApp", async () => {
+    allNight();
+    process.env.NIGHT_DISPATCH_MAX_ATTEMPTS = "1";
+    try {
+      const urgent = await newCase({ urgency: "urgent" });
+      expect((await nightDispatchTick(new Date(), { orgId: ORG })).dialed).toBe(1);
+      const [call1] = await db.select().from(directCaseCallsTable).where(eq(directCaseCallsTable.assignmentId, urgent.a.id));
+      expect((await recordDispatchOutcome(urgent.c, call1.id, { result: "decline" })).status).toBe(200);
+      await nightDispatchIdle();
+      await nightDispatchTick(new Date(), { orgId: ORG });
+      // Nobody (left) tonight: no escalation for a hands-off organization, only a notice for Hasi admins.
+      expect(await eventsOf(urgent.c.id, "escalation.raised")).toHaveLength(0);
+      const bell = await pool.query("SELECT body FROM notifications WHERE event_key = $1", [`night-dispatch-exhausted:${urgent.a.id}`]);
+      expect(bell.rows[0].body).toContain("nothing to do");
+      // Morning: the WhatsApp offers take it, without the provider who declined on the call.
+      day();
+      expect((await tick()).offered).toBe(1);
+      expect((await visit(urgent.a.id)).assignedProviderId).toBe(P.mark.id);
+    } finally {
+      delete process.env.NIGHT_DISPATCH_MAX_ATTEMPTS;
+    }
+  });
+
   it("corrective (not fixed), reopened and released visits are offered by themselves; the admin bells are notices only", async () => {
     // Not fixed: the corrective visit goes to the same provider first (Ruiz), ahead of Ana's area.
     const nf = await newCase();

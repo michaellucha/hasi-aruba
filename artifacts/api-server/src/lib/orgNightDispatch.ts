@@ -247,16 +247,31 @@ async function dial(c: DirectCase, a: Assignment, p: Candidate, attempt: number)
   const error = answer.kind === "answer" ? `HTTP ${answer.status}${typeof answer.body?.error === "string" ? ` ${answer.body.error.slice(0, 40)}` : ""}` : answer.kind === "error" ? answer.error : "not configured";
   await db.update(directCaseCallsTable).set({ status: "refused", lastError: error, resultAt: new Date(), updatedAt: new Date() }).where(eq(directCaseCallsTable.id, id));
   logger.warn({ caseId: c.id, attemptId: id, error }, "night dispatch call not placed");
+  const auto = await handsOffOrg(c.orgId);
   notifyAdmin({
     eventKey: `night-dispatch-refused:${a.id}`, title: "Night calls stopped",
-    body: `${a.assignmentNumber}: Lucha could not place the night call (${error}). Offer the job by hand.`,
+    body: `${a.assignmentNumber}: Lucha could not place the night call (${error}). ${auto ? "Hasi offers it on WhatsApp from the morning (hands-off); nothing to do." : "Offer the job by hand."}`,
     linkPath: `/admin/direct/assignments/${a.id}`, type: "quote",
   }).catch(() => {});
   return false;
 }
 
-/** Nobody accepted (or nobody could be called): escalation for Lucha, a bell and WhatsApp for Hasi admins. Once per visit. */
+/**
+ * Nobody accepted (or nobody could be called): escalation for Lucha, a bell and WhatsApp for Hasi admins. Once per visit.
+ * Hands-off organization (autonomy round, audit C2): no escalation — the daytime WhatsApp offers (lib/orgHandsOff)
+ * take the visit from the morning, without the providers who declined it on a call; only when those run out too
+ * is dispatch_exhausted raised (with a no_provider staff action for Lucha). Hasi admins get a notice-only bell
+ * and no WhatsApp in the night.
+ */
 async function exhausted(c: DirectCase, a: Assignment, called: number, windowEnded: boolean): Promise<void> {
+  if (await handsOffOrg(c.orgId)) {
+    await notifyAdmin({
+      eventKey: `night-dispatch-exhausted:${a.id}`, title: "Night calls: nobody took the job",
+      body: `${a.assignmentNumber} (${a.propertyName}): ${called === 0 ? "no provider could be called tonight" : `nobody took it on the night calls (${called} called)`}. Hasi offers it on WhatsApp from the morning (hands-off); nothing to do.`,
+      linkPath: `/admin/direct/assignments/${a.id}`, type: "quote",
+    });
+    return;
+  }
   const e = await appendCaseEvent(c.id, {
     type: "escalation.raised", data: { reason: "dispatch_exhausted", visitId: a.id, called, ...(windowEnded ? { windowEnded: true } : {}) },
     uniqueKey: `escalation.raised:dispatch_exhausted:${a.id}`,
