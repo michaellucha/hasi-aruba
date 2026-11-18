@@ -127,10 +127,17 @@ export async function appendCaseEvent(caseId: string, e: CaseEventInput): Promis
   }
 }
 
-export function eventView(c: Pick<DirectCase, "id" | "luchaCaseId">, e: typeof directCaseEventsTable.$inferSelect) {
+export function eventView(c: Pick<DirectCase, "id" | "luchaCaseId"> & { reportedAt?: Date | null }, e: typeof directCaseEventsTable.$inferSelect) {
+  // A case Hasi opened (hasi:<assignmentId>): Lucha needs reportedAt in case.created to tell a new job from an
+  // older one (it notifies the home's managers only for jobs reported in the last 24 hours). Events queued
+  // before reportedAt was part of case.created get it here from the case.
+  let data = e.data as Record<string, unknown>;
+  if (e.type === "case.created" && c.luchaCaseId.startsWith("hasi:") && data && data.reportedAt == null && c.reportedAt) {
+    data = { ...data, reportedAt: c.reportedAt.toISOString() };
+  }
   return {
     id: e.id, type: e.type, occurredAt: e.occurredAt.toISOString(), caseId: c.id, luchaCaseId: c.luchaCaseId,
-    sequence: e.sequence, stateKind: e.stateKind, data: e.data,
+    sequence: e.sequence, stateKind: e.stateKind, data,
   };
 }
 

@@ -13,7 +13,7 @@
  */
 import { and, asc, eq, inArray, sql } from "drizzle-orm";
 import {
-  db, directAssignmentAuditTable, directAssignmentSequenceTable, directAssignmentsTable, directCasesTable, directClientOrgPropertiesTable,
+  db, directAssignmentAuditTable, directAssignmentSequenceTable, directAssignmentsTable, directClientOrgPropertiesTable,
   luchaPropertiesTable, type OrgStaffMember,
 } from "@workspace/db";
 import { masked } from "./customerPrivacy";
@@ -90,10 +90,7 @@ export async function createStaffJob(me: OrgStaffMember, input: { homeId: string
     id: generateId(), assignmentId, actor: `lucha:${me.luchaUserId} ${me.name.slice(0, 80)}`, actorRole: "org_staff",
     action: "create_assignment", description: `${number} started on WhatsApp by ${me.name.slice(0, 80)} (Lucha staff) for ${home.name}`,
   });
-  const caseId = await ensureHandsOffCase(assignmentId, "staff_whatsapp");
-  if (caseId) {
-    await db.update(directCasesTable).set({ createdByLuchaUserId: me.luchaUserId, createdByName: me.name.slice(0, 80) }).where(eq(directCasesTable.id, caseId));
-  }
+  const caseId = await ensureHandsOffCase(assignmentId, "staff_whatsapp", { luchaUserId: me.luchaUserId, name: me.name.slice(0, 80) });
   notifyAdmin({
     eventKey: `org_assignment_submitted:${assignmentId}`,
     title: "New Lucha job from WhatsApp",

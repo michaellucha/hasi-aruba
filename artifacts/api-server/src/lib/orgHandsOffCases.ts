@@ -68,7 +68,7 @@ async function externalHomeId(orgId: string, luchaPropertyId: string | null): Pr
  * once). Returns the case id, or null when the job has none and gets none (not hands-off, no organization).
  * Never throws: a job is never refused because its case could not be made (the admin flow still applies).
  */
-export async function ensureHandsOffCase(assignmentId: string, origin: CaseOrigin): Promise<string | null> {
+export async function ensureHandsOffCase(assignmentId: string, origin: CaseOrigin, createdBy?: { luchaUserId: string; name: string }): Promise<string | null> {
   try {
     const [a] = await db.select().from(directAssignmentsTable).where(eq(directAssignmentsTable.id, assignmentId)).limit(1);
     if (!a) return null;
@@ -84,15 +84,15 @@ export async function ensureHandsOffCase(assignmentId: string, origin: CaseOrigi
       await tx.insert(directCasesTable).values({
         id: caseId, orgId, luchaCaseId: syntheticLuchaCaseId(a.id), propertyId: a.luchaPropertyId, externalPropertyId: home,
         trade, area, urgency, reportedAt: a.createdAt, workWindows: [], instructions: null, occupancy: null,
-        preferredProviderId: null, createdByLuchaUserId: null, createdByName: null, lastSequence: 1,
+        preferredProviderId: null, createdByLuchaUserId: createdBy?.luchaUserId ?? null, createdByName: createdBy?.name ?? null, lastSequence: 1,
       });
       await tx.update(directAssignmentsTable).set({ caseId, visitKind: "normal" }).where(eq(directAssignmentsTable.id, a.id));
       // The first event in the same transaction: the case sync never reports a change before Lucha hears of the case.
       await tx.insert(directCaseEventsTable).values({
         id: newEventId(), caseId, sequence: 1, type: "case.created", stateKind: "stage",
-        data: caseCreatedData(a, origin, home, { trade, area, urgency }),
-        actorKind: origin === "provider" ? "provider" : origin === "hasi_admin" ? "hasi_admin" : "system",
-        actorId: origin === "provider" ? a.assignedProviderId : null, uniqueKey: `case.created:${caseId}`,
+        data: caseCreatedData(a, origin, home, { trade, area, urgency }, createdBy),
+        actorKind: origin === "provider" ? "provider" : origin === "hasi_admin" ? "hasi_admin" : createdBy ? "staff" : "system",
+        actorId: origin === "provider" ? a.assignedProviderId : createdBy?.luchaUserId ?? null, uniqueKey: `case.created:${caseId}`,
       });
       await tx.insert(directAssignmentAuditTable).values({
         id: generateId(), assignmentId: a.id, actor: "system:hands_off", actorRole: "system", action: "hands_off_case",
@@ -112,9 +112,12 @@ export async function ensureHandsOffCase(assignmentId: string, origin: CaseOrigi
  * `case.created` for a case Lucha did not create: the contract's `number` and `stage`, plus what Lucha needs
  * to open its work order. Text a provider or a Hasi person typed has contact details hidden.
  */
-function caseCreatedData(a: Assignment, origin: CaseOrigin, home: string, t: { trade: string; area: string; urgency: string }) {
+function caseCreatedData(a: Assignment, origin: CaseOrigin, home: string, t: { trade: string; area: string; urgency: string }, createdBy?: { luchaUserId: string; name: string }) {
   return {
     number: a.assignmentNumber, stage: "received", origin,
+    // When the job was first made (Lucha notifies the home's managers only for jobs from the last 24 hours).
+    reportedAt: a.createdAt.toISOString(),
+    ...(createdBy ? { createdBy: { luchaUserId: createdBy.luchaUserId, name: createdBy.name } } : {}),
     luchaCaseId: syntheticLuchaCaseId(a.id),
     luchaPropertyId: home || null,
     propertyName: masked(a.propertyName) ?? null,

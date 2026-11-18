@@ -218,7 +218,12 @@ describe("hands-off cases for jobs made in Hasi (org portal, admin, provider)", 
     expect(await backfillHandsOffCases(new Date(), { orgId: ORG })).toBe(1);
     const { a, c } = await caseOf(reported);
     expect(c.luchaCaseId).toBe(`hasi:${a.id}`);
-    expect((await eventsOf(c.id, "case.created"))[0].data).toMatchObject({ origin: "provider", title: "Replace front lights", luchaCaseId: `hasi:${a.id}` });
+    expect((await eventsOf(c.id, "case.created"))[0].data).toMatchObject({ origin: "provider", title: "Replace front lights", luchaCaseId: `hasi:${a.id}`, reportedAt: a.createdAt.toISOString() });
+    // An event queued without reportedAt (before 18 Nov) still carries it when it is sent: from the case.
+    const { eventView } = await import("../lib/orgCases.js");
+    const [ev] = await eventsOf(c.id, "case.created");
+    const { reportedAt: _drop, ...older } = ev.data as Record<string, unknown>;
+    expect((eventView(c, { ...ev, data: older }).data as Record<string, unknown>).reportedAt).toBe(c.reportedAt.toISOString());
     expect((await caseOf(old)).a.caseId).toBeNull();
     expect((await caseOf(done)).a.caseId).toBeNull();
     // A second pass opens nothing new.

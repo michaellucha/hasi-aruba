@@ -48,7 +48,7 @@ export async function deliverForOrg(orgId: string, baseUrl: string): Promise<{ s
   const key = await currentHasiSigningKey(orgId);
   if (!key) return { sent: 0, failed: 0 };
 
-  const rows = await db.select({ e: directCaseEventsTable, luchaCaseId: directCasesTable.luchaCaseId })
+  const rows = await db.select({ e: directCaseEventsTable, luchaCaseId: directCasesTable.luchaCaseId, reportedAt: directCasesTable.reportedAt })
     .from(directCaseEventsTable)
     .innerJoin(directCasesTable, eq(directCaseEventsTable.caseId, directCasesTable.id))
     .where(and(
@@ -78,11 +78,11 @@ export async function deliverForOrg(orgId: string, baseUrl: string): Promise<{ s
     const batch: typeof ready = [];
     let bytes = 2;
     while (i < ready.length && batch.length < MAX_BATCH) {
-      const size = Buffer.byteLength(JSON.stringify(eventView({ id: ready[i].e.caseId, luchaCaseId: ready[i].luchaCaseId }, ready[i].e))) + 1;
+      const size = Buffer.byteLength(JSON.stringify(eventView({ id: ready[i].e.caseId, luchaCaseId: ready[i].luchaCaseId, reportedAt: ready[i].reportedAt }, ready[i].e))) + 1;
       if (batch.length > 0 && bytes + size > MAX_BYTES) break;
       batch.push(ready[i]); bytes += size; i++;
     }
-    const body = JSON.stringify({ events: batch.map((r) => eventView({ id: r.e.caseId, luchaCaseId: r.luchaCaseId }, r.e)) });
+    const body = JSON.stringify({ events: batch.map((r) => eventView({ id: r.e.caseId, luchaCaseId: r.luchaCaseId, reportedAt: r.reportedAt }, r.e)) });
     const path = EVENTS_PATH;
     const url = new URL(path, base).toString();
     const ids = batch.map((r) => r.e.id);

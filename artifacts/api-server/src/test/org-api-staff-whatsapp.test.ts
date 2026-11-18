@@ -532,7 +532,10 @@ describe("org API slice D: Lucha staff on the Hasi WhatsApp number", () => {
       expect(job.requestedCompletionDate).toBe(new Intl.DateTimeFormat("en-CA", { timeZone: "America/Aruba" }).format(new Date()));
       const cs = await fresh(job.caseId!);
       expect(cs).toMatchObject({ luchaCaseId: `hasi:${job.id}`, externalPropertyId: EXT, urgency: "urgent", trade: "electrical", createdByLuchaUserId: "u-pam" });
-      expect((await eventsOf(cs.id, "case.created"))[0].data).toMatchObject({ origin: "staff_whatsapp", luchaPropertyId: EXT });
+      expect((await eventsOf(cs.id, "case.created"))[0]).toMatchObject({ actorKind: "staff", actorId: "u-pam" });
+      expect((await eventsOf(cs.id, "case.created"))[0].data).toMatchObject({
+        origin: "staff_whatsapp", luchaPropertyId: EXT, reportedAt: job.createdAt.toISOString(), createdBy: { luchaUserId: "u-pam", name: "Pam Lee" },
+      });
       // Her next question is about the new case.
       await pam.say("Who is coming?");
       expect(asked.at(-1)?.body.caseId).toBe(cs.id);
