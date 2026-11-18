@@ -10,6 +10,7 @@ import { autoPublishResponse } from "../lib/autoPublish";
 import { triggerGeneralRelease } from "../lib/autoRelease";
 import { sendEmail, completionConfirmationEmail, antiBypassQuestionEmail, inspectionCompletedEmail, onCallProviderFirstResponseEmail, onCallProviderAdditionalResponseEmail, adminOnCallResponseEmail, appointmentProposedEmail } from "../lib/email";
 import { logAudit } from "../lib/audit";
+import { logger } from "../lib/logger";
 import { createProviderVerifyCode, waDigits, whatsappVerified } from "../lib/providerWhatsapp";
 import { notify, notifyAdmin, notifyCustomersByRequest } from "../lib/notify";
 import { submitToIndexNow, providerProfileUrl } from "../lib/indexnow";
@@ -2273,6 +2274,11 @@ router.put("/me/invoice-template", async (req, res) => {
   } else {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     await db.insert(providerInvoiceTemplatesTable).values({ id: pid, providerId: pid, ...vals } as any);
+  }
+  {
+    // Hands-off invoices (autonomy round, C4): a run skipped for missing details goes again at once.
+    const { rerunAfterDetailsSaved } = await import("../lib/orgHandsOffInvoicing");
+    void rerunAfterDetailsSaved(pid).catch((err) => logger.warn({ err, providerId: pid }, "hands-off invoice re-run after saving details failed"));
   }
 
   const [updated] = await db.select().from(providerInvoiceTemplatesTable)

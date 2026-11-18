@@ -48,7 +48,7 @@ import { DIRECT_INVOICE_OPEN_STATUSES, DIRECT_INVOICE_ORG_VISIBLE_STATUSES, DIRE
 import { adminNotificationEmail, buildEmail, sendEmailWithAttachments, type EmailAttachment, type SendEmailResult } from "./email";
 import { appendCaseEvent } from "./orgCases";
 import { masked } from "./customerPrivacy";
-import { notifyAdmin } from "./notify";
+import { notify, notifyAdmin } from "./notify";
 import { ObjectStorageService } from "./objectStorage";
 import { generateId } from "./tokens";
 import { logger } from "./logger";
@@ -259,6 +259,114 @@ async function sweepAbandoned(org: Org, w: InvoiceRunWindow, now: Date, s: Invoi
   );
 }
 
+// ─── Missing invoice details: the provider is asked directly (autonomy round, audit C4) ──
+
+/** From this day of the month (Aruba time, 08:00) Hasi asks; from REMIND_DAY it reminds once; the run is on the 24th. */
+export const ASK_FROM_DAY = 17;
+export const REMIND_DAY = 22;
+
+type Template = typeof providerInvoiceTemplatesTable.$inferSelect;
+/** The details the admin Finalize (and so the run) needs. */
+export const invoiceDetailsComplete = (t: Template | undefined | null) => !!t && !!(t.kvkNumber || t.persoonsnummer) && !!t.bankAccountNumber && !!t.accountHolderName;
+
+/** What keeps this provider's invoice from being made: no email address, incomplete details, or nothing. */
+export async function missingInvoiceDetails(providerId: string): Promise<"email" | "details" | null> {
+  if (!(await providerContact(providerId)).email) return "email";
+  const [tpl] = await db.select().from(providerInvoiceTemplatesTable).where(eq(providerInvoiceTemplatesTable.providerId, providerId)).limit(1);
+  return invoiceDetailsComplete(tpl) ? null : "details";
+}
+
+function detailsEmail(lang: "en" | "es", name: string, orgName: string, url: string): { subject: string; html: string } {
+  const o = esc(orgName), n = esc(name), u = esc(url);
+  if (lang === "es") {
+    return {
+      subject: `Agrega tus datos de factura para ${orgName}`,
+      html: buildEmail("es", "Datos de factura", `
+    <h2>Faltan tus datos de factura</h2>
+    <p>Hola ${n},</p>
+    <p>Hasi prepara tu factura por el trabajo para <strong>${o}</strong> el día 24. Faltan datos: tu número KVK o persoonsnummer, tu cuenta bancaria y el titular de la cuenta.</p>
+    <p>Agrégalos en tu perfil (Datos de factura). En cuanto los guardes, Hasi puede hacer tu factura.</p>
+    <p><a class="btn" href="${u}">Completar mis datos</a></p>`),
+    };
+  }
+  return {
+    subject: `Add your invoice details for ${orgName}`,
+    html: buildEmail("en", "Invoice details", `
+    <h2>Your invoice details are missing</h2>
+    <p>Hi ${n},</p>
+    <p>Hasi makes your invoice for your work for <strong>${o}</strong> on the 24th. Some details are missing: your KVK number or persoonsnummer, your bank account and the account holder.</p>
+    <p>Add them in your profile (Invoice details). As soon as you save them, Hasi can make your invoice.</p>
+    <p><a class="btn" href="${u}">Complete my details</a></p>`),
+  };
+}
+
+/** Bell + WhatsApp (and email when there is an address) to the provider, once per provider, month and step. */
+async function askProviderForDetails(providerId: string, org: Pick<Org, "name">, period: string, step: "ask" | "remind" | "skip", what: "email" | "details"): Promise<void> {
+  const eventKey = `hands-off-invoice-details:${providerId}:${period}:${step}`;
+  // Once per step: the 5-minute loop must not email again (the bell itself is deduplicated by its key).
+  if ((await pool.query("SELECT 1 FROM notifications WHERE event_key = $1", [eventKey])).rowCount) return;
+  await notify({
+    recipientType: "provider", recipientId: providerId, eventKey, type: "invoice", linkPath: "/provider/profile",
+    title: what === "email" ? "Add your email address" : "Add your invoice details",
+    body: what === "email"
+      ? `Hasi makes your invoice for ${org.name} on the 24th and emails it to you, but your profile has no email address. Add it in your profile.`
+      : `Hasi makes your invoice for ${org.name} on the 24th. Your invoice details are missing (KVK number or persoonsnummer, bank account and account holder). Add them in your profile.`,
+  });
+  const p = await providerContact(providerId);
+  if (what === "details" && p.email) {
+    const mail = detailsEmail(p.lang, p.name, org.name, `${await publicUrl()}/provider/profile`);
+    await sender({ to: p.email, subject: mail.subject, html: mail.html, idempotencyKey: eventKey }).catch(() => undefined);
+  }
+}
+
+/**
+ * Days ASK_FROM_DAY–23 (Aruba time, from 08:00): every provider with approved work for a hands-off organization
+ * that is not invoiced yet, whose invoice could not be made (details or email missing), is asked directly, and
+ * reminded once from REMIND_DAY. Returns how many providers still miss something.
+ */
+export async function askForMissingInvoiceDetails(now = new Date(), opts: { orgId?: string } = {}): Promise<number> {
+  const aruba = new Date(now.getTime() - ARUBA_OFFSET_MS);
+  const day = aruba.getUTCDate();
+  if (day < ASK_FROM_DAY || day >= INVOICE_RUN_DAY || aruba.getUTCHours() < 8) return 0;
+  const period = `${aruba.getUTCFullYear()}-${String(aruba.getUTCMonth() + 1).padStart(2, "0")}`;
+  const step = day >= REMIND_DAY ? "remind" : "ask";
+  const orgs = await db.select().from(directClientOrganizationsTable).where(and(
+    eq(directClientOrganizationsTable.handsOff, true), eq(directClientOrganizationsTable.isActive, true),
+    ...(opts.orgId ? [eq(directClientOrganizationsTable.id, opts.orgId)] : [])));
+  let n = 0;
+  for (const org of orgs) {
+    for (const providerId of new Set((await candidates(org.id, now)).map((x) => x.providerId))) {
+      try {
+        const what = await missingInvoiceDetails(providerId);
+        if (!what) continue;
+        await askProviderForDetails(providerId, org, period, step, what);
+        n++;
+      } catch (err) {
+        logger.warn({ err, providerId, orgId: org.id }, "hands-off invoicing: asking for invoice details failed");
+      }
+    }
+  }
+  return n;
+}
+
+/**
+ * The provider saved complete invoice details during a run's days: their skipped run of this month gets fresh
+ * tries at once (a run that gave up included). Outside the run's days nothing is needed: the next 24th takes it.
+ */
+export async function rerunAfterDetailsSaved(providerId: string, now = new Date()): Promise<number> {
+  const w = invoiceRunWindow(now);
+  if (!w || (await missingInvoiceDetails(providerId))) return 0;
+  const r = await pool.query(
+    `UPDATE direct_invoice_runs SET status = 'pending', attempts = 0, claimed_at = NULL, updated_at = $3
+      WHERE provider_id = $1 AND period = $2 AND status IN ('pending', 'gave_up') AND invoice_id IS NULL
+        AND (last_error LIKE '%invoice details are incomplete%' OR last_error LIKE '%no email address%')
+      RETURNING client_org_id`, [providerId, w.period, now]);
+  for (const orgId of new Set((r.rows as { client_org_id: string }[]).map((x) => x.client_org_id))) {
+    await handsOffInvoiceTick(now, { orgId }).catch((err) => logger.warn({ err, orgId }, "hands-off invoicing: re-run after details failed"));
+  }
+  return r.rowCount ?? 0;
+}
+
 // ─── Issuing ─────────────────────────────────────────────────────────────────
 
 type Counters = { issued: number; emailed: number; skipped: number };
@@ -272,6 +380,8 @@ async function skipIssue(run: Run, org: Org, now: Date, s: InvoiceRunSettings, r
   );
   c.skipped++;
   const p = await providerContact(run.providerId);
+  // The provider can fix this themselves: ask them directly (autonomy round, audit C4); saving the details re-runs it.
+  if (reason === "details" || reason === "no_email") await askProviderForDetails(run.providerId, org, run.period, "skip", reason === "no_email" ? "email" : "details");
   await notifyAdmin({
     eventKey: `hands-off-invoice:${org.id}:${run.providerId}:${run.period}:skip:${reason}`,
     title: "A Lucha invoice was not issued",
@@ -304,7 +414,7 @@ async function issue(run: Run, org: Org, w: InvoiceRunWindow, now: Date, s: Invo
   if (!p.email) return skipIssue(run, org, now, s, "no_email", "the provider has no email address in Hasi", c);
   const [tpl] = await db.select().from(providerInvoiceTemplatesTable).where(eq(providerInvoiceTemplatesTable.providerId, run.providerId)).limit(1);
   // The same details the admin Finalize requires; checked first so no draft is made for nothing.
-  if (!tpl || (!tpl.kvkNumber && !tpl.persoonsnummer) || !tpl.bankAccountNumber || !tpl.accountHolderName) {
+  if (!invoiceDetailsComplete(tpl)) {
     return skipIssue(run, org, now, s, "details", "the provider's invoice details are incomplete (KVK number or persoonsnummer, bank account and account holder)", c);
   }
   // An invoice of this provider for the organization being finalized right now (an admin, or a stopped

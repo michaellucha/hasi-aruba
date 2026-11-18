@@ -664,6 +664,9 @@ export const TITLES_ES: Record<string, string> = {
   "Your request was closed": "Cerramos tu solicitud",
   // "Not yet" / an issue sent back (lib/publicCompletion.ts)
   "The customer says the work is not finished": "El cliente dice que el trabajo no está terminado",
+  // Hands-off invoices: missing details (lib/orgHandsOffInvoicing.ts)
+  "Add your invoice details": "Agrega tus datos de factura",
+  "Add your email address": "Agrega tu correo electrónico",
 };
 
 /**

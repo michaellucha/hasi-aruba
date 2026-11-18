@@ -941,6 +941,10 @@ export function startBackgroundJobs(): void {
     await import("./orgHandsOffInvoicing").then(m => m.handsOffInvoiceTick()).catch(err =>
       logger.error({ err }, "Hands-off invoice run failed"),
     );
+    // The week before the 24th: providers whose invoice details are missing are asked directly.
+    await import("./orgHandsOffInvoicing").then(m => m.askForMissingInvoiceDetails()).catch(err =>
+      logger.error({ err }, "Hands-off invoice details request failed"),
+    );
   };
   run();
   setInterval(run, 5 * 60 * 1000);

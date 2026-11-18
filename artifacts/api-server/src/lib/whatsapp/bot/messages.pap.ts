@@ -386,6 +386,8 @@ export const TITLES_PAP: Record<string, string> = {
   "We're asking more providers": "Nos ta busca mas proveedor",
   "Your request was closed": "Nos a cera bo peticion",
   "The customer says the work is not finished": "E cliente ta bisa cu e trabou no ta cla",
+  "Add your invoice details": "Agrega bo datonan di factura",
+  "Add your email address": "Agrega bo correo electronico",
 };
 
 /** Same keys as STATUS_LABELS in bot/index.ts ("My requests" list). Lower case, like en/es. */
