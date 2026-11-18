@@ -1,5 +1,6 @@
 import { masked, providerFacingName, publicName, withoutPrivateJobFields } from "../lib/customerPrivacy";
 import { Router } from "express";
+import { currentCategoryId } from "../lib/serviceCategories";
 import { db, providerAccountsTable, providerProfilesTable, providerServicesTable, providerAreasTable, requestProviderInvitesTable, providerResponsesTable, customerRequestsTable, jobsTable, jobStatusHistoryTable, reviewsTable, invoicesTable, invoiceSequenceTable, monthlyStatementsTable, statementItemsTable, providerFeeEntriesTable, requestStatusHistoryTable, platformSettingsTable, pricingTiersTable, serviceCategoriesTable, directCategoriesTable, arubaAreasTable, requestMediaTable, providerWorkPhotosTable, mediaUploadTokensTable, providerAgreementsTable, antiBypassResponsesTable, providerInvoiceTemplatesTable, jobConversationParticipantsTable, onCallResponsesTable, jobConversationsTable, directAssignmentsTable, directEligibleJobsTable, directInvoicesTable, directInvoiceJobsTable } from "@workspace/db";
 import { AGREEMENT_VERSION } from "../lib/agreement";
 import { eq, and, desc, sql, avg, count, sum, isNull, gt, or, inArray } from "drizzle-orm";
@@ -284,7 +285,9 @@ router.patch("/me/profile", async (req, res) => {
   }
   if (Array.isArray(categoriesServed)) {
     await db.delete(providerServicesTable).where(eq(providerServicesTable.providerId, pid));
-    if (categoriesServed.length > 0) await db.insert(providerServicesTable).values(categoriesServed.map((cid: string) => ({ id: generateId(), providerId: pid, categoryId: cid })));
+    // A profile page opened before the category merge may still send a merged (old) id.
+    const served = [...new Set(await Promise.all((categoriesServed as string[]).map((c) => currentCategoryId(c))))];
+    if (served.length > 0) await db.insert(providerServicesTable).values(served.map((cid) => ({ id: generateId(), providerId: pid, categoryId: cid })));
   }
   if (Array.isArray(areasServed)) {
     await db.delete(providerAreasTable).where(eq(providerAreasTable.providerId, pid));
