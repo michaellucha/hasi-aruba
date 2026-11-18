@@ -7,7 +7,10 @@
  * Rules that keep it calm and cheap:
  *  - only between 08:00 and 18:00 in Aruba;
  *  - one reminder per job, per kind, per day (the event key carries the date);
- *  - at most three days in a row per kind; after that the Hasi team is told once instead;
+ *  - at most three days in a row per kind; after that the Hasi team is told once instead — except for a
+ *    Lucha case visit of a hands-off organization (autonomy round, audit C3): then Lucha's staff are asked to
+ *    call the provider (a `call_back` staff action through the staff-action / staff WhatsApp notifier, and
+ *    `escalation.raised` provider_unresponsive), never Hasi admins;
  *  - not on a day the existing "due date approaching" reminder already went out for that job.
  */
 import { pool } from "@workspace/db";
@@ -63,6 +66,39 @@ export function nudgeKind(r: Pick<Row, "status" | "due" | "invited_at" | "change
   return null;
 }
 
+/**
+ * A Lucha case visit of a hands-off organization: Lucha's staff are asked to call the provider (once per visit,
+ * provider and kind). True when it was handed to Lucha (the caller then sends no admin bell).
+ */
+async function askLuchaToCall(r: Row, kind: Kind): Promise<boolean> {
+  const caseRow = (await pool.query("SELECT case_id, client_org_id, status FROM direct_assignments WHERE id = $1", [r.id])).rows[0] as { case_id: string | null; client_org_id: string | null; status: string } | undefined;
+  if (!caseRow?.case_id) return false;
+  const { handsOffOn } = await import("./orgHandsOff");
+  if (!(await handsOffOn(caseRow.client_org_id))) return false;
+  const { db, directCasesTable } = await import("@workspace/db");
+  const { eq } = await import("drizzle-orm");
+  const [c] = await db.select().from(directCasesTable).where(eq(directCasesTable.id, caseRow.case_id)).limit(1);
+  if (!c || c.cancelledAt) return false;
+  const { requireStaffAction } = await import("./orgStaffActions");
+  const { appendCaseEvent } = await import("./orgCases");
+  const subjectKey = `provider_unresponsive:${r.id}:${r.provider_id}:${kind}`;
+  const { action, created } = await requireStaffAction(c, {
+    kind: "call_back", subjectKey, visitId: r.id, refId: r.provider_id,
+    data: {
+      text: `Hasi reminded the provider ${MAX_DAYS} days in a row (${kind}) and nothing changed. Call them (Call provider on the case) and mark this done.`,
+      reason: "provider_unresponsive", nudge: kind, days: MAX_DAYS, status: caseRow.status, providerId: r.provider_id,
+    },
+  });
+  if (created) {
+    await appendCaseEvent(c.id, {
+      type: "escalation.raised",
+      data: { reason: "provider_unresponsive", visitId: r.id, nudge: kind, staffActionId: action.id, ...(action.assignedLuchaUserId ? { forLuchaUserIds: [action.assignedLuchaUserId] } : {}) },
+      uniqueKey: `escalation.raised:${subjectKey}`,
+    });
+  }
+  return true;
+}
+
 /** Send today's reminders. Returns how many went out. */
 export async function sendDirectNudges(now = new Date()): Promise<number> {
   const hour = hourOf(now);
@@ -92,6 +128,7 @@ export async function sendDirectNudges(now = new Date()): Promise<number> {
       const before = await pool.query("SELECT event_key FROM notifications WHERE event_key LIKE $1", [`${prefix.replace(/[\\%_]/g, "\\$&")}%`]);
       if (before.rows.some((x: { event_key: string }) => x.event_key === eventKey)) continue; // today's is out
       if (before.rows.filter((x: { event_key: string }) => x.event_key.startsWith(`${prefix}${r.provider_id}:`)).length >= MAX_DAYS) {
+        if (await askLuchaToCall(r, kind)) continue;
         await notifyAdmin({
           eventKey: `direct:nudge-stalled:${kind}:${r.id}:${r.provider_id}`,
           title: "Direct job: provider is not responding",

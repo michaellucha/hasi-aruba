@@ -79,7 +79,7 @@ export async function postProviderReportToCase(
     const { requireStaffAction } = await import("./orgStaffActions");
     await requireStaffAction(c, {
       kind: "question", subjectKey: `provider_question:${id}`, visitId: a.id, refId: id,
-      data: { text: `The provider asks: ${shown.slice(0, 500)} Answer in the Provider conversation.`, source: "provider", messageId: id },
+      data: { text: `The provider asks: ${shown.slice(0, 500)} Answer in the Provider conversation.`, question: shown.slice(0, 500), source: "provider", messageId: id },
     });
   }
   // message.created now rather than at the next case sync.

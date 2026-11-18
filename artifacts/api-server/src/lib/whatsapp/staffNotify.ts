@@ -59,6 +59,13 @@ export const STAFF_TEXT = {
   question: { en: "Hasi AI asks: {question}", es: "Hasi AI pregunta: {question}" },
   caseReview: { en: "Hasi AI is unavailable and this case needs a next step. Please look at it.", es: "Hasi AI no está disponible y este caso necesita un siguiente paso. Revísalo, por favor." },
   callBack: { en: "The provider tried to call Lucha and nobody answered. Call them back with *Call provider* on the case, then mark this done.", es: "El proveedor intentó llamar a Lucha y nadie contestó. Devuélvele la llamada con *Llamar al proveedor* en el caso y márcalo como hecho." },
+  // Autonomy round: a provider's question on the case (lib/orgProviderReports) and a provider who does not respond (lib/directNudges).
+  providerQuestion: { en: "The provider asks: \"{question}\" Answer in the Provider conversation; this closes by itself once you answer.", es: "El proveedor pregunta: \"{question}\" Responde en la conversación con el proveedor; se cierra sola cuando respondas." },
+  providerSilent: { en: "Hasi reminded the provider {days} days in a row to {step} and nothing changed. Call them with *Call provider* on the case, then mark this done.", es: "Hasi le recordó al proveedor {days} días seguidos que debe {step} y nada cambió. Llámalo con *Llamar al proveedor* en el caso y márcalo como hecho." },
+  stepAnswer: { en: "answer the job offer", es: "responder a la oferta" },
+  stepStart: { en: "start the job", es: "empezar el trabajo" },
+  stepFinish: { en: "finish the job", es: "terminar el trabajo" },
+  stepFix: { en: "make the changes asked", es: "hacer los cambios pedidos" },
   noProvider: { en: "Hasi offered this job to every provider on Lucha's list and nobody accepted. Decide the next step in Lucha Portal (a provider to ask, another time, or cancel), then mark this done.", es: "Hasi ofreció este trabajo a todos los proveedores de la lista de Lucha y nadie aceptó. Decide el siguiente paso en Lucha Portal (un proveedor al que pedirlo, otro horario o cancelar) y márcalo como hecho." },
   resolved: { en: "Done: {what} for {where} ({by}).", es: "Listo: {what} para {where} ({by})." },
   templateTitle: { en: "Lucha case {number} needs a decision", es: "El caso {number} de Lucha necesita una decisión" },
@@ -155,12 +162,20 @@ export async function staffActionCard(s: OrgStaffMember, a: DirectCaseStaffActio
       buttons = [{ id: `ls:cc:${a.id}`, title: L(lang, STAFF_TEXT.btnCodeChanged) }];
       break;
     case "question":
+      // A provider's question is answered in the Provider conversation (no "Answer" button: that one answers Hasi AI).
+      if (d.source === "provider") { what = L(lang, STAFF_TEXT.providerQuestion, { question: typeof d.question === "string" ? d.question.slice(0, 600) : "" }); break; }
       what = L(lang, STAFF_TEXT.question, { question: typeof d.text === "string" ? d.text.slice(0, 600) : "" });
       buttons = [{ id: `ls:qa:${a.id}`, title: L(lang, STAFF_TEXT.btnAnswer) }];
       break;
     case "price_confirmation": what = L(lang, STAFF_TEXT.price); break;
     case "scope_change": what = L(lang, STAFF_TEXT.scope); break;
-    case "call_back": what = L(lang, STAFF_TEXT.callBack); break;
+    case "call_back": {
+      if (d.reason === "provider_unresponsive") {
+        const step = d.nudge === "answer" ? STAFF_TEXT.stepAnswer : d.nudge === "start" ? STAFF_TEXT.stepStart : d.nudge === "fix" ? STAFF_TEXT.stepFix : STAFF_TEXT.stepFinish;
+        what = L(lang, STAFF_TEXT.providerSilent, { days: String(d.days ?? 3), step: L(lang, step) });
+      } else what = L(lang, STAFF_TEXT.callBack);
+      break;
+    }
     case "no_provider": what = L(lang, STAFF_TEXT.noProvider); break;
     default: what = L(lang, STAFF_TEXT.caseReview);
   }

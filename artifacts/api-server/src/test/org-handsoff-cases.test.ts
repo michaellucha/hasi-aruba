@@ -21,6 +21,8 @@ import { handsOffTick } from "../lib/orgHandsOff.js";
 import { areaOf, ensureHandsOffCase, tradeOf, urgencyOf } from "../lib/orgHandsOffCases.js";
 import { syncCase } from "../lib/orgCaseSync.js";
 import { staffActionTick } from "../lib/orgStaffActions.js";
+import { sendDirectNudges } from "../lib/directNudges.js";
+import { staffActionCard } from "../lib/whatsapp/staffNotify.js";
 
 const tag = Math.random().toString(36).slice(2, 10);
 const ORG = `hoc-org-${tag}`, OFF = `hoc-off-${tag}`, HOME = `hoc-home-${tag}`, EXT = `ext-${tag}`;
@@ -215,6 +217,9 @@ describe("hands-off cases for jobs made in Hasi (org portal, admin, provider)", 
     expect(q.status).toBe(200);
     const [act] = await db.select().from(directCaseStaffActionsTable).where(and(eq(directCaseStaffActionsTable.caseId, c.id), eq(directCaseStaffActionsTable.kind, "question")));
     expect(act.status).toBe("open");
+    const qCard = await staffActionCard({ orgId: ORG, luchaUserId: "u-x", name: "X", phone: "+2975550899", role: "property_manager", homes: [], canApproveEntry: true, canVerify: true, canConfirmPrice: true, language: "en" } as never, act, "required");
+    expect(qCard.body).toContain('The provider asks: "Can I come at 7 am?"');
+    expect(qCard.buttons).toHaveLength(0);
     await staffActionTick(new Date(), { orgId: ORG });
     expect((await db.select().from(directCaseStaffActionsTable).where(eq(directCaseStaffActionsTable.id, act.id)))[0].status).toBe("open");
     await db.insert(jobMessagesTable).values({ id: `hoc-ans-${tag}`, conversationId: conv.id, senderType: "org_user", senderUserId: COLIN, messageType: "text", body: "Yes, 7 am is fine", notificationLevel: "normal", createdAt: new Date(Date.now() + 1000) } as typeof jobMessagesTable.$inferInsert);
@@ -231,5 +236,42 @@ describe("hands-off cases for jobs made in Hasi (org portal, admin, provider)", 
     const p = await request(app).post(`/api/provider/direct/assignments/${r.body.id}/problem`).set(provider(BEN)).send({ message: "Need a part" });
     expect(p.status).toBe(200);
     expect(p.body.sentTo).toBeUndefined();
+  });
+
+  it("C3 a provider who does not respond on a Lucha job: Lucha's staff are asked to call (staff action + escalation), not Hasi admins", async () => {
+    const mk = async (as: string, orgId: string) => (await request(app).post("/api/provider/direct/assignments/create").set(provider(as)).send({
+      organizationId: orgId, propertyId: HOME, propertyName: "Safir 4", title: "Gate motor", description: "The gate motor makes noise",
+      priceMode: "tbd",
+    })).body.id as string;
+    const lucha = await mk(ANA, ORG), other = await mk(BEN, OFF);
+    // Ten o'clock in Aruba (14:00 UTC); due yesterday, three daily reminders already out.
+    const now = new Date(); now.setUTCHours(14, 0, 0, 0);
+    const yesterday = new Intl.DateTimeFormat("en-CA", { timeZone: "America/Aruba" }).format(new Date(now.getTime() - 86_400_000));
+    for (const [id, pid] of [[lucha, ANA], [other, BEN]]) {
+      await pool.query("UPDATE direct_assignments SET requested_completion_date = $2 WHERE id = $1", [id, yesterday]);
+      for (const d of ["2000-01-01", "2000-01-02", "2000-01-03"]) {
+        await db.insert(notificationsTable).values({ id: `hoc-n-${id}-${d}`, recipientType: "provider", recipientId: pid, eventKey: `direct:nudge:overdue:${id}:${pid}:${d}`, title: "x", body: "x" });
+      }
+    }
+    await sendDirectNudges(now);
+    const { c } = await caseOf(lucha);
+    const [act] = await db.select().from(directCaseStaffActionsTable).where(and(eq(directCaseStaffActionsTable.caseId, c.id), eq(directCaseStaffActionsTable.kind, "call_back")));
+    expect(act.data).toMatchObject({ reason: "provider_unresponsive", nudge: "overdue" });
+    // Lucha's staff WhatsApp card says what happened (en/es), not "the provider tried to call Lucha".
+    const pm = { orgId: ORG, luchaUserId: "u-x", name: "X", phone: "+2975550899", role: "property_manager", homes: [], canApproveEntry: true, canVerify: true, canConfirmPrice: true, language: "es" } as never;
+    const card = await staffActionCard(pm, act, "required");
+    expect(card.body).toContain("Hasi le recordó al proveedor 3 días seguidos que debe terminar el trabajo");
+    const [esc] = await eventsOf(c.id, "escalation.raised");
+    expect(esc.data).toMatchObject({ reason: "provider_unresponsive", visitId: lucha, staffActionId: act.id });
+    expect(await db.select().from(notificationsTable).where(eq(notificationsTable.eventKey, `direct:nudge-stalled:overdue:${lucha}:${ANA}`))).toHaveLength(0);
+    // The organization without hands-off: the Hasi admin bell as before.
+    expect(await db.select().from(notificationsTable).where(eq(notificationsTable.eventKey, `direct:nudge-stalled:overdue:${other}:${BEN}`))).toHaveLength(1);
+    // A second run raises nothing new; once the provider moves on, the action closes by itself.
+    await sendDirectNudges(now);
+    expect(await db.select().from(directCaseStaffActionsTable).where(and(eq(directCaseStaffActionsTable.caseId, c.id), eq(directCaseStaffActionsTable.kind, "call_back")))).toHaveLength(1);
+    await pool.query("UPDATE direct_assignments SET status = 'in_progress' WHERE id = $1", [lucha]);
+    await staffActionTick(new Date(), { orgId: ORG });
+    const [closed] = await db.select().from(directCaseStaffActionsTable).where(eq(directCaseStaffActionsTable.id, act.id));
+    expect([closed.status, closed.outcome]).toEqual(["resolved", "provider_responded"]);
   });
 });

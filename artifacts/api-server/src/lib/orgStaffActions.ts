@@ -381,6 +381,13 @@ export async function staffActionSettled(a: DirectCaseStaffAction, c: DirectCase
       if (!v || v.status !== "accepted" || (d.providerId && v.assignedProviderId !== d.providerId)) return hasi("not_needed");
       return null;
     }
+    case "call_back": {
+      // "Call the provider" after unanswered reminders (lib/directNudges): no longer needed once the visit moved on.
+      if (d.reason !== "provider_unresponsive") return null;
+      if (!v || v.status === "cancelled") return hasi("not_needed");
+      if (v.status !== d.status || (d.providerId && v.assignedProviderId !== d.providerId)) return hasi("provider_responded");
+      return null;
+    }
     case "question": {
       // The provider asked (lib/orgProviderReports): answered once the organization wrote in that conversation.
       if (d.source !== "provider") return null;
