@@ -961,6 +961,8 @@ export function startBackgroundJobs(): void {
     try {
       // Entry approvals: end those whose window or visit ended, post access cards for windows that opened.
       await import("./entryApprovals").then(m => m.entryApprovalTick()).catch(err => logger.error({ err }, "Entry approval job failed"));
+      // Hands-off organizations: open jobs that have no case yet (made before hands-off was on) get one.
+      await import("./orgHandsOffCases").then(m => m.backfillHandsOffCases()).catch(err => logger.error({ err }, "Hands-off case backfill failed"));
       await import("./orgCaseSync").then(m => m.syncOpenCases()).catch(err => logger.error({ err }, "Case sync job failed"));
       // Staff actions: missed arrivals, decisions taken elsewhere, then reminders and escalations on time.
       await import("./orgStaffActions").then(m => m.staffActionTick()).catch(err => logger.error({ err }, "Staff action job failed"));

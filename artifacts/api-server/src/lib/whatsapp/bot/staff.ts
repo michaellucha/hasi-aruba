@@ -21,6 +21,7 @@ import { db, pool, directAssignmentsTable, directCaseStaffActionsTable, directCa
 import { caseVisits, currentVisit, stageFor, type ApiActor } from "../../orgCases";
 import { approveEntry, completeStaffAction, decideHandover, verifyVisit, type DecisionOutcome } from "../../orgStaffDecisions";
 import { askLuchaCoordinator } from "../../orgCoordination";
+import { createStaffJob, homesForStaff, matchHomes, NEW_JOB_TRADES, type NewJobTrade, type NewJobUrgency } from "../../orgStaffNewJob";
 import { verifyStaffWhatsapp } from "../../orgStaffWhatsapp";
 import { sendButtons, sendList, sendText } from "../cloudApi";
 import { L, STAFF_HEADER, STAFF_TEXT, caseLabel, portalLine, sendStaffCard, staffActionCard, staffLang, staffWindow, type StaffLang, type W } from "../staffNotify";
@@ -31,7 +32,25 @@ const T = {
   codeOk: { en: "Thank you, {name}. This number is now confirmed for Lucha cases on Hasi. Lucha decisions will come here. Send *cases* to see your open cases, or write a question for Hasi AI.", es: "Gracias, {name}. Este número ya está confirmado para los casos de Lucha en Hasi. Las decisiones de Lucha llegarán aquí. Envía *casos* para ver tus casos abiertos, o escribe una pregunta para Hasi AI." },
   codeBad: { en: "This code does not work from this number. Ask for a new code in Lucha Portal and send it from the phone number Lucha has for you.", es: "Este código no funciona desde este número. Pide un código nuevo en Lucha Portal y envíalo desde el número que Lucha tiene para ti." },
   codeUnavailable: { en: "Hasi can't check staff codes right now. Please try again later.", es: "Hasi no puede comprobar códigos de personal ahora. Inténtalo más tarde." },
-  menu: { en: "Hi {name}. Write a question for Hasi AI, for example \"When is the provider coming to HD-0012?\", or tap *Open cases*.", es: "Hola {name}. Escribe una pregunta para Hasi AI, por ejemplo \"Cuándo viene el proveedor a HD-0012?\", o toca *Casos abiertos*." },
+  menu: { en: "Hi {name}. Write a question for Hasi AI, for example \"When is the provider coming to HD-0012?\", tap *Open cases*, or tap *New job* to start one.", es: "Hola {name}. Escribe una pregunta para Hasi AI, por ejemplo \"Cuándo viene el proveedor a HD-0012?\", toca *Casos abiertos*, o toca *Nuevo trabajo* para empezar uno." },
+  btnNewJob: { en: "New job", es: "Nuevo trabajo" },
+  njHome: { en: "New job. Which home is it for? Type part of the name, for example Bakval.", es: "Nuevo trabajo. Para qué casa es? Escribe parte del nombre, por ejemplo Bakval." },
+  njHomeNone: { en: "I can't find a home called \"{q}\" among your homes. Type part of the name again, or *cancel*.", es: "No encuentro una casa llamada \"{q}\" entre tus casas. Escribe otra vez parte del nombre, o *cancelar*." },
+  njHomeMany: { en: "More than 10 homes match \"{q}\". Type more of the name.", es: "Más de 10 casas coinciden con \"{q}\". Escribe más del nombre." },
+  njHomePick: { en: "Which home?", es: "Qué casa?" },
+  njHomeButton: { en: "Choose home", es: "Elegir casa" },
+  njNoHomes: { en: "You have no homes on Lucha's list, so you can't start a job here. Please use Lucha Portal.", es: "No tienes casas en la lista de Lucha, así que no puedes empezar un trabajo aquí. Usa Lucha Portal, por favor." },
+  njProblem: { en: "{home}: what needs to be done? Describe it in one message.", es: "{home}: qué hay que hacer? Descríbelo en un solo mensaje." },
+  njTrade: { en: "What kind of work is it?", es: "Qué tipo de trabajo es?" },
+  njTradeButton: { en: "Choose type", es: "Elegir tipo" },
+  njUrgency: { en: "When is it needed?", es: "Para cuándo se necesita?" },
+  njToday: { en: "Today", es: "Hoy" },
+  njSoon: { en: "In 2-3 days", es: "En 2-3 días" },
+  njNoRush: { en: "No rush", es: "Sin prisa" },
+  njDone: { en: "{number} opened for {home}: {title}. Hasi offers it to a provider now and tells you here when one accepts. Ask Hasi AI about {number} any time.", es: "{number} abierto para {home}: {title}. Hasi lo ofrece ahora a un proveedor y te avisa aquí cuando uno lo acepte. Pregunta a Hasi AI sobre {number} cuando quieras." },
+  njDoneAdmin: { en: "{number} opened for {home}: {title}. Hasi's team sends it to a provider.", es: "{number} abierto para {home}: {title}. El equipo de Hasi lo envía a un proveedor." },
+  njCancelled: { en: "OK, no job was opened.", es: "Bien, no se abrió ningún trabajo." },
+  njTooShort: { en: "Please describe the problem in a few words.", es: "Describe el problema en unas palabras, por favor." },
   btnCases: { en: "Open cases", es: "Casos abiertos" },
   listButton: { en: "Choose a case", es: "Elegir caso" },
   casesBody: { en: "Your homes' open cases. Pick one to see what is waiting and to ask about it.", es: "Los casos abiertos de tus casas. Elige uno para ver qué está pendiente y preguntar sobre él." },
@@ -67,6 +86,13 @@ const T = {
   gone: { en: "This decision is no longer open.", es: "Esta decisión ya no está abierta." },
 } satisfies Record<string, W>;
 
+/** Type of work for a new job (the contract's trades that Hasi Direct has providers for). */
+const TRADE_NAMES: Record<NewJobTrade, W> = {
+  general: { en: "Handyman & repairs", es: "Mantenimiento y arreglos" }, ac: { en: "Air conditioning", es: "Aire acondicionado" },
+  plumbing: { en: "Plumbing", es: "Plomería" }, electrical: { en: "Electrical", es: "Electricidad" },
+  appliance: { en: "Appliances", es: "Electrodomésticos" }, cleaning: { en: "Cleaning", es: "Limpieza" }, pool: { en: "Pool & garden", es: "Piscina y jardín" },
+};
+
 const STAGES: Record<string, W> = {
   received: { en: "received", es: "recibido" }, offered: { en: "offered to a provider", es: "ofrecido a un proveedor" },
   assigned: { en: "provider confirmed", es: "proveedor confirmado" }, scheduled: { en: "visit scheduled", es: "visita programada" },
@@ -87,6 +113,8 @@ const staffCodeOf = (text: string) => { const m = STAFF_CODE_RE.exec(strip(text)
 const CASES_RE = /^(cases|open cases|my cases|casos|casos abiertos|mis casos)$/;
 const MENU_RE = /^(hi|hello|hola|hasi|help|ayuda|start|inicio|buenos dias|good morning|bon dia)$/;
 const CANCEL_RE = /^(cancel|cancelar|stop)$/;
+/** Starting a job: "new job", "open a new case", "can we create a case", "nuevo trabajo", "abrir un caso"... (the whole message). */
+const NEW_JOB_RE = /^(?:(?:can (?:we|i) |i want to |i would like to |please |lets |let s )?(?:open|create|start|make|add)(?: up)?(?: a| an)?(?: new)? (?:case|job|work order|ticket)|new (?:case|job)|(?:quiero |puedo |podemos )?(?:abrir|crear|empezar)(?: un| una)?(?: nuevo| nueva)? (?:caso|trabajo|orden)|nuevo (?:caso|trabajo))(?: please| por favor)?$/;
 /** A picked case (or the question being answered) counts as the context for this long. */
 const CONTEXT_MS = 2 * 3600_000;
 const STEP_MS = 30 * 60_000;
@@ -107,7 +135,8 @@ export async function handleStaffCode(c: Contact, text: string): Promise<void> {
   await sendText(c.waId, L(c.language === "es" ? "es" : "en", T.codeBad));
 }
 
-type StaffState = { step?: string; actionId?: string; caseId?: string; at?: number };
+type NewJobDraft = { homeId?: string; home?: string; problem?: string; trade?: NewJobTrade };
+type StaffState = { step?: string; actionId?: string; caseId?: string; at?: number; nj?: NewJobDraft };
 const stateOf = (c: Contact): StaffState => (c.state.flow === "staff" ? ((c.state.data ?? {}) as StaffState) : {});
 async function setStaffState(c: Contact, data: StaffState): Promise<void> {
   c.state = { langSet: true, flow: "staff", data };
@@ -138,6 +167,8 @@ export async function handleStaff(c: Contact, staff: OrgStaffMember[], m: WaInbo
     const [, op, id] = rid.split(":");
     if (op === "cases") return sendCases(c, me);
     if (op === "case") return pickCase(c, staff, id);
+    if (op === "new") return startNewJob(c, me);
+    if (op === "nh" || op === "nt" || op === "nu") return newJobButton(c, me, st, op, id ?? "");
     const found = id ? await actionFor(staff, id) : null;
     if (!found) return void (await sendText(c.waId, L(lang(), T.gone)));
     const { a } = found;
@@ -199,6 +230,22 @@ export async function handleStaff(c: Contact, staff: OrgStaffMember[], m: WaInbo
   }
   const lower = strip(text);
 
+  // A new job being described (home, then the problem).
+  if (st.step?.startsWith("nj_") && Date.now() - Number(st.at ?? 0) < STEP_MS) {
+    if (CANCEL_RE.test(lower)) {
+      await setStaffState(c, {});
+      return void (await sendText(c.waId, L(lang(), T.njCancelled)));
+    }
+    if (st.step === "nj_home") return newJobHome(c, me, text);
+    if (st.step === "nj_problem") {
+      if (text.trim().length < 3) return void (await sendText(c.waId, L(lang(), T.njTooShort)));
+      await setStaffState(c, { step: "nj_trade", at: Date.now(), nj: { ...st.nj, problem: text.trim().slice(0, 2000) } });
+      return void (await sendList(c.waId, L(lang(), T.njTrade), L(lang(), T.njTradeButton),
+        [{ rows: NEW_JOB_TRADES.map((t) => ({ id: `ls:nt:${t}`, title: L(lang(), TRADE_NAMES[t]) })) }], { header: STAFF_HEADER }));
+    }
+  }
+  if (!st.step?.startsWith("nj_") && NEW_JOB_RE.test(lower)) return startNewJob(c, me);
+
   // A step that waits for one message (reason, evidence, an answer).
   if (st.step && st.actionId && Date.now() - Number(st.at ?? 0) < STEP_MS) {
     if (CANCEL_RE.test(lower)) {
@@ -224,7 +271,9 @@ export async function handleStaff(c: Contact, staff: OrgStaffMember[], m: WaInbo
 
   if (CASES_RE.test(lower)) return sendCases(c, me);
   if (MENU_RE.test(lower)) {
-    return void (await sendButtons(c.waId, L(lang(), T.menu, { name: me.name.split(/\s+/)[0] }), [{ id: "ls:cases", title: L(lang(), T.btnCases) }], { header: STAFF_HEADER }));
+    return void (await sendButtons(c.waId, L(lang(), T.menu, { name: me.name.split(/\s+/)[0] }), [
+      { id: "ls:cases", title: L(lang(), T.btnCases) }, { id: "ls:new", title: L(lang(), T.btnNewJob) },
+    ], { header: STAFF_HEADER }));
   }
 
   // A question for Hasi AI, about the case from the context.
@@ -317,4 +366,59 @@ async function pickCase(c: Contact, staff: OrgStaffMember[], caseId: string | un
   }
   const stage = stageFor(cs, currentVisit(await caseVisits(cs.id)));
   await sendText(c.waId, L(lang, T.casePicked, { label: (await caseLabel(cs)).label, stage: L(lang, STAGES[stage] ?? STAGES.received) }));
+}
+
+// ─── A new job on WhatsApp (lib/orgStaffNewJob) ───────────────────────────────
+
+async function startNewJob(c: Contact, me: OrgStaffMember): Promise<void> {
+  const lang = staffLang(me);
+  if ((await homesForStaff(me)).length === 0) return void (await sendText(c.waId, `${L(lang, T.njNoHomes)}\n${await portalLine(lang, me.orgId)}`));
+  await setStaffState(c, { step: "nj_home", at: Date.now(), nj: {} });
+  await sendText(c.waId, L(lang, T.njHome));
+}
+
+async function newJobHome(c: Contact, me: OrgStaffMember, typed: string): Promise<void> {
+  const lang = staffLang(me);
+  const q = typed.trim().slice(0, 60);
+  const found = matchHomes(await homesForStaff(me), q);
+  if (found.length === 0) return void (await sendText(c.waId, L(lang, T.njHomeNone, { q })));
+  if (found.length > 10) return void (await sendText(c.waId, L(lang, T.njHomeMany, { q })));
+  if (found.length === 1) return askProblem(c, me, found[0].id, found[0].name);
+  await setStaffState(c, { step: "nj_home", at: Date.now(), nj: {} });
+  await sendList(c.waId, L(lang, T.njHomePick), L(lang, T.njHomeButton), [{ rows: found.map((h) => ({ id: `ls:nh:${h.id}`, title: h.name.slice(0, 24) })) }], { header: STAFF_HEADER });
+}
+
+async function askProblem(c: Contact, me: OrgStaffMember, homeId: string, home: string): Promise<void> {
+  await setStaffState(c, { step: "nj_problem", at: Date.now(), nj: { homeId, home } });
+  await sendText(c.waId, L(staffLang(me), T.njProblem, { home }));
+}
+
+/** Taps in the new-job flow: a home from the list (nh), the type of work (nt), when it is needed (nu). */
+async function newJobButton(c: Contact, me: OrgStaffMember, st: StaffState, op: string, value: string): Promise<void> {
+  const lang = staffLang(me);
+  const live = st.step?.startsWith("nj_") && Date.now() - Number(st.at ?? 0) < STEP_MS;
+  if (!live) return void (await sendText(c.waId, L(lang, T.gone)));
+  if (op === "nh") {
+    const home = (await homesForStaff(me)).find((h) => h.id === value);
+    if (!home) return void (await sendText(c.waId, L(lang, T.gone)));
+    return askProblem(c, me, home.id, home.name);
+  }
+  if (op === "nt") {
+    if (!st.nj?.problem || !(NEW_JOB_TRADES as readonly string[]).includes(value)) return void (await sendText(c.waId, L(lang, T.gone)));
+    await setStaffState(c, { step: "nj_urgency", at: Date.now(), nj: { ...st.nj, trade: value as NewJobTrade } });
+    return void (await sendButtons(c.waId, L(lang, T.njUrgency), [
+      { id: "ls:nu:urgent", title: L(lang, T.njToday) }, { id: "ls:nu:priority", title: L(lang, T.njSoon) }, { id: "ls:nu:routine", title: L(lang, T.njNoRush) },
+    ], { header: STAFF_HEADER }));
+  }
+  // nu: the job is opened.
+  const nj = st.nj ?? {};
+  if (st.step !== "nj_urgency" || !nj.homeId || !nj.problem || !nj.trade || !["urgent", "priority", "routine"].includes(value)) {
+    return void (await sendText(c.waId, L(lang, T.gone)));
+  }
+  await setStaffState(c, {});
+  const r = await createStaffJob(me, { homeId: nj.homeId, problem: nj.problem, trade: nj.trade, urgency: value as NewJobUrgency });
+  if (!r.ok) return void (await sendText(c.waId, L(lang, T.notAllowed)));
+  const title = nj.problem.split(/\n/)[0].slice(0, 80);
+  await sendText(c.waId, L(lang, r.caseId ? T.njDone : T.njDoneAdmin, { number: r.number, home: nj.home ?? "", title }));
+  if (r.caseId) await setStaffState(c, { caseId: r.caseId, at: Date.now() });
 }

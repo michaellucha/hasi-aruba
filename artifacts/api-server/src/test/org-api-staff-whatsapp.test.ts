@@ -283,7 +283,7 @@ describe("org API slice D: Lucha staff on the Hasi WhatsApp number", () => {
     expect(atDeliveries.filter((d) => d.body.includes(PAM_WA))).toHaveLength(0);
     expect(lastHandled()).toMatchObject({ forget: true });
     expect(textOf(pam.last())).toMatch(/Write a question for Hasi AI/);
-    expect(buttonIds(pam.last())).toEqual(["ls:cases"]);
+    expect(buttonIds(pam.last())).toEqual(["ls:cases", "ls:new"]);
     // A problem description is not a new customer request for a staff member.
     await resetContext(PAM_WA);
     await pam.say("My AC is broken and leaking water");
@@ -500,6 +500,65 @@ describe("org API slice D: Lucha staff on the Hasi WhatsApp number", () => {
     await pam.say("Yes, guests leave at 10");
     expect(asked.at(-1)?.body).toMatchObject({ caseId: c.id, staff: { question: "Yes, guests leave at 10" } });
     expect(await action(q.id)).toMatchObject({ status: "resolved", outcome: "completed", resolvedByLuchaUserId: "u-pam" });
+  });
+
+  it("new job on WhatsApp (18 Nov): 'I want to open a new case' → home, problem, type, when → a draft job with a case (hands-off); never sent to Hasi AI", async () => {
+    await db.update(directClientOrganizationsTable).set({ handsOff: true }).where(eq(directClientOrganizationsTable.id, ORG));
+    try {
+      await resetContext(PAM_WA);
+      asked.length = 0;
+      await pam.say("I want to open a new case");
+      expect(asked).toHaveLength(0);
+      expect(lastText(PAM_WA)).toMatch(/^New job\. Which home is it for\?/);
+      // Only her homes: Gold Coast 12 is Otto's.
+      await pam.say("gold coast");
+      expect(lastText(PAM_WA)).toContain('I can\'t find a home called "gold coast"');
+      await pam.say("safir");
+      expect(lastText(PAM_WA)).toBe("Safir 4: what needs to be done? Describe it in one message.");
+      await pam.say("Replace all front lights, call me on +297 555 1234");
+      const types = toWa(PAM_WA).at(-1)!.body;
+      expect(JSON.stringify(types)).toContain("ls:nt:electrical");
+      await pam.tap("ls:nt:electrical", "Electrical");
+      expect(JSON.stringify(toWa(PAM_WA).at(-1)!.body)).toContain("ls:nu:urgent");
+      await pam.tap("ls:nu:urgent", "Today");
+      expect(asked).toHaveLength(0);
+      const msg = lastText(PAM_WA);
+      const number = /^(HD-\d{4,}) opened for Safir 4: /.exec(msg)?.[1];
+      expect(number).toBeTruthy();
+      expect(msg).toContain("Hasi offers it to a provider now");
+      const [job] = await db.select().from(directAssignmentsTable).where(eq(directAssignmentsTable.assignmentNumber, number!));
+      expect(job).toMatchObject({ clientOrgId: ORG, status: "draft", luchaPropertyId: HOME, directCategoryId: "dcat-004", priority: "urgent", propertyName: "Safir 4" });
+      expect(job.description).not.toContain("555 1234");
+      expect(job.requestedCompletionDate).toBe(new Intl.DateTimeFormat("en-CA", { timeZone: "America/Aruba" }).format(new Date()));
+      const cs = await fresh(job.caseId!);
+      expect(cs).toMatchObject({ luchaCaseId: `hasi:${job.id}`, externalPropertyId: EXT, urgency: "urgent", trade: "electrical", createdByLuchaUserId: "u-pam" });
+      expect((await eventsOf(cs.id, "case.created"))[0].data).toMatchObject({ origin: "staff_whatsapp", luchaPropertyId: EXT });
+      // Her next question is about the new case.
+      await pam.say("Who is coming?");
+      expect(asked.at(-1)?.body.caseId).toBe(cs.id);
+
+      // "cancel" midway opens nothing; the menu offers New job.
+      await resetContext(PAM_WA);
+      await pam.say("new job");
+      await pam.say("cancel");
+      expect(lastText(PAM_WA)).toBe("OK, no job was opened.");
+      await pam.say("hi");
+      expect(JSON.stringify(toWa(PAM_WA).at(-1)!.body)).toContain("ls:new");
+    } finally {
+      await db.update(directClientOrganizationsTable).set({ handsOff: false }).where(eq(directClientOrganizationsTable.id, ORG));
+    }
+  });
+
+  it("a question without a case carries the person's open cases (operations managers: all)", async () => {
+    const { c } = await newCase();
+    await resetContext(OLGA_WA);
+    asked.length = 0;
+    await olga.say("¿Qué casos tengo hoy?");
+    const sent = asked.at(-1)!.body;
+    expect(sent.caseId).toBeNull();
+    const ids = (sent.staff.openCases as Array<{ caseId: string; home: string; stage: string }>).map((x) => x.caseId);
+    expect(ids).toContain(c.id);
+    expect(sent.staff.openCases.find((x: { caseId: string }) => x.caseId === c.id)).toMatchObject({ home: "Safir 4", stage: "received" });
   });
 
   it("ai.staff_exchange: the question and answer text is removed once Lucha stored the event (200); who and when stay", async () => {

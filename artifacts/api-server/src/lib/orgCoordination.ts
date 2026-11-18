@@ -29,7 +29,7 @@
  *   such proposal is refused with the reason, and the rest of the decision still applies.
  */
 import { createHash, randomBytes } from "crypto";
-import { and, desc, eq, gt, isNotNull, isNull, lte, notInArray, or, sql } from "drizzle-orm";
+import { and, desc, eq, gt, inArray, isNotNull, isNull, lte, notInArray, or, sql } from "drizzle-orm";
 import {
   db, pool, aiCoordinationProposalsTable, aiCoordinationRequestsTable, directAssignmentAuditTable, directAssignmentsTable, directCaseStaffActionsTable, directCasesTable,
   directClientOrganizationsTable, directEntryApprovalsTable, providerProfilesTable, type AiCoordinationProposal, type DirectCase,
@@ -458,7 +458,8 @@ export async function askLuchaCoordinator(orgId: string, caseId: string | null, 
   if (!str(question, 2000)) return { ok: false, reason: "invalid", message: "The question is empty or longer than 2000 characters." };
   const [c] = caseId ? await db.select().from(directCasesTable).where(and(eq(directCasesTable.id, caseId), eq(directCasesTable.orgId, orgId))).limit(1) : [];
   if (caseId && !c) return { ok: false, reason: "forbidden", message: "This case is not one of your organization's cases." };
-  if (!(await checkStaffActor(orgId, luchaUserId, c?.externalPropertyId ?? null))) {
+  const who = await checkStaffActor(orgId, luchaUserId, c?.externalPropertyId ?? null);
+  if (!who) {
     return { ok: false, reason: "forbidden", message: "You are not on Lucha's staff list for this home." };
   }
   if (org.state.unavailableSince) {
@@ -471,7 +472,11 @@ export async function askLuchaCoordinator(orgId: string, caseId: string | null, 
   }).catch((err) => logger.warn({ err }, "staff question record failed"));
 
   // Contract: caseId and snapshot are required; a question without a case sends null for both (reading noted for Lucha Lead).
-  const reply = await postToLucha(org, { caseId: c?.id ?? null, mode: "staff_question", snapshot, staff: { luchaUserId, question } }, opts.timeoutMs ?? STAFF_QUESTION_TIMEOUT_MS);
+  // A question without a case: the person's open cases go with it, so "which of my cases…" can be answered.
+  const openCases = c ? null : await openCasesFor(orgId, who);
+  const reply = await postToLucha(org, {
+    caseId: c?.id ?? null, mode: "staff_question", snapshot, staff: { luchaUserId, question, ...(openCases ? { openCases } : {}) },
+  }, opts.timeoutMs ?? STAFF_QUESTION_TIMEOUT_MS);
   if (!reply) return { ok: false, reason: "not_configured", message: "Hasi AI is not connected yet." };
   if (reply.kind === "answer" && reply.status === 200 && (typeof reply.body?.answer === "string" || reply.body?.decision)) {
     const answer = typeof reply.body.answer === "string" ? reply.body.answer.slice(0, 4000) : "";
@@ -1059,4 +1064,28 @@ export function proposalView(p: AiCoordinationProposal) {
     ...(p.refusal ? { reason: p.refusal } : {}), decision: p.decision ?? null, decidedBy: p.decidedByName ?? null,
     decidedAt: p.decidedAt?.toISOString() ?? null, executedAt: p.executedAt?.toISOString() ?? null, result: p.result ?? null,
   };
+}
+
+/**
+ * The open cases of one staff member's homes (operations managers: every case of the organization, also
+ * those without a linked home), newest change first, at most 20: what a general Hasi AI question is about.
+ */
+export async function openCasesFor(orgId: string, who: { role: string; homes: unknown }): Promise<Array<{ caseId: string; number: string; home: string; stage: string; title: string }>> {
+  const homes = Array.isArray(who.homes) ? (who.homes as string[]) : [];
+  const ops = who.role === "operations_manager";
+  if (!ops && homes.length === 0) return [];
+  const rows = await db.select().from(directCasesTable)
+    .where(and(eq(directCasesTable.orgId, orgId), isNull(directCasesTable.cancelledAt), ...(ops ? [] : [inArray(directCasesTable.externalPropertyId, homes)])))
+    .orderBy(desc(directCasesTable.updatedAt)).limit(80);
+  const out: Array<{ caseId: string; number: string; home: string; stage: string; title: string }> = [];
+  for (const cs of rows) {
+    const visits = await caseVisits(cs.id);
+    const cur = currentVisit(visits);
+    const stage = stageFor(cs, cur);
+    if (stage === "closed" || stage === "cancelled") continue;
+    const v = cur ?? visits[visits.length - 1];
+    out.push({ caseId: cs.id, number: v?.assignmentNumber ?? "", home: v?.propertyName ?? "", stage, title: (masked(v?.title ?? "") ?? "").slice(0, 120) });
+    if (out.length >= 20) break;
+  }
+  return out;
 }

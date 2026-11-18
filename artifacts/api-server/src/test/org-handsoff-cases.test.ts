@@ -192,6 +192,42 @@ describe("hands-off cases for jobs made in Hasi (org portal, admin, provider)", 
     expect((await caseOf(r.body.id)).a.caseId).toBeNull();
   });
 
+  it("backfill (18 Nov): a recent open job made before hands-off was on gets its case, and its reported work goes to Lucha's check; old or finished jobs do not", async () => {
+    await db.update(directClientOrganizationsTable).set({ handsOff: false }).where(eq(directClientOrganizationsTable.id, ORG));
+    const mk = async (title: string) => {
+      const r = await request(app).post("/api/provider/direct/assignments/create").set(provider(ANA)).send({
+        organizationId: ORG, propertyId: HOME, propertyName: "Safir 4", title, description: `${title} at the house`, directCategoryId: "dcat-004", priceMode: "55",
+      });
+      expect([r.status, r.body.error]).toEqual([201, undefined]);
+      return r.body.id as string;
+    };
+    let reported = "", old = "", done = "";
+    try {
+      reported = await mk("Replace front lights");
+      old = await mk("Old job");
+      done = await mk("Finished job");
+    } finally {
+      await db.update(directClientOrganizationsTable).set({ handsOff: true }).where(eq(directClientOrganizationsTable.id, ORG));
+    }
+    for (const id of [reported, old, done]) expect((await caseOf(id)).a.caseId).toBeNull();
+    await pool.query("UPDATE direct_assignments SET status = 'provider_marked_complete', completion_submitted_at = now(), completion_final_amount = 55 WHERE id = $1", [reported]);
+    await pool.query("UPDATE direct_assignments SET created_at = now() - interval '20 days' WHERE id = $1", [old]);
+    await pool.query("UPDATE direct_assignments SET status = 'admin_approved' WHERE id = $1", [done]);
+
+    const { backfillHandsOffCases } = await import("../lib/orgHandsOffCases.js");
+    expect(await backfillHandsOffCases(new Date(), { orgId: ORG })).toBe(1);
+    const { a, c } = await caseOf(reported);
+    expect(c.luchaCaseId).toBe(`hasi:${a.id}`);
+    expect((await eventsOf(c.id, "case.created"))[0].data).toMatchObject({ origin: "provider", title: "Replace front lights", luchaCaseId: `hasi:${a.id}` });
+    expect((await caseOf(old)).a.caseId).toBeNull();
+    expect((await caseOf(done)).a.caseId).toBeNull();
+    // A second pass opens nothing new.
+    expect(await backfillHandsOffCases(new Date(), { orgId: ORG })).toBe(0);
+    // The case sync asks Lucha to check the reported work (hands-off verification at the report).
+    await syncCase(c);
+    expect((await eventsOf(c.id, "verification.requested")).length).toBe(1);
+  });
+
   it("#9 a provider's problem report and question on a Lucha case go into the case conversation, not only to Hasi admins", async () => {
     const r = await request(app).post("/api/provider/direct/assignments/create").set(provider(ANA)).send({
       organizationId: ORG, propertyId: HOME, propertyName: "Safir 4", title: "Door won't close", description: "The patio door does not close",

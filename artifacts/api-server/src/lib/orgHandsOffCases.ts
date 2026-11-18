@@ -19,9 +19,9 @@
  *
  * Organizations without hands-off are unchanged: no case, the admin sends and approves as before.
  */
-import { and, eq, sql } from "drizzle-orm";
+import { and, eq, gte, inArray, isNull, sql } from "drizzle-orm";
 import {
-  db, directAssignmentAuditTable, directAssignmentsTable, directCaseEventsTable, directCasesTable, directClientOrgPropertiesTable,
+  db, directAssignmentAuditTable, directAssignmentsTable, directCaseEventsTable, directCasesTable, directClientOrganizationsTable, directClientOrgPropertiesTable,
 } from "@workspace/db";
 import { AREAS, newCaseId, newEventId } from "./orgCases";
 import { handsOffOn } from "./orgHandsOff";
@@ -31,7 +31,7 @@ import { logger } from "./logger";
 
 type Assignment = typeof directAssignmentsTable.$inferSelect;
 
-export type CaseOrigin = "org_portal" | "hasi_admin" | "provider";
+export type CaseOrigin = "org_portal" | "hasi_admin" | "provider" | "staff_whatsapp";
 
 /** The case's Lucha id for a job Hasi made: stable, so a repeat never makes a second case. */
 export const syntheticLuchaCaseId = (assignmentId: string) => `hasi:${assignmentId}`;
@@ -122,4 +122,45 @@ function caseCreatedData(a: Assignment, origin: CaseOrigin, home: string, t: { t
     description: masked(a.description) ?? null,
     ...t,
   };
+}
+
+/** Statuses of a job that is still open (before Hasi's approval): only these get a case afterwards. */
+export const BACKFILL_STATUSES = ["draft", "declined", "invited", "accepted", "in_progress", "provider_marked_complete", "changes_requested", "completion_rejected"];
+/** How far back a job without a case is picked up (older open jobs stay with the admin, as before). */
+export const BACKFILL_DAYS = 14;
+
+/** Who made a job, from what the creating route stored (provider-created, org portal or Hasi admin). */
+export function originOf(a: Pick<Assignment, "createdBy" | "submittedByOrgUserId">): CaseOrigin {
+  if (/^Provider /.test(a.createdBy ?? "")) return "provider";
+  if (a.submittedByOrgUserId) return "org_portal";
+  return "hasi_admin";
+}
+
+/**
+ * Jobs of a hands-off organization that are still open but have no case: made before the organization went
+ * hands-off, or while the case could not be opened. Each gets its case (same as at creation); then the
+ * existing machinery (offers for drafts, verification at the report, approval, invoicing) covers it.
+ * Only jobs from the last BACKFILL_DAYS days. Returns the number of cases opened.
+ */
+export async function backfillHandsOffCases(now = new Date(), opts: { orgId?: string; limit?: number } = {}): Promise<number> {
+  const since = new Date(now.getTime() - BACKFILL_DAYS * 86_400_000);
+  const rows = await db.select({ a: directAssignmentsTable })
+    .from(directAssignmentsTable)
+    .innerJoin(directClientOrganizationsTable, eq(directClientOrganizationsTable.id, directAssignmentsTable.clientOrgId))
+    .where(and(
+      isNull(directAssignmentsTable.caseId),
+      eq(directClientOrganizationsTable.handsOff, true),
+      eq(directClientOrganizationsTable.isActive, true),
+      inArray(directAssignmentsTable.status, BACKFILL_STATUSES),
+      gte(directAssignmentsTable.createdAt, since),
+      ...(opts.orgId ? [eq(directAssignmentsTable.clientOrgId, opts.orgId)] : []),
+    ))
+    .orderBy(directAssignmentsTable.createdAt)
+    .limit(opts.limit ?? 50);
+  let opened = 0;
+  for (const { a } of rows) {
+    if (await ensureHandsOffCase(a.id, originOf(a))) opened++;
+  }
+  if (opened) logger.info({ opened }, "hands-off: cases opened for open jobs that had none");
+  return opened;
 }
