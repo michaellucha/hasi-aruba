@@ -1271,7 +1271,7 @@ export function requestExpiredEmail(lang: "en" | "es", requestNumber: string, ag
       html: buildEmail("es", `Solicitud ${n}`, `
     <h2>Ningún proveedor respondió — ${n}</h2>
     <p>Lo sentimos: en 7 días ningún proveedor respondió a tu solicitud, así que la cerramos.</p>
-    <p>Si todavía necesitas ayuda, envíala de nuevo. Solo toma un minuto:</p>
+    <p>Si todavía necesitas ayuda, puedes enviar tu solicitud de nuevo aquí:</p>
     <p><a href="${url}" class="btn">Enviar de nuevo</a></p>`),
     };
   }
@@ -1280,7 +1280,7 @@ export function requestExpiredEmail(lang: "en" | "es", requestNumber: string, ag
     html: buildEmail("en", `Request ${n}`, `
     <h2>No provider answered — ${n}</h2>
     <p>We're sorry: no provider answered your request within 7 days, so we closed it.</p>
-    <p>If you still need help, send it again. It only takes a minute:</p>
+    <p>If you still need help, you can send your request again here:</p>
     <p><a href="${url}" class="btn">Send it again</a></p>`),
   };
 }

@@ -284,7 +284,7 @@ function detailsEmail(lang: "en" | "es", name: string, orgName: string, url: str
       html: buildEmail("es", "Datos de factura", `
     <h2>Faltan tus datos de factura</h2>
     <p>Hola ${n},</p>
-    <p>Hasi prepara tu factura por el trabajo para <strong>${o}</strong> el día 24. Faltan datos: tu número KVK o persoonsnummer, tu cuenta bancaria y el titular de la cuenta.</p>
+    <p>El día 24, Hasi prepara tu factura por tu trabajo para <strong>${o}</strong>. Faltan datos: tu número KVK o persoonsnummer, tu cuenta bancaria y el titular de la cuenta.</p>
     <p>Agrégalos en tu perfil (Datos de factura). En cuanto los guardes, Hasi puede hacer tu factura.</p>
     <p><a class="btn" href="${u}">Completar mis datos</a></p>`),
     };
@@ -294,7 +294,7 @@ function detailsEmail(lang: "en" | "es", name: string, orgName: string, url: str
     html: buildEmail("en", "Invoice details", `
     <h2>Your invoice details are missing</h2>
     <p>Hi ${n},</p>
-    <p>Hasi makes your invoice for your work for <strong>${o}</strong> on the 24th. Some details are missing: your KVK number or persoonsnummer, your bank account and the account holder.</p>
+    <p>On the 24th, Hasi makes your invoice for your work for <strong>${o}</strong>. Some details are missing: your KVK number or persoonsnummer, your bank account and the account holder.</p>
     <p>Add them in your profile (Invoice details). As soon as you save them, Hasi can make your invoice.</p>
     <p><a class="btn" href="${u}">Complete my details</a></p>`),
   };
@@ -309,8 +309,8 @@ async function askProviderForDetails(providerId: string, org: Pick<Org, "name">,
     recipientType: "provider", recipientId: providerId, eventKey, type: "invoice", linkPath: "/provider/profile",
     title: what === "email" ? "Add your email address" : "Add your invoice details",
     body: what === "email"
-      ? `Hasi makes your invoice for ${org.name} on the 24th and emails it to you, but your profile has no email address. Add it in your profile.`
-      : `Hasi makes your invoice for ${org.name} on the 24th. Your invoice details are missing (KVK number or persoonsnummer, bank account and account holder). Add them in your profile.`,
+      ? `On the 24th Hasi makes your invoice for ${org.name} and emails it to you, but your profile has no email address. Add it in your profile.`
+      : `On the 24th Hasi makes your invoice for ${org.name}. Your invoice details are missing (KVK number or persoonsnummer, bank account and account holder). Add them in your profile.`,
   });
   const p = await providerContact(providerId);
   if (what === "details" && p.email) {

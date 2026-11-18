@@ -668,7 +668,7 @@ export const TITLES_ES: Record<string, string> = {
   "Add your invoice details": "Agrega tus datos de factura",
   "Add your email address": "Agrega tu correo electrónico",
   // Lucha did not approve entry for the provider's time (lib/orgStaffDecisions.ts)
-  "Choose another visit time": "Elige otro horario de visita",
+  "Choose another visit time": "Propón otro horario de visita",
 };
 
 /**

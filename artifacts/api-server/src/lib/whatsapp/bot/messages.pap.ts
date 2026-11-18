@@ -382,13 +382,13 @@ export const TITLES_PAP: Record<string, string> = {
   // Customer link titles (118015c)
   "A question about your job": "Un pregunta tocante bo trabou",
   "How did it go?": "Con e trabou a bai?",
-  // Unanswered public requests (lib/publicRequestFollowUp.ts); new, for Hasi Design to review
+  // Unanswered public requests (lib/publicRequestFollowUp.ts); reviewed by Hasi Design (copy/autonomy-round.md)
   "We're asking more providers": "Nos ta busca mas proveedor",
-  "Your request was closed": "Nos a cera bo peticion",
+  "Your request was closed": "Nos a cera bo trabou",
   "The customer says the work is not finished": "E cliente ta bisa cu e trabou no ta cla",
-  "Add your invoice details": "Agrega bo datonan di factura",
-  "Add your email address": "Agrega bo correo electronico",
-  "Choose another visit time": "Scoge otro ora pa bishita",
+  "Add your invoice details": "Agrega bo datos di factura",
+  "Add your email address": "Agrega bo adres di email",
+  "Choose another visit time": "Propone otro ora pa bishita",
 };
 
 /** Same keys as STATUS_LABELS in bot/index.ts ("My requests" list). Lower case, like en/es. */

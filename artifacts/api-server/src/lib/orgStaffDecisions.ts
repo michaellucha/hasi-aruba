@@ -419,7 +419,7 @@ async function retimeEntryHandsOff(c: DirectCase, v: typeof directAssignmentsTab
   const why = note ? ` (${masked(note)})` : "";
   await publishJobEvent({
     directAssignmentId: v.id, providerId: v.assignedProviderId, side: "provider", eventKey: `entry-retime:${sa.id}`,
-    body: `Lucha could not approve entry for the time you planned${why}. Please propose another visit time here; Lucha approves entry for it.`,
+    body: `Lucha could not approve entry for the time you planned${why}. Please propose another visit time here. Lucha will then approve entry for the new time.`,
     notificationLevel: "normal",
   });
   await notify({
