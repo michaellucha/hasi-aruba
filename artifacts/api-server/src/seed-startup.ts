@@ -1585,7 +1585,7 @@ export async function seedCategories(): Promise<void> {
     .onConflictDoNothing();
 
   // Nine public categories / seven Direct job types (17 Nov 2026): names and order once, then the
-  // merged categories' references move over (every boot, idempotent).
+  // merged categories' references move over once (each has its own marker).
   try {
     await applyCategoryLists();
     await mergeCategoryReferences();
@@ -2476,7 +2476,8 @@ export async function runSeed(): Promise<void> {
 // See lib/serviceCategories.ts for the lists and which category took over which.
 
 const CATEGORY_LISTS_MARKER = "migration_categories_9";
-const FEE_RULE_MOVED = "category_merge_fee_rule_moved";
+/** One-time marker of the reference move (mergeCategoryReferences); its metadata holds the report. */
+export const CATEGORY_MERGE_MARKER = "migration_categories_9_merge";
 
 /**
  * One time (marker row in audit_logs, like the other one-time migrations): the nine public categories
@@ -2521,47 +2522,60 @@ export async function applyCategoryLists(): Promise<boolean> {
   }
 }
 
-export type FeeRuleMergeNote = {
+/** A fee rule that stays on its merged (inactive) category: rules are never moved by the merge. */
+export type FeeRuleLeft = {
   ruleId: string; providerId: string; clientOrgId: string | null; name: string | null; percentage: number;
-  isActive: boolean; from: string; to: string; reason?: string;
+  isActive: boolean; categoryId: string; survivor: string;
 };
 export type CategoryMergeReport = {
   /** Rows moved per table.column. */
   moved: Record<string, number>;
-  /** provider_services rows that duplicated a link the provider already had (removed). */
+  /** provider_services rows that duplicated a link the provider keeps (removed; no subcategory is lost). */
   providerLinksDeduped: number;
-  /** Fee rules moved to the surviving category (nothing else changed on them). */
-  feeRulesMoved: FeeRuleMergeNote[];
-  /** Fee rules left on the merged (inactive) category because moving them would give two rules for the same slot. */
-  feeRuleConflicts: FeeRuleMergeNote[];
-  /** Direct jobs left on a merged category so their fee rule stays exactly the one they had. */
+  /** Fee rules on a merged category. They stay there, unchanged; Michael decides what happens to them. */
+  feeRulesLeft: FeeRuleLeft[];
+  /** Direct jobs left on a merged category so the fee rule found at approval stays exactly the one they had. */
   assignmentsKept: Array<{ id: string; assignmentNumber: string; categoryId: string }>;
 };
 
 /**
- * Moves every reference of a merged category to the category that took it over. Runs on every
- * start and is idempotent; only merged categories that are switched off are moved (an admin who
- * switches one back on keeps it). Nothing is deleted except provider_services rows that would
- * duplicate a link the provider already has.
+ * Moves the references of a merged category to the category that took it over, ONE time (marker row
+ * CATEGORY_MERGE_MARKER in audit_logs, written in the same transaction; returns null when it already
+ * ran). Later, an old id posted by a page opened before the change is remapped on create
+ * (currentCategoryId). Only merged categories that are switched off are moved. Nothing is deleted
+ * except provider_services rows that would duplicate a link the provider keeps.
  *
- * Money safety (provider_fee_rules): a fee rule is chosen for a Direct job by provider + organization
- * + the job's category (newest first), and the same rules pre-select the provider for new jobs of an
- * organization + category. So a merged category's rule moves only when the surviving category has no
- * rule at all for that organization and it is the only merged rule heading there: then new jobs in
- * the surviving category find no different rule than before for anything that already existed there.
- * Otherwise it stays on the merged (inactive) category, is logged and reported as a conflict for
- * Michael, and the Direct jobs it could apply to stay on the merged category too, so no job's fee
- * changes. Fee amounts, percentages and fee entries are never touched.
+ * Money safety: a fee rule is chosen for a Direct job by provider + organization + the job's category
+ * (newest first, lib/directCompletionReview.ts), and the same rules pre-select the provider for new
+ * jobs of an organization + category. So fee rules (provider_fee_rules) are NEVER moved: each keeps its
+ * category. A Direct job stays on its merged category when a rule there could apply to it, or when the
+ * surviving category has a rule that could apply to it (moving it would give it that rule); every
+ * other job moves. So every job, on the merged category or already on the survivor, finds exactly the
+ * rule it found before. The rules left on merged categories are logged once and kept in the marker's
+ * metadata for Michael. Fee amounts, percentages and fee entries are never touched.
  */
-export async function mergeCategoryReferences(plan: { publicMerges?: Record<string, string>; directMerges?: Record<string, string> } = {}): Promise<CategoryMergeReport> {
+export async function mergeCategoryReferences(
+  plan: { publicMerges?: Record<string, string>; directMerges?: Record<string, string>; marker?: string } = {},
+): Promise<CategoryMergeReport | null> {
   const publicMerges = plan.publicMerges ?? PUBLIC_CATEGORY_MERGES;
   const directMerges = plan.directMerges ?? DIRECT_CATEGORY_MERGES;
-  const report: CategoryMergeReport = { moved: {}, providerLinksDeduped: 0, feeRulesMoved: [], feeRuleConflicts: [], assignmentsKept: [] };
+  const marker = plan.marker ?? CATEGORY_MERGE_MARKER;
+  const report: CategoryMergeReport = { moved: {}, providerLinksDeduped: 0, feeRulesLeft: [], assignmentsKept: [] };
   const add = (key: string, n: number | null) => { if (n) report.moved[key] = (report.moved[key] ?? 0) + n; };
 
   const client = await pool.connect();
   try {
     await client.query("BEGIN");
+    // The marker first: a second server starting at the same time waits here and then finds it.
+    const claimed = await client.query(
+      `INSERT INTO audit_logs (id, actor, actor_role, action, entity_type, entity_id, description)
+       VALUES (md5($1), 'system', 'system', $1, 'migration', NULL, 'Category merge: references moved to the surviving categories (one time)')
+       ON CONFLICT (id) DO NOTHING`, [marker]);
+    if (!claimed.rowCount) {
+      await client.query("ROLLBACK");
+      return null;
+    }
+
     // Only merged categories that are switched off, and only into a category that exists.
     const inactive = async (table: string, merges: Record<string, string>) => {
       const ids = Object.keys(merges);
@@ -2576,69 +2590,25 @@ export async function mergeCategoryReferences(plan: { publicMerges?: Record<stri
     const dir = await inactive("direct_categories", directMerges);
     const pubIds = [...pub.keys()];
 
-    // 1. Fee rules.
+    // 1. Fee rules stay where they are; list the ones on a merged category (reported once).
     if (pubIds.length) {
       const rules = await client.query<{ id: string; provider_id: string; client_org_id: string | null; category_id: string; name: string | null; percentage: number; is_active: boolean }>(
         `SELECT id, provider_id, client_org_id, category_id, name, percentage, is_active FROM provider_fee_rules
          WHERE category_id = ANY($1) ORDER BY created_at, id`, [pubIds]);
-      const groups = new Map<string, typeof rules.rows>();
-      for (const r of rules.rows) {
-        const key = `${r.client_org_id ?? ""}\u0000${pub.get(r.category_id)}`;
-        groups.set(key, [...(groups.get(key) ?? []), r]);
-      }
-      for (const group of groups.values()) {
-        const to = pub.get(group[0]!.category_id)!;
-        const existing = await client.query<{ id: string }>(
-          "SELECT id FROM provider_fee_rules WHERE category_id = $1 AND client_org_id IS NOT DISTINCT FROM $2", [to, group[0]!.client_org_id]);
-        const note = (r: typeof group[number], reason?: string): FeeRuleMergeNote => ({
-          ruleId: r.id, providerId: r.provider_id, clientOrgId: r.client_org_id, name: r.name, percentage: Number(r.percentage),
-          isActive: r.is_active, from: r.category_id, to, ...(reason ? { reason } : {}),
-        });
-        if (existing.rowCount === 0 && group.length === 1) {
-          const r = group[0]!;
-          await client.query("UPDATE provider_fee_rules SET category_id = $2, updated_at = now() WHERE id = $1", [r.id, to]);
-          await client.query(
-            `INSERT INTO audit_logs (id, actor, actor_role, action, entity_type, entity_id, description, metadata)
-             VALUES ($1, 'system', 'system', $2, 'provider_fee_rule', $3, $4, $5)`,
-            [randomUUID(), FEE_RULE_MOVED, r.id, `Fee rule moved from merged category ${r.category_id} to ${to} (amounts unchanged)`, JSON.stringify({ from: r.category_id, to })],
-          );
-          report.feeRulesMoved.push(note(r));
-        } else {
-          const reason = existing.rowCount
-            ? `the organization already has ${existing.rowCount} fee rule(s) on ${to} (${existing.rows.map((x) => x.id).join(", ")})`
-            : `${group.length} merged fee rules would land on ${to} for the same organization`;
-          for (const r of group) report.feeRuleConflicts.push(note(r, reason));
-        }
-      }
-      if (report.feeRuleConflicts.length) {
-        logger.warn({ conflicts: report.feeRuleConflicts },
-          `Category merge: ${report.feeRuleConflicts.length} fee rule(s) left on their merged (inactive) category; Michael decides which rule applies`);
-      }
-      add("provider_fee_rules.category_id", report.feeRulesMoved.length);
-    }
-
-    // Rules moved by this migration (now or on an earlier start), per merged category.
-    const movedLog = await client.query<{ entity_id: string; metadata: string | null }>(
-      "SELECT entity_id, metadata FROM audit_logs WHERE action = $1", [FEE_RULE_MOVED]);
-    const movedFrom = new Map<string, string[]>();
-    for (const row of movedLog.rows) {
-      try {
-        const m = JSON.parse(row.metadata ?? "{}") as { from?: string };
-        if (m.from) movedFrom.set(m.from, [...(movedFrom.get(m.from) ?? []), row.entity_id]);
-      } catch { /* not ours */ }
+      report.feeRulesLeft = rules.rows.map((r) => ({
+        ruleId: r.id, providerId: r.provider_id, clientOrgId: r.client_org_id, name: r.name, percentage: Number(r.percentage),
+        isActive: r.is_active, categoryId: r.category_id, survivor: pub.get(r.category_id)!,
+      }));
     }
 
     for (const [from, to] of pub) {
-      // 2. Direct jobs (public category column). A job stays when a rule that could apply to it is
-      // still on the merged category, or when the surviving category has a rule for it that it did
-      // not have before (so the rule found at approval is exactly the one it had).
+      // 2. Direct jobs (public category column). A job stays when a rule that could apply to it is on
+      // the merged category, or when the surviving category has a rule that could apply to it.
       const kept = await client.query<{ id: string; assignment_number: string }>(
-        `SELECT a.id, a.assignment_number FROM direct_assignments a WHERE a.category_id = $1 AND (
-           EXISTS (SELECT 1 FROM provider_fee_rules r WHERE r.category_id = $1 AND r.client_org_id = a.client_org_id
-                   AND (a.assigned_provider_id IS NULL OR r.provider_id = a.assigned_provider_id))
-           OR EXISTS (SELECT 1 FROM provider_fee_rules r WHERE r.category_id = $2 AND r.client_org_id = a.client_org_id
-                   AND (a.assigned_provider_id IS NULL OR r.provider_id = a.assigned_provider_id) AND NOT (r.id = ANY($3))))`,
-        [from, to, movedFrom.get(from) ?? []]);
+        `SELECT a.id, a.assignment_number FROM direct_assignments a WHERE a.category_id = $1 AND EXISTS (
+           SELECT 1 FROM provider_fee_rules r WHERE r.category_id IN ($1, $2) AND r.client_org_id = a.client_org_id
+             AND (a.assigned_provider_id IS NULL OR r.provider_id = a.assigned_provider_id))`,
+        [from, to]);
       for (const k of kept.rows) report.assignmentsKept.push({ id: k.id, assignmentNumber: k.assignment_number, categoryId: from });
       add("direct_assignments.category_id", (await client.query(
         "UPDATE direct_assignments SET category_id = $2 WHERE category_id = $1 AND NOT (id = ANY($3))",
@@ -2652,16 +2622,22 @@ export async function mergeCategoryReferences(plan: { publicMerges?: Record<stri
       add("hostfully_reviews.suggested_category_id", (await client.query("UPDATE hostfully_reviews SET suggested_category_id = $2 WHERE suggested_category_id = $1", [from, to])).rowCount);
     }
 
-    // 6. Provider service links: one link per provider and category.
+    // 6. Provider service links: one link per provider, category and subcategory. Of a provider's links
+    // on the survivor and its merged categories, a link without a subcategory goes when one with a
+    // subcategory stays; of equal links the survivor's own (then the oldest id) stays. No subcategory is lost.
     for (const to of new Set(pub.values())) {
       const froms = pubIds.filter((id) => pub.get(id) === to);
-      const dupOfTarget = await client.query(
-        `DELETE FROM provider_services m WHERE m.category_id = ANY($1)
-         AND EXISTS (SELECT 1 FROM provider_services o WHERE o.provider_id = m.provider_id AND o.category_id = $2)`, [froms, to]);
-      const dupOfEachOther = await client.query(
-        `DELETE FROM provider_services m WHERE m.category_id = ANY($1)
-         AND EXISTS (SELECT 1 FROM provider_services o WHERE o.provider_id = m.provider_id AND o.category_id = ANY($1) AND o.id < m.id)`, [froms]);
-      report.providerLinksDeduped += (dupOfTarget.rowCount ?? 0) + (dupOfEachOther.rowCount ?? 0);
+      const dups = await client.query(
+        `WITH r AS (
+           SELECT ps.id, ps.subcategory_id,
+                  row_number() OVER (PARTITION BY ps.provider_id, ps.subcategory_id ORDER BY (ps.category_id = $2) DESC, ps.id) AS n,
+                  bool_or(ps.subcategory_id IS NOT NULL) OVER (PARTITION BY ps.provider_id) AS has_sub
+           FROM provider_services ps
+           WHERE ps.category_id = ANY($3)
+             AND ps.provider_id IN (SELECT provider_id FROM provider_services WHERE category_id = ANY($1)))
+         DELETE FROM provider_services WHERE id IN (SELECT id FROM r WHERE n > 1 OR (subcategory_id IS NULL AND has_sub))`,
+        [froms, to, [...froms, to]]);
+      report.providerLinksDeduped += dups.rowCount ?? 0;
       add("provider_services.category_id", (await client.query("UPDATE provider_services SET category_id = $2 WHERE category_id = ANY($1)", [froms, to])).rowCount);
     }
 
@@ -2684,6 +2660,8 @@ export async function mergeCategoryReferences(plan: { publicMerges?: Record<stri
       add("direct_assignments.direct_category_id", (await client.query("UPDATE direct_assignments SET direct_category_id = $2 WHERE direct_category_id = $1", [from, to])).rowCount);
     }
 
+    // The report stays with the marker (the one log of the rules left on merged categories).
+    await client.query("UPDATE audit_logs SET metadata = $2 WHERE id = md5($1)", [marker, JSON.stringify(report)]);
     await client.query("COMMIT");
   } catch (err) {
     await client.query("ROLLBACK").catch(() => {});
@@ -2692,8 +2670,10 @@ export async function mergeCategoryReferences(plan: { publicMerges?: Record<stri
     client.release();
   }
 
-  if (Object.keys(report.moved).length || report.providerLinksDeduped) {
-    logger.info({ moved: report.moved, deduped: report.providerLinksDeduped, feeRulesMoved: report.feeRulesMoved }, "Category merge: references moved to the surviving categories");
+  logger.info({ moved: report.moved, deduped: report.providerLinksDeduped }, "Category merge: references moved to the surviving categories (one time)");
+  if (report.feeRulesLeft.length) {
+    logger.warn({ rules: report.feeRulesLeft },
+      `Category merge: ${report.feeRulesLeft.length} fee rule(s) stay on their merged (inactive) category, unchanged; Michael decides what happens to them`);
   }
   if (report.assignmentsKept.length) {
     logger.warn({ kept: report.assignmentsKept }, `Category merge: ${report.assignmentsKept.length} Direct job(s) kept on a merged category so their fee rule does not change`);

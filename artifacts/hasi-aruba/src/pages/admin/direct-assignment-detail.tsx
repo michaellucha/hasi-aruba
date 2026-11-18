@@ -22,6 +22,7 @@ import { useEffect, useState, useCallback, useRef } from 'react';
 import { useAssignmentConversation } from '@/lib/chat-hooks';
 import { ChatHeader, ChatView } from '@/components/chat';
 import type { Conversation } from '@/components/chat/types';
+import { MERGED_CATEGORIES } from '@/lib/service-categories';
 
 interface Invite {
   id: string; providerId: string; status: string; invitedAt: string; respondedAt: string | null;
@@ -88,6 +89,8 @@ interface Detail {
   id: string; assignmentNumber: string; assignmentType: string; status: string;
   propertyName: string; title: string; description: string;
   categoryId: string | null; directCategoryId: string | null; areaId: string | null;
+  /** Name of categoryId, also when that category is inactive (a job kept on a merged category). */
+  legacyCategoryName?: string | null;
   numAcUnits: number | null; acDetails: string | null;
   priority: string | null; labourPrice: number | null;
   assignedProviderId: string | null;
@@ -1778,6 +1781,12 @@ export default function AdminDirectAssignmentDetailPage() {
                         </SelectTrigger>
                         <SelectContent>
                           <SelectItem value="_none">— No category —</SelectItem>
+                          {/* This job's own category when it is no longer listed (kept on a merged category for its fee rule) */}
+                          {data?.categoryId && !editCategories.some(c => c.id === data.categoryId) && (
+                            <SelectItem value={data.categoryId}>
+                              {`${data.legacyCategoryName ?? data.categoryId} (${MERGED_CATEGORIES[data.categoryId] ? 'merged' : 'inactive'})`}
+                            </SelectItem>
+                          )}
                           {editCategories.map(c => (
                             <SelectItem key={c.id} value={c.id}>{c.name}</SelectItem>
                           ))}

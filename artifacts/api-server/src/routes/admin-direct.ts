@@ -931,6 +931,9 @@ router.get("/assignments/:id", async (req, res) => {
     chargeFlag,
     lineDisputes,
     categoryName: row.directCategoryName ?? row.legacyCategoryName ?? null,
+    // The edit form's "Legacy service category" select lists active categories only; a job kept on a
+    // merged (inactive) one shows this name for it.
+    legacyCategoryName: row.legacyCategoryName ?? null,
     clientOrg: row.org,
     assignedProvider: row.provider?.id ? row.provider : null,
     invites: invites.map(i => ({ ...i.invite, provider: i.provider })),
@@ -1267,6 +1270,12 @@ router.patch("/assignments/:id", async (req, res) => {
         res.status(400).json({ error: "labourPrice must be a finite, non-negative number" }); return;
       }
     }
+  }
+
+  // A merged (inactive) category stays selectable only for a job already on it (kept there for its fee
+  // rule by the category merge); any other job posting an old id gets the category that took it over.
+  if (typeof req.body.categoryId === "string" && req.body.categoryId && req.body.categoryId !== current.categoryId) {
+    req.body.categoryId = await currentCategoryId(req.body.categoryId);
   }
 
   // If the PATCH is changing categoryId to cat-003, or if categoryId is already cat-003 and numAcUnits is being set,
