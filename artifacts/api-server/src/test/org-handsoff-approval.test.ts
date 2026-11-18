@@ -393,6 +393,21 @@ describe("hands-off approval (verification at the report, approval without a Has
     expect(ok.status).toBe(200);
     expect(await visit(a.id)).toMatchObject({ status: "admin_approved", adminApprovedAmount: 500, adminApprovedBy: "system: Lucha verification by Pam" });
     expect((await priceActions(c.id))[0]).toMatchObject({ status: "resolved", outcome: "confirmed" });
+    // Lucha hears it (18 Nov, HD-0098): price.confirmed, and the closed case still shows the price as confirmed.
+    await syncCase(await fresh(c.id));
+    expect((await events(c.id, "price.confirmed")).map((e) => (e.data as { total: number }).total)).toEqual([500]);
+    const after = await call("get", `/api/v1/org/cases/${c.id}`);
+    expect(after.body.priceToConfirm?.confirmedAt ?? "missing").not.toBe("missing");
+
+    // Price first, then "fixed" (HD-0098's order): the same.
+    const first = await providerJob();
+    expect((await call("post", `/api/v1/org/visits/${first.a.id}/price-confirmation`, { total: 500, actor: olga })).status).toBe(200);
+    await syncCase(await fresh(first.c.id));
+    expect((await verify(first.a.id, { result: "confirm", actor: pam })).body.approval).toEqual({ approved: true, waitingFor: [] });
+    await syncCase(await fresh(first.c.id));
+    expect((await events(first.c.id, "price.confirmed")).length).toBe(1);
+    const firstView = await call("get", `/api/v1/org/cases/${first.c.id}`);
+    expect(firstView.body.priceToConfirm?.confirmedAt ?? "missing").not.toBe("missing");
 
     // The admin's manual approval is unchanged (no Lucha confirmation needed there).
     const twin = await providerJob();
