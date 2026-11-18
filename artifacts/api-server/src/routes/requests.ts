@@ -1463,8 +1463,12 @@ router.post("/confirm/:token", async (req, res) => {
   const [job] = await db.select().from(jobsTable).where(eq(jobsTable.requestId, request.id)).limit(1);
   if (!job) { res.status(404).json({ error: "Job not found" }); return; }
 
-  const newRequestStatus = validOutcome === "confirmed" ? "completed" : "issue_reported";
-  const newJobStatus = validOutcome === "confirmed" ? "completed" : "dispute";
+  // "Not yet" (autonomy round, A8): the job goes back to the provider at once (lib/publicCompletion);
+  // "Issue": dispute, with a bell for Hasi admins and the admin's resolve action.
+  const newRequestStatus = validOutcome === "confirmed" ? "completed" : validOutcome === "issue" ? "issue_reported" : "work_in_progress";
+  const newJobStatus = validOutcome === "confirmed" ? "completed" : validOutcome === "issue" ? "dispute" : "work_in_progress";
+  const { completionRound, roundSuffix, askProviderToFinish, alertIssue } = await import("../lib/publicCompletion");
+  const round = await completionRound(job.id);
 
   // Look up fee details before entering the transaction.
   // amountDueToHasi from the pricing snapshot already accounts for founding-provider
@@ -1488,7 +1492,12 @@ router.post("/confirm/:token", async (req, res) => {
     // Atomic guard: update the job status only if it is still in "completion_pending".
     // If 0 rows are updated, a concurrent request already processed this confirmation.
     const jobUpdated = await tx.update(jobsTable)
-      .set({ status: newJobStatus, ...(validOutcome === "confirmed" ? { completedAt: new Date(), feeConfirmed: true } : {}) })
+      .set({
+        status: newJobStatus,
+        ...(validOutcome === "confirmed" ? { completedAt: new Date(), feeConfirmed: true } : {}),
+        // Back to the provider: the next "done" starts a new confirmation (and its reminder).
+        ...(validOutcome === "not_completed" ? { completionPendingAt: null, confirmationReminderSentAt: null } : {}),
+      })
       .where(and(eq(jobsTable.id, job.id), eq(jobsTable.status, "completion_pending")))
       .returning({ id: jobsTable.id });
 
@@ -1527,19 +1536,19 @@ router.post("/confirm/:token", async (req, res) => {
 
   // Post system event to both conversations reflecting the outcome
   {
-    const eventSuffix = `confirm:${job.id}`;
+    const eventSuffix = `confirm:${job.id}${roundSuffix(round)}`;
     const customerText =
       validOutcome === "confirmed"
         ? "You've confirmed the work is complete. Thank you! We'll send a review invitation shortly."
         : validOutcome === "issue"
         ? "You've reported an issue with the work. The HASI team will be in touch."
-        : "You've indicated the work isn't complete yet. We'll follow up with your provider.";
+        : "You've indicated the work isn't complete yet. We've asked your provider to finish it; you'll be asked to confirm again when they mark it done.";
     const providerText =
       validOutcome === "confirmed"
         ? "The customer has confirmed the work is complete. Job closed — thank you!"
         : validOutcome === "issue"
-        ? "The customer reported an issue with the work. The HASI team is reviewing the situation."
-        : "The customer indicated the work isn't complete yet. Please follow up with them.";
+        ? `The customer reported an issue with the work: "${(masked(issueDescription?.trim() ?? "") ?? "").slice(0, 500)}". Please answer here in the chat within 48 hours; the HASI team is looking at it too.`
+        : "The customer says the work isn't finished yet. Please finish it and mark the job done again; the customer is then asked to confirm.";
     publishJobEvent({
       requestId: request.id,
       providerId: job.providerId,
@@ -1550,6 +1559,10 @@ router.post("/confirm/:token", async (req, res) => {
       notificationLevel: "normal",
     }).catch(() => {});
   }
+
+  // Not yet: the provider is asked to finish (bell + WhatsApp). Issue: Hasi admins are alerted at once.
+  if (validOutcome === "not_completed") await askProviderToFinish(job, request, "not_yet", round).catch(() => {});
+  if (validOutcome === "issue") await alertIssue(job, request, issueDescription ?? "", round).catch(() => {});
 
   // Deactivate push subscriptions for terminal states (fire-and-forget)
   if (validOutcome === "confirmed") {

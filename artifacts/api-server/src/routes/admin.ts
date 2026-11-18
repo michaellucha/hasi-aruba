@@ -197,10 +197,18 @@ router.get("/requests/:id", async (req, res) => {
     };
   }));
 
+  // The job and the customer's latest completion answer (the issue resolve panel, autonomy round A8).
+  const [job] = await db.select({ id: jobsTable.id, status: jobsTable.status, finalPrice: jobsTable.finalPrice, providerId: jobsTable.providerId })
+    .from(jobsTable).where(eq(jobsTable.requestId, request.id)).limit(1);
+  const { completionConfirmationsTable } = await import("@workspace/db");
+  const [lastAnswer] = job ? await db.select({ outcome: completionConfirmationsTable.outcome, issueDescription: completionConfirmationsTable.issueDescription, at: completionConfirmationsTable.createdAt })
+    .from(completionConfirmationsTable).where(eq(completionConfirmationsTable.jobId, job.id)).orderBy(desc(completionConfirmationsTable.createdAt)).limit(1) : [];
+
   res.json({
     ...request,
     categoryName: catRow[0]?.name ?? null,
     areaName: areaRow[0]?.name ?? null,
+    job: job ? { ...job, lastCompletionAnswer: lastAnswer ?? null } : null,
     invites: enrichedInvites,
     responses: enrichedResponses,
     statusHistory: history,
@@ -671,6 +679,21 @@ router.patch("/providers/:id/directory-visibility", async (req, res) => {
   if (!p) { res.status(404).json({ error: "Not found" }); return; }
   await logAudit({ actor: actorEmail(req), actorRole: "admin", action: "update_provider_directory_visibility", entityType: "provider", entityId: req.params.id, description: hidden ? "Hidden from directory" : "Restored to directory" });
   res.json({ isHiddenFromDirectory: p.isHiddenFromDirectory });
+});
+
+// POST /api/admin/jobs/:id/resolve-issue — the customer reported an issue (job in dispute). Two outcomes,
+// neither changes an amount, a fee or an invoice (lib/publicCompletion): back_to_provider, confirm_again.
+router.post("/jobs/:id/resolve-issue", async (req, res) => {
+  const { action, note } = req.body as { action?: string; note?: string };
+  if (action !== "back_to_provider" && action !== "confirm_again") {
+    res.status(400).json({ error: "action must be back_to_provider or confirm_again" }); return;
+  }
+  const cleanNote = typeof note === "string" && note.trim() ? note.trim().slice(0, 1000) : null;
+  const { resolveIssue } = await import("../lib/publicCompletion");
+  const r = await resolveIssue(req.params.id, action, actorEmail(req), cleanNote);
+  if (!r.ok) { res.status(r.status).json({ error: r.error }); return; }
+  await logAudit({ actor: actorEmail(req), actorRole: "admin", action: "resolve_job_issue", entityType: "job", entityId: req.params.id, description: `Issue resolved: ${action}${cleanNote ? ` — ${cleanNote}` : ""}` });
+  res.json({ status: r.status });
 });
 
 // POST /api/admin/jobs/:id/confirm — manual completion confirm

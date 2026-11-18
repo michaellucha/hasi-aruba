@@ -1536,6 +1536,10 @@ router.post("/jobs/:id/complete", async (req, res) => {
     : (job.finalPrice ?? 0);
 
   const confirmationToken = generateSecureToken();
+  // A job the customer sent back ("Not yet") is marked done again: the keys of this round are new, so the
+  // customer's push, WhatsApp card and chat note go out again (lib/publicCompletion).
+  const { completionRound, roundSuffix } = await import("../lib/publicCompletion");
+  const round = roundSuffix(await completionRound(job.id));
   await db.update(customerRequestsTable).set({ status: "completion_pending", confirmationToken }).where(eq(customerRequestsTable.id, request.id));
   await db.update(jobsTable).set({ status: "completion_pending", finalPrice, completionNotes: body.completionNotes, warrantyInfo: body.warrantyInfo, completionPendingAt: new Date() }).where(eq(jobsTable.id, job.id));
   await db.insert(requestStatusHistoryTable).values({ id: generateId(), requestId: request.id, status: "completion_pending", changedBy: pid });
@@ -1550,7 +1554,7 @@ router.post("/jobs/:id/complete", async (req, res) => {
 
   // Notify customer via push: work complete, confirmation required (fire-and-forget)
   notifyCustomersByRequest(request.id, {
-    eventKey: `customer:${request.id}:completion_pending`,
+    eventKey: `customer:${request.id}${round}:completion_pending`,
     title: "Please confirm work completion",
     body: `${publicName(profile?.displayName, "Your provider")} has marked the job as complete. Please review and confirm.`,
   }).catch(() => {});
@@ -1560,7 +1564,7 @@ router.post("/jobs/:id/complete", async (req, res) => {
     requestId: request.id,
     providerId: pid,
     side: "both",
-    eventKey: `completion_pending:${job.id}`,
+    eventKey: `completion_pending:${job.id}${round}`,
     body: `${publicName(profile?.displayName, "Your provider")} has marked the work as complete. Please check your email to confirm.`,
     providerBody: "Your completion has been submitted. Waiting for customer confirmation.",
     notificationLevel: "normal",

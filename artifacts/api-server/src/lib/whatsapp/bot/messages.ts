@@ -661,6 +661,8 @@ export const TITLES_ES: Record<string, string> = {
   // Unanswered public requests (lib/publicRequestFollowUp.ts)
   "We're asking more providers": "Estamos buscando más proveedores",
   "Your request was closed": "Cerramos tu solicitud",
+  // "Not yet" / an issue sent back (lib/publicCompletion.ts)
+  "The customer says the work is not finished": "El cliente dice que el trabajo no está terminado",
 };
 
 /**

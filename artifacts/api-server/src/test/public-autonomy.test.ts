@@ -1,14 +1,16 @@
 /**
  * Autonomy round (Michael, 17 Nov 2026), Hasi Public, no money:
  *  #6 a website on-call request shows the providers' answers without an admin (status bug);
- *  #5 unanswered requests: widen to the category, invite more and tell the customer, close after 7 days.
+ *  #5 unanswered requests: widen to the category, invite more and tell the customer, close after 7 days;
+ *  #8 (no money) "Not yet" goes back to the provider; "Issue" alerts admins, who resolve it without changing
+ *     any amount or fee.
  */
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import request from "supertest";
 import { and, eq, inArray } from "drizzle-orm";
 import { db, pool } from "@workspace/db";
 import {
-  customerRequestsTable, emailOutboxTable, notificationsTable, providerAgreementsTable, providerResponsesTable, requestStatusHistoryTable, providerAreasTable, providerProfilesTable, providerServicesTable,
+  customerRequestsTable, emailOutboxTable, jobsTable, providerFeeEntriesTable, notificationsTable, providerAgreementsTable, providerResponsesTable, requestStatusHistoryTable, providerAreasTable, providerProfilesTable, providerServicesTable,
   requestProviderInvitesTable,
 } from "@workspace/db/schema";
 import app from "../app.js";
@@ -53,6 +55,19 @@ const invite = (requestId: string, providerId: string) => db.insert(requestProvi
   expiresAt: new Date(Date.now() + 86_400_000), sentAt: new Date(), isEarlyAccess: false,
 });
 const H = 3_600_000;
+const admin = { authorization: `Bearer ${signToken({ sub: `pa-admin-${tag}`, role: "admin", email: `pa-admin-${tag}@test.invalid` }, 600)}` };
+const jobIds: string[] = [];
+/** A job the provider marked done: the customer is asked to confirm (token returned). */
+async function doneJob() {
+  const token = `pa-ct-${tag}-${jobIds.length}`;
+  const id = await oldRequest(3 * 24 * H, { status: "completion_pending", confirmationToken: token });
+  const jobId = `pa-job-${tag}-${jobIds.length}`;
+  jobIds.push(jobId);
+  await db.insert(jobsTable).values({ id: jobId, jobNumber: `JOB-PA-${tag}-${jobIds.length}`, requestId: id, providerId: P1, status: "completion_pending", finalPrice: 150, completionPendingAt: new Date() } as typeof jobsTable.$inferInsert);
+  return { id, jobId, token };
+}
+const jobStatus = async (id: string) => (await db.select({ s: jobsTable.status }).from(jobsTable).where(eq(jobsTable.id, id)))[0].s;
+const bell = async (key: string) => (await db.select().from(notificationsTable).where(eq(notificationsTable.eventKey, key)))[0];
 const statusOf = async (id: string) => (await db.select({ s: customerRequestsTable.status }).from(customerRequestsTable).where(eq(customerRequestsTable.id, id)))[0].s;
 
 describe("Hasi Public autonomy", () => {
@@ -66,6 +81,13 @@ describe("Hasi Public autonomy", () => {
   });
 
   afterAll(async () => {
+    if (jobIds.length) {
+      for (const t of ["completion_confirmations", "job_status_history", "provider_fee_entries"]) await pool.query(`DELETE FROM ${t} WHERE job_id = ANY($1)`, [jobIds]).catch(() => {});
+      await pool.query("DELETE FROM notifications WHERE event_key LIKE ANY($1)", [jobIds.map((j) => `%${j}%`)]).catch(() => {});
+      await pool.query("DELETE FROM email_outbox WHERE id LIKE ANY($1)", [jobIds.map((j) => `%${j}%`)]).catch(() => {});
+      await pool.query("DELETE FROM audit_logs WHERE entity_id = ANY($1)", [jobIds]).catch(() => {});
+      await db.delete(jobsTable).where(inArray(jobsTable.id, jobIds)).catch(() => {});
+    }
     if (requestIds.length) {
       for (const t of ["on_call_responses", "request_provider_invites", "request_opportunity_events", "request_status_history", "provider_responses", "request_media"]) {
         await pool.query(`DELETE FROM ${t} WHERE request_id = ANY($1)`, [requestIds]).catch(() => {});
@@ -164,6 +186,58 @@ describe("Hasi Public autonomy", () => {
       await followUpUnansweredRequests(new Date(), { requestIds });
       expect(await followUpSteps(id)).toEqual([]);
       expect(await statusOf(id)).toBe("received");
+    });
+  });
+
+  describe("#8 Not yet / Issue (no money)", () => {
+    it("Not yet: the job goes back to the provider at once, who is asked to finish; marking it done again asks the customer again", async () => {
+      const { id, jobId, token } = await doneJob();
+      const r = await request(app).post(`/api/requests/confirm/${token}`).send({ outcome: "not_completed" });
+      expect(r.status).toBe(200);
+      expect(await jobStatus(jobId)).toBe("work_in_progress");
+      expect(await statusOf(id)).toBe("work_in_progress");
+      expect(await bell(`public-completion:not_yet:${jobId}`)).toBeTruthy();
+      const again = await request(app).post(`/api/provider/jobs/${jobId}/complete`).set(bearer(P1)).send({});
+      expect(again.status).toBe(200);
+      expect(again.body.confirmationToken).not.toBe(token);
+      expect(await jobStatus(jobId)).toBe("completion_pending");
+      expect(await statusOf(id)).toBe("completion_pending");
+      expect(await db.select().from(providerFeeEntriesTable).where(eq(providerFeeEntriesTable.jobId, jobId))).toHaveLength(0);
+    });
+
+    it("Issue: Hasi admins get a bell at once; 'ask the customer to confirm again' sends a new link and changes no amount or fee", async () => {
+      const { id, jobId, token } = await doneJob();
+      expect((await request(app).post(`/api/requests/confirm/${token}`).send({ outcome: "issue", issueDescription: "Still leaking, call me on +297 555 1234" })).status).toBe(200);
+      expect(await jobStatus(jobId)).toBe("dispute");
+      const b = await bell(`public-completion:issue:${jobId}`);
+      expect(b.body).toContain("Still leaking");
+      expect(b.body).not.toContain("555 1234");
+      const detail = await request(app).get(`/api/admin/requests/${id}`).set(admin);
+      expect(detail.body.job).toMatchObject({ id: jobId, status: "dispute", lastCompletionAnswer: { outcome: "issue" } });
+      expect((await request(app).post(`/api/admin/jobs/${jobId}/resolve-issue`).set(admin).send({ action: "close" })).status).toBe(400);
+      const res = await request(app).post(`/api/admin/jobs/${jobId}/resolve-issue`).set(admin).send({ action: "confirm_again", note: "Talked to both" });
+      expect(res.status).toBe(200);
+      expect(res.body.status).toBe("completion_pending");
+      const [job] = await db.select().from(jobsTable).where(eq(jobsTable.id, jobId));
+      expect(job.finalPrice).toBe(150);
+      const [req] = await db.select().from(customerRequestsTable).where(eq(customerRequestsTable.id, id));
+      expect(req.status).toBe("completion_pending");
+      expect(req.confirmationToken).not.toBe(token);
+      expect(await db.select().from(providerFeeEntriesTable).where(eq(providerFeeEntriesTable.jobId, jobId))).toHaveLength(0);
+      const [mail] = await db.select().from(emailOutboxTable).where(eq(emailOutboxTable.id, `public-completion:confirm-again:${jobId}:r1`));
+      expect(mail.htmlBody).toContain(`/confirm/${req.confirmationToken}`);
+      // Not in dispute any more: nothing to resolve.
+      expect((await request(app).post(`/api/admin/jobs/${jobId}/resolve-issue`).set(admin).send({ action: "confirm_again" })).status).toBe(409);
+    });
+
+    it("Issue sent back to the provider: work in progress again and the provider is asked to fix it", async () => {
+      const { id, jobId, token } = await doneJob();
+      await request(app).post(`/api/requests/confirm/${token}`).send({ outcome: "issue", issueDescription: "Paint is patchy" });
+      const res = await request(app).post(`/api/admin/jobs/${jobId}/resolve-issue`).set(admin).send({ action: "back_to_provider" });
+      expect(res.status).toBe(200);
+      expect(await jobStatus(jobId)).toBe("work_in_progress");
+      expect(await statusOf(id)).toBe("work_in_progress");
+      expect(await bell(`public-completion:issue_back:${jobId}:r1`)).toBeTruthy();
     });
   });
 });

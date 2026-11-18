@@ -145,6 +145,10 @@ interface RequestDetail extends RequestSummary {
   autoReleasePaused: boolean;
   earlyAccessReleased: boolean;
   opportunityActivity: OpportunityProviderEntry[];
+  job?: {
+    id: string; status: string; finalPrice: number | null; providerId: string;
+    lastCompletionAnswer: { outcome: string | null; issueDescription: string | null; at: string } | null;
+  } | null;
 }
 
 // ─── Status config ─────────────────────────────────────────────────────────
@@ -1050,6 +1054,64 @@ function NotesAndStatus({
   );
 }
 
+// ─── Resolve a reported issue (autonomy round, A8) ──────────────────────────
+// Two outcomes, neither changes an amount, a fee or an invoice. Completing with the fee or cancelling stay
+// the existing manual paths.
+
+function ResolveIssuePanel({ request, token, onResolved }: { request: RequestDetail; token: string; onResolved: () => void }) {
+  const { toast } = useToast();
+  const [note, setNote] = useState('');
+  const [busy, setBusy] = useState<null | 'back_to_provider' | 'confirm_again'>(null);
+  const issue = request.job?.lastCompletionAnswer?.outcome === 'issue' ? request.job.lastCompletionAnswer.issueDescription : null;
+
+  const resolve = async (action: 'back_to_provider' | 'confirm_again') => {
+    if (!request.job) return;
+    setBusy(action);
+    try {
+      const res = await fetch(`/api/admin/jobs/${request.job.id}/resolve-issue`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify({ action, note: note.trim() || undefined }),
+      });
+      const body = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(body.error ?? 'Failed');
+      toast({ title: action === 'back_to_provider' ? 'Sent back to the provider' : 'Customer asked to confirm again' });
+      setNote('');
+      onResolved();
+    } catch (e) {
+      toast({ title: 'Could not resolve the issue', description: e instanceof Error ? e.message : undefined, variant: 'destructive' });
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  return (
+    <div className="space-y-3 rounded-lg border border-orange-200 bg-orange-50 p-3">
+      <p className="text-xs font-semibold text-orange-900 uppercase tracking-wide flex items-center gap-1.5">
+        <AlertCircle className="h-3.5 w-3.5" /> Customer reported an issue
+      </p>
+      {issue && <p className="text-sm text-orange-950 whitespace-pre-line break-words">"{issue}"</p>}
+      <p className="text-xs text-orange-900/80">
+        The provider was asked to answer in the job chat. Choose how to go on; no amount or Hasi fee changes.
+      </p>
+      <div>
+        <label htmlFor="resolve-note" className="text-xs text-muted-foreground mb-1 block">Note for the record (optional)</label>
+        <Textarea id="resolve-note" value={note} onChange={e => setNote(e.target.value)} placeholder="What was agreed…" className="resize-none text-sm min-h-[64px] bg-white" />
+      </div>
+      <div className="flex flex-wrap gap-2">
+        <Button size="sm" variant="outline" className="gap-1.5 bg-white min-h-11 sm:min-h-9" disabled={busy !== null} onClick={() => resolve('back_to_provider')}>
+          {busy === 'back_to_provider' ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Send className="h-3.5 w-3.5" />}
+          Send back to the provider
+        </Button>
+        <Button size="sm" className="gap-1.5 min-h-11 sm:min-h-9" disabled={busy !== null} onClick={() => resolve('confirm_again')}>
+          {busy === 'confirm_again' ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <CheckCircle2 className="h-3.5 w-3.5" />}
+          Ask the customer to confirm again
+        </Button>
+      </div>
+    </div>
+  );
+}
+
 // ─── Detail section label ───────────────────────────────────────────────────
 
 function SectionLabel({ children }: { children: React.ReactNode }) {
@@ -1271,6 +1333,16 @@ function RequestDetailPanel({
               )}
 
               <div className="border-t" />
+
+              {/* ── Reported issue (job in dispute): resolve without changing any amount ── */}
+              {d.job?.status === 'dispute' && (
+                <>
+                  <section>
+                    <ResolveIssuePanel request={d} token={token} onResolved={refresh} />
+                  </section>
+                  <div className="border-t" />
+                </>
+              )}
 
               {/* ── Notes & Status Update ─────────────────────────────────── */}
               <section>
