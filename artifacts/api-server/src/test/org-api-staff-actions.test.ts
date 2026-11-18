@@ -256,6 +256,31 @@ describe("org API: staff actions, decisions and context", () => {
     expect(await action(sa.id)).toMatchObject({ status: "resolved", outcome: "approved", resolvedBy: "Pam" });
   });
 
+  it("autonomy C6 (hands-off): entry closed without approval → the provider is asked for another time and Lucha's property manager gets a new entry approval; Hasi admins only a notice", async () => {
+    await db.update(directClientOrganizationsTable).set({ handsOff: true }).where(eq(directClientOrganizationsTable.id, ORG));
+    try {
+      const { c, a } = await newCase();
+      const at = Date.now() + 26 * H;
+      await setVisit(a.id, { ...accepted(), appointmentDatetime: arubaLocal(at) });
+      await openChat(a.id);
+      const occ = { asOf: new Date().toISOString(), feedStatus: "ok", guestsStaying: false, stays: [{ checkIn: iso(20 * H), checkOut: iso(40 * H) }] };
+      expect((await call("post", `/api/v1/org/cases/${c.id}/occupancy`, occ)).status).toBe(204);
+      const [sa] = await actions(c.id);
+      const closed = await call("post", `/api/v1/org/cases/${c.id}/staff-actions/${sa.id}`, { result: "completed", note: "Guests until Friday", actor: pam });
+      expect(closed.status).toBe(200);
+      const next = (await actions(c.id)).find((x) => x.subjectKey === `entry_retime:${a.id}:${sa.id}`);
+      expect(next).toMatchObject({ kind: "entry_approval", status: "open", ownerLuchaUserId: "u-pam", data: { reason: "time_refused" } });
+      const bell = await pool.query("SELECT body FROM notifications WHERE event_key = $1", [`org-api:entry-closed:${sa.id}`]);
+      expect(bell.rows[0].body).toContain("nothing to do");
+      const prov = await pool.query("SELECT title FROM notifications WHERE event_key = $1", [`direct:${a.id}:entry-retime:${sa.id}`]);
+      expect(prov.rows[0].title).toBe("Choose another visit time");
+      const msg = await pool.query("SELECT m.body FROM job_messages m JOIN job_conversations jc ON jc.id = m.conversation_id WHERE jc.direct_assignment_id = $1 AND m.body LIKE 'Lucha could not approve entry%'", [a.id]);
+      expect(msg.rows).toHaveLength(1);
+    } finally {
+      await db.update(directClientOrganizationsTable).set({ handsOff: false }).where(eq(directClientOrganizationsTable.id, ORG));
+    }
+  });
+
   it("access code change: a code_change action (never the code); staff mark it done with a masked note", async () => {
     const { c, a } = await newCase();
     await setVisit(a.id, accepted());

@@ -11,7 +11,7 @@
 import { and, eq, isNull, sql } from "drizzle-orm";
 import {
   db, directAssignmentAuditTable, directAssignmentsTable, directCaseStaffActionsTable, directCasesTable, directEntryApprovalsTable,
-  providerProfilesTable, type DirectCase,
+  providerProfilesTable, type DirectCase, type DirectCaseStaffAction,
 } from "@workspace/db";
 import {
   apiActorTag, appendCaseEvent, caseView, caseVisits, checkStaffActor, currentVisit, insertCaseVisit, orgCaseVisit, stageFor,
@@ -29,7 +29,7 @@ import { publishJobEvent } from "./chatService";
 import { notifyAdmin } from "./notify";
 import { generateId } from "./tokens";
 import {
-  resolveOpenStaffActions, resolveStaffAction, restartStaffActionClock, staffActionSettled, staffActionView, type StaffActionKind,
+  requireStaffAction, resolveOpenStaffActions, resolveStaffAction, restartStaffActionClock, staffActionSettled, staffActionView, type StaffActionKind,
 } from "./orgStaffActions";
 
 export type DecisionChannel = "portal" | "whatsapp";
@@ -406,6 +406,35 @@ export async function decideHandover(orgId: string, caseId: string, actor: ApiAc
   return done({ caseId: c.id, decision: "released", visitId: made.id, case: view });
 }
 
+/**
+ * Lucha closed an entry request without approving entry (hands-off organizations): the provider is asked for
+ * another time (a note in the case conversation, the bell and WhatsApp), and Lucha's property manager gets a
+ * new entry_approval staff action for the visit, which closes once entry is approved for a time. True when
+ * this took over from the Hasi admin.
+ */
+async function retimeEntryHandsOff(c: DirectCase, v: typeof directAssignmentsTable.$inferSelect, sa: DirectCaseStaffAction, note: string | null): Promise<boolean> {
+  const { handsOffOn } = await import("./orgHandsOff");
+  if (!(await handsOffOn(c.orgId)) || !v.assignedProviderId || !["accepted", "in_progress", "changes_requested", "completion_rejected"].includes(v.status)) return false;
+  const { notify } = await import("./notify");
+  const why = note ? ` (${masked(note)})` : "";
+  await publishJobEvent({
+    directAssignmentId: v.id, providerId: v.assignedProviderId, side: "provider", eventKey: `entry-retime:${sa.id}`,
+    body: `Lucha could not approve entry for the time you planned${why}. Please propose another visit time here; Lucha approves entry for it.`,
+    notificationLevel: "normal",
+  });
+  await notify({
+    recipientType: "provider", recipientId: v.assignedProviderId, eventKey: `direct:${v.id}:entry-retime:${sa.id}`,
+    title: "Choose another visit time",
+    body: `${v.assignmentNumber}: Lucha could not approve entry for the time you planned. Propose another time in the job chat.`,
+    linkPath: `/provider/direct/${v.id}`, type: "quote",
+  });
+  await requireStaffAction(c, {
+    kind: "entry_approval", subjectKey: `entry_retime:${v.id}:${sa.id}`, visitId: v.id,
+    data: { text: `Entry was not approved for the provider's time. Agree a new time with the provider in the Provider conversation, then approve entry for it.`, reason: "time_refused" },
+  });
+  return true;
+}
+
 // ─── Mark a staff action done (POST /cases/:caseId/staff-actions/:actionId, result completed) ──
 // For a decision Hasi can see (price, verification, scope, handover) only once it was taken (409
 // otherwise, with the endpoint that takes it: silence or a tick never decides); entry requests and
@@ -446,10 +475,15 @@ export async function completeStaffAction(orgId: string, caseId: string, actionI
       const [approved] = sa.assignmentId ? await db.select({ id: directEntryApprovalsTable.id }).from(directEntryApprovalsTable)
         .where(and(eq(directEntryApprovalsTable.assignmentId, sa.assignmentId), isNull(directEntryApprovalsTable.endedAt))).limit(1) : [];
       if (!approved) {
+        // Hands-off (autonomy round, audit C6): no Hasi admin arranges the new time. The provider is asked for
+        // another time in the case conversation, and Lucha's property manager gets a new entry approval to take.
+        const auto = v ? await retimeEntryHandsOff(c, v, sa, note) : false;
         notifyAdmin({
           eventKey: `org-api:entry-closed:${sa.id}`,
           title: "Lucha closed an entry request without approving entry",
-          body: `Case ${c.id}${v ? ` (${v.assignmentNumber})` : ""}: ${note ?? "no note"}. Entry is not approved; agree another time with Lucha and the provider.`,
+          body: `Case ${c.id}${v ? ` (${v.assignmentNumber})` : ""}: ${note ?? "no note"}. Entry is not approved; ${auto
+            ? "the provider was asked for another time and Lucha's property manager approves entry for it (hands-off); nothing to do."
+            : "agree another time with Lucha and the provider."}`,
           linkPath: sa.assignmentId ? `/admin/direct/assignments/${sa.assignmentId}` : "/admin/direct",
         }).catch(() => {});
       }
