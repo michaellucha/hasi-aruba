@@ -352,8 +352,10 @@ async function sendCases(c: Contact, me: OrgStaffMember): Promise<void> {
   for (const cs of rows.reverse()) {
     const stage = stageFor(cs, currentVisit(await caseVisits(cs.id)));
     if (stage === "closed" || stage === "cancelled") continue;
-    const { home, number } = await caseLabel(cs);
-    open.push({ id: `ls:case:${cs.id}`, title: `${number} ${home}`.trim(), description: L(lang, STAGES[stage] ?? STAGES.received) });
+    const { home, number, title } = await caseLabel(cs);
+    // The row says what the job is ("Drawer in bathroom is loose · work reported"), not only the home.
+    const stageWords = L(lang, STAGES[stage] ?? STAGES.received);
+    open.push({ id: `ls:case:${cs.id}`, title: `${number} ${home}`.trim(), description: title ? `${title} · ${stageWords}` : stageWords });
     if (open.length >= 10) break;
   }
   if (open.length === 0) return void (await sendText(c.waId, L(lang, T.noCases)));
@@ -375,7 +377,7 @@ async function pickCase(c: Contact, staff: OrgStaffMember[], caseId: string | un
     return;
   }
   const stage = stageFor(cs, currentVisit(await caseVisits(cs.id)));
-  await sendText(c.waId, L(lang, T.casePicked, { label: (await caseLabel(cs)).label, stage: L(lang, STAGES[stage] ?? STAGES.received) }));
+  await sendText(c.waId, L(lang, T.casePicked, { label: (await caseLabel(cs)).full, stage: L(lang, STAGES[stage] ?? STAGES.received) }));
 }
 
 // ─── A new job on WhatsApp (lib/orgStaffNewJob) ───────────────────────────────

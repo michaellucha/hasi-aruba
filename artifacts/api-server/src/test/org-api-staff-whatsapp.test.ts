@@ -322,7 +322,7 @@ describe("org API slice D: Lucha staff on the Hasi WhatsApp number", () => {
     await requestVerification(await fresh(c.id), await visit(a.id));
     const [sa] = await db.select().from(directCaseStaffActionsTable).where(and(eq(directCaseStaffActionsTable.caseId, c.id), eq(directCaseStaffActionsTable.kind, "verification")));
     const card = pam.last();
-    expect(textOf(card)).toMatch(/Lucha decision needed\nSafir 4 · HD-\d{4}\nHasi approved the provider's work. Is it fixed\?/);
+    expect(textOf(card)).toMatch(/Lucha decision needed\nSafir 4 · HD-\d{4} · AC not cooling\nHasi approved the provider's work. Is it fixed\?/);
     expect(buttonIds(card)).toEqual([`ls:vf:${sa.id}`, `ls:vn:${sa.id}`, `ls:ve:${sa.id}`]);
     const [req] = await eventsOf(c.id, "staff_action.required");
     expect(req.data).toMatchObject({ staffActionId: sa.id, channel: "whatsapp", whatsappLuchaUserIds: ["u-pam"], forLuchaUserId: "u-pam" });
@@ -550,6 +550,15 @@ describe("org API slice D: Lucha staff on the Hasi WhatsApp number", () => {
     } finally {
       await db.update(directClientOrganizationsTable).set({ handsOff: false }).where(eq(directClientOrganizationsTable.id, ORG));
     }
+  });
+
+  it("open cases list: each row says what the job is, not only the home (18 Nov)", async () => {
+    const { a } = await newCase();
+    await resetContext(PAM_WA);
+    await pam.say("cases");
+    const list = JSON.stringify(toWa(PAM_WA).at(-1)!.body);
+    expect(list).toContain(`${a.assignmentNumber} Safir 4`);
+    expect(list).toContain("AC not cooling · received");
   });
 
   it("a question without a case carries the person's open cases (operations managers: all)", async () => {

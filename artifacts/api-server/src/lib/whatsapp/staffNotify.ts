@@ -126,12 +126,17 @@ export async function portalLine(lang: StaffLang, orgId: string): Promise<string
 }
 
 /** "Safir 4 · HD-0012": the home's name and the case number staff see in Lucha Portal. */
-export async function caseLabel(c: DirectCase): Promise<{ home: string; number: string; label: string }> {
-  const [first] = await db.select({ number: directAssignmentsTable.assignmentNumber, propertyName: directAssignmentsTable.propertyName })
-    .from(directAssignmentsTable).where(eq(directAssignmentsTable.caseId, c.id)).orderBy(asc(directAssignmentsTable.createdAt)).limit(1);
+export async function caseLabel(c: DirectCase): Promise<{ home: string; number: string; label: string; title: string; full: string }> {
+  const visits = await db.select({ number: directAssignmentsTable.assignmentNumber, propertyName: directAssignmentsTable.propertyName, title: directAssignmentsTable.title })
+    .from(directAssignmentsTable).where(eq(directAssignmentsTable.caseId, c.id)).orderBy(asc(directAssignmentsTable.createdAt));
+  const first = visits[0];
   const home = (await homeForExternalId(c.orgId, c.externalPropertyId).catch(() => null))?.name ?? first?.propertyName ?? "";
   const number = first?.number ?? c.luchaCaseId;
-  return { home, number, label: home ? `${home} · ${number}` : number };
+  const label = home ? `${home} · ${number}` : number;
+  // What the job is about (the latest visit's title), so two jobs at the same home can be told apart (Michael, 18 Nov).
+  const raw = (visits[visits.length - 1]?.title ?? "").replace(/\s+/g, " ").trim();
+  const title = raw.length > 60 ? `${raw.slice(0, 59).trimEnd()}…` : raw;
+  return { home, number, label, title, full: title ? `${label} · ${title}` : label };
 }
 
 const WHO_MAY: Partial<Record<StaffActionKind, { permission?: "canApproveEntry" | "canVerify"; managers?: boolean }>> = {
@@ -149,7 +154,7 @@ const WHO_MAY: Partial<Record<StaffActionKind, { permission?: "canApproveEntry" 
 export async function staffActionCard(s: OrgStaffMember, a: DirectCaseStaffAction, step: "required" | "reminded" | "escalated"): Promise<{ body: string; buttons: Button[] }> {
   const lang = staffLang(s);
   const [c] = await db.select().from(directCasesTable).where(eq(directCasesTable.id, a.caseId)).limit(1);
-  const { label } = c ? await caseLabel(c) : { label: "" };
+  const { full: label } = c ? await caseLabel(c) : { full: "" };
   const d = (a.data ?? {}) as Record<string, unknown>;
   const kind = a.kind as StaffActionKind;
   const w = d.window as { from?: string; to?: string } | undefined;
@@ -246,7 +251,7 @@ export async function notifyStaffOnWhatsapp(n: StaffActionNotice): Promise<Staff
         // Information only: inside the window, and not to the person who just did it.
         if (!open || a.resolvedByLuchaUserId === s.luchaUserId) continue;
         const [c] = await db.select().from(directCasesTable).where(eq(directCasesTable.id, a.caseId)).limit(1);
-        const where = c ? (await caseLabel(c)).label : "";
+        const where = c ? (await caseLabel(c)).full : "";
         const r = await sendText(waId, `${STAFF_HEADER}\n${L(lang, STAFF_TEXT.resolved, { what: L(lang, KIND_WORDS[a.kind as StaffActionKind] ?? KIND_WORDS.case_review), where, by: a.resolvedBy ?? "Lucha" })}`);
         if (r.ok) sentTo.push(s.luchaUserId);
         continue;
