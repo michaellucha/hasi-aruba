@@ -465,7 +465,9 @@ export async function handleDirect(ctx: Ctx): Promise<boolean> {
     const res = await api(c.providerId, "POST", path(flowId, "problem"), { message: text.trim().slice(0, 2000) });
     if (!res.ok) { await fail(c, flowId, res.data.error, res.status); return true; }
     await setFlow(c, undefined);
-    await sendText(c.waId, t(lang, "dj.problem_sent", { number }));
+    // A Lucha case: the message went to the organization's conversation (lib/orgProviderReports).
+    const org = (res.data as { sentTo?: string; orgName?: string }).sentTo === "organization" ? (res.data as { orgName?: string }).orgName : undefined;
+    await sendText(c.waId, org ? t(lang, "dj.problem_sent_case", { number, org }) : t(lang, "dj.problem_sent", { number }));
     return true;
   }
 

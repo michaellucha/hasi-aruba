@@ -17,6 +17,7 @@ import { allocateDirectInvoiceNumber, issuedDetailsSnapshot, templateForIssuedIn
 import { notify, notifyAdmin, notifyOrgAssignmentParticipants } from "../lib/notify";
 import { needsOrgPriceConfirmation, orgPriceChanged } from "../lib/directPriceConfirm";
 import { handsOffOn } from "../lib/orgHandsOff";
+import { postProviderReportToCase } from "../lib/orgProviderReports";
 import { openJobConversation, postSystemMessage, publishJobEvent } from "../lib/chatService";
 import { logger } from "../lib/logger";
 import { logAudit } from "../lib/audit";
@@ -1912,14 +1913,20 @@ router.post("/assignments/:id/clarification", async (req, res) => {
     description: `Provider requested clarification: "${message.trim().slice(0, 160)}${message.trim().length > 160 ? "…" : ""}"`,
   });
 
+  // A Lucha case's visit: into the case's Provider conversation, so Lucha hears it and answers there
+  // (lib/orgProviderReports). The admin bell is then a notice only.
+  const toCase = await postProviderReportToCase(row.assignment, pid, "question", message).catch((err) => {
+    logger.warn({ err, assignmentId: req.params.id }, "provider report not posted to the case conversation");
+    return null;
+  });
   notifyAdmin({
     eventKey: `direct:${req.params.id}:clarification:${Date.now()}`,
     title: "Hasi Direct — Clarification Requested",
-    body: `${row.assignment.assignmentNumber}: provider has a question`,
+    body: `${row.assignment.assignmentNumber}: provider has a question${toCase ? `. Posted in the case conversation for ${toCase.orgName}, who answers there; nothing to do.` : ""}`,
     linkPath: `/admin/direct/assignments/${req.params.id}`,
   }).catch(() => {});
 
-  res.json({ ok: true });
+  res.json({ ok: true, ...(toCase ? { sentTo: "organization", orgName: toCase.orgName } : {}) });
 });
 
 // ─── Report a problem ─────────────────────────────────────────────────────────
@@ -1941,14 +1948,20 @@ router.post("/assignments/:id/problem", async (req, res) => {
     description: `Provider reported a problem: "${message.trim().slice(0, 160)}${message.trim().length > 160 ? "…" : ""}"`,
   });
 
+  // A Lucha case's visit: into the case's Provider conversation, so Lucha hears it and answers there
+  // (lib/orgProviderReports). The admin bell is then a notice only.
+  const toCase = await postProviderReportToCase(row.assignment, pid, "problem", message).catch((err) => {
+    logger.warn({ err, assignmentId: req.params.id }, "provider report not posted to the case conversation");
+    return null;
+  });
   notifyAdmin({
     eventKey: `direct:${req.params.id}:problem:${Date.now()}`,
     title: "Hasi Direct — Problem Reported",
-    body: `${row.assignment.assignmentNumber}: provider reported a problem`,
+    body: `${row.assignment.assignmentNumber}: provider reported a problem${toCase ? `. Posted in the case conversation for ${toCase.orgName}, who answers there; nothing to do.` : ""}`,
     linkPath: `/admin/direct/assignments/${req.params.id}`,
   }).catch(() => {});
 
-  res.json({ ok: true });
+  res.json({ ok: true, ...(toCase ? { sentTo: "organization", orgName: toCase.orgName } : {}) });
 });
 
 // ─── Labour price change requests ─────────────────────────────────────────────

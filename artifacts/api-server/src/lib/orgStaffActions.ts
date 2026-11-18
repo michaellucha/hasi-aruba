@@ -60,7 +60,7 @@ const WHAT: Record<StaffActionKind, { decision: string; consequence: string }> =
   scope_change: { decision: "Approve or decline the extra work the provider asked for.", consequence: "The provider does not do the extra work until it is approved." },
   handover: { decision: "Keep the provider or release them so Hasi offers the job to another provider.", consequence: "No other provider is sent while the current one is still on the job." },
   code_change: { decision: "Change the home's access code and mark this done.", consequence: "The old code keeps working for whoever saw it." },
-  question: { decision: "Answer the coordinator's question (in the Hasi AI conversation) and mark this done.", consequence: "The coordinator waits for the answer; nothing is decided without it." },
+  question: { decision: "Answer the question (the coordinator's in the Hasi AI conversation, the provider's in the Provider conversation) and mark this done.", consequence: "Whoever asked waits for the answer; nothing is decided without it." },
   case_review: { decision: "Lucha's AI coordinator is unavailable: read the case's latest updates, decide the next step and mark this done.", consequence: "Hasi's reminders keep running, but nothing else is decided on this case until a person or the coordinator does." },
   call_back: { decision: "Call the provider back (Call provider on the case) and mark this done.", consequence: "The provider was told Lucha will call back and waits for the call." },
   no_provider: { decision: "Nobody accepted this job. Decide the next step (a provider to ask, another time, or cancel the case) and mark this done.", consequence: "Hasi does not offer the job again by itself; it waits for Lucha." },
@@ -380,6 +380,13 @@ export async function staffActionSettled(a: DirectCaseStaffAction, c: DirectCase
     case "handover": {
       if (!v || v.status !== "accepted" || (d.providerId && v.assignedProviderId !== d.providerId)) return hasi("not_needed");
       return null;
+    }
+    case "question": {
+      // The provider asked (lib/orgProviderReports): answered once the organization wrote in that conversation.
+      if (d.source !== "provider") return null;
+      if (!v || v.status === "cancelled") return hasi("not_needed");
+      const { providerQuestionAnswered } = await import("./orgProviderReports");
+      return (await providerQuestionAnswered(v.id, a.createdAt)) ? { outcome: "answered", by: "Lucha" } : null;
     }
     case "no_provider": {
       // A provider took the visit after all (an offer the coordinator or an admin sent), or it ended.

@@ -11,7 +11,7 @@ import { and, eq, inArray } from "drizzle-orm";
 import { db, pool } from "@workspace/db";
 import {
   directAssignmentInvitesTable, directAssignmentsTable, directCaseEventsTable, directCasesTable, directClientOrganizationsTable,
-  directClientOrgPropertiesTable, directClientOrgProvidersTable, luchaPropertiesTable, notificationsTable, orgAccountsTable,
+  directCaseStaffActionsTable, directClientOrgPropertiesTable, directClientOrgProvidersTable, jobConversationsTable, jobMessagesTable, luchaPropertiesTable, notificationsTable, orgAccountsTable,
   providerAccountsTable, providerProfilesTable,
 } from "@workspace/db/schema";
 import app from "../app.js";
@@ -20,6 +20,7 @@ import { arubaMinutes } from "../lib/orgNightDispatch.js";
 import { handsOffTick } from "../lib/orgHandsOff.js";
 import { areaOf, ensureHandsOffCase, tradeOf, urgencyOf } from "../lib/orgHandsOffCases.js";
 import { syncCase } from "../lib/orgCaseSync.js";
+import { staffActionTick } from "../lib/orgStaffActions.js";
 
 const tag = Math.random().toString(36).slice(2, 10);
 const ORG = `hoc-org-${tag}`, OFF = `hoc-off-${tag}`, HOME = `hoc-home-${tag}`, EXT = `ext-${tag}`;
@@ -186,5 +187,49 @@ describe("hands-off cases for jobs made in Hasi (org portal, admin, provider)", 
     });
     expect(r.status).toBe(201);
     expect((await caseOf(r.body.id)).a.caseId).toBeNull();
+  });
+
+  it("#9 a provider's problem report and question on a Lucha case go into the case conversation, not only to Hasi admins", async () => {
+    const r = await request(app).post("/api/provider/direct/assignments/create").set(provider(ANA)).send({
+      organizationId: ORG, propertyId: HOME, propertyName: "Safir 4", title: "Door won't close", description: "The patio door does not close",
+      directCategoryId: "dcat-001", priceMode: "45",
+    });
+    const { a, c } = await caseOf(r.body.id);
+    const p = await request(app).post(`/api/provider/direct/assignments/${a.id}/problem`).set(provider(ANA)).send({ message: "No key in the lockbox, call me on +297 555 7777" });
+    expect(p.status).toBe(200);
+    expect(p.body).toMatchObject({ sentTo: "organization", orgName: "Lucha Cases Test" });
+    const [conv] = await db.select().from(jobConversationsTable).where(eq(jobConversationsTable.directAssignmentId, a.id));
+    const msgs = await db.select().from(jobMessagesTable).where(and(eq(jobMessagesTable.conversationId, conv.id), eq(jobMessagesTable.senderType, "provider")));
+    const shown = msgs.find((m) => m.messageType === "text" && (m.body ?? "").startsWith("Problem reported"));
+    expect(shown?.body).toContain("No key in the lockbox");
+    expect(shown?.body).not.toContain("555 7777");
+    const [problem] = await eventsOf(c.id, "problem.reported");
+    expect(problem.data).toMatchObject({ visitId: a.id });
+    expect(String((problem.data as { text: string }).text)).not.toContain("555 7777");
+    expect((await eventsOf(c.id, "message.created")).length).toBeGreaterThan(0);
+    const [bell] = await db.select().from(notificationsTable).where(and(eq(notificationsTable.recipientType, "admin"), eq(notificationsTable.title, "Hasi Direct — Problem Reported"))).orderBy(notificationsTable.createdAt);
+    expect(bell).toBeTruthy();
+
+    // A question: a staff action for Lucha, resolved by itself once the organization answers in the conversation.
+    const q = await request(app).post(`/api/provider/direct/assignments/${a.id}/clarification`).set(provider(ANA)).send({ message: "Can I come at 7 am?" });
+    expect(q.status).toBe(200);
+    const [act] = await db.select().from(directCaseStaffActionsTable).where(and(eq(directCaseStaffActionsTable.caseId, c.id), eq(directCaseStaffActionsTable.kind, "question")));
+    expect(act.status).toBe("open");
+    await staffActionTick(new Date(), { orgId: ORG });
+    expect((await db.select().from(directCaseStaffActionsTable).where(eq(directCaseStaffActionsTable.id, act.id)))[0].status).toBe("open");
+    await db.insert(jobMessagesTable).values({ id: `hoc-ans-${tag}`, conversationId: conv.id, senderType: "org_user", senderUserId: COLIN, messageType: "text", body: "Yes, 7 am is fine", notificationLevel: "normal", createdAt: new Date(Date.now() + 1000) } as typeof jobMessagesTable.$inferInsert);
+    await staffActionTick(new Date(), { orgId: ORG });
+    const [done] = await db.select().from(directCaseStaffActionsTable).where(eq(directCaseStaffActionsTable.id, act.id));
+    expect([done.status, done.outcome]).toEqual(["resolved", "answered"]);
+  });
+
+  it("#9 a visit without a case is unchanged: only the admin bell", async () => {
+    const r = await request(app).post("/api/provider/direct/assignments/create").set(provider(BEN)).send({
+      organizationId: OFF, propertyId: HOME, propertyName: "Safir 4", title: "Fence loose", description: "The garden fence is loose",
+      priceMode: "tbd",
+    });
+    const p = await request(app).post(`/api/provider/direct/assignments/${r.body.id}/problem`).set(provider(BEN)).send({ message: "Need a part" });
+    expect(p.status).toBe(200);
+    expect(p.body.sentTo).toBeUndefined();
   });
 });
