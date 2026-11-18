@@ -701,10 +701,11 @@ describe("WhatsApp wording helpers", () => {
     };
     process.env["WHATSAPP_TEMPLATE_LANGS"] = "en,es,pap";
     try {
+      // Spanish quotes: the Utility replacement hasi_quotes_update, same variable and button.
       await sendRequestTemplate(WA, "quotesReady", "es", "HA-1042", "New quote available", ["cq:list:r1"]);
-      expect(last().name).toBe("hasi_notice");
+      expect(last().name).toBe("hasi_quotes_update");
       expect(last().language.code).toBe("es");
-      expect(last().components[0].parameters[0].text).toBe("Nueva cotización disponible (HA-1042)");
+      expect(last().components[0].parameters[0].text).toBe("HA-1042");
       expect(last().components[1].parameters[0].payload).toBe("cq:list:r1");
       await sendRequestTemplate(WA, "quotesReady", "pap", "HA-1042", "New quote available", ["cq:list:r1"]);
       expect(last().name).toBe("hasi_notice");

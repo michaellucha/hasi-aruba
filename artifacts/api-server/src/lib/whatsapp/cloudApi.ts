@@ -168,9 +168,23 @@ export const NOTICE_TEMPLATE = "hasi_notice";
  * These go out as hasi_notice in the same language instead.
  */
 const NOT_UTILITY: Record<string, readonly string[]> = {
-  hasi_quotes_ready: ["es", "pap"],
+  hasi_quotes_ready: ["pap"],
   hasi_request_update: ["pap"],
 };
+
+/**
+ * A Utility template under another name that replaces a Marketing-filed version, same variables
+ * and button: Spanish quotes go out as hasi_quotes_update ("Hay una novedad en tu solicitud de
+ * Hasi Aruba {{1}}: ya llegaron los precios. Toca abajo para verlos.", Utility, 18 Nov 2026).
+ */
+const UTILITY_REPLACEMENT: Record<string, Readonly<Record<string, string>>> = {
+  hasi_quotes_ready: { es: "hasi_quotes_update" },
+};
+
+/** The template name to send in this language (the replacement where Meta filed the original as Marketing). */
+export function templateNameFor(name: string, language: string): string {
+  return UTILITY_REPLACEMENT[name]?.[language] ?? name;
+}
 
 /** True when this template must go out as hasi_notice in this (already approved) language. */
 export function templateViaNotice(name: string, language: string): boolean {

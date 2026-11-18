@@ -9,7 +9,7 @@ import { eq } from "drizzle-orm";
 import type { CustomerNotifyOptions } from "../notify";
 import { logger } from "../logger";
 import { normalizeWaId, whatsappEnabled } from "./config";
-import { sendTemplate, sendText, windowOpen, templateLang, templateViaNotice, NOTICE_TEMPLATE } from "./cloudApi";
+import { sendTemplate, sendText, windowOpen, templateLang, templateViaNotice, templateNameFor, NOTICE_TEMPLATE } from "./cloudApi";
 import { claimForHasi } from "./service";
 import { getContact, waIdsForRequest, type Contact } from "./bot/contacts";
 import { sendQuotes } from "./bot/quotes";
@@ -44,7 +44,7 @@ export function sendRequestTemplate(
     return sendTemplate(waId, NOTICE_TEMPLATE, tl, [`${what} (${requestNumber})`], { quickReplyPayloads });
   }
   const params = kind === "quotesReady" ? [requestNumber] : [requestNumber, titleFor(tl, title)];
-  return sendTemplate(waId, name, tl, params, { quickReplyPayloads });
+  return sendTemplate(waId, templateNameFor(name, tl), tl, params, { quickReplyPayloads });
 }
 
 /**
