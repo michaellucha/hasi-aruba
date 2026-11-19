@@ -324,7 +324,7 @@ describe("org API slice D: Lucha staff on the Hasi WhatsApp number", () => {
     await requestVerification(await fresh(c.id), await visit(a.id));
     const [sa] = await db.select().from(directCaseStaffActionsTable).where(and(eq(directCaseStaffActionsTable.caseId, c.id), eq(directCaseStaffActionsTable.kind, "verification")));
     const card = pam.last();
-    expect(textOf(card)).toMatch(/Lucha decision needed\nSafir 4 · HD-\d{4} · AC not cooling\nHasi approved the provider's work. Is it fixed\?/);
+    expect(textOf(card)).toMatch(/Lucha decision needed\nSafir 4 · HD-\d{4,} · AC not cooling\nHasi approved the provider's work. Is it fixed\?/);
     expect(buttonIds(card)).toEqual([`ls:vf:${sa.id}`, `ls:vn:${sa.id}`, `ls:ve:${sa.id}`]);
     const [req] = await eventsOf(c.id, "staff_action.required");
     expect(req.data).toMatchObject({ staffActionId: sa.id, channel: "whatsapp", whatsappLuchaUserIds: ["u-pam"], forLuchaUserId: "u-pam" });
@@ -353,7 +353,7 @@ describe("org API slice D: Lucha staff on the Hasi WhatsApp number", () => {
     expect(tpl.type).toBe("template");
     const template = tpl.template as { name: string; components: Array<{ type: string; parameters: Array<{ text?: string; payload?: string }> }> };
     expect(template.name).toBe("hasi_update");
-    expect(template.components[0].parameters[0].text).toMatch(/^Lucha case HD-\d{4} needs a decision$/);
+    expect(template.components[0].parameters[0].text).toMatch(/^Lucha case HD-\d{4,} needs a decision$/);
     expect(template.components.filter((x) => x.type === "button").map((x) => x.parameters[0].payload)).toEqual([`ls:open:${ho.id}`]);
     expect((await eventsOf(c.id, "staff_action.required")).at(-1)?.data).toMatchObject({ staffActionId: ho.id, channel: "whatsapp" });
 

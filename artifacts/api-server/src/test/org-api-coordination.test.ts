@@ -521,11 +521,14 @@ describe("org API: Lucha's AI coordinator", () => {
     expect(row).toMatchObject({ status: "answered", caseId: c.id });
     expect(JSON.stringify(row)).not.toContain("When is he coming");
 
-    // An answer with decisions: they go through the action checker too (supervised: queued).
+    // An answer with decisions: they go through the action checker too. Supervised mode, but the person who asked
+    // is the home's property manager, the coordinator's boss (18 Nov): approved in Pam's name and run at once.
     const p = pid("qmsg");
     lucha.answer = { answer: "I asked Mark.", decision: { basedOnSequence: (await fresh(c.id)).lastSequence, proposals: [{ proposalId: p, action: "message_provider", params: { text: "When will you arrive?" } }] } };
     const r2 = await askLuchaCoordinator(ORG, c.id, "u-pam", "Ask him please");
-    expect(r2).toMatchObject({ ok: true, answer: "I asked Mark.", results: [{ proposalId: p, status: "queued_for_approval" }] });
+    expect(r2).toMatchObject({ ok: true, answer: "I asked Mark.", results: [{ proposalId: p, status: "applied" }] });
+    const [prop] = await db.select().from(aiCoordinationProposalsTable).where(eq(aiCoordinationProposalsTable.proposalId, p));
+    expect([prop.status, prop.decision, prop.decidedByName]).toEqual(["applied", "approve", expect.stringContaining("Pam")]);
     lucha.answer = { answer: "Mark arrives at 3 PM." };
 
     // Short timeout injected instead of 45 s.

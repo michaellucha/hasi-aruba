@@ -59,11 +59,19 @@ export type AiMode = typeof AI_MODES[number];
 const modeOf = (v: unknown): AiMode => (AI_MODES.includes(v as AiMode) ? (v as AiMode) : "off");
 
 /** The contract's proposal actions (CoordinationDecision.proposals[].action). Nothing else is ever executed. */
-export const PROPOSAL_ACTIONS = ["message_provider", "offer_next_provider", "request_evidence", "ask_staff", "schedule_visit", "mark_blocked"] as const;
+export const PROPOSAL_ACTIONS = ["message_provider", "offer_next_provider", "request_evidence", "ask_staff", "schedule_visit", "mark_blocked", "set_deadline"] as const;
 /** Low-risk: in routine mode these run at once when they pass every check. The others always wait for a person. */
 export const ROUTINE_ACTIONS: ReadonlySet<string> = new Set(["message_provider", "request_evidence", "ask_staff"]);
-/** Proposed in answer to a manager's own question ("give it to …"): approved in that person's name at once. */
-export const STAFF_ASKED_ACTIONS: ReadonlySet<string> = new Set(["offer_next_provider"]);
+/**
+ * Proposed in answer to a manager's own instruction ("give it to …", "it must be done by Friday"): approved in
+ * that person's name at once (Michael, 18 Nov 2026: Lucha's people are the coordinator's boss). Every coordinator
+ * action; Hasi's checks still apply, and money, cancelling, releasing, entry and verification stay outside them.
+ */
+export const STAFF_ASKED_ACTIONS: ReadonlySet<string> = new Set(PROPOSAL_ACTIONS);
+/** Visit statuses whose deadline can still change. */
+const DEADLINE_OPEN = ["draft", "invited", "accepted", "in_progress", "changes_requested", "completion_rejected"];
+const arubaDay = (d: Date) => new Intl.DateTimeFormat("en-CA", { timeZone: "America/Aruba" }).format(d);
+const arubaWhen = (d: Date) => new Intl.DateTimeFormat("en-GB", { timeZone: "America/Aruba", weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(d);
 
 /** Case events that mean the case may need a next decision (plan §15: after every provider message, staff message, deadline or status change). */
 export const TRIGGER_TYPES = [
@@ -503,10 +511,10 @@ export async function askLuchaCoordinator(orgId: string, caseId: string | null, 
       if (parsed.ok) {
         const applied = await applyDecision(c, parsed.value, { source: "staff_question" });
         if (applied.kind === "applied") results = applied.results;
-        // The person asked for it (Michael, 18 Nov: "I need to be able to talk to the AI or any Lucha staff to
-        // assign a provider or invite"): an offer to a provider that the coordinator proposed in answer to a
-        // manager of this home is approved in that person's name at once, through the same checks as a
-        // person's approval in Lucha Portal. Anything else still waits for a person.
+        // The person is the coordinator's boss (Michael, 18 Nov: "I need to be able to talk to the AI or any Lucha
+        // staff to assign a provider or invite"; "we are the boss of the coordinator"): what the coordinator
+        // proposed in answer to a manager of this home is approved in that person's name at once, through the
+        // same checks as a person's approval in Lucha Portal.
         if (who.role === "property_manager" || who.role === "operations_manager") {
           for (const r of results) {
             if (r.status !== "queued_for_approval") continue;
@@ -515,7 +523,11 @@ export async function askLuchaCoordinator(orgId: string, caseId: string | null, 
             if (!row || !STAFF_ASKED_ACTIONS.has(row.action)) continue;
             const d = await decideProposal(orgId, r.proposalId, { decision: "approve", reason: "Asked for by this person on Hasi AI", actor: { luchaUserId, displayName: who.name.slice(0, 80) } });
             if (d.kind !== "ok") continue;
+            // Say what really happened: a check can still refuse it when it runs.
+            const view = proposalView(d.proposal as AiCoordinationProposal);
+            if (view.status !== "applied") { r.status = "refused"; if (view.reason) r.reason = view.reason; continue; }
             r.status = "applied";
+            if (row.action !== "offer_next_provider") continue;
             const pid = (d.proposal.result as { providerId?: string } | null)?.providerId ?? (row.params as { providerId?: string } | null)?.providerId ?? null;
             const [p] = pid ? await db.select({ name: providerProfilesTable.displayName }).from(providerProfilesTable).where(eq(providerProfilesTable.id, pid)).limit(1) : [];
             const v = currentVisit(await caseVisits(c.id));
@@ -967,6 +979,41 @@ export async function checkProposal(c: DirectCase, action: string, params: Recor
           await syncCase(now2);
           await markOwnEvents(c.id, before, proposalId);
           return { ok: true, result: { visitId: cur.id, window: { from: from.toISOString(), to: to.toISOString() } } };
+        },
+      };
+    }
+
+    case "set_deadline": {
+      // The visit's deadline (its due date, the coordinator's completion commitment and Hasi's reminders follow it).
+      if (!isDate(params.completeBy)) return { ok: false, reason: "params.completeBy (a date-time) is required." };
+      const due = new Date(params.completeBy as string);
+      if (due.getTime() < now.getTime() - 5 * 60_000) return { ok: false, reason: "The deadline is in the past." };
+      if (due.getTime() - now.getTime() > 90 * 86_400_000) return { ok: false, reason: "The deadline is more than 90 days away." };
+      if (!cur || !DEADLINE_OPEN.includes(cur.status)) return { ok: false, reason: "Only an open visit's deadline can change." };
+      return {
+        ok: true,
+        run: async (by) => {
+          const before = await lastSeq(c.id);
+          const done = await db.update(directAssignmentsTable).set({ requestedCompletionDate: arubaDay(due) })
+            .where(and(eq(directAssignmentsTable.id, cur.id), inArray(directAssignmentsTable.status, DEADLINE_OPEN))).returning({ id: directAssignmentsTable.id });
+          if (done.length === 0) return { ok: false, reason: "The visit changed meanwhile." };
+          await db.insert(directAssignmentAuditTable).values({
+            id: generateId(), assignmentId: cur.id, actor: auditActor(by, proposalId), actorRole: "org_api", action: "org_ai_set_deadline",
+            description: `Deadline set to ${arubaWhen(due)} by Lucha's coordinator (proposal ${proposalId}${byText(by)})`,
+          });
+          const [now2] = await db.select().from(directCasesTable).where(eq(directCasesTable.id, c.id)).limit(1);
+          const prev = commitmentsOf(now2);
+          const source = by.kind === "staff" ? "staff" : "ai";
+          await db.update(directCasesTable).set({ commitments: { ...(prev.visitId === cur.id ? prev : {}), completeBy: due.toISOString(), visitId: cur.id, source, at: new Date().toISOString() } }).where(eq(directCasesTable.id, c.id));
+          await appendCaseEvent(c.id, { type: "commitment.changed", data: { completeBy: due.toISOString(), source, visitId: cur.id }, actorKind: "ai", actorId: proposalId });
+          // The provider on the job hears it on WhatsApp (a Lucha message in the job chat).
+          if (cur.assignedProviderId && PROVIDER_ON_CASE.includes(cur.status)) {
+            await sendCaseMessage(now2, cur, { text: `New deadline for ${cur.assignmentNumber}: ${arubaWhen(due)}. Reply here if this does not work.`, subject: "schedule", author: { kind: "ai", proposalId }, files: [] }).catch(() => undefined);
+          }
+          const { syncCase } = await import("./orgCaseSync");
+          await syncCase(now2);
+          await markOwnEvents(c.id, before, proposalId);
+          return { ok: true, result: { visitId: cur.id, completeBy: due.toISOString() } };
         },
       };
     }

@@ -20,6 +20,7 @@ import { signToken } from "../lib/auth.js";
 import { appendCaseEvent } from "../lib/orgCases.js";
 import { chatLineFor } from "../lib/orgCaseChat.js";
 import { syncCase } from "../lib/orgCaseSync.js";
+import { checkProposal } from "../lib/orgCoordination.js";
 import { FOLLOWUP_GRACE_MS, sendDirectNudges } from "../lib/directNudges.js";
 import { openJobConversation } from "../lib/chatService.js";
 import { generateId } from "../lib/tokens.js";
@@ -173,6 +174,28 @@ describe("every update in the chat; the coordinator follows up", () => {
     await sendDirectNudges(new Date(now.getTime() + 2 * FOLLOWUP_GRACE_MS));
     expect(await reminderOut(answered)).toBe(0);
     expect(await reminderOut(silent)).toBe(1);
+  });
+
+  it("the boss sets the deadline through the coordinator: due date, commitment and a WhatsApp line to the provider", async () => {
+    const id = await mkJob("Pool pump door");
+    await pool.query("UPDATE direct_assignments SET status = 'accepted' WHERE id = $1", [id]);
+    const { c, a } = await caseOf(id);
+    const due = new Date(Date.now() + 3 * 86_400_000);
+    due.setUTCHours(15, 0, 0, 0); // 11:00 in Aruba
+    expect(await checkProposal(c, "set_deadline", {}, `ocu-p0-${tag}`)).toMatchObject({ ok: false, reason: expect.stringContaining("completeBy") });
+    expect(await checkProposal(c, "set_deadline", { completeBy: new Date(Date.now() - 86_400_000).toISOString() }, `ocu-p1-${tag}`)).toMatchObject({ ok: false, reason: "The deadline is in the past." });
+    const check = await checkProposal(c, "set_deadline", { completeBy: due.toISOString() }, `ocu-p2-${tag}`);
+    expect(check.ok).toBe(true);
+    if (!check.ok) return;
+    const done = await check.run({ kind: "staff", luchaUserId: "u-michael", displayName: "Michael R" });
+    expect(done).toMatchObject({ ok: true, result: { visitId: id, completeBy: due.toISOString() } });
+    const after = await caseOf(id);
+    expect(after.a.requestedCompletionDate).toBe(new Intl.DateTimeFormat("en-CA", { timeZone: "America/Aruba" }).format(due));
+    expect(after.c.commitments).toMatchObject({ completeBy: due.toISOString(), visitId: id, source: "staff" });
+    const [changed] = await eventsOf(c.id, "commitment.changed");
+    expect(changed.data).toMatchObject({ completeBy: due.toISOString(), source: "staff", visitId: id });
+    const sent = await db.select().from(jobMessagesTable).where(and(eq(jobMessagesTable.conversationId, await conversationOf(id)), eq(jobMessagesTable.senderType, "org_user")));
+    expect(sent.map((m) => m.body)).toEqual([expect.stringMatching(new RegExp(`^New deadline for ${a.assignmentNumber}: .*11:00\\. Reply here if this does not work\\.$`))]);
   });
 
   it("with the coordinator off, Hasi reminds at once (and the reminder is on the case and in the chat)", async () => {
