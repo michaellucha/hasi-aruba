@@ -101,6 +101,16 @@ export interface CaseEventInput {
 
 /** Adds an event with the case's next sequence. Returns null when uniqueKey was already used. */
 export async function appendCaseEvent(caseId: string, e: CaseEventInput): Promise<{ id: string; sequence: number } | null> {
+  const added = await insertCaseEvent(caseId, e);
+  // Every update in the chat (Michael, 18 Nov 2026): some kinds also become a line in the visit's chat.
+  if (added) {
+    const { CHAT_LINE_TYPES, postCaseChatLine } = await import("./orgCaseChat");
+    if (CHAT_LINE_TYPES.has(e.type)) await postCaseChatLine(added.id, e.type, e.data ?? {});
+  }
+  return added;
+}
+
+async function insertCaseEvent(caseId: string, e: CaseEventInput): Promise<{ id: string; sequence: number } | null> {
   try {
     return await db.transaction(async (tx) => {
       if (e.uniqueKey) {

@@ -79,6 +79,12 @@ export async function syncCase(c: DirectCase): Promise<number> {
     const type = now.stage === "cancelled" ? "case.cancelled" : now.stage === "closed" ? "case.closed" : now.stage === "blocked" ? "case.blocked" : "case.stage_changed";
     await add({ type, stateKind: "stage", data: { from: prev.stage, to: now.stage, ...(c.blockedReason && now.stage === "blocked" ? { reason: masked(c.blockedReason) } : {}) } });
   }
+  // A closed or cancelled case has no next step: the coordinator's "Next" (and its commitments) end here,
+  // so Lucha Portal does not keep showing "Check in with the provider by 22:30" on a finished job.
+  if ((now.stage === "closed" || now.stage === "cancelled") && (c.nextAction || c.commitments)) {
+    await db.update(directCasesTable).set({ nextAction: null, commitments: null }).where(eq(directCasesTable.id, c.id));
+    if (c.nextAction) await add({ type: "case.next_action_changed", stateKind: "next_action", data: { nextAction: null } });
+  }
   if (cur && now.priceTotal !== null && now.priceConfirmedTotal === null
       && (prev.priceTotal === null || money(prev.priceTotal) !== money(now.priceTotal) || prev.priceConfirmedTotal !== null)) {
     const reason = prev.priceTotal === null ? "new" : "changed";

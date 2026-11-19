@@ -1887,7 +1887,10 @@ router.post("/assignments/:id/complete", async (req, res) => {
     directAssignmentId: req.params.id,
     side: "provider",
     eventKey: `direct_completion_submitted:${req.params.id}:${now.getTime()}`,
-    body: `Completion submitted for ${row.assignment.assignmentNumber}. Awaiting HASI review.`,
+    // Every update in the chat: what came with the report, and who looks at it next.
+    body: `Completion submitted for ${row.assignment.assignmentNumber}`
+      + (imageUrls.length ? ` with ${imageUrls.length} photo${imageUrls.length === 1 ? "" : "s"}` : "")
+      + (handsOff ? ". Lucha checks the work next." : ". Awaiting HASI review."),
     notificationLevel: "silent",
   }).catch(() => {});
 

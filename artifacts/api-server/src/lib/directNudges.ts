@@ -11,7 +11,10 @@
  *    Lucha case visit of a hands-off organization (autonomy round, audit C3): then Lucha's staff are asked to
  *    call the provider (a `call_back` staff action through the staff-action / staff WhatsApp notifier, and
  *    `escalation.raised` provider_unresponsive), never Hasi admins;
- *  - not on a day the existing "due date approaching" reminder already went out for that job.
+ *  - not on a day the existing "due date approaching" reminder already went out for that job;
+ *  - a case of an organization whose AI coordinator is on: the coordinator gets `provider.followup_due` first and
+ *    writes the follow-up itself; Hasi sends its own reminder only when nobody wrote to the provider within
+ *    FOLLOWUP_GRACE_MS. Each reminder Hasi sends is `provider.reminded` on the case and a line in the job chat.
  */
 import { pool } from "@workspace/db";
 import { logger } from "./logger";
@@ -47,8 +50,43 @@ const BODY: Record<Kind, string> = {
 type Row = {
   id: string; assignment_number: string; status: string; due: string | null; provider_id: string;
   invited_at: Date | null; changes_requested_at: Date | null; rejection_at: Date | null; due_reminder_at: Date | null;
-  property_name: string | null; title: string | null;
+  property_name: string | null; title: string | null; case_id: string | null; client_org_id: string | null;
 };
+
+/** How long Lucha's coordinator has to write the follow-up itself before Hasi sends its own reminder. */
+export const FOLLOWUP_GRACE_MS = 30 * 60_000;
+/** Reminders the coordinator can give itself (the provider is on the job, so it can write to them). */
+const AI_FOLLOWS: ReadonlySet<Kind> = new Set(["start", "finish", "overdue", "fix"]);
+
+/**
+ * The coordinator follows up first (Michael, 18 Nov 2026: Lucha's AI coordinates everything, follow-ups
+ * included). On a case of an organization whose coordinator is on, a due reminder first becomes the case event
+ * `provider.followup_due` (a coordinator trigger): "wait" while it has time to write, "done" once Lucha (its AI
+ * or a person) wrote to the provider after that, "send" when Hasi sends its own reminder as before.
+ */
+async function coordinatorFollowUp(r: Row, kind: Kind, eventKey: string, now: Date): Promise<"wait" | "done" | "send"> {
+  if (!r.case_id || !AI_FOLLOWS.has(kind)) return "send";
+  const { coordinatorActive } = await import("./orgCoordination");
+  const uniqueKey = `provider.followup_due:${eventKey}`;
+  const seen = await pool.query("SELECT occurred_at FROM direct_case_events WHERE unique_key = $1 LIMIT 1", [uniqueKey]);
+  if (!seen.rowCount) {
+    if (!(await coordinatorActive(r.client_org_id))) return "send";
+    const { appendCaseEvent } = await import("./orgCases");
+    await appendCaseEvent(r.case_id, {
+      type: "provider.followup_due", uniqueKey,
+      data: { visitId: r.id, kind, text: `${r.assignment_number} ${BODY[kind]}`, providerId: r.provider_id },
+    });
+    return "wait";
+  }
+  const at = new Date((seen.rows[0] as { occurred_at: Date }).occurred_at);
+  const wrote = await pool.query(
+    `SELECT 1 FROM job_messages m JOIN job_conversations jc ON jc.id = m.conversation_id
+      WHERE jc.direct_assignment_id = $1 AND m.sender_type = 'org_user' AND m.created_at > $2 LIMIT 1`,
+    [r.id, at]);
+  if (wrote.rowCount) return "done";
+  if (now.getTime() - at.getTime() < FOLLOWUP_GRACE_MS && (await coordinatorActive(r.client_org_id))) return "wait";
+  return "send";
+}
 
 /** Which reminder a job needs right now, if any. */
 export function nudgeKind(r: Pick<Row, "status" | "due" | "invited_at" | "changes_requested_at" | "rejection_at">, now: Date): Kind | null {
@@ -112,7 +150,7 @@ export async function sendDirectNudges(now = new Date()): Promise<number> {
   const rows = await pool.query(
     `SELECT a.id, a.assignment_number, a.status, a.requested_completion_date AS due, i.provider_id,
             i.invited_at, a.changes_requested_at, a.rejection_at, a.due_date_reminder_sent_at AS due_reminder_at,
-            a.property_name, a.title
+            a.property_name, a.title, a.case_id, a.client_org_id
        FROM direct_assignments a JOIN direct_assignment_invites i ON i.assignment_id = a.id
       WHERE (a.status = 'invited' AND i.status = 'invited')
          OR (a.status IN ('accepted', 'in_progress', 'changes_requested', 'completion_rejected')
@@ -132,7 +170,14 @@ export async function sendDirectNudges(now = new Date()): Promise<number> {
       const eventKey = `${prefix}${r.provider_id}:${today}`;
       const before = await pool.query("SELECT event_key FROM notifications WHERE event_key LIKE $1", [`${prefix.replace(/[\\%_]/g, "\\$&")}%`]);
       if (before.rows.some((x: { event_key: string }) => x.event_key === eventKey)) continue; // today's is out
-      if (before.rows.filter((x: { event_key: string }) => x.event_key.startsWith(`${prefix}${r.provider_id}:`)).length >= MAX_DAYS) {
+      // Days already followed up: Hasi's reminders and the coordinator's own follow-ups (lib/orgCoordination).
+      const followed = r.case_id
+        ? (await pool.query("SELECT unique_key FROM direct_case_events WHERE unique_key LIKE $1", [`provider.followup_due:${prefix.replace(/[\\%_]/g, "\\$&")}%`])).rows
+          .map((x: { unique_key: string }) => x.unique_key.slice("provider.followup_due:".length))
+        : [];
+      const days = new Set([...before.rows.map((x: { event_key: string }) => x.event_key), ...followed]
+        .filter((k: string) => k.startsWith(`${prefix}${r.provider_id}:`) && k !== eventKey));
+      if (days.size >= MAX_DAYS) {
         if (await askLuchaToCall(r, kind)) continue;
         await notifyAdmin({
           eventKey: `direct:nudge-stalled:${kind}:${r.id}:${r.provider_id}`,
@@ -142,6 +187,8 @@ export async function sendDirectNudges(now = new Date()): Promise<number> {
         });
         continue;
       }
+      const ai = await coordinatorFollowUp(r, kind, eventKey, now);
+      if (ai !== "send") continue;
       due.push({ r, kind, eventKey });
     } catch (err) {
       logger.warn({ err: String(err), assignmentId: r.id }, "Direct reminder failed");
@@ -162,6 +209,14 @@ export async function sendDirectNudges(now = new Date()): Promise<number> {
           whatsapp: !combined,
         });
         sent++;
+        // Every update in the chat: the reminder shows on the case (Lucha Portal) and as a line in the job chat.
+        if (r.case_id) {
+          const { appendCaseEvent } = await import("./orgCases");
+          await appendCaseEvent(r.case_id, {
+            type: "provider.reminded", uniqueKey: `provider.reminded:${eventKey}`,
+            data: { visitId: r.id, kind, text: `${r.assignment_number} ${BODY[kind]}`, providerId },
+          });
+        }
       } catch (err) {
         logger.warn({ err: String(err), assignmentId: r.id }, "Direct reminder failed");
       }

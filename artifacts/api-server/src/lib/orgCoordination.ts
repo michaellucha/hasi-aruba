@@ -71,6 +71,9 @@ export const TRIGGER_TYPES = [
   "provider.released", "offer.declined", "offer.expired", "case.stage_changed", "case.reopened", "case.details_changed",
   "handover.decision_needed", "scope_change.requested", "staff_action.resolved", "staff_action.escalated", "escalation.raised",
   "occupancy.conflict", "dispatch_call.result",
+  // The coordinator follows everything up (Michael, 18 Nov 2026): a price or a check waiting for Lucha's people,
+  // and a provider who is late (Hasi's reminder goes to the coordinator first; lib/directNudges).
+  "price.confirmation_needed", "verification.requested", "provider.followup_due",
 ];
 
 /** Debounce: the case must be quiet this long… */
@@ -120,6 +123,13 @@ async function orgAi(orgId: string): Promise<OrgAi | null> {
 /** "Unavailable since …" for an organization, or null while Lucha's coordinator answers. */
 export async function coordinatorUnavailableSince(orgId: string): Promise<string | null> {
   return (await orgAi(orgId))?.state.unavailableSince ?? null;
+}
+
+/** Lucha's coordinator is on for this organization and answering: it can follow a case up itself. */
+export async function coordinatorActive(orgId: string | null | undefined): Promise<boolean> {
+  if (!orgId) return false;
+  const o = await orgAi(orgId);
+  return Boolean(o && o.isActive && o.url && o.mode !== "off" && !o.state.unavailableSince);
 }
 
 // ─── Calling Lucha ───────────────────────────────────────────────────────────
@@ -229,6 +239,8 @@ const TRIGGER_TEXT: Record<string, string> = {
   "offer.expired": "an offer expired", "case.stage_changed": "the case moved on", "case.reopened": "the case was reopened",
   "handover.decision_needed": "the provider has not arrived", "staff_action.escalated": "a Lucha decision is late",
   "escalation.raised": "an escalation", "next_action_due": "the next step is overdue", "commitment_missed": "a commitment was missed",
+  "price.confirmation_needed": "a price waits for Lucha's confirmation", "verification.requested": "the work waits for Lucha's check",
+  "provider.followup_due": "the provider is late: follow up",
 };
 const triggerText = (t: string | null) => TRIGGER_TEXT[t ?? ""] ?? (t ? t.replace(/[._]/g, " ") : "a change");
 

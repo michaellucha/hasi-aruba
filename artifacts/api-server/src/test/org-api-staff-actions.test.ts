@@ -598,7 +598,9 @@ describe("org API: staff actions, decisions and context", () => {
     expect(ctx.case).toMatchObject({ caseId: c.id, stage: "work_reported", financialStatus: "price_to_confirm" });
     expect(ctx.case.nextAction).toMatchObject({ kind: "price_confirmation", who: "lucha_staff" });
     expect(ctx.commitments).toEqual({ arrivalBy: new Date(Math.floor(at / MIN) * MIN).toISOString(), completeBy: new Date("2026-11-20T23:59:00-04:00").toISOString() });
-    expect(ctx.messages.map((m: any) => [m.author.kind, m.author.displayName])).toEqual([["provider", "Cool Air"], ["staff", "Lisa Front Desk"]]);
+    // Every update in the chat (18 Nov): the price waiting for Lucha is also a Hasi line in the chat.
+    expect(ctx.messages.map((m: any) => [m.author.kind, m.author.displayName])).toEqual([["provider", "Cool Air"], ["staff", "Lisa Front Desk"], ["hasi_system", "Hasi"]]);
+    expect(ctx.messages[2].text).toMatch(/^Price for HD-\d+: AWG [\d.]+ \(work and materials\)\. Waiting for Lucha to confirm it\.$/);
     expect(ctx.messages[0].text).toContain("On my way");
     expect(ctx.messages[0]).toMatchObject({ messageId: `osa-m1-${tag}`, delivery: "delivered" });
     expect(ctx.evidence).toEqual(expect.arrayContaining([
