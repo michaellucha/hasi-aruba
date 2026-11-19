@@ -247,6 +247,8 @@ function Router() {
       <Route path="/design-system" component={DesignSystemPage} />
 
       {/* Provider portal */}
+      {/* Bare /provider (the link we share with providers) goes to the portal home; signed out, that page sends them to login. */}
+      <Route path="/provider"><Redirect to="/provider/dashboard" /></Route>
       <Route path="/provider/login" component={ProviderLoginPage} />
       <Route path="/provider/register" component={ProviderRegisterPage} />
       <Route path="/provider/forgot-password" component={ForgotPasswordPage} />
