@@ -545,6 +545,48 @@ describe("org API: Lucha's AI coordinator", () => {
     // Without a case: only the person's listing is checked.
     expect(await askLuchaCoordinator(ORG, null, "u-otto", "What is open?")).toMatchObject({ ok: true });
     expect(sent.at(-1)!.body).toMatchObject({ caseId: null, mode: "staff_question", snapshot: null });
+
+    // Without a case in request, Lucha returns { answer, caseId, decision }: applied against that case for an authorized manager.
+    const { c: c2, a: a2 } = await acceptedCase();
+    const dueIso = iso(24 * H);
+    const wFrom = iso(20 * H), wTo = iso(22 * H);
+    const pDue = pid("sdue"), pSchFail = pid("sschf");
+    lucha.answer = {
+      answer: "Setting the deadline now.",
+      caseId: c2.id,
+      decision: {
+        basedOnSequence: (await fresh(c2.id)).lastSequence,
+        proposals: [
+          { proposalId: pDue, action: "set_deadline", params: { completeBy: dueIso } },
+          { proposalId: pSchFail, action: "schedule_visit", params: { window: { from: wFrom, to: wTo } } },
+        ],
+      },
+    };
+    const rResolved = await askLuchaCoordinator(ORG, null, "u-pam", "Gold goat needs to finish tomorrow");
+    expect(rResolved).toMatchObject({
+      ok: true,
+      caseId: c2.id,
+      results: [{ proposalId: pDue, status: "applied" }, { proposalId: pSchFail, status: "refused", reason: expect.stringContaining("occupancy missing") }],
+      actions: [
+        { proposalId: pDue, action: "set_deadline", status: "applied", completeBy: new Date(dueIso).toISOString(), providerNotified: true },
+        { proposalId: pSchFail, action: "schedule_visit", status: "refused", reason: expect.stringContaining("occupancy missing") },
+      ],
+    });
+    expect((await visit(a2.id)).requestedCompletionDate).toBe(new Intl.DateTimeFormat("en-CA", { timeZone: "America/Aruba" }).format(new Date(dueIso)));
+
+    // Otto (EXT2 only) cannot have Lucha's reply.caseId apply decisions to Pam's EXT case.
+    const pBadScope = pid("sscope");
+    lucha.answer = {
+      answer: "Checking.",
+      caseId: c2.id,
+      decision: { basedOnSequence: (await fresh(c2.id)).lastSequence, proposals: [{ proposalId: pBadScope, action: "set_deadline", params: { completeBy: dueIso } }] },
+    };
+    const rForbiddenCase = await askLuchaCoordinator(ORG, null, "u-otto", "Change deadline");
+    expect(rForbiddenCase.ok && rForbiddenCase.caseId).toBeUndefined();
+    expect(rForbiddenCase.ok && rForbiddenCase.results).toEqual([]);
+    expect((await db.select().from(aiCoordinationProposalsTable).where(eq(aiCoordinationProposalsTable.proposalId, pBadScope)))).toEqual([]);
+
+    lucha.answer = { answer: "Mark arrives at 3 PM." };
     await setOrg({ aiCoordinationState: null });
   });
 

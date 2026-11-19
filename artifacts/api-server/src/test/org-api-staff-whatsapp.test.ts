@@ -12,7 +12,7 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import crypto from "node:crypto";
 import request from "supertest";
-import { and, eq, inArray } from "drizzle-orm";
+import { and, eq, inArray, isNull } from "drizzle-orm";
 import { db, pool } from "@workspace/db";
 import {
   aiCoordinationProposalsTable, directAssignmentsTable, directCaseEventsTable, directCaseStaffActionsTable, directCasesTable,
@@ -89,6 +89,8 @@ const asked: { body: Record<string, any>; signatureOk: boolean }[] = [];
 let answer = "Mark arrives at 3 PM.";
 /** When set, the fake coordinator also returns a decision for staff questions (built from the request). */
 let decisionFor: ((body: Record<string, any>) => Record<string, unknown>) | null = null;
+/** Optional full reply override for staff_question (e.g. { answer, caseId, decision }). */
+let replyFor: ((body: Record<string, any>) => Record<string, unknown>) | null = null;
 async function fakeLucha(input: string | URL | Request, init: RequestInit = {}): Promise<Response> {
   const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
   const headers = init.headers as Record<string, string>;
@@ -97,7 +99,8 @@ async function fakeLucha(input: string | URL | Request, init: RequestInit = {}):
   const body = JSON.parse(raw) as Record<string, any>;
   if (body.mode === "staff_question") {
     asked.push({ body, signatureOk: headers["X-Hasi-Signature"] === `v1=${expected}` });
-    return new Response(JSON.stringify(decisionFor ? { answer, decision: decisionFor(body) } : { answer }), { status: 200 });
+    const payload = replyFor ? replyFor(body) : decisionFor ? { answer, decision: decisionFor(body) } : { answer };
+    return new Response(JSON.stringify(payload), { status: 200 });
   }
   return new Response("{}", { status: 202 });
 }
@@ -657,6 +660,111 @@ describe("org API slice D: Lucha staff on the Hasi WhatsApp number", () => {
       decisionFor = null;
       answer = "Mark arrives at 3 PM.";
       await db.update(directClientOrganizationsTable).set({ handsOff: false, aiCoordinationMode: "supervised" }).where(eq(directClientOrganizationsTable.id, ORG));
+    }
+  });
+
+  it("staff_question with caseId: null where Lucha resolves caseId and proposes set_deadline + schedule_visit: applies, remembers context, and prints confirmations/refusals", async () => {
+    await db.update(directClientOrganizationsTable).set({ aiCoordinationMode: "routine" }).where(eq(directClientOrganizationsTable.id, ORG));
+    await pool.query("UPDATE direct_case_staff_actions SET status = 'resolved' WHERE org_id = $1 AND status = 'open'", [ORG]);
+    const createdIds: string[] = [];
+    try {
+      const { c, a } = await newCase();
+      createdIds.push(c.id);
+      await setVisit(a.id, { status: "accepted", assignedProviderId: PROV });
+      expect((await call("post", `/api/v1/org/cases/${c.id}/occupancy`, { asOf: new Date().toISOString(), feedStatus: "ok", guestsStaying: false, stays: [] })).status).toBe(204);
+      const seq1 = (await fresh(c.id)).lastSequence;
+      const dueIso = new Date(Date.now() + 48 * 3600_000).toISOString();
+      const fromIso = new Date(Date.now() + 40 * 3600_000).toISOString();
+      const toIso = new Date(Date.now() + 45 * 3600_000).toISOString();
+      replyFor = () => ({
+        answer: "I'm setting the deadline and scheduling Mark's Cooling.",
+        caseId: c.id,
+        decision: {
+          basedOnSequence: seq1,
+          proposals: [
+            { proposalId: `p-wa-due-${tag}`, action: "set_deadline", params: { completeBy: dueIso } },
+            { proposalId: `p-wa-vis-${tag}`, action: "schedule_visit", params: { window: { from: fromIso, to: toIso } } },
+          ],
+        },
+      });
+      await resetContext(PAM_WA);
+      asked.length = 0;
+      await pam.say("Gold goat needs to finish by then and let him know");
+      expect(asked.at(-1)?.body.caseId).toBeNull();
+      const reply1 = lastText(PAM_WA);
+      expect(reply1).toContain(`Hasi AI · Safir 4 · ${a.assignmentNumber}`);
+      expect(reply1).toContain("✓ Deadline set for ");
+      expect(reply1).toContain("The provider has been told.");
+      expect(reply1).toContain("✓ Visit scheduled for ");
+      expect((await visit(a.id)).appointmentDatetime).toBe(new Date(Date.parse(fromIso) - 4 * 3600_000).toISOString().slice(0, 16));
+
+      // Follow-up message uses the remembered caseId from Lucha's resolved case.
+      replyFor = null;
+      await pam.say("Ok did you tell him?");
+      expect(asked.at(-1)?.body.caseId).toBe(c.id);
+
+      // Missing occupancy: schedule_visit is refused with the real reason printed in Spanish; stale decision shows Spanish decisionError; agent sees waiting line.
+      const two = await newCase();
+      createdIds.push(two.c.id);
+      await setVisit(two.a.id, { status: "accepted", assignedProviderId: PROV });
+      const seq2 = (await fresh(two.c.id)).lastSequence;
+      replyFor = () => ({
+        answer: "Trying to schedule.",
+        caseId: two.c.id,
+        decision: {
+          basedOnSequence: seq2,
+          proposals: [{ proposalId: `p-wa-ref-${tag}`, action: "schedule_visit", params: { window: { from: fromIso, to: toIso } } }],
+        },
+      });
+      await resetContext(OLGA_WA);
+      await olga.say("Programa la visita para mañana");
+      expect(lastText(OLGA_WA)).toContain("✗ No se pudo programar la visita: Hasi no sabe si hay huéspedes en ese horario");
+
+      replyFor = () => ({
+        answer: "Trying stale.",
+        caseId: two.c.id,
+        decision: {
+          basedOnSequence: Math.max(0, seq2 - 1),
+          proposals: [{ proposalId: `p-wa-stale-${tag}`, action: "set_deadline", params: { completeBy: dueIso } }],
+        },
+      });
+      await olga.say("Pon la fecha límite");
+      expect(lastText(OLGA_WA)).toContain("✗ No se guardó ningún cambio: El caso cambió mientras Hasi AI respondía");
+
+      replyFor = () => ({
+        answer: "I'll ask to set that deadline.",
+        caseId: two.c.id,
+        decision: {
+          basedOnSequence: seq2,
+          proposals: [{ proposalId: `p-wa-wait-${tag}`, action: "set_deadline", params: { completeBy: dueIso } }],
+        },
+      });
+      await resetContext(VERA_WA);
+      await vera.say("Set deadline please");
+      expect(lastText(VERA_WA)).toContain("⏳ Deadline for ");
+      expect(lastText(VERA_WA)).toContain("a manager needs to approve it in Lucha Portal.");
+
+      // Exact unambiguous home name in text resolves the single open case directly; two open cases stay null for Lucha to ask.
+      await db.update(directCasesTable).set({ cancelledAt: new Date() }).where(and(eq(directCasesTable.orgId, ORG), eq(directCasesTable.externalPropertyId, EXT2), isNull(directCasesTable.cancelledAt)));
+      const gc = await newCase(EXT2);
+      createdIds.push(gc.c.id);
+      replyFor = null;
+      await resetContext(OTTO_WA);
+      asked.length = 0;
+      await otto.say("Any update on Gold Coast 12?");
+      expect(asked.at(-1)?.body.caseId).toBe(gc.c.id);
+
+      const gc2 = await newCase(EXT2);
+      createdIds.push(gc2.c.id);
+      await resetContext(OTTO_WA);
+      await otto.say("Any update on Gold Coast 12?");
+      expect(asked.at(-1)?.body.caseId).toBeNull();
+    } finally {
+      replyFor = null;
+      if (createdIds.length) {
+        await pool.query("DELETE FROM direct_case_events WHERE case_id = ANY($1) AND type = 'ai.staff_exchange'", [createdIds]);
+      }
+      await db.update(directClientOrganizationsTable).set({ aiCoordinationMode: "supervised" }).where(eq(directClientOrganizationsTable.id, ORG));
     }
   });
 

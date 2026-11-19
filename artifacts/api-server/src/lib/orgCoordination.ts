@@ -461,8 +461,28 @@ export async function coordinationTick(now = new Date(), opts: { orgId?: string 
 
 // ─── Staff question (slice D) ────────────────────────────────────────────────
 
+export interface StaffActionResult {
+  proposalId: string;
+  action: string;
+  status: "applied" | "queued_for_approval" | "refused";
+  reason?: string;
+  completeBy?: string;
+  providerNotified?: boolean;
+  window?: { from: string; to: string };
+  provider?: string;
+  number?: string;
+}
+
 export type StaffAnswer =
-  | { ok: true; answer: string; results: ProposalResult[]; offered?: { number: string; provider: string }[] }
+  | {
+      ok: true;
+      answer: string;
+      results: ProposalResult[];
+      caseId?: string;
+      actions?: StaffActionResult[];
+      decisionError?: { kind: "stale" | "ahead" | "closed" | "invalid"; message: string };
+      offered?: { number: string; provider: string }[];
+    }
   | { ok: false; reason: "not_enabled" | "not_configured" | "forbidden" | "invalid" | "unavailable" | "timeout" | "failed"; since?: string; message: string };
 
 /**
@@ -488,8 +508,8 @@ export async function askLuchaCoordinator(orgId: string, caseId: string | null, 
     return { ok: false, reason: "unavailable", since: org.state.unavailableSince, message: `Hasi AI is unavailable since ${arubaTime(org.state.unavailableSince)}. Hasi's reminders continue; try again later.` };
   }
   const snapshot = c ? await buildCaseContext(c) : null;
-  const record = (status: string, error: string | null) => db.insert(aiCoordinationRequestsTable).values({
-    id: newRequestId(), orgId, caseId: c?.id ?? null, mode: "staff_question", trigger: "staff_question", status, attempts: 1, lastError: error,
+  const record = (status: string, error: string | null, recordedCaseId: string | null = c?.id ?? null) => db.insert(aiCoordinationRequestsTable).values({
+    id: newRequestId(), orgId, caseId: recordedCaseId, mode: "staff_question", trigger: "staff_question", status, attempts: 1, lastError: error,
     basedOnSequence: snapshot?.sequence ?? null, sentAt: now, ...(status === "answered" ? { decidedAt: new Date(), decidedBy: "ai" } : {}), createdAt: now, updatedAt: now,
   }).catch((err) => logger.warn({ err }, "staff question record failed"));
 
@@ -502,49 +522,153 @@ export async function askLuchaCoordinator(orgId: string, caseId: string | null, 
   if (!reply) return { ok: false, reason: "not_configured", message: "Hasi AI is not connected yet." };
   if (reply.kind === "answer" && reply.status === 200 && (typeof reply.body?.answer === "string" || reply.body?.decision)) {
     const answer = typeof reply.body.answer === "string" ? reply.body.answer.slice(0, 4000) : "";
-    await record("answered", null);
-    await noteSuccess(orgId, now);
-    let results: ProposalResult[] = [];
-    const offered: { number: string; provider: string }[] = [];
-    if (c && reply.body.decision) {
-      const parsed = parseDecision(reply.body.decision);
-      if (parsed.ok) {
-        const applied = await applyDecision(c, parsed.value, { source: "staff_question" });
-        if (applied.kind === "applied") results = applied.results;
-        // The person is the coordinator's boss (Michael, 18 Nov: "I need to be able to talk to the AI or any Lucha
-        // staff to assign a provider or invite"; "we are the boss of the coordinator"): what the coordinator
-        // proposed in answer to a manager of this home is approved in that person's name at once, through the
-        // same checks as a person's approval in Lucha Portal.
-        if (who.role === "property_manager" || who.role === "operations_manager") {
-          for (const r of results) {
-            if (r.status !== "queued_for_approval") continue;
-            const [row] = await db.select().from(aiCoordinationProposalsTable)
-              .where(and(eq(aiCoordinationProposalsTable.orgId, orgId), eq(aiCoordinationProposalsTable.proposalId, r.proposalId))).limit(1);
-            if (!row || !STAFF_ASKED_ACTIONS.has(row.action)) continue;
-            const d = await decideProposal(orgId, r.proposalId, { decision: "approve", reason: "Asked for by this person on Hasi AI", actor: { luchaUserId, displayName: who.name.slice(0, 80) } });
-            if (d.kind !== "ok") continue;
-            // Say what really happened: a check can still refuse it when it runs.
-            const view = proposalView(d.proposal as AiCoordinationProposal);
-            if (view.status !== "applied") { r.status = "refused"; if (view.reason) r.reason = view.reason; continue; }
-            r.status = "applied";
-            if (row.action !== "offer_next_provider") continue;
-            const pid = (d.proposal.result as { providerId?: string } | null)?.providerId ?? (row.params as { providerId?: string } | null)?.providerId ?? null;
-            const [p] = pid ? await db.select({ name: providerProfilesTable.displayName }).from(providerProfilesTable).where(eq(providerProfilesTable.id, pid)).limit(1) : [];
-            const v = currentVisit(await caseVisits(c.id));
-            offered.push({ number: v?.assignmentNumber ?? "", provider: p?.name ?? "" });
+    let targetCase: DirectCase | undefined = c;
+    let whoForCase = who;
+    let resolvedCaseId: string | undefined;
+    if (typeof reply.body.caseId === "string" && reply.body.caseId.trim()) {
+      const rid = reply.body.caseId.trim();
+      if (!targetCase || rid !== targetCase.id) {
+        const [picked] = await db.select().from(directCasesTable)
+          .where(and(eq(directCasesTable.id, rid), eq(directCasesTable.orgId, orgId))).limit(1);
+        if (picked) {
+          const checked = await checkStaffActor(orgId, luchaUserId, picked.externalPropertyId);
+          if (checked) {
+            targetCase = picked;
+            whoForCase = checked;
+            resolvedCaseId = picked.id;
+          } else {
+            logger.warn({ orgId, luchaUserId, caseId: rid }, "staff question: reply caseId outside staff home scope; ignored");
           }
+        } else {
+          logger.warn({ orgId, caseId: rid }, "staff question: reply caseId not found in org; ignored");
         }
-      } else {
-        logger.warn({ caseId: c.id, message: parsed.message }, "staff question: decision not valid; ignored");
       }
     }
-    if (c) {
+    await record("answered", null, targetCase?.id ?? null);
+    await noteSuccess(orgId, now);
+    let results: ProposalResult[] = [];
+    const actions: StaffActionResult[] = [];
+    let decisionError: { kind: "stale" | "ahead" | "closed" | "invalid"; message: string } | undefined;
+    const offered: { number: string; provider: string }[] = [];
+    if (targetCase && reply.body.decision) {
+      const parsed = parseDecision(reply.body.decision);
+      if (parsed.ok) {
+        const applied = await applyDecision(targetCase, parsed.value, { source: "staff_question" });
+        if (applied.kind === "applied") {
+          results = applied.results;
+          const byId = new Map(parsed.value.proposals.map((p) => [p.proposalId, p]));
+          const actionRows = new Map<string, AiCoordinationProposal>();
+          if (results.length) {
+            const rows = await db.select().from(aiCoordinationProposalsTable)
+              .where(and(eq(aiCoordinationProposalsTable.orgId, orgId), inArray(aiCoordinationProposalsTable.proposalId, results.map((r) => r.proposalId))));
+            for (const row of rows) actionRows.set(row.proposalId, row);
+          }
+          // The person is the coordinator's boss (Michael, 18 Nov: "I need to be able to talk to the AI or any Lucha
+          // staff to assign a provider or invite"; "we are the boss of the coordinator"): what the coordinator
+          // proposed in answer to a manager of this home is approved in that person's name at once, through the
+          // same checks as a person's approval in Lucha Portal.
+          if (whoForCase.role === "property_manager" || whoForCase.role === "operations_manager") {
+            for (const r of results) {
+              if (r.status !== "queued_for_approval") continue;
+              const row = actionRows.get(r.proposalId);
+              if (!row || !STAFF_ASKED_ACTIONS.has(row.action)) continue;
+              const d = await decideProposal(orgId, r.proposalId, { decision: "approve", reason: "Asked for by this person on Hasi AI", actor: { luchaUserId, displayName: whoForCase.name.slice(0, 80) } });
+              if (d.kind === "rule" || d.kind === "failed") {
+                if (d.kind === "rule") {
+                  await db.update(aiCoordinationProposalsTable)
+                    .set({ status: "refused", refusal: d.reason, updatedAt: new Date() })
+                    .where(and(eq(aiCoordinationProposalsTable.id, row.id), eq(aiCoordinationProposalsTable.status, "queued_for_approval")));
+                }
+                r.status = "refused";
+                r.reason = d.reason;
+                continue;
+              }
+              if (d.kind === "case_closed") {
+                r.status = "refused";
+                r.reason = "The case is closed.";
+                continue;
+              }
+              if (d.kind !== "ok") continue;
+              actionRows.set(r.proposalId, d.proposal);
+              // Say what really happened: a check can still refuse it when it runs.
+              const view = proposalView(d.proposal as AiCoordinationProposal);
+              if (view.status !== "applied") { r.status = "refused"; if (view.reason) r.reason = view.reason; continue; }
+              r.status = "applied";
+              if (row.action !== "offer_next_provider") continue;
+              const pid = (d.proposal.result as { providerId?: string } | null)?.providerId ?? (row.params as { providerId?: string } | null)?.providerId ?? null;
+              const [p] = pid ? await db.select({ name: providerProfilesTable.displayName }).from(providerProfilesTable).where(eq(providerProfilesTable.id, pid)).limit(1) : [];
+              const v = currentVisit(await caseVisits(targetCase.id));
+              offered.push({ number: v?.assignmentNumber ?? "", provider: p?.name ?? "" });
+            }
+          }
+          const visitNumber = results.length ? (currentVisit(await caseVisits(targetCase.id))?.assignmentNumber ?? "") : "";
+          for (const r of results) {
+            const row = actionRows.get(r.proposalId);
+            const parsedProp = byId.get(r.proposalId);
+            const actionName = row?.action ?? parsedProp?.action;
+            if (!actionName) continue;
+            const params = (row?.params ?? parsedProp?.params ?? {}) as Record<string, unknown>;
+            const resObj = (row?.result ?? {}) as Record<string, unknown>;
+            const item: StaffActionResult = {
+              proposalId: r.proposalId,
+              action: actionName,
+              status: r.status,
+              ...(r.reason ? { reason: r.reason } : {}),
+            };
+            if (actionName === "set_deadline") {
+              const cb = typeof resObj.completeBy === "string" ? resObj.completeBy : typeof params.completeBy === "string" ? params.completeBy : undefined;
+              if (cb) item.completeBy = cb;
+              if (typeof resObj.providerNotified === "boolean") item.providerNotified = resObj.providerNotified;
+            } else if (actionName === "schedule_visit") {
+              const win = (resObj.window ?? params.window) as { from?: unknown; to?: unknown } | undefined;
+              if (win && isDate(win.from) && isDate(win.to)) {
+                item.window = { from: new Date(win.from).toISOString(), to: new Date(win.to).toISOString() };
+              }
+              if (r.status === "applied") item.providerNotified = true;
+            } else if (actionName === "offer_next_provider") {
+              if (resObj.handledBy !== "hasi_admin") {
+                const pid = (typeof resObj.providerId === "string" ? resObj.providerId : null)
+                  ?? (typeof params.providerId === "string" ? params.providerId : null);
+                if (pid) {
+                  const [p] = await db.select({ name: providerProfilesTable.displayName }).from(providerProfilesTable).where(eq(providerProfilesTable.id, pid)).limit(1);
+                  if (p?.name) item.provider = p.name;
+                }
+              }
+              if (visitNumber) item.number = visitNumber;
+            }
+            actions.push(item);
+          }
+        } else {
+          decisionError = {
+            kind: applied.kind,
+            message: applied.kind === "stale"
+              ? "The case changed while Hasi AI was answering; ask again so Hasi uses the latest case state."
+              : applied.kind === "closed"
+                ? "This case is already closed or cancelled."
+                : "The coordinator's decision sequence did not match the case state.",
+          };
+          logger.warn({ caseId: targetCase.id, kind: applied.kind }, "staff question: decision not applied");
+        }
+      } else {
+        decisionError = { kind: "invalid", message: parsed.message };
+        logger.warn({ caseId: targetCase.id, message: parsed.message }, "staff question: decision not valid; ignored");
+      }
+    }
+    if (targetCase) {
       // A failed save must not put the question or answer in a log (a database error can carry the
       // query's values): log only where and which error, and still send the answer.
-      await appendCaseEvent(c.id, { type: "ai.staff_exchange", data: { luchaUserId, question, answer }, actorKind: "ai", actorId: luchaUserId })
-        .catch((err: unknown) => logger.error({ caseId: c.id, code: (err as { code?: string })?.code ?? null }, "ai.staff_exchange event could not be saved"));
+      await appendCaseEvent(targetCase.id, { type: "ai.staff_exchange", data: { luchaUserId, question, answer }, actorKind: "ai", actorId: luchaUserId })
+        .catch((err: unknown) => logger.error({ caseId: targetCase.id, code: (err as { code?: string })?.code ?? null }, "ai.staff_exchange event could not be saved"));
     }
-    return { ok: true, answer, results, ...(offered.length ? { offered } : {}) };
+    return {
+      ok: true,
+      answer,
+      results,
+      ...(resolvedCaseId ? { caseId: resolvedCaseId } : {}),
+      ...(actions.length ? { actions } : {}),
+      ...(decisionError ? { decisionError } : {}),
+      ...(offered.length ? { offered } : {}),
+    };
   }
   if (isUnavailable(reply)) {
     const since = luchaSince(reply) || now.toISOString();
@@ -1007,13 +1131,15 @@ export async function checkProposal(c: DirectCase, action: string, params: Recor
           await db.update(directCasesTable).set({ commitments: { ...(prev.visitId === cur.id ? prev : {}), completeBy: due.toISOString(), visitId: cur.id, source, at: new Date().toISOString() } }).where(eq(directCasesTable.id, c.id));
           await appendCaseEvent(c.id, { type: "commitment.changed", data: { completeBy: due.toISOString(), source, visitId: cur.id }, actorKind: "ai", actorId: proposalId });
           // The provider on the job hears it on WhatsApp (a Lucha message in the job chat).
+          let providerNotified = false;
           if (cur.assignedProviderId && PROVIDER_ON_CASE.includes(cur.status)) {
-            await sendCaseMessage(now2, cur, { text: `New deadline for ${cur.assignmentNumber}: ${arubaWhen(due)}. Reply here if this does not work.`, subject: "schedule", author: { kind: "ai", proposalId }, files: [] }).catch(() => undefined);
+            const sent = await sendCaseMessage(now2, cur, { text: `New deadline for ${cur.assignmentNumber}: ${arubaWhen(due)}. Reply here if this does not work.`, subject: "schedule", author: { kind: "ai", proposalId }, files: [] }).catch(() => "closed" as const);
+            providerNotified = sent !== "closed";
           }
           const { syncCase } = await import("./orgCaseSync");
           await syncCase(now2);
           await markOwnEvents(c.id, before, proposalId);
-          return { ok: true, result: { visitId: cur.id, completeBy: due.toISOString() } };
+          return { ok: true, result: { visitId: cur.id, completeBy: due.toISOString(), providerNotified } };
         },
       };
     }

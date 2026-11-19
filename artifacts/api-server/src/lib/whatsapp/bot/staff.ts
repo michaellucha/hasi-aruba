@@ -20,12 +20,12 @@ import { and, asc, eq, inArray, isNull } from "drizzle-orm";
 import { db, pool, directAssignmentsTable, directCaseStaffActionsTable, directCasesTable, type DirectCaseStaffAction, type OrgStaffMember } from "@workspace/db";
 import { caseVisits, currentVisit, stageFor, type ApiActor } from "../../orgCases";
 import { approveEntry, completeStaffAction, decideHandover, verifyVisit, type DecisionOutcome } from "../../orgStaffDecisions";
-import { askLuchaCoordinator } from "../../orgCoordination";
+import { askLuchaCoordinator, type StaffActionResult, type StaffAnswer } from "../../orgCoordination";
 import { createStaffJob, homesForStaff, matchHomes, NEW_JOB_TRADES, type NewJobTrade, type NewJobUrgency } from "../../orgStaffNewJob";
 import { assignByStaff, matchProviders, providersForOrg } from "../../orgStaffAssign";
 import { verifyStaffWhatsapp } from "../../orgStaffWhatsapp";
 import { sendButtons, sendList, sendText } from "../cloudApi";
-import { L, STAFF_HEADER, STAFF_TEXT, caseLabel, portalLine, sendStaffCard, staffActionCard, staffLang, staffWindow, type StaffLang, type W } from "../staffNotify";
+import { L, STAFF_HEADER, STAFF_TEXT, caseLabel, portalLine, sendStaffCard, staffActionCard, staffLang, staffWhen, staffWindow, type StaffLang, type W } from "../staffNotify";
 import type { WaInboundMessage } from "../frontDoor";
 import { saveState, setLanguage, type Contact } from "./contacts";
 
@@ -68,6 +68,28 @@ const T = {
   asNotEnabled: { en: "That provider is not on Lucha's provider list.", es: "Ese proveedor no está en la lista de proveedores de Lucha." },
   asFailed: { en: "It could not be offered: {why}", es: "No se pudo ofrecer: {why}" },
   asCancelled: { en: "OK, nothing was sent.", es: "Bien, no se envió nada." },
+  actDeadline: { en: "Deadline set for {when}.", es: "Fecha límite fijada para el {when}." },
+  actDeadlineNotified: { en: "Deadline set for {when}. The provider has been told.", es: "Fecha límite fijada para el {when}. El proveedor ya está avisado." },
+  actDeadlineNoTime: { en: "Deadline updated.", es: "Fecha límite actualizada." },
+  actVisit: { en: "Visit scheduled for {window}. The provider has been told.", es: "Visita programada para el {window}. El proveedor ya está avisado." },
+  actVisitNoWindow: { en: "Visit scheduled. The provider has been told.", es: "Visita programada. El proveedor ya está avisado." },
+  actOfferAdmin: { en: "Sent {number} to Hasi's team to offer it to a provider.", es: "Enviado {number} al equipo de Hasi para ofrecerlo a un proveedor." },
+  actMessage: { en: "Message sent to the provider.", es: "Mensaje enviado al proveedor." },
+  actEvidence: { en: "Asked the provider for proof.", es: "Se pidieron pruebas al proveedor." },
+  actAskStaff: { en: "Question sent to Lucha staff.", es: "Pregunta enviada al personal de Lucha." },
+  actBlocked: { en: "Case marked as needing a person.", es: "Caso marcado: necesita a una persona." },
+  actWaitDeadline: { en: "Deadline for {when}: a manager needs to approve it in Lucha Portal.", es: "Fecha límite para el {when}: un gerente debe aprobarla en Lucha Portal." },
+  actWaitVisit: { en: "Visit for {window}: a manager needs to approve it in Lucha Portal.", es: "Visita para el {window}: un gerente debe aprobarla en Lucha Portal." },
+  actWaitOffer: { en: "Offering {number}: a manager needs to approve it in Lucha Portal.", es: "Ofrecer {number}: un gerente debe aprobarlo en Lucha Portal." },
+  actWait: { en: "This change needs a manager's approval in Lucha Portal.", es: "Este cambio necesita la aprobación de un gerente en Lucha Portal." },
+  actFailDeadline: { en: "Could not set the deadline: {why}", es: "No se pudo fijar la fecha límite: {why}" },
+  actFailVisit: { en: "Could not schedule the visit: {why}", es: "No se pudo programar la visita: {why}" },
+  actFailMessage: { en: "Could not message the provider: {why}", es: "No se pudo enviar el mensaje al proveedor: {why}" },
+  actFailGeneric: { en: "Could not make that change: {why}", es: "No se pudo hacer ese cambio: {why}" },
+  actDecisionError: { en: "No change was saved: {why}", es: "No se guardó ningún cambio: {why}" },
+  actDecisionStale: { en: "The case changed while Hasi AI was answering; ask again so Hasi uses the latest case state.", es: "El caso cambió mientras Hasi AI respondía; pregunta de nuevo para que Hasi use el estado actual." },
+  actDecisionClosed: { en: "This case is already closed or cancelled.", es: "Este caso ya está cerrado o cancelado." },
+  actDecisionAhead: { en: "The coordinator's decision sequence did not match the case state.", es: "La secuencia de la decisión no coincidió con el estado del caso." },
   njTooShort: { en: "Please describe the problem in a few words.", es: "Describe el problema en unas palabras, por favor." },
   btnCases: { en: "Open cases", es: "Casos abiertos" },
   listButton: { en: "Choose a case", es: "Elegir caso" },
@@ -327,6 +349,94 @@ export async function handleStaff(c: Contact, staff: OrgStaffMember[], m: WaInbo
   return askAi(c, me, m, text, caseId, null);
 }
 
+const REASON_ES: Record<string, string> = {
+  "The case is closed.": "El caso está cerrado.",
+  "The visit changed meanwhile.": "La visita cambió mientras tanto.",
+  "The deadline is in the past.": "La fecha límite está en el pasado.",
+  "The deadline is more than 90 days away.": "La fecha límite es a más de 90 días.",
+  "Only an open visit's deadline can change.": "Solo se puede cambiar la fecha límite de una visita abierta.",
+  "The window is in the past.": "El horario está en el pasado.",
+  "Only a visit the provider confirmed and has not started can be scheduled.": "Solo se puede programar una visita confirmada por el proveedor que aún no haya empezado.",
+  "The window is outside the work windows Lucha gave for this case.": "El horario está fuera de las ventanas de trabajo que Lucha dio para este caso.",
+  "Guests are staying then and entry is not approved for this window. A Lucha person approves entry first (the coordinator never does).": "Hay huéspedes en ese horario y la entrada no está aprobada. Un gerente debe aprobar la entrada primero.",
+  "Hasi cannot tell whether guests are staying then (occupancy missing or not fresh) and entry is not approved for this window. A Lucha person approves entry first.": "Hasi no sabe si hay huéspedes en ese horario (faltan los datos de ocupación o no están al día) y la entrada no está aprobada. Un gerente debe aprobar la entrada primero.",
+  "The case is not looking for a provider now (no draft visit without a live offer).": "Este caso no está buscando proveedor ahora.",
+  "That provider is not on Lucha's enabled provider list (or not active for Hasi Direct).": "Ese proveedor no está en la lista habilitada de Lucha.",
+};
+
+function formatFailLine(lang: StaffLang, w: W, reason?: string): string {
+  const raw = reason?.trim() ?? "";
+  if (!raw) return `✗ ${L(lang, w, { why: "" }).replace(/:\s*$/, ".")}`;
+  const why = lang === "es" ? (REASON_ES[raw] ?? raw) : raw;
+  return `✗ ${L(lang, w, { why })}`;
+}
+
+function formatActionLine(lang: StaffLang, a: StaffActionResult): string {
+  const when = a.completeBy ? staffWhen(lang, new Date(a.completeBy)) : "";
+  const win = a.window ? staffWindow(lang, new Date(a.window.from), new Date(a.window.to)) : "";
+  if (a.status === "applied") {
+    switch (a.action) {
+      case "offer_next_provider":
+        return `✓ ${a.provider ? L(lang, T.asDone, { number: a.number ?? "", provider: a.provider }) : L(lang, T.actOfferAdmin, { number: a.number ?? "" })}`;
+      case "set_deadline":
+        return `✓ ${when ? L(lang, a.providerNotified ? T.actDeadlineNotified : T.actDeadline, { when }) : L(lang, T.actDeadlineNoTime)}`;
+      case "schedule_visit":
+        return `✓ ${win ? L(lang, T.actVisit, { window: win }) : L(lang, T.actVisitNoWindow)}`;
+      case "message_provider":
+        return `✓ ${L(lang, T.actMessage)}`;
+      case "request_evidence":
+        return `✓ ${L(lang, T.actEvidence)}`;
+      case "ask_staff":
+        return `✓ ${L(lang, T.actAskStaff)}`;
+      case "mark_blocked":
+        return `✓ ${L(lang, T.actBlocked)}`;
+    }
+  }
+  if (a.status === "queued_for_approval") {
+    switch (a.action) {
+      case "set_deadline":
+        return `⏳ ${when ? L(lang, T.actWaitDeadline, { when }) : L(lang, T.actWait)}`;
+      case "schedule_visit":
+        return `⏳ ${win ? L(lang, T.actWaitVisit, { window: win }) : L(lang, T.actWait)}`;
+      case "offer_next_provider":
+        return `⏳ ${L(lang, T.actWaitOffer, { number: a.number ?? "" })}`;
+      default:
+        return `⏳ ${L(lang, T.actWait)}`;
+    }
+  }
+  switch (a.action) {
+    case "set_deadline":
+      return formatFailLine(lang, T.actFailDeadline, a.reason);
+    case "schedule_visit":
+      return formatFailLine(lang, T.actFailVisit, a.reason);
+    case "offer_next_provider":
+      return formatFailLine(lang, T.asFailed, a.reason);
+    case "message_provider":
+      return formatFailLine(lang, T.actFailMessage, a.reason);
+    default:
+      return formatFailLine(lang, T.actFailGeneric, a.reason);
+  }
+}
+
+function formatActionLines(lang: StaffLang, r: Extract<StaffAnswer, { ok: true }>): string[] {
+  const out: string[] = [];
+  if (r.actions?.length) {
+    for (const a of r.actions) out.push(formatActionLine(lang, a));
+  } else if (r.offered?.length) {
+    for (const o of r.offered) {
+      if (o.provider) out.push(`✓ ${L(lang, T.asDone, { number: o.number, provider: o.provider })}`);
+    }
+  }
+  if (r.decisionError) {
+    const why = r.decisionError.kind === "stale" ? L(lang, T.actDecisionStale)
+      : r.decisionError.kind === "closed" ? L(lang, T.actDecisionClosed)
+      : r.decisionError.kind === "ahead" ? L(lang, T.actDecisionAhead)
+      : r.decisionError.message;
+    out.push(formatFailLine(lang, T.actDecisionError, why));
+  }
+  return out;
+}
+
 /** Ask Lucha's coordinator; send the answer back; keep no copy of either text in the WhatsApp log. */
 async function askAi(c: Contact, me: OrgStaffMember, m: WaInboundMessage, question: string, caseId: string | null, answering: DirectCaseStaffAction | null): Promise<void> {
   const lang = staffLang(me);
@@ -337,17 +447,18 @@ async function askAi(c: Contact, me: OrgStaffMember, m: WaInboundMessage, questi
       : r.reason === "unavailable" ? T.aiDown : r.reason === "invalid" ? T.aiTooLong : T.aiFailed;
     return void (await sendText(c.waId, L(lang, why)));
   }
-  const [cs] = caseId ? await db.select().from(directCasesTable).where(eq(directCasesTable.id, caseId)).limit(1) : [];
+  const resolvedCaseId = r.caseId ?? caseId;
+  const [cs] = resolvedCaseId ? await db.select().from(directCasesTable).where(eq(directCasesTable.id, resolvedCaseId)).limit(1) : [];
   const head = cs ? L(lang, T.answerFor, { label: (await caseLabel(cs)).label }) : L(lang, T.answerGeneral);
-  // An offer the person asked for was sent in their name (lib/orgCoordination STAFF_ASKED_ACTIONS): say so plainly.
-  const done = (r.offered ?? []).filter((o) => o.provider).map((o) => L(lang, T.asDone, { number: o.number, provider: o.provider }));
-  await sendText(c.waId, `${head}\n${r.answer.trim() || L(lang, T.aiNoAnswer)}${done.length ? `\n\n✓ ${done.join("\n✓ ")}` : ""}`, { logAs: "[Hasi AI answer]" });
+  // Actions the person asked for (set_deadline, schedule_visit, offer_next_provider, ...) and any refusals: say so plainly.
+  const lines = formatActionLines(lang, r);
+  await sendText(c.waId, `${head}\n${r.answer.trim() || L(lang, T.aiNoAnswer)}${lines.length ? `\n\n${lines.join("\n")}` : ""}`, { logAs: "[Hasi AI answer]" });
   if (cs) await setStaffState(c, { caseId: cs.id, at: Date.now() });
   // Answering the coordinator's question on WhatsApp is the answer in the Hasi AI conversation: done.
   if (answering) await completeStaffAction(me.orgId, answering.caseId, answering.id, actorOf(me), null, "whatsapp").catch(() => undefined);
 }
 
-/** A case number staff see (HD-0012, any of its visits) or Lucha's own case id in the text. */
+/** A case number staff see (HD-0012, any of its visits), Lucha's own case id, or a home name with one open case. */
 async function caseFromText(staff: OrgStaffMember[], text: string): Promise<string | null> {
   const orgs = [...new Set(staff.map((s) => s.orgId))];
   const hd = /\bHD[- ]?(\d{1,6})\b/i.exec(text);
@@ -359,10 +470,37 @@ async function caseFromText(staff: OrgStaffMember[], text: string): Promise<stri
     if (row?.caseId) return row.caseId;
   }
   const tokens = [...new Set((text.match(/[A-Za-z0-9_-]{3,64}/g) ?? []).slice(0, 60))];
-  if (tokens.length === 0) return null;
-  const [row] = await db.select({ id: directCasesTable.id }).from(directCasesTable)
-    .where(and(inArray(directCasesTable.orgId, orgs), inArray(directCasesTable.luchaCaseId, tokens))).limit(1);
-  return row?.id ?? null;
+  if (tokens.length > 0) {
+    const [row] = await db.select({ id: directCasesTable.id }).from(directCasesTable)
+      .where(and(inArray(directCasesTable.orgId, orgs), inArray(directCasesTable.luchaCaseId, tokens))).limit(1);
+    if (row?.id) return row.id;
+  }
+  const foldWords = (s: string) => strip(s).replace(/:/g, " ").replace(/\s+/g, " ").trim();
+  const foldedText = ` ${foldWords(text)} `;
+  const candidates: Array<{ orgId: string; extId: string; nameLen: number }> = [];
+  for (const s of staff) {
+    for (const h of await homesForStaff(s)) {
+      const fh = foldWords(h.name);
+      if (fh.length >= 3 && h.externalPropertyId && foldedText.includes(` ${fh} `)) {
+        candidates.push({ orgId: s.orgId, extId: h.externalPropertyId, nameLen: fh.length });
+      }
+    }
+  }
+  const distinct = candidates.filter((x, i) => candidates.findIndex((y) => y.orgId === x.orgId && y.extId === x.extId) === i);
+  distinct.sort((a, b) => b.nameLen - a.nameLen);
+  if (distinct.length === 1 || (distinct.length > 1 && distinct[0].nameLen > distinct[1].nameLen)) {
+    const pick = distinct[0];
+    const rows = await db.select().from(directCasesTable)
+      .where(and(eq(directCasesTable.orgId, pick.orgId), eq(directCasesTable.externalPropertyId, pick.extId), isNull(directCasesTable.cancelledAt)))
+      .limit(20);
+    const open: string[] = [];
+    for (const cs of rows) {
+      const stage = stageFor(cs, currentVisit(await caseVisits(cs.id)));
+      if (stage !== "closed" && stage !== "cancelled") open.push(cs.id);
+    }
+    if (open.length === 1) return open[0];
+  }
+  return null;
 }
 
 /** The case of the open staff action that is with this person (the soonest deadline). */
