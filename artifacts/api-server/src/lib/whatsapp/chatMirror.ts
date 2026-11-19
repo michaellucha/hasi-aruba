@@ -23,7 +23,7 @@ import { waIdsForRequest } from "./bot/contacts";
 
 export const CHAT_TEMPLATE = "hasi_new_message"; // {{1}} job reference; quick reply: Read it
 
-type Target = { waId: string; language: Lang; lastInboundAt: Date | null; lastOutboundAt: Date | null; side: "customer" | "provider" };
+type Target = { waId: string; language: Lang; lastInboundAt: Date | null; lastOutboundAt: Date | null; side: "customer" | "provider"; formNumber?: boolean };
 
 async function targetsFor(participant: { participantType: string; userId: string | null }): Promise<Target[]> {
   if (!participant.userId) return [];
@@ -32,7 +32,7 @@ async function targetsFor(participant: { participantType: string; userId: string
       .where(eq(customerRequestsTable.id, participant.userId)).limit(1);
     if (!req?.whatsapp) return [];
     const owners = await waIdsForRequest(participant.userId);
-    if (!owners.length) return [];
+    if (!owners.length) return formNumberTarget(participant.userId, req.whatsapp);
     const r = await pool.query("SELECT wa_id, language, last_inbound_at, last_outbound_at FROM wa_contacts WHERE wa_id = ANY($1)", [owners]);
     return r.rows.map((x: Record<string, string | null>) => toTarget(x, "customer"));
   }
@@ -41,6 +41,25 @@ async function targetsFor(participant: { participantType: string; userId: string
     return r.rows.map((x: Record<string, string | null>) => toTarget(x, "provider"));
   }
   return [];
+}
+
+/**
+ * A website customer who has not written to the WhatsApp number yet (Michael, 19 Nov 2026: "it should let me
+ * WhatsApp her"). The request form asks for a WhatsApp number and says "We'll send you a WhatsApp message", so a
+ * message about their request goes to that number, as an email goes to the address on the form. The number is not
+ * verified, so it only ever gets the "new message about HA-…" template; the text itself goes out once they tap
+ * "Read it", which links the request to their WhatsApp (lib/whatsapp/bot/chat.ts).
+ */
+async function formNumberTarget(requestId: string, whatsapp: string): Promise<Target[]> {
+  const waId = normalizeWaId(whatsapp);
+  if (waId.length < 7) return [];
+  const [req] = await db.select({ language: customerRequestsTable.preferredLanguage }).from(customerRequestsTable)
+    .where(eq(customerRequestsTable.id, requestId)).limit(1);
+  await pool.query("INSERT INTO wa_contacts (wa_id, language) VALUES ($1, $2) ON CONFLICT (wa_id) DO NOTHING", [waId, asLang(req?.language)]);
+  const r = await pool.query("SELECT wa_id, language, last_inbound_at, last_outbound_at FROM wa_contacts WHERE wa_id = $1", [waId]);
+  if (!r.rows[0]) return [];
+  // Template only, even when this number happens to be talking to Hasi about something else.
+  return [{ ...toTarget(r.rows[0], "customer"), lastInboundAt: null, formNumber: true }];
 }
 
 function toTarget(x: Record<string, string | null>, side: "customer" | "provider"): Target {

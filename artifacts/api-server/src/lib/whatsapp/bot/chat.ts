@@ -17,6 +17,7 @@ import type { WaInboundMessage } from "../frontDoor";
 import { callApi, providerBearer } from "../internalApi";
 import { sendMissedMessages } from "../chatMirror";
 import { ownedRequestIds, ownsRequest, saveState, type Contact } from "./contacts";
+import { logAudit } from "../../audit";
 import { t } from "./messages";
 import { masked } from "../../customerPrivacy";
 import { langParam, publicUrl } from "./util";
@@ -191,6 +192,33 @@ async function post(c: Contact, conv: Conv, m: WaInboundMessage, text: string, h
   return true;
 }
 
+/**
+ * "Read it" from a number Hasi reached only because it is on a website request form: the request is linked to this
+ * WhatsApp (as with the status page's link code) when the number is the form's and Hasi sent it this conversation's
+ * template. Anyone else gets nothing new.
+ */
+async function linkFromFormNumber(c: Contact, conversationId: string): Promise<Conv | undefined> {
+  const [conv] = await db.select().from(jobConversationsTable).where(and(
+    eq(jobConversationsTable.id, conversationId),
+    eq(jobConversationsTable.conversationSide, "customer"),
+    eq(jobConversationsTable.conversationStatus, "active"),
+  )).limit(1);
+  if (!conv?.requestId) return undefined;
+  const [req] = await db.select({ id: customerRequestsTable.id, number: customerRequestsTable.requestNumber, whatsapp: customerRequestsTable.whatsapp })
+    .from(customerRequestsTable).where(eq(customerRequestsTable.id, conv.requestId)).limit(1);
+  if (!req?.whatsapp || normalizeWaId(req.whatsapp) !== c.waId) return undefined;
+  const sent = await pool.query(
+    "SELECT 1 FROM wa_messages WHERE wa_id = $1 AND direction = 'out' AND msg_type = 'template' AND conversation_id = $2 AND status <> 'failed' LIMIT 1",
+    [c.waId, conv.id],
+  );
+  if (!sent.rowCount) return undefined;
+  await logAudit({
+    actor: `whatsapp:${c.waId}`, actorRole: "customer", action: "whatsapp_link_request", entityType: "request", entityId: req.id,
+    description: `Request ${req.number} linked to a WhatsApp number (…${c.waId.slice(-4)}) by tapping Read it on Hasi's message to the number on the request form`,
+  });
+  return conv;
+}
+
 /** Handle chat taps and free text/media for people with an open job conversation. */
 export async function handleChat(c: Contact, m: WaInboundMessage, text: string, rid: string, opts: { hasiOnly?: boolean } = {}): Promise<boolean> {
   const open = await openConversations(c);
@@ -198,7 +226,10 @@ export async function handleChat(c: Contact, m: WaInboundMessage, text: string, 
   // "Read it" on the new-message template: send what they missed.
   let mm = /^chat:open:([A-Za-z0-9_-]+)$/.exec(rid);
   if (mm) {
-    const conv = open.find((x) => x.id === mm![1]);
+    let conv = open.find((x) => x.id === mm![1]);
+    // A website customer reached on the number from their request form (chatMirror formNumberTarget): tapping
+    // "Read it" on that template links the request to this WhatsApp, like the link code on the status page.
+    if (!conv) conv = await linkFromFormNumber(c, mm[1]);
     if (!conv) { await sendText(c.waId, t(c.language, "chat.closed")); return true; }
     const last = await pool.query(
       `SELECT max(created_at) AS at FROM wa_messages WHERE wa_id = $1 AND direction = 'out' AND conversation_id = $2 AND msg_type <> 'template' AND status <> 'skipped'`,

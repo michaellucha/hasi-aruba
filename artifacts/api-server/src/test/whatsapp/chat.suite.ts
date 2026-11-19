@@ -234,4 +234,47 @@ describe("WhatsApp phase 4: chat through Hasi", () => {
     expect(missed).toContain("Parking now");
     delete process.env["HASI_CHAT_RELAY"];
   });
+
+  it("a website customer who never wrote to the number: Hasi's message goes to the form's WhatsApp as the template; only that number's 'Read it' opens it", async () => {
+    const JOANA = "2975550403", OTHER = "2975550404";
+    for (const wa of [JOANA, OTHER]) { await pool.query("DELETE FROM wa_contacts WHERE wa_id = $1", [wa]); await pool.query("DELETE FROM wa_messages WHERE wa_id = $1", [wa]); }
+    try {
+      const res = await request(app).post("/api/requests").send({
+        fullName: "Joana Web", whatsapp: `+${JOANA}`, email: `wa-form-${uid()}@example.invalid`,
+        categoryId: CATEGORY, areaId: AREA, title: "Leak in roof", description: "Leak in roof",
+        agreeToTerms: true, timingType: "standard", inspectionAccepted: true, numAcUnits: 1, preferredLanguage: "en",
+      });
+      expect(res.status).toBe(201);
+      const webId = res.body.requestId as string;
+      const [conv] = await waitForAsync(async () => {
+        const c = await db.select().from(jobConversationsTable).where(and(eq(jobConversationsTable.requestId, webId), eq(jobConversationsTable.conversationSide, "customer")));
+        return c.length ? c : null;
+      }) as (typeof jobConversationsTable.$inferSelect)[];
+      const { signToken } = await import("../../lib/auth.js");
+      const admin = `Bearer ${signToken({ sub: `adm-${uid()}`, role: "admin", email: `adm-${uid()}@example.invalid` }, 600)}`;
+      expect((await request(app).post(`/api/admin/jobs/${conv.id}/conversations/access`).set("authorization", admin).send({ reason: "support" })).status).toBe(200);
+      const sent = await request(app).post(`/api/jobs/${conv.id}/messages`).set("authorization", admin).send({ body: "Bon dia Joana, could you send a photo of the leak?" });
+      expect([200, 201]).toContain(sent.status);
+
+      // Only the "new message about HA-…" template reaches the number on the form, never the text itself.
+      await waitFor(() => h.sent.find((s) => s.to === JOANA && s.body["type"] === "template") ?? null);
+      const tpl = h.sent.filter((s) => s.to === JOANA && s.body["type"] === "template");
+      expect(tpl).toHaveLength(1);
+      expect((tpl[0].body["template"] as { name: string }).name).toBe("hasi_new_message");
+      expect(textsTo(JOANA).some((x) => x.includes("photo of the leak"))).toBe(false);
+
+      // Another number tapping a forged "Read it" gets nothing of the conversation.
+      await person(OTHER, "Someone Else").send({ type: "button", button: { text: "Read it", payload: `chat:open:${conv.id}` } });
+      expect(textsTo(OTHER).some((x) => x.includes("photo of the leak"))).toBe(false);
+
+      // The form's number taps it: the request is linked to this WhatsApp and the message arrives.
+      await person(JOANA, "Joana Web").send({ type: "button", button: { text: "Read it", payload: `chat:open:${conv.id}` } });
+      expect(await waitFor(() => textsTo(JOANA).find((x) => x.includes("photo of the leak")) ?? null)).toBeTruthy();
+      const linked = await pool.query("SELECT 1 FROM audit_logs WHERE entity_id = $1 AND action = 'whatsapp_link_request' AND actor = $2", [webId, `whatsapp:${JOANA}`]);
+      expect(linked.rowCount).toBe(1);
+      await pool.query("UPDATE customer_requests SET status = 'cancelled' WHERE id = $1", [webId]);
+    } finally {
+      for (const wa of [JOANA, OTHER]) { await pool.query("DELETE FROM wa_contacts WHERE wa_id = $1", [wa]); await pool.query("DELETE FROM wa_messages WHERE wa_id = $1", [wa]); }
+    }
+  });
 });
