@@ -63,10 +63,12 @@ export async function approveEntry(orgId: string, visitId: string, actor: ApiAct
   if (!v) return fail(404, "not_found", "No such visit.");
   const { a, c } = v;
   const occ = c.occupancy as OccupancySnapshot | null;
-  const staying = p.guestsStaying === true || guestsStayingDuring(occ, from, to) !== false;
-  const staff = await checkStaffActor(orgId, actor.luchaUserId, c.externalPropertyId, { permission: "canApproveEntry", ...(staying ? { roles: [...MANAGERS] } : {}) });
+  const during = guestsStayingDuring(occ, from, to);
+  const needManager = p.guestsStaying === true || during !== false;
+  const staying = p.guestsStaying === true || during === true;
+  const staff = await checkStaffActor(orgId, actor.luchaUserId, c.externalPropertyId, { permission: "canApproveEntry", ...(needManager ? { roles: [...MANAGERS] } : {}) });
   if (!staff) {
-    return fail(403, "forbidden", staying
+    return fail(403, "forbidden", needManager
       ? "Guests are staying (or Hasi cannot confirm the home is empty): only a property or operations manager with canApproveEntry and this home may approve entry."
       : "This person may not approve entry for this home.");
   }

@@ -332,6 +332,47 @@ describe("org API: case control, occupancy and entry", () => {
     expect([early.status, early.body.error]).toEqual([409, "conflict"]);
   });
 
+  it("entry approval with missing or stale occupancy: still manager-only, never claims guests are staying unless confirmed", async () => {
+    const { c, a } = await newCase();
+    await setVisit(a.id, accepted());
+    await openChat(a.id);
+    // Stale same-day occupancy (> 30 min) with no guests, plus explicit guestsStaying: false from Lucha.
+    await call("post", `/api/v1/org/cases/${c.id}/occupancy`, occupancy({ asOf: new Date(Date.now() - 45 * 60_000).toISOString(), stays: [], guestsStaying: false }));
+    const path = `/api/v1/org/visits/${a.id}/entry-approvals`;
+    const openWin = { from: iso(-5 * 60_000), to: iso(2 * H) };
+    expect((await call("post", path, { window: openWin, guestsStaying: false, actor: ava })).status).toBe(403);
+    const pm = await call("post", path, { window: openWin, guestsStaying: false, access: { method: "keybox", code: CODE }, actor: pam });
+    expect(pm.status).toBe(201);
+    expect((await approval(pm.body.approvalId)).guestsStaying).toBe(false);
+
+    let chat: (typeof jobMessagesTable.$inferSelect)[] = [];
+    for (let i = 0; i < 20; i++) {
+      chat = await providerChat(a.id);
+      if (chat.some((m) => (m.body ?? "").includes("Lucha approved entry for"))) break;
+      await new Promise((r) => setTimeout(r, 25));
+    }
+    const notice = chat.find((m) => (m.body ?? "").includes("Lucha approved entry for"));
+    expect(notice).toBeTruthy();
+    expect(notice!.body).not.toContain("Guests are staying");
+    const card = chat.find((m) => m.messageType === "property_access");
+    expect(card).toBeTruthy();
+    expect(JSON.parse(card!.body!).accessInstructions).not.toContain("Guests are staying");
+    const audits = await db.select().from(directAssignmentAuditTable).where(eq(directAssignmentAuditTable.assignmentId, a.id));
+    expect(audits.some((x) => x.action === "org_entry_approved" && !(x.description ?? "").includes("guests staying"))).toBe(true);
+
+    // When Lucha explicitly confirms guests are staying, the notice keeps the knock-first guidance.
+    const pmGuests = await call("post", path, { window: { from: iso(2 * H), to: iso(4 * H) }, guestsStaying: true, actor: pam });
+    expect(pmGuests.status).toBe(201);
+    expect((await approval(pmGuests.body.approvalId)).guestsStaying).toBe(true);
+    let chat2: (typeof jobMessagesTable.$inferSelect)[] = [];
+    for (let i = 0; i < 20; i++) {
+      chat2 = await providerChat(a.id);
+      if (chat2.some((m) => (m.body ?? "").includes("Guests are staying: knock first and keep noise low."))) break;
+      await new Promise((r) => setTimeout(r, 25));
+    }
+    expect(chat2.some((m) => (m.body ?? "").includes("Guests are staying: knock first and keep noise low."))).toBe(true);
+  });
+
   it("entry approval with access: encrypted at rest, shown to the provider only through the card for the window, revoked → gone", async () => {
     const { c, a } = await newCase();
     await setVisit(a.id, accepted());
