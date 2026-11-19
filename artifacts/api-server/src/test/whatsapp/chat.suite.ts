@@ -235,6 +235,22 @@ describe("WhatsApp phase 4: chat through Hasi", () => {
     delete process.env["HASI_CHAT_RELAY"];
   });
 
+  it("an admin inviting a provider to a request: the provider with WhatsApp alerts gets the job card there too", async () => {
+    const res = await request(app).post("/api/requests").send({
+      fullName: "Invite Web", whatsapp: "+2975550405", email: `wa-inv-${uid()}@example.invalid`,
+      categoryId: "cat-015", areaId: "area-008", title: "Leak in roof", description: "Leak in roof",
+      agreeToTerms: true, timingType: "standard", inspectionAccepted: true, preferredLanguage: "en",
+    });
+    expect(res.status).toBe(201);
+    const { signToken } = await import("../../lib/auth.js");
+    const admin = `Bearer ${signToken({ sub: `adm-${uid()}`, role: "admin", email: `adm-${uid()}@example.invalid` }, 600)}`;
+    const inv = await request(app).post(`/api/admin/requests/${res.body.requestId}/invite`).set("authorization", admin).send({ providerIds: [providerId] });
+    expect(inv.body.results).toEqual([expect.objectContaining({ providerId, status: "invited" })]);
+    const card = await waitFor(() => h.sent.find((s) => s.to === PEDRO && JSON.stringify(s.body).includes(res.body.requestNumber)) ?? null);
+    expect(card).toBeTruthy();
+    await pool.query("UPDATE customer_requests SET status = 'cancelled' WHERE id = $1", [res.body.requestId]);
+  });
+
   it("a website customer who never wrote to the number: Hasi's message goes to the form's WhatsApp as the template; only that number's 'Read it' opens it", async () => {
     const JOANA = "2975550403", OTHER = "2975550404";
     for (const wa of [JOANA, OTHER]) { await pool.query("DELETE FROM wa_contacts WHERE wa_id = $1", [wa]); await pool.query("DELETE FROM wa_messages WHERE wa_id = $1", [wa]); }

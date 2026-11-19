@@ -8,7 +8,7 @@ import { logAudit } from "../lib/audit";
 import { recordPublicHasiFee } from "../lib/publicFeeEntry";
 import { calculatePricingBreakdown } from "../lib/pricing";
 import { AGREEMENT_VERSION } from "../lib/agreement";
-import { deactivateCustomerPushSubscriptions } from "../lib/notify";
+import { deactivateCustomerPushSubscriptions, notify } from "../lib/notify";
 import { submitToIndexNow, providerProfileUrl } from "../lib/indexnow";
 import { publishJobEvent } from "../lib/chatService";
 import { ObjectStorageService } from "../lib/objectStorage";
@@ -425,6 +425,13 @@ router.post("/requests/:id/invite", async (req, res) => {
     } else {
       emailError = "Provider account not found";
     }
+
+    // WhatsApp too (Michael, 19 Nov 2026: "it should be all done via WhatsApp"): the bell, and for a provider with
+    // WhatsApp alerts on, the job card with its answer buttons (lib/whatsapp/providerNotify, as for automatic invites).
+    notify({
+      recipientType: "provider", recipientId: pid, eventKey: `admininvite:${request.id}:${pid}`,
+      title: "New opportunity", body: `A new ${category?.name ?? "service"} request is available for you.`, linkPath: `/provider/invites`,
+    }).catch(() => {});
 
     results.push({ providerId: pid, status: "invited", inviteToken, emailSent, emailError: emailSent ? undefined : emailError });
   }

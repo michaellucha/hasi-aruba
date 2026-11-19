@@ -26,7 +26,7 @@ export const TEMPLATES = {
   update: "hasi_update",         // {{1}} short title; quick reply: Show me
 };
 
-const INVITE_KEY = /^(generalrelease|directbooking):([^:]+):([^:]+)$/;
+const INVITE_KEY = /^(generalrelease|directbooking|admininvite):([^:]+):([^:]+)$/;
 /** `direct:{assignmentId}:…`, `direct:due-date-reminder:{assignmentId}:…`, `direct:nudge:{kind}:{assignmentId}:…` */
 const DIRECT_KEY = /^direct:(?:due-date-reminder:|nudge:[a-z_]+:)?([^:]+):/;
 
