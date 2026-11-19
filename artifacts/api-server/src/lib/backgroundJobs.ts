@@ -964,6 +964,9 @@ export function startBackgroundJobs(): void {
       // Hands-off organizations: open jobs that have no case yet (made before hands-off was on) get one.
       await import("./orgHandsOffCases").then(m => m.backfillHandsOffCases()).catch(err => logger.error({ err }, "Hands-off case backfill failed"));
       await import("./orgCaseSync").then(m => m.syncOpenCases()).catch(err => logger.error({ err }, "Case sync job failed"));
+      // Send what just changed (a provider accepting, a report) at once, before the slower steps below, which wait
+      // on Lucha's coordinator (Lucha Lead, 19 Nov: provider.confirmed reached Lucha ~48 s late). Sent again at the end.
+      await import("./orgEventDelivery").then(m => m.deliverPendingEvents()).catch(err => logger.error({ err }, "Case event delivery job failed"));
       // Staff actions: missed arrivals, decisions taken elsewhere, then reminders and escalations on time.
       await import("./orgStaffActions").then(m => m.staffActionTick()).catch(err => logger.error({ err }, "Staff action job failed"));
       // Lucha's AI coordinator: ask it about cases that need a next decision; hand cases to people while it is away.
