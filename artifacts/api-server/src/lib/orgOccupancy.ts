@@ -11,6 +11,7 @@ import { appendCaseEvent } from "./orgCases";
 import { requireStaffAction } from "./orgStaffActions";
 import { publishJobEvent } from "./chatService";
 import { notifyAdmin } from "./notify";
+import { getOperationalContexts, guestsStayingFromOperationalContext } from "./hostfully";
 
 export interface Window { from: string; to: string }
 export interface OccupancySnapshot {
@@ -19,6 +20,50 @@ export interface OccupancySnapshot {
   guestsStaying?: boolean;
   stays?: { checkIn: string; checkOut: string }[];
   freeWindows?: Window[];
+}
+
+export interface GuestStatusResolution {
+  /** True when the Hostfully operational context is linked and was used. */
+  authoritative: boolean;
+  /** null means Hasi cannot safely determine the status for this exact window. */
+  guestsStaying: boolean | null;
+}
+
+/**
+ * Resolve guest presence from the same Hostfully operational context used by the map and provider
+ * job cards. A caller-supplied Lucha value is only used for homes without a Hostfully link.
+ * For a future window the current operational context cannot prove the future stay, so we fail
+ * closed without claiming that guests are present.
+ */
+export async function resolveGuestsStaying(
+  luchaPropertyId: string | null | undefined,
+  fallback: OccupancySnapshot | null | undefined,
+  from: Date,
+  to: Date,
+  now = new Date(),
+): Promise<GuestStatusResolution> {
+  if (luchaPropertyId) {
+    const context = (await getOperationalContexts([luchaPropertyId], now)).get(luchaPropertyId);
+    if (context?.source === "hostfully") {
+      return { authoritative: true, guestsStaying: guestsStayingFromOperationalContext(context, from, to, now) };
+    }
+  }
+  return { authoritative: false, guestsStaying: guestsStayingDuring(fallback, from, to, now) };
+}
+
+/** Current occupancy projection for Lucha's case context, matching the map's source. */
+export async function operationalOccupancySnapshot(
+  luchaPropertyId: string | null | undefined,
+  now = new Date(),
+): Promise<OccupancySnapshot | null> {
+  if (!luchaPropertyId) return null;
+  const context = (await getOperationalContexts([luchaPropertyId], now)).get(luchaPropertyId);
+  if (!context || context.source !== "hostfully") return null;
+  return {
+    asOf: context.lastUpdatedAt ?? now.toISOString(),
+    feedStatus: context.isStale || context.occupancy === "unknown" ? "stale" : "ok",
+    ...(context.isStale || context.occupancy === "unknown" ? {} : { guestsStaying: context.guestInHouse }),
+  };
 }
 
 const FEEDS = ["ok", "stale", "error"] as const;
@@ -130,10 +175,14 @@ export async function recheckOccupancy(c: DirectCase, occ: OccupancySnapshot, no
     .where(and(inArray(directEntryApprovalsTable.assignmentId, visits.map((v) => v.id)), isNull(directEntryApprovalsTable.endedAt)));
   let count = 0;
   for (const v of visits) {
+    // A linked Hostfully context is the source used by the map. Do not create guest-present
+    // conflicts or provider notices from a contradictory Lucha snapshot for a vacant/unknown home.
+    const currentResolution = await resolveGuestsStaying(v.luchaPropertyId, occ, now, new Date(now.getTime() + 60_000), now);
+    const useIncomingOccupancy = !currentResolution.authoritative || currentResolution.guestsStaying === true;
     const mine = approvals.filter((a) => a.assignmentId === v.id && a.windowTo.getTime() > now.getTime());
     const conflicts: { kind: string; ref: string; stay: { checkIn: string; checkOut: string }; window: Window; detail: string; provider: string }[] = [];
     for (const ap of mine.filter((a) => !a.guestsStaying)) {
-      for (const stay of staysDuring(occ, ap.windowFrom, ap.windowTo)) {
+      for (const stay of useIncomingOccupancy ? staysDuring(occ, ap.windowFrom, ap.windowTo) : []) {
         conflicts.push({
           kind: "approved_window", ref: ap.id, stay, window: { from: ap.windowFrom.toISOString(), to: ap.windowTo.toISOString() },
           detail: `Guests are staying during the entry window approved for an empty home (${formatWindow(ap.windowFrom, ap.windowTo)}).`,
@@ -145,7 +194,7 @@ export async function recheckOccupancy(c: DirectCase, occ: OccupancySnapshot, no
     if (at && at.getTime() > now.getTime() - 12 * 3600_000) {
       const covered = mine.some((a) => a.guestsStaying && a.windowFrom.getTime() <= at.getTime() && at.getTime() < a.windowTo.getTime());
       if (!covered) {
-        for (const stay of staysDuring(occ, at, new Date(at.getTime() + 60_000))) {
+        for (const stay of useIncomingOccupancy ? staysDuring(occ, at, new Date(at.getTime() + 60_000)) : []) {
           conflicts.push({
             // Hasi keeps only the appointment time; the window asked for is that time plus two hours.
             kind: "scheduled_time", ref: at.toISOString(), stay, window: { from: at.toISOString(), to: new Date(at.getTime() + SCHEDULED_WINDOW_MS).toISOString() },
@@ -183,7 +232,7 @@ export async function recheckOccupancy(c: DirectCase, occ: OccupancySnapshot, no
       }).catch(() => {});
     }
     // Told up front: guests are staying now and no entry is approved yet for this visit.
-    if (conflicts.length === 0 && occupancyFresh(occ, now, now) && occ.guestsStaying === true && mine.length === 0 && v.status === "accepted") {
+    if (conflicts.length === 0 && currentResolution.guestsStaying === true && mine.length === 0 && v.status === "accepted") {
       publishJobEvent({
         directAssignmentId: v.id, side: "provider", eventKey: `lucha_guests_staying:${v.id}:now:${arubaDay(now)}`,
         body: "Guests are staying at this home. Entry needs Lucha's approval for your visit time; Hasi will confirm it with you.",

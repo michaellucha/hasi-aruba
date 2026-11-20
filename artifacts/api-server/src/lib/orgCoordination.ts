@@ -39,7 +39,7 @@ import { apiActorTag, appendCaseEvent, caseVisits, checkStaffActor, currentVisit
 import { buildCaseContext, commitmentsOf, type StoredCommitments } from "./orgCaseContext";
 import { MESSAGE_SUBJECTS, PROVIDER_ON_CASE, recentOrgMessages, sendCaseMessage } from "./orgCaseMessages";
 import { requireStaffAction, resolveOpenStaffActions, resolveStaffAction, staffActionView } from "./orgStaffActions";
-import { formatWindow, guestsStayingDuring, type OccupancySnapshot } from "./orgOccupancy";
+import { formatWindow, resolveGuestsStaying, type OccupancySnapshot } from "./orgOccupancy";
 import { backoffMs } from "./orgEventDelivery";
 import { providerEnabledForOrg } from "./directAccess";
 import { masked } from "./customerPrivacy";
@@ -1068,7 +1068,7 @@ export async function checkProposal(c: DirectCase, action: string, params: Recor
       if (windows.length > 0 && !windows.some((x) => isDate(x.from) && isDate(x.to) && Date.parse(x.from) <= from.getTime() && to.getTime() <= Date.parse(x.to))) {
         return { ok: false, reason: "The window is outside the work windows Lucha gave for this case." };
       }
-      const guests = guestsStayingDuring(fresh.occupancy as OccupancySnapshot | null, from, to, now);
+      const guests = (await resolveGuestsStaying(cur.luchaPropertyId, fresh.occupancy as OccupancySnapshot | null, from, to, now)).guestsStaying;
       if (guests !== false) {
         const approvals = await db.select().from(directEntryApprovalsTable)
           .where(and(eq(directEntryApprovalsTable.assignmentId, cur.id), isNull(directEntryApprovalsTable.endedAt)));

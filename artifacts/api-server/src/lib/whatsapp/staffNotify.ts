@@ -29,6 +29,7 @@ import { whatsappEnabled } from "./config";
 import { sendButtons, sendTemplate, sendText, templateLang, windowOpen, type Button } from "./cloudApi";
 import { claimForHasi } from "./service";
 import { TEMPLATES } from "./providerNotify";
+import { resolveGuestsStaying, type OccupancySnapshot } from "../orgOccupancy";
 
 /** Every message Hasi starts carries the brand (WHATSAPP-PLAN); staff see it is about Lucha. */
 export const STAFF_HEADER = "Hasi Aruba · Lucha";
@@ -159,11 +160,22 @@ export async function staffActionCard(s: OrgStaffMember, a: DirectCaseStaffActio
   const kind = a.kind as StaffActionKind;
   const w = d.window as { from?: string; to?: string } | undefined;
   const win = w?.from && w?.to ? staffWindow(lang, new Date(w.from), new Date(w.to)) : null;
+  let entryGuests = d.guestsStaying === true;
+  let entryNeedsManager = entryGuests;
+  if (kind === "entry_approval" && c && a.assignmentId && w?.from && w?.to) {
+    const [assignment] = await db.select({ luchaPropertyId: directAssignmentsTable.luchaPropertyId })
+      .from(directAssignmentsTable).where(eq(directAssignmentsTable.id, a.assignmentId)).limit(1);
+    const resolved = await resolveGuestsStaying(assignment?.luchaPropertyId, c.occupancy as OccupancySnapshot | null, new Date(w.from), new Date(w.to));
+    if (resolved.authoritative) {
+      entryGuests = resolved.guestsStaying === true;
+      entryNeedsManager = resolved.guestsStaying !== false;
+    }
+  }
   let what: string;
   let buttons: Button[] = [];
   switch (kind) {
     case "entry_approval":
-      what = win ? L(lang, d.guestsStaying ? STAFF_TEXT.entryGuests : STAFF_TEXT.entry, { window: win }) : L(lang, STAFF_TEXT.entryNoWindow);
+      what = win ? L(lang, entryGuests ? STAFF_TEXT.entryGuests : STAFF_TEXT.entry, { window: win }) : L(lang, STAFF_TEXT.entryNoWindow);
       if (win) buttons = [{ id: `ls:ea:${a.id}`, title: L(lang, STAFF_TEXT.btnApproveEntry) }, { id: `ls:eo:${a.id}`, title: L(lang, STAFF_TEXT.btnOtherTime) }];
       break;
     case "verification": {
@@ -214,7 +226,7 @@ export async function staffActionCard(s: OrgStaffMember, a: DirectCaseStaffActio
   if (buttons.length && c) {
     const ok = may && (await checkStaffActor(s.orgId, s.luchaUserId, c.externalPropertyId, {
       ...(may.permission ? { permission: may.permission } : {}),
-      ...(kind === "entry_approval" && d.guestsStaying ? { roles: ["property_manager", "operations_manager"] } : {}),
+      ...(kind === "entry_approval" && entryNeedsManager ? { roles: ["property_manager", "operations_manager"] } : {}),
     }));
     if (!ok) buttons = [];
   }

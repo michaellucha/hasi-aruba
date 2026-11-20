@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   calculateOperationalStatus,
   detectReviewMaintenance,
+  guestsStayingFromOperationalContext,
   isHostfullyPropertyCurrentGeneration,
   normalizeHostfullyReview,
   normalizeReservation,
@@ -99,6 +100,21 @@ function reservation(
 }
 
 describe("Hostfully operational status", () => {
+  it("uses the map's vacant status instead of a contradictory caller claim for the current window", () => {
+    const context = calculateOperationalStatus([], { now, lastUpdatedAt });
+    expect(guestsStayingFromOperationalContext(context, new Date(now.getTime() - 60_000), new Date(now.getTime() + 60_000), now)).toBe(false);
+  });
+
+  it("does not claim a future stay from the current map status", () => {
+    const context = calculateOperationalStatus([], { now, lastUpdatedAt });
+    expect(guestsStayingFromOperationalContext(context, new Date(now.getTime() + 3_600_000), new Date(now.getTime() + 7_200_000), now)).toBeNull();
+  });
+
+  it("fails closed when the map data is stale or unknown", () => {
+    expect(guestsStayingFromOperationalContext({ source: "hostfully", isStale: true, occupancy: "vacant" }, now, new Date(now.getTime() + 60_000), now)).toBeNull();
+    expect(guestsStayingFromOperationalContext({ source: "hostfully", isStale: false, occupancy: "unknown" }, now, new Date(now.getTime() + 60_000), now)).toBeNull();
+  });
+
   it("uses the approved Guest In House wording without exposing guest data", () => {
     const result = calculateOperationalStatus(
       [reservation("2026-08-24", "2026-08-28")],

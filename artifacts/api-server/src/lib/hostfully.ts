@@ -62,6 +62,18 @@ export interface OperationalContext {
   contextVersion: string | null;
 }
 
+/** Guest presence for a window, using the same current operational state shown in the map. */
+export function guestsStayingFromOperationalContext(
+  context: Pick<OperationalContext, "source" | "isStale" | "occupancy"> | null | undefined,
+  from: Date,
+  to: Date,
+  now = new Date(),
+): boolean | null {
+  if (!context || context.source !== "hostfully" || context.isStale || context.occupancy === "unknown") return null;
+  const currentWindow = from.getTime() <= now.getTime() && now.getTime() < to.getTime();
+  return currentWindow ? context.occupancy === "occupied" : null;
+}
+
 class HostfullyApiError extends Error {
   constructor(
     message: string,

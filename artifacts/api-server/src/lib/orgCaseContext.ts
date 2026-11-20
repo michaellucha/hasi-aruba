@@ -14,7 +14,7 @@ import {
 } from "@workspace/db";
 import { caseView, caseVisits, currentVisit, parseMedia, shortLink } from "./orgCases";
 import { openStaffActions, staffActionView } from "./orgStaffActions";
-import { appointmentInstant } from "./orgOccupancy";
+import { appointmentInstant, operationalOccupancySnapshot } from "./orgOccupancy";
 import { masked } from "./customerPrivacy";
 import { messageViews } from "./orgCaseMessages";
 
@@ -106,6 +106,7 @@ export async function buildCaseContext(c: DirectCase) {
     ? { kind: first.kind, who: "lucha_staff", dueAt: first.dueAt.toISOString(), text: staffActionView(first).subject }
     : stageNextAction(view.stage, commitments.arrivalBy));
 
+  const operationalOccupancy = await operationalOccupancySnapshot(cur?.luchaPropertyId, new Date());
   return {
     case: { ...view, nextAction },
     commitments,
@@ -116,7 +117,7 @@ export async function buildCaseContext(c: DirectCase) {
       const s = staffActionView(sa);
       return { staffActionId: s.staffActionId, kind: s.kind, visitId: s.visitId, subject: s.subject, dueAt: s.dueAt, forLuchaUserId: s.forLuchaUserId };
     }),
-    occupancy: c.occupancy ?? null,
+    occupancy: operationalOccupancy ?? c.occupancy ?? null,
     sequence: view.sequence,
   };
 }

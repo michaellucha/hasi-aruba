@@ -21,7 +21,7 @@ import {
 type Assignment = typeof directAssignmentsTable.$inferSelect;
 import { stateOf, syncCase } from "./orgCaseSync";
 import { cancelDirectAssignment } from "./directCancel";
-import { formatWindow, guestsStayingDuring, type OccupancySnapshot } from "./orgOccupancy";
+import { formatWindow, resolveGuestsStaying, type OccupancySnapshot } from "./orgOccupancy";
 import { ACCESS_SHOWN_STATUSES, encryptAccess, openEntryAccess } from "./entryApprovals";
 import { providerEnabledForOrg } from "./directAccess";
 import { masked } from "./customerPrivacy";
@@ -63,9 +63,12 @@ export async function approveEntry(orgId: string, visitId: string, actor: ApiAct
   if (!v) return fail(404, "not_found", "No such visit.");
   const { a, c } = v;
   const occ = c.occupancy as OccupancySnapshot | null;
-  const during = guestsStayingDuring(occ, from, to);
-  const needManager = p.guestsStaying === true || during !== false;
-  const staying = p.guestsStaying === true || during === true;
+  const resolved = await resolveGuestsStaying(a.luchaPropertyId, occ, from, to);
+  const during = resolved.guestsStaying;
+  // For a Hostfully-linked home, never let the request body override the map's operational status.
+  const requestedGuests = resolved.authoritative ? false : p.guestsStaying === true;
+  const needManager = requestedGuests || during !== false;
+  const staying = requestedGuests || during === true;
   const staff = await checkStaffActor(orgId, actor.luchaUserId, c.externalPropertyId, { permission: "canApproveEntry", ...(needManager ? { roles: [...MANAGERS] } : {}) });
   if (!staff) {
     return fail(403, "forbidden", needManager
