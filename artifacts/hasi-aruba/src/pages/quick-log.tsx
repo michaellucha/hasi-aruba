@@ -10,12 +10,13 @@
  */
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useParams } from 'wouter';
-import { AlertTriangle, Camera, CheckCircle2, ChevronRight, Loader2, Receipt, X } from 'lucide-react';
+import { AlertTriangle, Camera, CheckCircle2, ChevronRight, Loader2, Plus, Receipt, Trash2, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
+import { useI18n } from '@/contexts/i18n-context';
 import { PageHead } from '@/components/PageHead';
 
 interface QuickSession {
@@ -131,6 +132,7 @@ export default function QuickLogPage() {
   const [categoryId, setCategoryId] = useState('');
   const [description, setDescription] = useState('');
   const [amount, setAmount] = useState('');
+  const [breakdown, setBreakdown] = useState<{ label: string; amount: number }[]>([]);
   const [completionDate, setCompletionDate] = useState(todayIso());
   const [photos, setPhotos] = useState<UploadedPhoto[]>([]);
   const [receipt, setReceipt] = useState<ReceiptUpload | null>(null);
@@ -148,6 +150,8 @@ export default function QuickLogPage() {
 
   const photoInputRef = useRef<HTMLInputElement>(null);
   const receiptInputRef = useRef<HTMLInputElement>(null);
+
+  const { t } = useI18n();
 
   const authHeader = (): Record<string, string> => ({ Authorization: `Bearer ${session?.token ?? ''}` });
 
@@ -359,6 +363,7 @@ export default function QuickLogPage() {
           imageUrls: readyPhotos.map(p => p.objectPath),
           imageUploadTokenIds: readyPhotos.filter(p => p.uploadTokenId).map(p => p.uploadTokenId!),
           receiptUploadTokenId: receipt?.uploadTokenId,
+          breakdown: breakdown.filter(b => b.label.trim() && b.amount > 0),
         }),
       });
       if (!res.ok) throw new Error(await readError(res, 'Could not submit the completion'));
@@ -390,6 +395,7 @@ export default function QuickLogPage() {
     setCategoryId('');
     setDescription('');
     setAmount('');
+    setBreakdown([]);
     setCompletionDate(todayIso());
     setPhotos([]);
     setReceipt(null);
@@ -434,7 +440,7 @@ export default function QuickLogPage() {
             <div>
               <p className="text-lg font-semibold text-emerald-900">Job {assignmentNumber} submitted</p>
               <p className="text-sm text-emerald-800/80 mt-1">
-                {openJob?.propertyName ?? selectedProperty?.name ?? customProperty?.name} · AWG {parsedAmount.toFixed(2)}. Hasi will review it and it will show up on your next invoice.
+                {openJob?.propertyName ?? selectedProperty?.name ?? customProperty?.name} · AWG {(parsedAmount + breakdown.reduce((s, b) => s + (b.amount || 0), 0)).toFixed(2)} total. Hasi will review it and it will show up on your next invoice.
               </p>
             </div>
             <Button onClick={resetForm} className="w-full">Log another job</Button>
@@ -779,6 +785,40 @@ export default function QuickLogPage() {
                   onChange={e => setCompletionDate(e.target.value)}
                   disabled={submitting}
                 />
+              </div>
+            </div>
+
+            {/* Price breakdown (optional) */}
+            <div className="space-y-2">
+              <Label className="text-xs">{t('direct.breakdownOptional')}</Label>
+              {breakdown.map((item, i) => (
+                <div key={i} className="flex gap-2">
+                  <Input
+                    value={item.label}
+                    onChange={e => { const n = [...breakdown]; n[i].label = e.target.value; setBreakdown(n); }}
+                    placeholder={t('direct.lineItemLabel')}
+                    className="text-sm flex-1"
+                  />
+                  <Input
+                    type="number" min="0" step="0.01"
+                    value={item.amount || ''}
+                    onChange={e => { const n = [...breakdown]; n[i].amount = parseFloat(e.target.value) || 0; setBreakdown(n); }}
+                    placeholder="0.00"
+                    className="text-sm w-28"
+                  />
+                  <Button size="icon" variant="ghost" onClick={() => setBreakdown(breakdown.filter((_, j) => j !== i))}>
+                    <Trash2 className="h-4 w-4 text-muted-foreground" />
+                  </Button>
+                </div>
+              ))}
+              <Button size="sm" variant="ghost" onClick={() => setBreakdown([...breakdown, { label: '', amount: 0 }])}>
+                <Plus className="h-3.5 w-3.5 mr-1" />
+                {t('direct.addLineItem')}
+              </Button>
+              {/* Live total row */}
+              <div className="flex items-center justify-between border-t pt-2 mt-1">
+                <span className="text-xs font-semibold text-foreground">{t('direct.totalAmount')}</span>
+                <span className="text-sm font-semibold">AWG {(parseFloat(amount || '0') + breakdown.reduce((s, b) => s + (b.amount || 0), 0)).toFixed(2)}</span>
               </div>
             </div>
 
