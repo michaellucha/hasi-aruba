@@ -96,6 +96,82 @@ export function parseDirectInvoiceBreakdown(raw: string | null | undefined): Dir
   });
 }
 
+/**
+ * Work lines: the provider's split of the labour amount into separate pieces of
+ * work (e.g. "AC unit 1 — 75", "AC unit 2 — 75"). They only explain labour: they
+ * add up to the submitted labour amount and are never added on top of it, so
+ * fee, approval and invoice totals do not change.
+ */
+export type DirectWorkLine = { label: string; amount: number };
+
+export const DIRECT_WORK_LINES_MAX = 30;
+const WORK_LINE_LABEL_MAX = 200;
+
+const roundCents = (value: number) => Math.round(value * 100) / 100;
+
+/** Validate work lines from a completion submission against the labour amount. */
+export function validateDirectWorkLines(
+  input: unknown,
+  labourAmount: number,
+): { ok: true; lines: DirectWorkLine[] } | { ok: false; error: string } {
+  if (input === undefined || input === null) return { ok: true, lines: [] };
+  if (!Array.isArray(input)) return { ok: false, error: "Work lines must be a list" };
+  if (input.length > DIRECT_WORK_LINES_MAX) {
+    return { ok: false, error: `Add at most ${DIRECT_WORK_LINES_MAX} work lines` };
+  }
+  const lines: DirectWorkLine[] = [];
+  for (const entry of input) {
+    const item = (entry && typeof entry === "object" ? entry : {}) as { label?: unknown; amount?: unknown };
+    const label = typeof item.label === "string" ? item.label.trim() : "";
+    const amount = typeof item.amount === "number" ? item.amount : Number(item.amount);
+    if (!label) return { ok: false, error: "Each work line needs a description" };
+    if (label.length > WORK_LINE_LABEL_MAX) {
+      return { ok: false, error: `Keep each work line under ${WORK_LINE_LABEL_MAX} characters` };
+    }
+    if (!Number.isFinite(amount) || amount <= 0) {
+      return { ok: false, error: "Each work line needs a price above 0" };
+    }
+    lines.push({ label, amount: roundCents(amount) });
+  }
+  if (lines.length > 0) {
+    const sum = roundCents(lines.reduce((total, line) => total + line.amount, 0));
+    if (Math.abs(sum - roundCents(labourAmount)) > 0.005) {
+      return { ok: false, error: "The work lines must add up to the labour amount" };
+    }
+  }
+  return { ok: true, lines };
+}
+
+/** Read stored work lines; tolerant of bad data (returns []). */
+export function parseDirectWorkLines(raw: string | null | undefined): DirectWorkLine[] {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw ?? "[]");
+  } catch {
+    return [];
+  }
+  if (!Array.isArray(parsed)) return [];
+  return parsed.flatMap(entry => {
+    if (!entry || typeof entry !== "object") return [];
+    const item = entry as { label?: unknown; amount?: unknown };
+    const label = typeof item.label === "string" ? item.label.trim() : "";
+    const amount = nonNegativeAmount(item.amount);
+    return label && amount > 0 ? [{ label, amount }] : [];
+  });
+}
+
+/**
+ * Work lines to print on an invoice row. Printed only when they still add up to
+ * the labour the invoice bills (an agreed price or an admin override can differ
+ * from what the provider split), so a printed invoice never contradicts itself.
+ */
+export function invoiceWorkLines(raw: string | null | undefined, labourAmount: number): DirectWorkLine[] | undefined {
+  const lines = parseDirectWorkLines(raw);
+  if (lines.length === 0) return undefined;
+  const sum = roundCents(lines.reduce((total, line) => total + line.amount, 0));
+  return Math.abs(sum - roundCents(labourAmount)) <= 0.005 ? lines : undefined;
+}
+
 export function calculateDirectInvoiceJobFinancials(input: {
   approvedAmount: number | null | undefined;
   completionBreakdownJson: string | null | undefined;

@@ -19,6 +19,7 @@ import {
   Loader2, ImagePlus, X as XIcon, MessageCircle, ExternalLink,
 } from 'lucide-react';
 import { HasiAssistPanel } from '@/components/hasi-assist/HasiAssistPanel';
+import { LineItemsEditor, filledLineItems, hasIncompleteLineItems, lineItemsForSubmit, lineItemsTotal } from '@/components/provider/line-items-editor';
 import { FeeBreakdown, fetchFeePreview } from '@/components/fee-breakdown';
 import type { FeePreviewData } from '@/components/fee-breakdown';
 import { useAssignmentConversation } from '@/lib/chat-hooks';
@@ -111,6 +112,7 @@ interface DirectAssignmentDetail {
   completionDescription: string | null;
   completionImagesJson: string;
   completionBreakdownJson: string;
+  completionWorkLinesJson?: string | null;
   completionReceiptUrl: string | null;
   completionSubmittedAt: string | null;
   changesRequestedNotes: string | null;
@@ -359,6 +361,8 @@ export default function ProviderDirectDetailPage() {
   const [completionDesc, setCompletionDesc] = useState('');
   const [photos, setPhotos] = useState<UploadedPhoto[]>([]);
   const [breakdown, setBreakdown] = useState<BreakdownItem[]>([]);
+  // Optional split of the labour amount into separate pieces of work (e.g. per AC unit).
+  const [workLines, setWorkLines] = useState<BreakdownItem[]>([]);
   const [completionBusy, setCompletionBusy] = useState(false);
 
   // Clarification / Problem
@@ -441,6 +445,10 @@ export default function ProviderDirectDetailPage() {
           try {
             const bk: BreakdownItem[] = JSON.parse(d.completionBreakdownJson);
             if (bk.length > 0) setBreakdown(bk);
+          } catch { /**/ }
+          try {
+            const wl: BreakdownItem[] = JSON.parse(d.completionWorkLinesJson ?? '[]');
+            if (wl.length > 0) setWorkLines(wl);
           } catch { /**/ }
           setShowCompletionForm(true);
         }
@@ -644,9 +652,16 @@ export default function ProviderDirectDetailPage() {
     }
   };
 
+  // With work lines the labour amount is their sum; the amount field then just shows it.
+  const usingWorkLines = filledLineItems(workLines).length > 0;
+  const effectiveCompletionAmount = usingWorkLines ? lineItemsTotal(filledLineItems(workLines)).toFixed(2) : completionAmount;
+
   const handleCompletionSubmit = async () => {
     const validPhotos = photos.filter(p => p.objectPath && !p.uploading).map(p => p.objectPath);
-    if (!completionAmount || !completionDate || !completionDesc.trim()) {
+    if (hasIncompleteLineItems(workLines) || hasIncompleteLineItems(breakdown)) {
+      toast({ title: t('direct.lineNeedsBoth'), variant: 'destructive' }); return;
+    }
+    if (!effectiveCompletionAmount || !completionDate || !completionDesc.trim()) {
       toast({ title: 'Please fill in all required fields', variant: 'destructive' }); return;
     }
     if (validPhotos.length === 0) {
@@ -658,7 +673,7 @@ export default function ProviderDirectDetailPage() {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', ...authHeader() },
         body: JSON.stringify({
-          finalAmount: parseFloat(completionAmount),
+          finalAmount: parseFloat(effectiveCompletionAmount),
           completionDate,
           description: completionDesc.trim(),
           imageUrls: validPhotos,
@@ -667,7 +682,8 @@ export default function ProviderDirectDetailPage() {
           imageUploadTokenIds: photos
             .filter(p => p.uploadTokenId && p.objectPath && !p.uploading)
             .map(p => p.uploadTokenId!),
-          breakdown: breakdown.filter(b => b.label.trim() && b.amount > 0),
+          breakdown: lineItemsForSubmit(breakdown),
+          workLines: lineItemsForSubmit(workLines),
         }),
       });
       if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error ?? 'Failed');
@@ -1453,11 +1469,13 @@ export default function ProviderDirectDetailPage() {
                         <Label className="text-xs">Labour amount before Hasi fee <span className="text-red-500">*</span></Label>
                         <Input
                           type="number" min="0" step="0.01"
-                          value={completionAmount}
+                          value={effectiveCompletionAmount}
                           onChange={e => setCompletionAmount(e.target.value)}
+                          readOnly={usingWorkLines}
+                          className={usingWorkLines ? 'bg-muted' : undefined}
                           placeholder="0.00"
                         />
-                        <p className="text-xs text-muted-foreground">Submit the agreed labour amount. Your Hasi fee and payout are shown above.</p>
+                        <p className="text-xs text-muted-foreground">{usingWorkLines ? t('direct.amountFromWorkLines') : 'Submit the agreed labour amount. Your Hasi fee and payout are shown above.'}</p>
                       </div>
                       <div className="space-y-1">
                         <Label className="text-xs">{t('direct.completionDate')} <span className="text-red-500">*</span></Label>
@@ -1500,37 +1518,32 @@ export default function ProviderDirectDetailPage() {
                       <CompletionPhotoGrid photos={photos} onChange={setPhotos} />
                     </div>
 
+                    <LineItemsEditor
+                      id="completion-work-lines"
+                      title={t('direct.workLines')}
+                      hint={t('direct.workLinesHint')}
+                      items={workLines}
+                      onChange={setWorkLines}
+                      addLabel={t('direct.addWorkLine')}
+                      labelPlaceholder={t('direct.workLinePlaceholder')}
+                      incompleteMessage={t('direct.lineNeedsBoth')}
+                    />
+
                     <div className="space-y-2">
-                      <Label className="text-xs">{t('direct.breakdownOptional')}</Label>
-                      {breakdown.map((item, i) => (
-                        <div key={i} className="flex gap-2">
-                          <Input
-                            value={item.label}
-                            onChange={e => { const n = [...breakdown]; n[i].label = e.target.value; setBreakdown(n); }}
-                            placeholder={t('direct.lineItemLabel')}
-                            className="text-sm flex-1"
-                          />
-                          <Input
-                            type="number" min="0" step="0.01"
-                            value={item.amount || ''}
-                            onChange={e => { const n = [...breakdown]; n[i].amount = parseFloat(e.target.value) || 0; setBreakdown(n); }}
-                            placeholder="0.00"
-                            className="text-sm w-28"
-                          />
-                          <Button size="icon" variant="ghost" onClick={() => setBreakdown(breakdown.filter((_, j) => j !== i))}>
-                            <Trash2 className="h-4 w-4 text-muted-foreground" />
-                          </Button>
-                        </div>
-                      ))}
-                      <Button size="sm" variant="ghost" onClick={() => setBreakdown([...breakdown, { label: '', amount: 0 }])}>
-                        <Plus className="h-3.5 w-3.5 mr-1" />
-                        {t('direct.addLineItem')}
-                      </Button>
+                      <LineItemsEditor
+                        id="completion-materials"
+                        title={t('direct.breakdownOptional')}
+                        hint={t('direct.materialsHint')}
+                        items={breakdown}
+                        onChange={setBreakdown}
+                        addLabel={t('direct.addLineItem')}
+                        labelPlaceholder={t('direct.lineItemLabel')}
+                        incompleteMessage={t('direct.lineNeedsBoth')}
+                      />
                       {/* Live total row */}
                       {(() => {
-                        const labor = parseFloat(completionAmount) || 0;
-                        const materialsSum = breakdown.reduce((sum, b) => sum + (b.amount || 0), 0);
-                        const total = labor + materialsSum;
+                        const labor = parseFloat(effectiveCompletionAmount) || 0;
+                        const total = labor + lineItemsTotal(filledLineItems(breakdown));
                         return (
                           <div className="flex items-center justify-between border-t pt-2 mt-1">
                             <span className="text-xs font-semibold text-foreground">{t('direct.totalAmount')}</span>
@@ -1570,6 +1583,27 @@ export default function ProviderDirectDetailPage() {
                     <span className="text-muted-foreground w-32 shrink-0">Submitted labour:</span>
                     <span className="font-medium">AWG {data.completionFinalAmount.toFixed(2)}</span>
                   </div>
+                  {/* Work lines: how the labour amount is split */}
+                  {(() => {
+                    let wl: BreakdownItem[] = [];
+                    try { wl = JSON.parse(data.completionWorkLinesJson ?? '[]'); } catch { /**/ }
+                    if (wl.length === 0) return null;
+                    return (
+                      <div className="space-y-1">
+                        <p className="text-muted-foreground">{t('direct.workLinesShort')}:</p>
+                        <table className="w-full text-sm">
+                          <tbody>
+                            {wl.map((item, i) => (
+                              <tr key={i} className="border-b last:border-0">
+                                <td className="py-1">{item.label}</td>
+                                <td className="py-1 text-right font-medium">AWG {item.amount.toFixed(2)}</td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    );
+                  })()}
                   {/* Materials breakdown + Total */}
                   {(() => {
                     let bk: BreakdownItem[] = [];

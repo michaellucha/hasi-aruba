@@ -35,6 +35,7 @@ import {
   calculateDirectInvoiceJobFinancials,
   isValidDirectInvoiceDateRange,
   sumDirectInvoiceFinancials,
+  invoiceWorkLines,
 } from "./directInvoiceReconciliation";
 import { generateId } from "./tokens";
 import { logAudit } from "./audit";
@@ -358,6 +359,7 @@ export async function createDirectInvoiceDraft(input: CreateDirectInvoiceDraftIn
       eligibleJob: directEligibleJobsTable,
       categoryId: directAssignmentsTable.categoryId,
       completionBreakdownJson: directAssignmentsTable.completionBreakdownJson,
+      completionWorkLinesJson: directAssignmentsTable.completionWorkLinesJson,
     })
     .from(directEligibleJobsTable)
     .leftJoin(directAssignmentsTable, eq(directEligibleJobsTable.assignmentId, directAssignmentsTable.id))
@@ -475,6 +477,7 @@ export async function getAdminInvoiceJobs(invoiceId: string) {
     completionDescription: directAssignmentsTable.completionDescription,
     completionImagesJson: directAssignmentsTable.completionImagesJson,
     completionBreakdownJson: directAssignmentsTable.completionBreakdownJson,
+    completionWorkLinesJson: directAssignmentsTable.completionWorkLinesJson,
     completionReceiptUrl: directAssignmentsTable.completionReceiptUrl,
     mediaJson: directAssignmentsTable.mediaJson,
     progressNotesJson: directAssignmentsTable.progressNotesJson,
@@ -789,6 +792,7 @@ export async function beginDirectInvoiceFinalization(
         proofToken,
       ),
        labourAmount: financials.labourAmount,
+       workLines: invoiceWorkLines(r.completionWorkLinesJson, financials.labourAmount),
        materialsAmount: financials.materialsAmount,
        amount: financials.totalAmount,
       materials: allMaterials.length > 0 ? allMaterials : undefined,

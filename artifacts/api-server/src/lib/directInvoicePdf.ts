@@ -26,6 +26,8 @@ export interface InvoiceLineItem {
   materialsAmount: number;
   /** Full job total (labourAmount + materialsAmount) */
   amount: number;
+  /** Provider's split of the labour into separate pieces of work (adds up to labourAmount) */
+  workLines?: { label: string; amount: number }[];
   /** Itemised breakdown for the materials section */
   materials?: { label: string; amount: number }[];
 }
@@ -429,9 +431,15 @@ export async function generateInvoicePdf(data: InvoicePdfData): Promise<Buffer> 
       colW.description,
     );
     const descH = doc.heightOfString(compactDescription, { width: colW.description });
-    const materialDetailLines = (item.materials ?? []).map(material =>
-      `• ${material.label}${material.amount > 0 ? ` — ${formatAmount(material.amount, data.currency)}` : ""}`,
-    );
+    const materialDetailLines = [
+      // Work lines first: they explain the LABOUR column.
+      ...(item.workLines ?? []).map(work =>
+        `Labour: ${work.label} — ${formatAmount(work.amount, data.currency)}`,
+      ),
+      ...(item.materials ?? []).map(material =>
+        `• ${material.label}${material.amount > 0 ? ` — ${formatAmount(material.amount, data.currency)}` : ""}`,
+      ),
+    ];
     doc.font(FONT_REGULAR).fontSize(6.5);
     const materialDetailHeights = materialDetailLines.map(line =>
       doc.heightOfString(line, { width: colW.description }),

@@ -109,6 +109,7 @@ interface Detail {
   completionDescription: string | null;
   completionImagesJson: string;
   completionBreakdownJson: string;
+  completionWorkLinesJson?: string | null;
   completionSubmittedAt: string | null;
   changesRequestedNotes: string | null;
   changesRequestedAt: string | null;
@@ -2238,6 +2239,27 @@ export default function AdminDirectAssignmentDetailPage() {
                         <span className="font-semibold">{currency} {data.completionFinalAmount.toFixed(2)}</span>
                       </div>
                     )}
+                    {(() => {
+                      // Provider's split of the labour amount (e.g. per AC unit); prints on the invoice.
+                      let workLines: Array<{ label: string; amount: number }> = [];
+                      try { workLines = JSON.parse(data.completionWorkLinesJson ?? '[]'); } catch { /**/ }
+                      if (workLines.length === 0) return null;
+                      return (
+                        <div>
+                          <p className="text-muted-foreground mb-1">Work done (labour split):</p>
+                          <table className="w-full text-sm">
+                            <tbody>
+                              {workLines.map((item, i) => (
+                                <tr key={i} className="border-b last:border-0">
+                                  <td className="py-1">{item.label}</td>
+                                  <td className="py-1 text-right font-medium">{currency} {Number(item.amount).toFixed(2)}</td>
+                                </tr>
+                              ))}
+                            </tbody>
+                          </table>
+                        </div>
+                      );
+                    })()}
                     {data.directFeePreview && data.completionFinalAmount != null && data.completionFinalAmount !== data.directFeePreview.clientPrice && (
                       <div className="flex gap-2 rounded-md border border-amber-200 bg-amber-50 p-2 text-xs text-amber-800">
                         <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />

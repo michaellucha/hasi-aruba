@@ -10,7 +10,7 @@
  */
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useParams } from 'wouter';
-import { AlertTriangle, Camera, CheckCircle2, ChevronRight, Loader2, Plus, Receipt, Trash2, X } from 'lucide-react';
+import { AlertTriangle, Camera, CheckCircle2, ChevronRight, Loader2, Receipt, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
@@ -18,6 +18,7 @@ import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
 import { useI18n } from '@/contexts/i18n-context';
 import { PageHead } from '@/components/PageHead';
+import { LineItemsEditor, filledLineItems, hasIncompleteLineItems, lineItemsForSubmit, lineItemsTotal } from '@/components/provider/line-items-editor';
 
 interface QuickSession {
   token: string;
@@ -133,6 +134,8 @@ export default function QuickLogPage() {
   const [description, setDescription] = useState('');
   const [amount, setAmount] = useState('');
   const [breakdown, setBreakdown] = useState<{ label: string; amount: number }[]>([]);
+  // Optional split of the amount into separate pieces of work (e.g. per AC unit).
+  const [workLines, setWorkLines] = useState<{ label: string; amount: number }[]>([]);
   const [completionDate, setCompletionDate] = useState(todayIso());
   const [photos, setPhotos] = useState<UploadedPhoto[]>([]);
   const [receipt, setReceipt] = useState<ReceiptUpload | null>(null);
@@ -297,13 +300,17 @@ export default function QuickLogPage() {
 
   // ── Validation ──
   const readyPhotos = photos.filter(p => p.objectPath && !p.uploading);
-  const parsedAmount = Number(amount);
+  // With work lines the amount is their sum; the Amount field then just shows it.
+  const usingWorkLines = filledLineItems(workLines).length > 0;
+  const parsedAmount = usingWorkLines ? lineItemsTotal(filledLineItems(workLines)) : Number(amount);
+  const materialsTotal = lineItemsTotal(filledLineItems(breakdown));
   const problems: string[] = [];
   if (!propertyChosen) problems.push(customProperty ? 'Enter the property name and address' : 'Pick the property');
   if (wordCount(description) < MIN_DESCRIPTION_WORDS) problems.push(`Describe what you did (at least ${MIN_DESCRIPTION_WORDS} words)`);
   if (readyPhotos.length === 0) problems.push('Add at least one photo');
   if (!Number.isFinite(parsedAmount) || parsedAmount <= 0) problems.push('Enter the amount');
   if (!completionDate) problems.push('Pick the date');
+  if (hasIncompleteLineItems(workLines) || hasIncompleteLineItems(breakdown)) problems.push(t('direct.lineNeedsBoth'));
   const uploadsBusy = photos.some(p => p.uploading) || receiptUploading;
   const submitting = stage === 'creating' || stage === 'starting' || stage === 'completing';
 
@@ -363,7 +370,8 @@ export default function QuickLogPage() {
           imageUrls: readyPhotos.map(p => p.objectPath),
           imageUploadTokenIds: readyPhotos.filter(p => p.uploadTokenId).map(p => p.uploadTokenId!),
           receiptUploadTokenId: receipt?.uploadTokenId,
-          breakdown: breakdown.filter(b => b.label.trim() && b.amount > 0),
+          breakdown: lineItemsForSubmit(breakdown),
+          workLines: lineItemsForSubmit(workLines),
         }),
       });
       if (!res.ok) throw new Error(await readError(res, 'Could not submit the completion'));
@@ -396,6 +404,7 @@ export default function QuickLogPage() {
     setDescription('');
     setAmount('');
     setBreakdown([]);
+    setWorkLines([]);
     setCompletionDate(todayIso());
     setPhotos([]);
     setReceipt(null);
@@ -440,7 +449,7 @@ export default function QuickLogPage() {
             <div>
               <p className="text-lg font-semibold text-emerald-900">Job {assignmentNumber} submitted</p>
               <p className="text-sm text-emerald-800/80 mt-1">
-                {openJob?.propertyName ?? selectedProperty?.name ?? customProperty?.name} · AWG {(parsedAmount + breakdown.reduce((s, b) => s + (b.amount || 0), 0)).toFixed(2)} total. Hasi will review it and it will show up on your next invoice.
+                {openJob?.propertyName ?? selectedProperty?.name ?? customProperty?.name} · AWG {(parsedAmount + materialsTotal).toFixed(2)} total. Hasi will review it and it will show up on your next invoice.
               </p>
             </div>
             <Button onClick={resetForm} className="w-full">Log another job</Button>
@@ -769,11 +778,17 @@ export default function QuickLogPage() {
                   inputMode="decimal"
                   min="0"
                   step="0.01"
-                  value={amount}
+                  value={usingWorkLines ? parsedAmount.toFixed(2) : amount}
                   onChange={e => setAmount(e.target.value)}
                   disabled={submitting}
+                  readOnly={usingWorkLines}
+                  aria-describedby={usingWorkLines ? 'quick-amount-note' : undefined}
+                  className={usingWorkLines ? 'bg-muted' : undefined}
                   placeholder="0.00"
                 />
+                {usingWorkLines && (
+                  <p id="quick-amount-note" className="text-xs text-muted-foreground">{t('direct.amountFromWorkLines')}</p>
+                )}
               </div>
               <div className="space-y-2">
                 <Label htmlFor="quick-date">Date done</Label>
@@ -788,37 +803,38 @@ export default function QuickLogPage() {
               </div>
             </div>
 
-            {/* Price breakdown (optional) */}
+            {/* Work done (optional): split the amount per job, e.g. per AC unit */}
+            <LineItemsEditor
+              id="quick-work-lines"
+              title={t('direct.workLines')}
+              hint={t('direct.workLinesHint')}
+              items={workLines}
+              onChange={setWorkLines}
+              addLabel={t('direct.addWorkLine')}
+              labelPlaceholder={t('direct.workLinePlaceholder')}
+              incompleteMessage={t('direct.lineNeedsBoth')}
+              disabled={submitting}
+              titleClassName="text-sm"
+            />
+
+            {/* Materials (optional): added on top of the amount */}
             <div className="space-y-2">
-              <Label className="text-xs">{t('direct.breakdownOptional')}</Label>
-              {breakdown.map((item, i) => (
-                <div key={i} className="flex gap-2">
-                  <Input
-                    value={item.label}
-                    onChange={e => { const n = [...breakdown]; n[i].label = e.target.value; setBreakdown(n); }}
-                    placeholder={t('direct.lineItemLabel')}
-                    className="text-sm flex-1"
-                  />
-                  <Input
-                    type="number" min="0" step="0.01"
-                    value={item.amount || ''}
-                    onChange={e => { const n = [...breakdown]; n[i].amount = parseFloat(e.target.value) || 0; setBreakdown(n); }}
-                    placeholder="0.00"
-                    className="text-sm w-28"
-                  />
-                  <Button size="icon" variant="ghost" onClick={() => setBreakdown(breakdown.filter((_, j) => j !== i))}>
-                    <Trash2 className="h-4 w-4 text-muted-foreground" />
-                  </Button>
-                </div>
-              ))}
-              <Button size="sm" variant="ghost" onClick={() => setBreakdown([...breakdown, { label: '', amount: 0 }])}>
-                <Plus className="h-3.5 w-3.5 mr-1" />
-                {t('direct.addLineItem')}
-              </Button>
+              <LineItemsEditor
+                id="quick-materials"
+                title={t('direct.breakdownOptional')}
+                hint={t('direct.materialsHint')}
+                items={breakdown}
+                onChange={setBreakdown}
+                addLabel={t('direct.addLineItem')}
+                labelPlaceholder={t('direct.lineItemLabel')}
+                incompleteMessage={t('direct.lineNeedsBoth')}
+                disabled={submitting}
+                titleClassName="text-sm"
+              />
               {/* Live total row */}
               <div className="flex items-center justify-between border-t pt-2 mt-1">
                 <span className="text-xs font-semibold text-foreground">{t('direct.totalAmount')}</span>
-                <span className="text-sm font-semibold">AWG {(parseFloat(amount || '0') + breakdown.reduce((s, b) => s + (b.amount || 0), 0)).toFixed(2)}</span>
+                <span className="text-sm font-semibold">AWG {((Number.isFinite(parsedAmount) ? parsedAmount : 0) + materialsTotal).toFixed(2)}</span>
               </div>
             </div>
 

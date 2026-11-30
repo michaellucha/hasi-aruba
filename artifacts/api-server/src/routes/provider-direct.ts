@@ -45,6 +45,8 @@ import {
   calculateDirectInvoiceJobFinancials,
   isValidDirectInvoiceDateRange,
   sumDirectInvoiceFinancials,
+  invoiceWorkLines,
+  validateDirectWorkLines,
 } from "../lib/directInvoiceReconciliation";
 import { getOperationalContexts, guestInHouseAuthorizationAction } from "../lib/hostfully";
 import { organizationHasPropertyAccess, organizationSelectableProperties } from "../lib/direct-property-access";
@@ -1010,6 +1012,7 @@ router.get("/assignments/:id", async (req, res) => {
     completionDescription: showWorkflowData ? a.completionDescription : null,
     completionImagesJson: showWorkflowData ? a.completionImagesJson : null,
     completionBreakdownJson: showWorkflowData ? a.completionBreakdownJson : null,
+    completionWorkLinesJson: showWorkflowData ? a.completionWorkLinesJson : null,
     completionReceiptUrl: showWorkflowData ? a.completionReceiptUrl : null,
     completionSubmittedAt: showWorkflowData ? a.completionSubmittedAt : null,
     changesRequestedNotes: showWorkflowData ? a.changesRequestedNotes : null,
@@ -1574,9 +1577,10 @@ router.post("/assignments/:id/complete", async (req, res) => {
     res.status(403).json({ error: "You are not the assigned provider for this assignment" }); return;
   }
 
-  const { finalAmount, completionDate, description, imageUrls, imageUploadTokenIds, breakdown, receiptUploadTokenId, receiptUrl } =
+  const { finalAmount, completionDate, description, imageUrls, imageUploadTokenIds, breakdown, workLines, receiptUploadTokenId, receiptUrl } =
     req.body as {
       finalAmount?: number;
+      workLines?: unknown; // optional split of the labour amount into separate pieces of work
       completionDate?: string;
       description?: string;
       imageUrls?: string[];
@@ -1601,6 +1605,10 @@ router.post("/assignments/:id/complete", async (req, res) => {
   }
   if (!imageUrls || imageUrls.length === 0) {
     res.status(400).json({ error: "At least one completion photo is required" }); return;
+  }
+  const workLinesCheck = validateDirectWorkLines(workLines, parsedFinalAmount);
+  if (!workLinesCheck.ok) {
+    res.status(400).json({ error: workLinesCheck.error }); return;
   }
 
   // Receipt ownership validation — two accepted paths:
@@ -1807,6 +1815,7 @@ router.post("/assignments/:id/complete", async (req, res) => {
           completionDescription: description.trim(),
           completionImagesJson: JSON.stringify(imageUrls.map(url => ({ url, mediaType: completionInferMediaType(url) }))),
           completionBreakdownJson: JSON.stringify(breakdown ?? []),
+          completionWorkLinesJson: JSON.stringify(workLinesCheck.lines),
           completionReceiptUrl: normalizedReceiptUrl,
           completionSubmittedAt: now,
           changesRequestedNotes: null,
@@ -2413,6 +2422,7 @@ async function getInvoiceJobs(invoiceId: string) {
     completionDescription: directAssignmentsTable.completionDescription,
     completionImagesJson: directAssignmentsTable.completionImagesJson,
     completionBreakdownJson: directAssignmentsTable.completionBreakdownJson,
+    completionWorkLinesJson: directAssignmentsTable.completionWorkLinesJson,
     completionReceiptUrl: directAssignmentsTable.completionReceiptUrl,
     // Before photos (assignment brief media)
     mediaJson: directAssignmentsTable.mediaJson,
@@ -2648,6 +2658,7 @@ router.post("/invoices", async (req, res) => {
         categoryId: directAssignmentsTable.categoryId,
         directCategoryId: directAssignmentsTable.directCategoryId,
         completionBreakdownJson: directAssignmentsTable.completionBreakdownJson,
+        completionWorkLinesJson: directAssignmentsTable.completionWorkLinesJson,
         completionDate: directAssignmentsTable.completionDate,
       })
       .from(directEligibleJobsTable)
@@ -2671,6 +2682,7 @@ router.post("/invoices", async (req, res) => {
         categoryId: directAssignmentsTable.categoryId,
         directCategoryId: directAssignmentsTable.directCategoryId,
         completionBreakdownJson: directAssignmentsTable.completionBreakdownJson,
+        completionWorkLinesJson: directAssignmentsTable.completionWorkLinesJson,
         completionDate: directAssignmentsTable.completionDate,
       })
       .from(directEligibleJobsTable)
@@ -2878,6 +2890,7 @@ router.patch("/invoices/:id", async (req, res) => {
         categoryId: directAssignmentsTable.categoryId,
         directCategoryId: directAssignmentsTable.directCategoryId,
         completionBreakdownJson: directAssignmentsTable.completionBreakdownJson,
+        completionWorkLinesJson: directAssignmentsTable.completionWorkLinesJson,
       })
       .from(directEligibleJobsTable)
       .leftJoin(directAssignmentsTable, eq(directEligibleJobsTable.assignmentId, directAssignmentsTable.id))
@@ -3086,6 +3099,7 @@ router.post("/invoices/:id/finalize", async (req, res) => {
         completionDescription: directAssignmentsTable.completionDescription,
         completionImagesJson: directAssignmentsTable.completionImagesJson,
         completionBreakdownJson: directAssignmentsTable.completionBreakdownJson,
+        completionWorkLinesJson: directAssignmentsTable.completionWorkLinesJson,
         completionReceiptUrl: directAssignmentsTable.completionReceiptUrl,
         // Before photos (assignment brief media) + progress notes for work report
         mediaJson: directAssignmentsTable.mediaJson,
@@ -3194,6 +3208,7 @@ router.post("/invoices/:id/finalize", async (req, res) => {
         proofToken,
       ),
        labourAmount: financials.labourAmount,
+       workLines: invoiceWorkLines(r.completionWorkLinesJson, financials.labourAmount),
        materialsAmount: financials.materialsAmount,
        amount: financials.totalAmount,
       materials: allMaterials.length > 0 ? allMaterials : undefined,
@@ -3730,6 +3745,7 @@ router.post("/invoices/:id/regenerate-pdf", async (req, res) => {
         proofToken,
       ),
       labourAmount: financials.labourAmount,
+      workLines: invoiceWorkLines(r.completionWorkLinesJson, financials.labourAmount),
       materialsAmount: financials.materialsAmount,
       amount: financials.totalAmount,
       materials: allMaterials.length > 0 ? allMaterials : undefined,

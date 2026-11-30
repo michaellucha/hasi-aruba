@@ -329,3 +329,31 @@ describe("generateInvoicePdf — description text does not bleed into amount col
     expect(window).not.toContain("AWG 80.00");
   });
 });
+
+describe("generateInvoicePdf — provider work lines split the labour", () => {
+  const AC_ITEM: InvoiceLineItem = {
+    assignmentNumber: "DA-0020",
+    propertyName: "Gold Coast Villa",
+    serviceDate: "2026-11-28",
+    serviceCategory: "Air Conditioning",
+    description: "Troubleshot the AC unit and installed a new AC unit.",
+    labourAmount: 375,
+    materialsAmount: 0,
+    amount: 375,
+    workLines: [
+      { label: "Troubleshooting", amount: 100 },
+      { label: "Installation", amount: 275 },
+    ],
+  };
+
+  it("prints each work line with its price under the description", async () => {
+    const pdf = await generateInvoicePdf(buildInvoice([AC_ITEM]));
+    const text = normalizeText(await extractText(pdf));
+    expect(text).toContain("Labour: Troubleshooting");
+    expect(text).toContain("Labour: Installation");
+    expect(countOccurrences(text, "AWG 100.00")).toBe(1);
+    expect(countOccurrences(text, "AWG 275.00")).toBe(1);
+    // Labour column + labour subtotal + row total + invoice total: unchanged by the split.
+    expect(countOccurrences(text, "AWG 375.00")).toBeGreaterThanOrEqual(3);
+  });
+});

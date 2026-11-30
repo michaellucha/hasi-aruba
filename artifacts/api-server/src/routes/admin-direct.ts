@@ -61,6 +61,7 @@ import {
   getDirectInvoicePeriodBounds,
   isValidDirectInvoiceDateRange,
   sumDirectInvoiceFinancials,
+  invoiceWorkLines,
 } from "../lib/directInvoiceReconciliation";
 
 const router = Router();
@@ -2143,6 +2144,7 @@ router.get("/invoices/:id/coverage", async (req, res) => {
     propertyName: directAssignmentsTable.propertyName,
     completionDate: directAssignmentsTable.completionDate,
     completionBreakdownJson: directAssignmentsTable.completionBreakdownJson,
+    completionWorkLinesJson: directAssignmentsTable.completionWorkLinesJson,
     assignmentStatus: directAssignmentsTable.status,
   })
     .from(directInvoiceJobsTable)
@@ -2156,6 +2158,7 @@ router.get("/invoices/:id/coverage", async (req, res) => {
     propertyName: directAssignmentsTable.propertyName,
     completionDate: directAssignmentsTable.completionDate,
     completionBreakdownJson: directAssignmentsTable.completionBreakdownJson,
+    completionWorkLinesJson: directAssignmentsTable.completionWorkLinesJson,
     assignmentStatus: directAssignmentsTable.status,
   })
     .from(directEligibleJobsTable)
@@ -2310,6 +2313,7 @@ async function refreshAdminDraftInvoiceTotal(invoiceId: string): Promise<void> {
   const jobs = await db.select({
     job: directInvoiceJobsTable,
     completionBreakdownJson: directAssignmentsTable.completionBreakdownJson,
+    completionWorkLinesJson: directAssignmentsTable.completionWorkLinesJson,
   })
     .from(directInvoiceJobsTable)
     .leftJoin(directAssignmentsTable, eq(directInvoiceJobsTable.assignmentId, directAssignmentsTable.id))
@@ -2534,6 +2538,7 @@ router.post("/invoices/:id/regenerate-pdf", async (req, res) => {
         proofToken,
       ),
       labourAmount: financials.labourAmount,
+      workLines: invoiceWorkLines(r.completionWorkLinesJson, financials.labourAmount),
       materialsAmount: financials.materialsAmount,
       amount: financials.totalAmount,
       materials: allMaterials.length > 0 ? allMaterials : undefined,

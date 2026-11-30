@@ -430,6 +430,8 @@ async function runSchemaMigrations(): Promise<void> {
   await db.execute(sql`ALTER TABLE direct_assignments ADD COLUMN IF NOT EXISTS completion_description text`);
   await db.execute(sql`ALTER TABLE direct_assignments ADD COLUMN IF NOT EXISTS completion_images_json text NOT NULL DEFAULT '[]'`);
   await db.execute(sql`ALTER TABLE direct_assignments ADD COLUMN IF NOT EXISTS completion_breakdown_json text NOT NULL DEFAULT '[]'`);
+  // Provider's split of the labour amount into separate pieces of work (adds up to completion_final_amount).
+  await db.execute(sql`ALTER TABLE direct_assignments ADD COLUMN IF NOT EXISTS completion_work_lines_json text NOT NULL DEFAULT '[]'`);
   await db.execute(sql`ALTER TABLE direct_assignments ADD COLUMN IF NOT EXISTS completion_submitted_at timestamptz`);
   await db.execute(sql`ALTER TABLE direct_assignments ADD COLUMN IF NOT EXISTS changes_requested_notes text`);
   await db.execute(sql`ALTER TABLE direct_assignments ADD COLUMN IF NOT EXISTS changes_requested_at timestamptz`);

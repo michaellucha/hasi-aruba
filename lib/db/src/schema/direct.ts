@@ -194,6 +194,10 @@ export const directAssignmentsTable = pgTable("direct_assignments", {
   completionImagesJson: text("completion_images_json").notNull().default("[]"),
   // JSON array of { label, amount }
   completionBreakdownJson: text("completion_breakdown_json").notNull().default("[]"),
+  // JSON array of { label, amount }: the provider's split of the labour amount
+  // into separate pieces of work (e.g. per AC unit). The lines add up to
+  // completionFinalAmount; they explain labour and never add to it.
+  completionWorkLinesJson: text("completion_work_lines_json").notNull().default("[]"),
   // Optional single receipt image URL uploaded with the completion
   completionReceiptUrl: text("completion_receipt_url"),
   completionSubmittedAt: timestamp("completion_submitted_at", { withTimezone: true }),
