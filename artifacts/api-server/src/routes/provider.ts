@@ -3,6 +3,7 @@ import { Router } from "express";
 import { currentCategoryId } from "../lib/serviceCategories";
 import { db, providerAccountsTable, providerProfilesTable, providerServicesTable, providerAreasTable, requestProviderInvitesTable, providerResponsesTable, customerRequestsTable, jobsTable, jobStatusHistoryTable, reviewsTable, invoicesTable, invoiceSequenceTable, monthlyStatementsTable, statementItemsTable, providerFeeEntriesTable, requestStatusHistoryTable, platformSettingsTable, pricingTiersTable, serviceCategoriesTable, directCategoriesTable, arubaAreasTable, requestMediaTable, providerWorkPhotosTable, mediaUploadTokensTable, providerAgreementsTable, antiBypassResponsesTable, providerInvoiceTemplatesTable, jobConversationParticipantsTable, onCallResponsesTable, jobConversationsTable, directAssignmentsTable, directEligibleJobsTable, directInvoicesTable, directInvoiceJobsTable } from "@workspace/db";
 import { AGREEMENT_VERSION } from "../lib/agreement";
+import { providerEarningsRange } from "../lib/earningsPeriod";
 import { eq, and, desc, sql, avg, count, sum, isNull, gt, or, inArray } from "drizzle-orm";
 import { requireAuth, type AuthenticatedRequest } from "../lib/auth";
 import { generateId, generateSecureToken } from "../lib/tokens";
@@ -1778,51 +1779,8 @@ router.get("/earnings", async (req, res) => {
 
   const { period = "this_month", year, month } = req.query as { period?: string; year?: string; month?: string };
 
-  // Compute date range
-  const now = new Date();
-  const currentYear = now.getFullYear();
-  const currentMonth = now.getMonth(); // 0-indexed
-
-  let rangeStart: Date | null = null;
-  let rangeEnd: Date | null = null;
-
-  switch (period) {
-    case "this_month":
-      rangeStart = new Date(currentYear, currentMonth, 1);
-      rangeEnd = new Date(currentYear, currentMonth + 1, 0, 23, 59, 59, 999);
-      break;
-    case "last_month": {
-      const y = currentMonth === 0 ? currentYear - 1 : currentYear;
-      const m = currentMonth === 0 ? 11 : currentMonth - 1;
-      rangeStart = new Date(y, m, 1);
-      rangeEnd = new Date(y, m + 1, 0, 23, 59, 59, 999);
-      break;
-    }
-    case "last_3_months":
-      rangeStart = new Date(now.getTime() - 90 * 24 * 60 * 60 * 1000);
-      rangeEnd = now;
-      break;
-    case "this_year":
-      rangeStart = new Date(currentYear, 0, 1);
-      rangeEnd = new Date(currentYear, 11, 31, 23, 59, 59, 999);
-      break;
-    case "last_year":
-      rangeStart = new Date(currentYear - 1, 0, 1);
-      rangeEnd = new Date(currentYear - 1, 11, 31, 23, 59, 59, 999);
-      break;
-    case "custom": {
-      const y = year ? parseInt(year, 10) : currentYear;
-      const m = month ? parseInt(month, 10) - 1 : currentMonth; // convert to 0-indexed
-      rangeStart = new Date(y, m, 1);
-      rangeEnd = new Date(y, m + 1, 0, 23, 59, 59, 999);
-      break;
-    }
-    case "all_time":
-    default:
-      rangeStart = null;
-      rangeEnd = null;
-      break;
-  }
+  // Compute date range on Aruba's calendar (lib/earningsPeriod: the server runs in UTC).
+  const { rangeStart, rangeEnd } = providerEarningsRange(period, { year, month });
 
   const dateClauseMarketplace = rangeStart && rangeEnd
     ? sql`AND j.completed_at >= ${rangeStart.toISOString()} AND j.completed_at <= ${rangeEnd.toISOString()}`

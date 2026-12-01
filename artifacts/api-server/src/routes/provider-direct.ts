@@ -48,6 +48,7 @@ import {
   invoiceWorkLines,
   validateDirectWorkLines,
 } from "../lib/directInvoiceReconciliation";
+import { arubaNow } from "../lib/directReminders";
 import { getOperationalContexts, guestInHouseAuthorizationAction } from "../lib/hostfully";
 import { organizationHasPropertyAccess, organizationSelectableProperties } from "../lib/direct-property-access";
 
@@ -167,7 +168,7 @@ router.get("/quick/context", async (req, res) => {
   }
 
   const round2 = (n: number) => Math.round(n * 100) / 100;
-  const currentPeriod = new Date().toISOString().slice(0, 7);
+  const currentPeriod = arubaNow().toISOString().slice(0, 7); // Aruba month, not the server's UTC month
   const approvedJobs = approvedRows.map(row => {
     const net = round2((row.approvedAmount ?? 0) - (feeByAssignment.get(row.assignmentId) ?? 0));
     return {
