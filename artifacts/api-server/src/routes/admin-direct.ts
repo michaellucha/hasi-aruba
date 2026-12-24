@@ -2435,6 +2435,15 @@ router.post("/invoices/:id/finalize", async (req, res) => {
   await start.finish();
 });
 
+// Email an issued invoice to the provider (with the copy to Hasi): the monthly run's email, for an invoice an
+// admin issued, e.g. a replacement. Body: { replacesInvoiceNumber? } — the cancelled invoice it replaces.
+router.post("/invoices/:id/email-provider", async (req, res) => {
+  const { emailInvoiceToProvider } = await import("../lib/orgHandsOffInvoicing");
+  const replaces = typeof req.body?.replacesInvoiceNumber === "string" ? req.body.replacesInvoiceNumber : null;
+  const r = await emailInvoiceToProvider(req.params.id, { actor: actorEmail(req), replacesInvoiceNumber: replaces });
+  res.status(r.status).json(r.body);
+});
+
 router.post("/invoices/:id/regenerate-pdf", async (req, res) => {
   const [inv] = await db.select().from(directInvoicesTable)
     .where(eq(directInvoicesTable.id, req.params.id)).limit(1);

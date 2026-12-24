@@ -52,6 +52,7 @@ import { notify, notifyAdmin } from "./notify";
 import { ObjectStorageService } from "./objectStorage";
 import { generateId } from "./tokens";
 import { logger } from "./logger";
+import { logAudit } from "./audit";
 
 type Org = typeof directClientOrganizationsTable.$inferSelect;
 type Run = typeof directInvoiceRunsTable.$inferSelect;
@@ -478,15 +479,19 @@ async function issue(run: Run, org: Org, w: InvoiceRunWindow, now: Date, s: Invo
 
 function providerEmail(lang: "en" | "es", v: {
   providerName: string; orgName: string; financeEmail: string | null; number: string; period: string; jobs: number; total: string; invoicesUrl: string;
+  /** Admin email of a replacement invoice: the number of the invoice it replaces (cancelled). */
+  replaces?: string | null;
 }): { subject: string; html: string } {
   const n = esc(v.number), org = esc(v.orgName), name = esc(v.providerName), fin = v.financeEmail ? esc(v.financeEmail) : null;
+  const old = v.replaces ? esc(v.replaces) : null;
   if (lang === "es") {
     return {
       subject: `Tu factura ${v.number} para ${v.orgName} está lista para enviar`,
       html: buildEmail("es", `Factura ${n}`, `
     <h2>Tu factura para ${org} está lista</h2>
     <p>Hola ${name},</p>
-    <p>Hasi preparó tu factura <strong>${n}</strong> por el trabajo para <strong>${org}</strong> (${v.jobs} ${v.jobs === 1 ? "trabajo" : "trabajos"}, periodo ${esc(v.period)}). Total: <strong>${esc(v.total)}</strong>. La factura y el informe de trabajo van adjuntos.</p>
+    <p>Hasi preparó tu factura <strong>${n}</strong> por el trabajo para <strong>${org}</strong> (${v.jobs} ${v.jobs === 1 ? "trabajo" : "trabajos"}, periodo ${esc(v.period)}). Total: <strong>${esc(v.total)}</strong>. La factura y el informe de trabajo van adjuntos.</p>${old ? `
+    <p><strong>Esta factura reemplaza la factura ${old}, que está anulada.</strong> No envíes ${old}; si ya la enviaste, avisa a ${org} que ${n} la reemplaza.</p>` : ""}
     <p><strong>Envía tú la factura a ${org}</strong>${fin ? ` (finanzas: ${fin})` : ""}. Hasi no se la envía.</p>
     <p>Cuando la hayas enviado, márcala como enviada en Hasi:</p>
     <p><a class="btn" href="${esc(v.invoicesUrl)}">Mis facturas</a></p>
@@ -498,7 +503,8 @@ function providerEmail(lang: "en" | "es", v: {
     html: buildEmail("en", `Invoice ${n}`, `
     <h2>Your invoice for ${org} is ready</h2>
     <p>Hi ${name},</p>
-    <p>Hasi prepared your invoice <strong>${n}</strong> for your work for <strong>${org}</strong> (${v.jobs} ${v.jobs === 1 ? "job" : "jobs"}, period ${esc(v.period)}). Total: <strong>${esc(v.total)}</strong>. The invoice and the work report are attached.</p>
+    <p>Hasi prepared your invoice <strong>${n}</strong> for your work for <strong>${org}</strong> (${v.jobs} ${v.jobs === 1 ? "job" : "jobs"}, period ${esc(v.period)}). Total: <strong>${esc(v.total)}</strong>. The invoice and the work report are attached.</p>${old ? `
+    <p><strong>This invoice replaces invoice ${old}, which is cancelled.</strong> Do not send ${old}; if you already sent it, tell ${org} that ${n} replaces it.</p>` : ""}
     <p><strong>Please send the invoice to ${org} yourself</strong>${fin ? ` (finance: ${fin})` : ""}. Hasi does not send it to them.</p>
     <p>Once you have sent it, mark it as sent in Hasi:</p>
     <p><a class="btn" href="${esc(v.invoicesUrl)}">My invoices</a></p>
@@ -569,6 +575,88 @@ async function deliver(run: Run, org: Org, now: Date, s: InvoiceRunSettings, c: 
     "UPDATE direct_invoice_runs SET status = 'done', last_error = NULL, claimed_at = NULL, updated_at = $2 WHERE id = $1 AND status = 'emailing'",
     [run.id, now],
   );
+}
+
+// ─── Admin: email an issued invoice to the provider ──────────────────────────
+
+/** Statuses of an invoice that was issued and is still valid (not draft, finalizing, cancelled, paid or corrected). */
+const EMAILABLE = ["finalized", "downloaded", "provider_marked_sent"];
+export const ADMIN_EMAIL_ACTION = "email_direct_invoice";
+export const adminEmailKey = (invoiceId: string, to: "provider" | "admin") => `admin-invoice:${invoiceId}:${to}`;
+
+export type AdminInvoiceEmailOutcome = { status: number; body: Record<string, unknown> };
+
+/**
+ * Admin "Email invoice to provider" (Michael, 24 Dec 2026: invoices an admin issued outside the monthly run,
+ * e.g. a replacement): the run's own email, unchanged — both PDFs, the provider's language, then the copy to
+ * Hasi's admin address — plus, for a replacement, the line that it replaces the cancelled invoice. Once per
+ * invoice (an audit row; Resend keys per invoice and recipient guard a retried send). Records the same
+ * invoice.issued / invoice.emailed case events as the run (once per invoice and case).
+ */
+export async function emailInvoiceToProvider(
+  invoiceId: string, opts: { actor: string; replacesInvoiceNumber?: string | null },
+): Promise<AdminInvoiceEmailOutcome> {
+  const [inv] = await db.select().from(directInvoicesTable).where(eq(directInvoicesTable.id, invoiceId)).limit(1);
+  if (!inv) return { status: 404, body: { error: "Invoice not found" } };
+  if (!EMAILABLE.includes(inv.status)) return { status: 409, body: { error: `Only an issued invoice can be emailed (this one is ${inv.status}).` } };
+  if (!inv.pdfStorageKey) return { status: 409, body: { error: "The invoice has no PDF yet." } };
+  const done = await pool.query("SELECT 1 FROM audit_logs WHERE entity_id = $1 AND action = $2 LIMIT 1", [inv.id, ADMIN_EMAIL_ACTION]);
+  if ((done.rowCount ?? 0) > 0) return { status: 409, body: { code: "already_emailed", error: "This invoice was already emailed to the provider." } };
+
+  let replaces: string | null = null;
+  const wanted = opts.replacesInvoiceNumber?.trim();
+  if (wanted) {
+    const [old] = await db.select({ status: directInvoicesTable.status }).from(directInvoicesTable).where(and(
+      eq(directInvoicesTable.providerId, inv.providerId), eq(directInvoicesTable.clientOrgId, inv.clientOrgId),
+      eq(directInvoicesTable.invoiceNumber, wanted),
+    )).limit(1);
+    if (!old || old.status !== "cancelled") {
+      return { status: 400, body: { error: `${wanted} is not a cancelled invoice of this provider for this organization.` } };
+    }
+    replaces = wanted;
+  }
+
+  const [org] = await db.select().from(directClientOrganizationsTable).where(eq(directClientOrganizationsTable.id, inv.clientOrgId)).limit(1);
+  const p = await providerContact(inv.providerId);
+  if (!p.email) return { status: 409, body: { error: "The provider has no email address." } };
+  const number = inv.invoiceNumber ?? inv.id;
+  let attachments: EmailAttachment[];
+  try {
+    attachments = [{ filename: `Invoice-${number}.pdf`, content: (await loadPdf(inv.pdfStorageKey)).toString("base64") }];
+    if (inv.proofOfWorkPdfStorageKey) {
+      attachments.push({ filename: `Work-report-${number}.pdf`, content: (await loadPdf(inv.proofOfWorkPdfStorageKey)).toString("base64") });
+    }
+  } catch (err) {
+    logger.warn({ err, invoiceId: inv.id }, "admin invoice email: PDF could not be read");
+    return { status: 502, body: { error: "The invoice PDF could not be read from storage." } };
+  }
+  const [{ jobs }] = (await pool.query("SELECT count(*)::int AS jobs FROM direct_invoice_jobs WHERE invoice_id = $1", [inv.id])).rows as { jobs: number }[];
+  const orgName = org?.name ?? "the organization";
+  const mail = providerEmail(p.lang, {
+    providerName: p.name, orgName, financeEmail: org?.financeEmail || null, number,
+    period: inv.billingPeriod ?? "", jobs, total: fmt(inv.currency, inv.totalAmount),
+    invoicesUrl: `${await publicUrl()}/provider/direct/invoices`, replaces,
+  });
+
+  const r = await sender({ to: p.email, subject: mail.subject, html: mail.html, attachments, idempotencyKey: adminEmailKey(inv.id, "provider") });
+  if (r.status === "failed") return { status: 502, body: { error: `The email to the provider failed${r.errorMessage ? ` (${r.errorMessage})` : ""}.` } };
+  await logAudit({
+    actor: opts.actor, actorRole: "admin", action: ADMIN_EMAIL_ACTION, entityType: "direct_invoice", entityId: inv.id,
+    description: `Invoice ${number} emailed to the provider${replaces ? ` (replaces ${replaces}, cancelled)` : ""}`,
+  });
+  await invoiceEvents(inv, "invoice.issued");
+  await invoiceEvents(inv, "invoice.emailed", { to: "provider" });
+
+  let adminCopy = false;
+  const adminTo = adminNotificationEmail();
+  if (adminTo) {
+    const note = `<p style="background:#f4f4f4;padding:8px 12px;border-radius:6px"><strong>Copy for Hasi.</strong> Sent to ${esc(p.name)} (${esc(p.email)}) for ${esc(orgName)}; the provider sends it on. Nothing to do.</p>`;
+    const html = mail.html.replace('<div class="body">', `<div class="body">${note}`);
+    const c = await sender({ to: adminTo, subject: `Copy: ${mail.subject}`, html, attachments, idempotencyKey: adminEmailKey(inv.id, "admin") });
+    adminCopy = c.status !== "failed";
+  }
+  logger.info({ invoiceId: inv.id, invoiceNumber: number, adminCopy }, "admin invoice email sent");
+  return { status: 200, body: { ok: true, invoiceNumber: number, jobs, adminCopy, replaces } };
 }
 
 // ─── The run's summary for Hasi admins ───────────────────────────────────────
