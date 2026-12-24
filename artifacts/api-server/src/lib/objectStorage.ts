@@ -149,6 +149,22 @@ export class ObjectStorageService {
       const chunks: Buffer[] = [];
       let receivedBytes = 0;
       let settled = false;
+      // @google-cloud/storage pipes the response into this stream when the response arrives; if the stream
+      // was destroyed before that, the library throws ERR_STREAM_UNABLE_TO_PIPE from its response handler,
+      // uncaught, and the server process exits (Hasi production, 24 Dec 2026: two crashes during an invoice
+      // finalization on slow storage). So a stream is only destroyed once the response arrived: a timeout
+      // before it rejects at once and destroys the stream right after the library has piped the response.
+      let responded = false;
+      let destroyWhenResponded: Error | null = null;
+      stream.once("response", () => {
+        responded = true;
+        if (destroyWhenResponded) {
+          const err = destroyWhenResponded;
+          setImmediate(() => stream.destroy(err));
+        }
+      });
+      // A late error after the promise settled must not become an unhandled 'error' event.
+      stream.on("error", () => {});
 
       const settle = (callback: () => void) => {
         if (settled) return;
@@ -157,7 +173,10 @@ export class ObjectStorageService {
         callback();
       };
       const timer = setTimeout(() => {
-        stream.destroy(new Error("Media download timed out"));
+        const err = new Error("Media download timed out");
+        if (responded) { stream.destroy(err); return; }
+        destroyWhenResponded = err;
+        settle(() => reject(err));
       }, timeoutMs);
 
       stream.on("data", (chunk: Buffer) => {
