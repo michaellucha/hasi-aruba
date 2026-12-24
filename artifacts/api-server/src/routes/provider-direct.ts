@@ -1872,14 +1872,12 @@ router.post("/assignments/:id/complete", async (req, res) => {
       + (stillEnabled ? "" : ". Submitted by a provider no longer enabled for this organization: review before approving"),
   });
 
-  // Notify admin. Hands-off organizations (a Lucha case): Lucha's property manager verifies and Hasi
-  // approves by itself (lib/orgHandsOffApproval), so the bell is a notice only.
-  const handsOff = row.assignment.caseId ? await handsOffOn(row.assignment.clientOrgId) : false;
+  // Notify admin. Hasi approves reported work by itself (lib/autoApproveCompletions), so the bell is a notice only.
   notifyAdmin({
     eventKey: `direct:${req.params.id}:completion_submitted:${now.getTime()}`,
     title: stillEnabled ? "Hasi Direct — Completion Submitted" : "Hasi Direct — Completion from a removed provider",
     body: `${row.assignment.assignmentNumber} — completion submitted${stillEnabled ? "" : " by a provider no longer enabled for this organization"}`
-      + (handsOff ? ". Hasi approves it by itself once Lucha confirms the work and the price, with no charge questioned (hands-off); nothing to do." : ""),
+      + ". Hasi approves it automatically (as soon as no price confirmation, price change or questioned charge is open); nothing to do.",
     linkPath: `/admin/direct/assignments/${req.params.id}`,
   }).catch(() => {});
   // Price after the work: the organization's manager confirms the provider's price first.
@@ -1900,7 +1898,7 @@ router.post("/assignments/:id/complete", async (req, res) => {
     // Every update in the chat: what came with the report, and who looks at it next.
     body: `Completion submitted for ${row.assignment.assignmentNumber}`
       + (imageUrls.length ? ` with ${imageUrls.length} photo${imageUrls.length === 1 ? "" : "s"}` : "")
-      + (handsOff ? ". Lucha checks the work next." : ". Awaiting HASI review."),
+      + ". Hasi approves it automatically.",
     notificationLevel: "silent",
   }).catch(() => {});
 

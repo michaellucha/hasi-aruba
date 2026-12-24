@@ -161,11 +161,12 @@ describe("hands-off approval (verification at the report, approval without a Has
     const pc = await call("post", `/api/v1/org/visits/${a.id}/price-confirmation`, { total: 115, actor: pam });
     expect([pc.status, pc.body.error]).toEqual([409, "conflict"]);
     expect([(await admin(`/api/admin/direct/assignments/${a.id}/approve`)).body]).toEqual([{ ok: true, approvedAmount: 115 }]);
-    // The price confirmation bell still asks for the admin's review; approval stays with the admin.
+    // The price confirmation bell is a notice: reported work is approved automatically (lib/autoApproveCompletions,
+    // run by the case loop, not by this request).
     const noAgreed = await newCase();
     await report(noAgreed.c, noAgreed.a.id, { completionBreakdownJson: "[]" });
     expect((await call("post", `/api/v1/org/visits/${noAgreed.a.id}/price-confirmation`, { total: 100, actor: pam })).status).toBe(200);
-    expect((await adminNote(`direct:${noAgreed.a.id}:org-price-confirmed:%`))[0].body).toContain("Ready for your review.");
+    expect((await adminNote(`direct:${noAgreed.a.id}:org-price-confirmed:%`))[0].body).toContain("Hasi approves it automatically; nothing to do.");
     expect((await visit(noAgreed.a.id)).status).toBe("provider_marked_complete");
   });
 

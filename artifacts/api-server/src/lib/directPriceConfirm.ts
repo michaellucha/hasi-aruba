@@ -155,7 +155,8 @@ export async function recordOrgPriceConfirmation(
   notifyAdmin({
     eventKey: `direct:${a.id}:org-price-confirmed:${a.completionSubmittedAt?.getTime() ?? 0}:${amounts.total.toFixed(2)}`,
     title: "Price confirmed by the organization",
-    body: `${a.assignmentNumber}: AWG ${amounts.total.toFixed(2)} confirmed. ${auto ? "Hasi approves it by itself once the property manager confirms the work is fixed (hands-off); nothing to do." : "Ready for your review."}`,
+    // Every organization: reported work is approved automatically (lib/autoApproveCompletions).
+    body: `${a.assignmentNumber}: AWG ${amounts.total.toFixed(2)} confirmed. Hasi approves it automatically; nothing to do.`,
     linkPath: `/admin/direct/assignments/${a.id}`,
   }).catch(() => {});
   if (auto) {

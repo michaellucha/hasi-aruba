@@ -963,6 +963,8 @@ export function startBackgroundJobs(): void {
       await import("./entryApprovals").then(m => m.entryApprovalTick()).catch(err => logger.error({ err }, "Entry approval job failed"));
       // Hands-off organizations: open jobs that have no case yet (made before hands-off was on) get one.
       await import("./orgHandsOffCases").then(m => m.backfillHandsOffCases()).catch(err => logger.error({ err }, "Hands-off case backfill failed"));
+      // Reported work is approved automatically (every organization), before the sync so the case hears it now.
+      await import("./autoApproveCompletions").then(m => m.autoApproveReportedWork()).catch(err => logger.error({ err }, "Automatic approval job failed"));
       await import("./orgCaseSync").then(m => m.syncOpenCases()).catch(err => logger.error({ err }, "Case sync job failed"));
       // Send what just changed (a provider accepting, a report) at once, before the slower steps below, which wait
       // on Lucha's coordinator (Lucha Lead, 19 Nov: provider.confirmed reached Lucha ~48 s late). Sent again at the end.
