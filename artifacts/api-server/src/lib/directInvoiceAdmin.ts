@@ -45,6 +45,9 @@ const adminObjectStorage = new ObjectStorageService();
 
 /** What a route answers: the HTTP status and JSON body the admin route sent before the move. */
 export type AdminInvoiceResponse = { status: number; body: Record<string, unknown> };
+
+/** Jobs whose work-report media are prepared in parallel during an admin (or hands-off run) finalization. */
+export const ADMIN_FINALIZE_MEDIA_CONCURRENCY = 3;
 const respond = (status: number, body: Record<string, unknown>): AdminInvoiceResponse => ({ status, body });
 
 // ── Proof token helpers (mirrored from provider-direct) ───────────────────────
@@ -849,7 +852,10 @@ export async function beginDirectInvoiceFinalization(
       return parsed.flatMap((e): string[] => typeof e === "string" ? [e] : (e && typeof (e as Record<string, unknown>).url === "string" ? [(e as Record<string, unknown>).url as string] : []));
     }
 
-    const proofJobs = await mapWithRegenerationConcurrency(jobSnapshot, 1, async r => {
+    // Three jobs' media at a time (24 Dec 2026): one at a time, an 18-job invoice with ~84 photos ran past the
+    // 10-minute finalization budget on slow storage. Each job still downloads and resizes one image at a time,
+    // so at most three original images are in memory at once.
+    const proofJobs = await mapWithRegenerationConcurrency(jobSnapshot, ADMIN_FINALIZE_MEDIA_CONCURRENCY, async r => {
       remainingFinalizationTime("Proof media preparation");
       const breakdownRaw = calculateDirectInvoiceJobFinancials({
         approvedAmount: r.job.approvedAmount,

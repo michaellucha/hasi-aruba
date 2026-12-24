@@ -124,6 +124,22 @@ describe("Direct invoice PDF regeneration safeguards", () => {
     expect(result).toEqual([2, 4, 6]);
   });
 
+  it("admin finalization prepares at most three jobs' media at once, in invoice-job order", async () => {
+    const { ADMIN_FINALIZE_MEDIA_CONCURRENCY } = await import("../lib/directInvoiceAdmin.js");
+    expect(ADMIN_FINALIZE_MEDIA_CONCURRENCY).toBe(3);
+    let active = 0;
+    let maximumActive = 0;
+    const result = await mapWithRegenerationConcurrency([1, 2, 3, 4, 5, 6, 7], ADMIN_FINALIZE_MEDIA_CONCURRENCY, async value => {
+      active += 1;
+      maximumActive = Math.max(maximumActive, active);
+      await new Promise(r => setTimeout(r, 5 * (8 - value)));
+      active -= 1;
+      return value * 2;
+    });
+    expect(maximumActive).toBe(3);
+    expect(result).toEqual([2, 4, 6, 8, 10, 12, 14]);
+  });
+
   it("stops a media stream when it exceeds the regeneration byte budget", async () => {
     const file = {
       getMetadata: async () => [{ size: "4" }],
