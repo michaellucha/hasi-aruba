@@ -17,6 +17,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Checkbox } from '@/components/ui/checkbox';
 import { ArrowRight, ArrowLeft, CheckCircle2, MessageCircle, ImagePlus, X, Loader2, AlertCircle, BadgeCheck, Clock } from 'lucide-react';
 import { InstallBanner } from '@/components/install-banner';
+import { useHistoryState } from 'wouter/use-browser-location';
 import { Link, useLocation, useSearch } from 'wouter';
 import { categoryDescription, currentCategoryFor } from '@/lib/service-categories';
 import { saveRequest } from '@/hooks/useRequestHistory';
@@ -252,6 +253,9 @@ function PhotoUpload({
 export default function RequestPage() {
   const { t, lang } = useI18n();
   const search = useSearch();
+  // Keep job details out of the URL and analytics query strings.
+  const entry = useHistoryState<{ homeDescription?: unknown } | null>();
+  useEffect(() => { window.scrollTo(0, 0); }, []);
   const [, navigate] = useLocation();
   const searchParams = new URLSearchParams(search);
   const preferredProviderId = searchParams.get('provider') ?? undefined;
@@ -276,10 +280,10 @@ export default function RequestPage() {
     resolver: zodResolver(requestSchema),
     defaultValues: {
       preferredLanguage: lang,
-      categoryId: '',
+      categoryId: categories?.find((item) => item.id === requestedCategory)?.id ?? '',
       subcategoryId: '',
       areaId: '',
-      description: '',
+      description: typeof entry?.homeDescription === 'string' ? entry.homeDescription.slice(0, 250) : '',
       plumbingIssue: '',
       plumbingLocation: '',
       agreeToTerms: false,
@@ -575,7 +579,9 @@ export default function RequestPage() {
                       render={({ field }) => (
                         <FormItem>
                           <FormLabel>{t('request.category')}</FormLabel>
-                          <Select onValueChange={field.onChange} value={field.value}>
+                          {/* The native select can emit an empty value while its options mount.
+                              Only an actual selection should replace a service from a link. */}
+                          <Select onValueChange={(id) => { if (id) field.onChange(id); }} value={field.value}>
                             <FormControl>
                               <SelectTrigger className="h-12 text-base">
                                 <SelectValue placeholder={t('request.category.placeholder')} />

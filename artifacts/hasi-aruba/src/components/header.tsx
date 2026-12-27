@@ -11,11 +11,7 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
-import {
-  Sheet,
-  SheetContent,
-  SheetTrigger,
-} from '@/components/ui/sheet';
+import { Sheet, SheetContent, SheetTrigger, SheetTitle } from '@/components/ui/sheet';
 import { Logo } from '@/components/hasi/Logo';
 
 export function Header() {
@@ -51,7 +47,7 @@ export function Header() {
                 className={`px-3 py-2 text-sm font-medium rounded-md transition-colors ${
                   isActive(link.href)
                     ? 'text-[#062B4F] bg-[#EAF9F7]'
-                    : 'text-[#60758A] hover:text-[#062B4F] hover:bg-[#EAF9F7]'
+                    : 'text-[#50677E] hover:text-[#062B4F] hover:bg-[#EAF9F7]'
                 }`}
               >
                 {link.label}
@@ -66,7 +62,7 @@ export function Header() {
               <Button
                 variant="outline"
                 size="sm"
-                className="gap-1.5 border-[#10A6A6]/40 text-[#10A6A6] hover:bg-[#EAF9F7] hover:border-[#10A6A6]"
+                className="gap-1.5 border-[#10A6A6]/40 text-hasi-aqua-ink hover:bg-[#EAF9F7] hover:border-[#10A6A6]"
                 onClick={isIos ? undefined : triggerInstall}
                 title={isIos ? t('install.ios.step1') : undefined}
               >
@@ -78,12 +74,17 @@ export function Header() {
             {/* Language switcher */}
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
-                <Button variant="ghost" size="sm" className="gap-1.5 text-[#60758A] hover:text-[#062B4F]">
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  aria-label={t('nav.language') + ' ' + lang.toUpperCase()}
+                  className="min-h-11 min-w-11 gap-1.5 text-[#50677E] hover:text-[#062B4F]"
+                >
                   <Globe className="h-4 w-4" />
                   <span className="text-xs font-semibold">{lang.toUpperCase()}</span>
                 </Button>
               </DropdownMenuTrigger>
-              <DropdownMenuContent align="end">
+              <DropdownMenuContent align="end" className="[&_[role=menuitem]]:min-h-11">
                 <DropdownMenuItem onClick={() => setLang('en')}>English</DropdownMenuItem>
                 <DropdownMenuItem onClick={() => setLang('es')}>Español</DropdownMenuItem>
               </DropdownMenuContent>
@@ -96,7 +97,7 @@ export function Header() {
                     {role === 'provider' ? t('provider.dashboard') : role === 'admin' ? 'Admin' : 'Account'}
                   </Button>
                 </DropdownMenuTrigger>
-                <DropdownMenuContent align="end">
+                <DropdownMenuContent align="end" className="[&_[role=menuitem]]:min-h-11">
                   {role === 'provider' && (
                     <DropdownMenuItem asChild>
                       <Link href="/provider/dashboard">{t('provider.dashboard')}</Link>
@@ -117,52 +118,50 @@ export function Header() {
               </DropdownMenu>
             ) : (
               <>
-                <Link href="/provider/login">
-                  <Button variant="ghost" size="sm" className="text-[#60758A] hover:text-[#062B4F]">
-                    {t('nav.providerLogin')}
-                  </Button>
-                </Link>
-                <Link href="/request">
-                  <Button
-                    size="sm"
-                    className="bg-[#10A6A6] hover:bg-[#0D8F8F] text-white font-semibold px-5 shadow-sm"
-                  >
-                    {t('cta.requestService')}
-                  </Button>
-                </Link>
+                <Button asChild variant="ghost" size="sm" className="text-[#50677E] hover:text-[#062B4F]">
+                  <Link href="/provider/login">{t('nav.providerLogin')}</Link>
+                </Button>
+                <Button
+                  asChild
+                  size="sm"
+                  className="bg-hasi-navy hover:bg-hasi-deep-blue text-white font-semibold px-5 shadow-sm"
+                >
+                  <Link href="/request">{t('cta.requestService')}</Link>
+                </Button>
               </>
             )}
           </div>
 
           {/* Mobile right — CTA + hamburger */}
           <div className="flex lg:hidden items-center gap-2">
-            <Link href="/request">
-              <Button
-                size="sm"
-                className="bg-[#10A6A6] hover:bg-[#0D8F8F] text-white font-semibold shadow-sm text-xs px-3"
-              >
-                {t('cta.requestService')}
-              </Button>
-            </Link>
+            <Button
+              asChild
+              size="sm"
+              className="bg-hasi-navy hover:bg-hasi-deep-blue text-white font-semibold shadow-sm text-xs px-3"
+            >
+              <Link href="/request">{t('cta.requestService')}</Link>
+            </Button>
             <Sheet open={mobileOpen} onOpenChange={setMobileOpen}>
               <SheetTrigger asChild>
-                <Button variant="ghost" size="icon" className="h-9 w-9 text-[#062B4F]">
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  aria-label={lang === 'es' ? 'Menú' : 'Menu'}
+                  className="h-11 w-11 text-[#062B4F]"
+                >
                   {mobileOpen ? <X className="h-5 w-5" /> : <Menu className="h-5 w-5" />}
                 </Button>
               </SheetTrigger>
-              <SheetContent side="right" className="w-80 p-0 bg-white">
+              <SheetContent
+                side="right"
+                aria-describedby={undefined}
+                className="w-80 p-0 bg-white [&>button]:min-h-11 [&>button]:min-w-11 [&>button]:grid [&>button]:place-items-center [&_a]:min-h-11"
+              >
+                <SheetTitle className="sr-only">{lang === 'es' ? 'Menú' : 'Menu'}</SheetTitle>
                 <div className="flex flex-col h-full">
                   {/* Sheet header */}
                   <div className="flex items-center justify-between px-5 py-4 border-b">
                     <Logo variant="full" size="sm" />
-                    <Button
-                      variant="ghost"
-                      size="icon"
-                      className="h-8 w-8"
-                      onClick={() => setMobileOpen(false)}
-                    >
-                      <X className="h-4 w-4" />
-                    </Button>
                   </div>
 
                   {/* Nav links */}
@@ -175,7 +174,7 @@ export function Header() {
                         className={`flex items-center justify-between px-4 py-3 rounded-lg text-sm font-medium transition-colors ${
                           isActive(link.href)
                             ? 'bg-[#EAF9F7] text-[#062B4F]'
-                            : 'text-[#60758A] hover:bg-[#EAF9F7] hover:text-[#062B4F]'
+                            : 'text-[#50677E] hover:bg-[#EAF9F7] hover:text-[#062B4F]'
                         }`}
                       >
                         {link.label}
@@ -187,16 +186,20 @@ export function Header() {
 
                     {/* Language switcher */}
                     <div className="flex items-center gap-2 px-4 py-2">
-                      <Globe className="h-4 w-4 text-[#60758A]" />
-                      <span className="text-sm text-[#60758A] mr-2">{t('nav.language')}:</span>
+                      <Globe className="h-4 w-4 text-[#50677E]" />
+                      <span className="text-sm text-[#50677E] mr-2">{t('nav.language')}:</span>
                       <button
                         onClick={() => setLang('en')}
-                        className={`text-sm font-medium px-2 py-1 rounded ${lang === 'en' ? 'bg-[#EAF9F7] text-[#062B4F]' : 'text-[#60758A]'}`}
-                      >EN</button>
+                        className={`min-h-11 min-w-11 text-sm font-medium px-2 py-1 rounded ${lang === 'en' ? 'bg-[#EAF9F7] text-[#062B4F]' : 'text-[#50677E]'}`}
+                      >
+                        EN
+                      </button>
                       <button
                         onClick={() => setLang('es')}
-                        className={`text-sm font-medium px-2 py-1 rounded ${lang === 'es' ? 'bg-[#EAF9F7] text-[#062B4F]' : 'text-[#60758A]'}`}
-                      >ES</button>
+                        className={`min-h-11 min-w-11 text-sm font-medium px-2 py-1 rounded ${lang === 'es' ? 'bg-[#EAF9F7] text-[#062B4F]' : 'text-[#50677E]'}`}
+                      >
+                        ES
+                      </button>
                     </div>
 
                     <div className="h-px bg-border mx-1 my-2" />
@@ -207,7 +210,7 @@ export function Header() {
                           <Link
                             href="/provider/dashboard"
                             onClick={() => setMobileOpen(false)}
-                            className="flex items-center justify-between px-4 py-3 rounded-lg text-sm font-medium text-[#60758A] hover:bg-[#EAF9F7] hover:text-[#062B4F] transition-colors"
+                            className="flex items-center justify-between px-4 py-3 rounded-lg text-sm font-medium text-[#50677E] hover:bg-[#EAF9F7] hover:text-[#062B4F] transition-colors"
                           >
                             {t('provider.dashboard')}
                             <ChevronRight className="h-4 w-4 opacity-40" />
@@ -217,15 +220,18 @@ export function Header() {
                           <Link
                             href="/account"
                             onClick={() => setMobileOpen(false)}
-                            className="flex items-center justify-between px-4 py-3 rounded-lg text-sm font-medium text-[#60758A] hover:bg-[#EAF9F7] hover:text-[#062B4F] transition-colors"
+                            className="flex items-center justify-between px-4 py-3 rounded-lg text-sm font-medium text-[#50677E] hover:bg-[#EAF9F7] hover:text-[#062B4F] transition-colors"
                           >
                             My Account
                             <ChevronRight className="h-4 w-4 opacity-40" />
                           </Link>
                         )}
                         <button
-                          onClick={() => { logout(); setMobileOpen(false); }}
-                          className="flex items-center px-4 py-3 rounded-lg text-sm font-medium text-[#60758A] hover:bg-muted transition-colors"
+                          onClick={() => {
+                            logout();
+                            setMobileOpen(false);
+                          }}
+                          className="flex items-center px-4 py-3 rounded-lg text-sm font-medium text-[#50677E] hover:bg-muted transition-colors"
                         >
                           {t('nav.logout')}
                         </button>
@@ -234,7 +240,7 @@ export function Header() {
                       <Link
                         href="/provider/login"
                         onClick={() => setMobileOpen(false)}
-                        className="flex items-center justify-between px-4 py-3 rounded-lg text-sm font-medium text-[#60758A] hover:bg-[#EAF9F7] hover:text-[#062B4F] transition-colors"
+                        className="flex items-center justify-between px-4 py-3 rounded-lg text-sm font-medium text-[#50677E] hover:bg-[#EAF9F7] hover:text-[#062B4F] transition-colors"
                       >
                         {t('nav.providerLogin')}
                         <ChevronRight className="h-4 w-4 opacity-40" />
@@ -244,21 +250,31 @@ export function Header() {
 
                   {/* Bottom CTA */}
                   <div className="px-5 pb-6 pt-3 border-t">
-                    <Link href="/request" onClick={() => setMobileOpen(false)}>
-                      <Button className="w-full bg-[#10A6A6] hover:bg-[#0D8F8F] text-white font-semibold h-12 text-base shadow-sm">
+                    <Button
+                      asChild
+                      className="w-full bg-hasi-navy hover:bg-hasi-deep-blue text-white font-semibold h-12 text-base shadow-sm"
+                    >
+                      <Link href="/request" onClick={() => setMobileOpen(false)}>
                         {t('cta.requestService')}
-                      </Button>
-                    </Link>
-                    <Link href="/apply" onClick={() => setMobileOpen(false)}>
-                      <Button variant="outline" className="w-full mt-2 h-11 border-[#062B4F]/20 text-[#062B4F]">
+                      </Link>
+                    </Button>
+                    <Button
+                      asChild
+                      variant="outline"
+                      className="w-full mt-2 h-11 border-[#062B4F]/20 text-[#062B4F]"
+                    >
+                      <Link href="/apply" onClick={() => setMobileOpen(false)}>
                         {t('nav.apply')}
-                      </Button>
-                    </Link>
+                      </Link>
+                    </Button>
                     {canShow && (
                       <Button
                         variant="outline"
-                        className="w-full mt-2 h-11 gap-2 border-[#10A6A6]/40 text-[#10A6A6] hover:bg-[#EAF9F7] hover:border-[#10A6A6]"
-                        onClick={() => { if (!isIos) triggerInstall(); setMobileOpen(false); }}
+                        className="w-full mt-2 h-11 gap-2 border-[#10A6A6]/40 text-hasi-aqua-ink hover:bg-[#EAF9F7] hover:border-[#10A6A6]"
+                        onClick={() => {
+                          if (!isIos) triggerInstall();
+                          setMobileOpen(false);
+                        }}
                       >
                         <Download className="h-4 w-4" />
                         {t('install.action')}

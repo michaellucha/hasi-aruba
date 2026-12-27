@@ -2349,6 +2349,8 @@ export function I18nProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     localStorage.setItem('hasi-lang', lang);
+    // Screen readers pick their voice from this: Spanish text must not be read as English.
+    document.documentElement.lang = lang;
   }, [lang]);
 
   const t = (key: string): string => {
