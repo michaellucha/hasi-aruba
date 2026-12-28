@@ -159,7 +159,7 @@ const COPY = {
     contactPersonEg: 'e.g. John Smith',
     contactPhone: 'Contact phone',
     access: 'Access instructions',
-    accessEg: 'Gate code, key under...',
+    accessEg: 'Gate code, key under…',
     mapLink: 'Map link',
     hourly: 'Preferred hourly rate (AWG)',
     maxAmount: 'Max authorized amount (AWG)',
@@ -225,7 +225,7 @@ const COPY = {
     contactPersonEg: 'Ej. Juan Pérez',
     contactPhone: 'Teléfono de contacto',
     access: 'Instrucciones de acceso',
-    accessEg: 'Código de portón, llave debajo de...',
+    accessEg: 'Código de portón, llave debajo de…',
     mapLink: 'Enlace de mapa',
     hourly: 'Tarifa/hora preferida (AWG)',
     maxAmount: 'Monto máx. autorizado (AWG)',
@@ -1231,7 +1231,7 @@ export default function RequestPage() {
                             type="url"
                             value={form.watch('mapLinkOncall') ?? ''}
                             onChange={(e) => form.setValue('mapLinkOncall', e.target.value)}
-                            placeholder="https://maps.google.com/..."
+                            placeholder="https://maps.google.com/…"
                             className={FIELD}
                           />
                         )}
