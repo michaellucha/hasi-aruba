@@ -17,7 +17,7 @@ import { useHistoryState } from 'wouter/use-browser-location';
 import { Link, useLocation, useSearch } from 'wouter';
 import { categoryDescription, currentCategoryFor } from '@/lib/service-categories';
 import { saveRequest } from '@/hooks/useRequestHistory';
-import { BTN_PRIMARY, BTN_QUIET, CARD, FIELD, LABEL } from '@/components/customer/coast';
+import { BTN_PRIMARY, BTN_QUIET, CARD, EDGE, FIELD, LABEL, PHONE, SUBFORM } from '@/components/customer/coast';
 import { H3, MID, OVERLAP, PANEL, PageBand, PublicPage, Stepper, Steps } from '@/components/island/page';
 import { tileIcon, tiles } from '@/components/island/service-tiles';
 import { homeCopy } from '@/components/island/home-copy';
@@ -301,32 +301,40 @@ function useErrorText() {
 
 // ── Form pieces in the Coastline style ──────────────────────────────────────
 const AREA = FIELD.replace('h-12', 'min-h-[120px] resize-none py-3 leading-[1.5]');
-const SELECT = 'h-12 rounded-[12px] border-[#C9D3DC] bg-white px-3.5 text-base text-hasi-navy shadow-none data-[placeholder]:text-[#7A8B9B] focus:ring-0';
-const SELECT_LIST = 'rounded-[14px] border-hasi-line bg-white p-1 text-hasi-navy shadow-[0_12px_32px_rgba(6,43,79,0.16)]';
+const SELECT = `h-12 rounded-[12px] ${EDGE} bg-white px-3.5 text-base text-hasi-navy shadow-none transition-[border-color] duration-150 hover:border-hasi-navy focus:ring-0 data-[placeholder]:text-[#62758A] data-[state=open]:border-hasi-aqua-ink aria-[invalid=true]:border-[#B42318] aria-[invalid=true]:bg-[#FFF7F6] disabled:border-[#B5C0CA] disabled:bg-hasi-sand disabled:opacity-100 [&>svg]:h-5 [&>svg]:w-5 [&>svg]:text-hasi-navy [&>svg]:opacity-100`;
+const SELECT_LIST = 'rounded-[14px] border-[#6F8296] bg-white p-1 text-hasi-navy shadow-[0_12px_32px_rgba(6,43,79,0.16)]';
 const SELECT_ITEM = 'min-h-11 rounded-[10px] pl-3 text-base focus:bg-hasi-light-aqua focus:text-hasi-navy';
-const PHONE = 'h-12 rounded-[12px] border-[#C9D3DC] bg-white text-base text-hasi-navy shadow-none focus-within:border-hasi-aqua-ink focus-within:ring-2 focus-within:ring-hasi-aqua-ink';
+const PHONE_WRONG = 'border-[#B42318] hover:border-[#B42318]';
 const HINT = 'text-[14px] leading-[1.45] text-[#3E546A]';
 const ERROR = 'text-[14px] font-semibold leading-[1.4] text-[#B42318]';
 const LEGEND = 'block font-display text-[18px] font-[650] leading-[1.25] tracking-[-0.015em] text-hasi-navy';
+/** One question of the form: a rule above and room around it, so each reads as its own block. */
+const ASK = 'border-t border-hasi-line pt-7';
 const SMALL_TILE = 'grid h-10 w-10 flex-none place-items-center rounded-[13px_13px_13px_4px] bg-hasi-light-aqua text-hasi-aqua-ink transition-[background-color,color] duration-150 group-has-[:checked]:bg-hasi-aqua-ink group-has-[:checked]:text-white';
-const CHOICE = 'group relative flex min-h-[60px] cursor-pointer items-center gap-3 rounded-[14px_14px_14px_5px] border border-[#C9D3DC] bg-white p-2.5 pr-3 text-left transition-[border-color,background-color,box-shadow] duration-150 hover:border-hasi-turquoise has-[:checked]:border-hasi-aqua-ink has-[:checked]:bg-hasi-light-aqua has-[:checked]:shadow-[inset_0_0_0_1px_var(--hasi-aqua-ink)] has-[:focus-visible]:outline-[3px] has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-hasi-aqua-ink';
+// Picked = a thicker aqua edge, an aqua fill, a solid icon and a tick or a filled dot: never colour alone.
+const CHOICE = `group relative flex min-h-[60px] cursor-pointer items-center gap-3 rounded-[14px_14px_14px_5px] ${EDGE} bg-white p-2.5 pr-3 text-left transition-[border-color,background-color,box-shadow] duration-150 hover:border-hasi-navy hover:bg-hasi-off-white has-[:checked]:border-hasi-aqua-ink has-[:checked]:bg-[#DDF5F1] has-[:checked]:shadow-[inset_0_0_0_1.5px_var(--hasi-aqua-ink)] has-[:focus-visible]:outline-[3px] has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-hasi-aqua-ink`;
+/** A tile in a two-column grid on a phone: the icon sits above the name, so long names get the full width. */
+const CHOICE_STACK = 'min-[360px]:max-sm:flex-col min-[360px]:max-sm:items-start min-[360px]:max-sm:gap-2 min-[360px]:max-sm:p-3';
+const TICK = 'pointer-events-none absolute -right-2 -top-2 grid h-6 w-6 scale-0 place-items-center rounded-full bg-hasi-aqua-ink text-white shadow-[0_0_0_2px_white] transition-transform duration-150 group-has-[:checked]:scale-100';
 
 /** A card you pick: a real radio button under the whole card, so keyboard and screen readers get the native control. */
-function Choice({ icon: Icon, title, text, dot, ...input }: {
-  icon: LucideIcon; title: ReactNode; text?: ReactNode; dot?: boolean;
+function Choice({ icon: Icon, title, text, dot, stack, ...input }: {
+  icon: LucideIcon; title: ReactNode; text?: ReactNode; dot?: boolean; stack?: boolean;
 } & InputHTMLAttributes<HTMLInputElement>) {
   return (
-    <label className={CHOICE}>
+    <label className={stack ? `${CHOICE} ${CHOICE_STACK}` : CHOICE}>
       <input type="radio" {...input} className="absolute inset-0 z-[1] h-full w-full cursor-pointer appearance-none rounded-[inherit] opacity-0" />
       <span aria-hidden="true" className={SMALL_TILE}><Icon className="h-5 w-5" /></span>
       <span className="min-w-0 flex-1">
-        <span className="block text-[15px] font-semibold leading-[1.25] text-hasi-navy">{title}</span>
+        <span className="block break-words text-[15px] font-semibold leading-[1.25] text-hasi-navy">{title}</span>
         {text && <span className="mt-0.5 block text-[14px] leading-[1.4] text-[#3E546A]">{text}</span>}
       </span>
-      {dot && (
-        <span aria-hidden="true" className="grid h-5 w-5 flex-none place-items-center rounded-full border-2 border-[#8FA1B1] group-has-[:checked]:border-hasi-aqua-ink">
-          <i className="h-2.5 w-2.5 scale-0 rounded-full bg-hasi-aqua-ink transition-transform duration-150 group-has-[:checked]:scale-100" />
+      {dot ? (
+        <span aria-hidden="true" className="grid h-[22px] w-[22px] flex-none place-items-center rounded-full border-2 border-[#6F8296] bg-white group-has-[:checked]:border-hasi-aqua-ink">
+          <i className="h-3 w-3 scale-0 rounded-full bg-hasi-aqua-ink transition-transform duration-150 group-has-[:checked]:scale-100" />
         </span>
+      ) : (
+        <span aria-hidden="true" className={TICK}><Check strokeWidth={3.5} className="h-3.5 w-3.5" /></span>
       )}
     </label>
   );
@@ -433,7 +441,7 @@ function PhotoUpload({
         {photos.map((photo, i) => {
           const name = `${photo.mimeType?.startsWith('video/') ? c.video : c.photo} ${i + 1}`;
           return (
-            <li key={photo.id} className="relative aspect-square overflow-hidden rounded-[14px_14px_14px_5px] border border-[#C9D3DC] bg-hasi-sand">
+            <li key={photo.id} className="relative aspect-square overflow-hidden rounded-[14px_14px_14px_5px] border-[1.5px] border-[#6F8296] bg-hasi-sand">
               {photo.mimeType?.startsWith('video/') ? (
                 <video src={photo.previewUrl} className="h-full w-full object-cover" muted playsInline aria-label={name} />
               ) : (
@@ -472,7 +480,7 @@ function PhotoUpload({
             <button
               type="button"
               onClick={() => inputRef.current?.click()}
-              className="flex aspect-square w-full touch-manipulation flex-col items-center justify-center gap-1.5 rounded-[14px_14px_14px_5px] border-2 border-dashed border-[#8FA1B1] bg-hasi-off-white text-hasi-aqua-ink transition-[border-color,background-color] duration-150 hover:border-hasi-turquoise hover:bg-hasi-light-aqua"
+              className="flex aspect-square w-full touch-manipulation flex-col items-center justify-center gap-1.5 rounded-[14px_14px_14px_5px] border-2 border-dashed border-[#6F8296] bg-hasi-off-white text-hasi-aqua-ink transition-[border-color,background-color] duration-150 hover:border-hasi-aqua-ink hover:bg-hasi-light-aqua focus-visible:outline-[3px] focus-visible:outline-offset-2 focus-visible:outline-hasi-aqua-ink"
             >
               <ImagePlus aria-hidden="true" className="h-6 w-6" />
               <span className="text-[14px] font-semibold">{t('request.photos.add')}</span>
@@ -720,7 +728,7 @@ export default function RequestPage() {
       [c.timing, timingType === 'on_call' ? c.onCall : c.standard],
     ];
     return (
-      <section className={editable ? `${PANEL} border border-hasi-line` : `${CARD} min-w-0 p-5 sm:p-8`} aria-label={title}>
+      <section className={editable ? SUBFORM : `${CARD} min-w-0 p-5 sm:p-8`} aria-label={title}>
         <div className="flex items-center justify-between gap-3">
           <h3 className={H3}>{title}</h3>
           {editable && (
@@ -902,7 +910,7 @@ export default function RequestPage() {
 
               {/* ── STEP 1: Service details ── */}
               {step === 1 && (
-                <div className="space-y-8">
+                <div className="flex flex-col gap-7">
 
                   {/* Category */}
                   <FormField
@@ -912,10 +920,10 @@ export default function RequestPage() {
                       <FormItem className="space-y-3">
                         <p id="request-service-label" className={LEGEND}>{t('request.category')}</p>
                         {categoriesLoading ? (
-                          <div role="status" className="grid grid-cols-2 gap-2.5 sm:grid-cols-3">
+                          <div role="status" className="grid grid-cols-1 gap-3 min-[360px]:grid-cols-2 sm:grid-cols-3">
                             <span className="sr-only">{homeCopy[lang].loading}</span>
                             {Array.from({ length: 9 }).map((_, i) => (
-                              <span key={i} aria-hidden="true" className="h-[60px] animate-pulse rounded-[14px_14px_14px_5px] bg-hasi-sand motion-reduce:animate-none" />
+                              <span key={i} aria-hidden="true" className="h-[60px] animate-pulse rounded-[14px_14px_14px_5px] bg-hasi-sand motion-reduce:animate-none min-[360px]:max-sm:h-[96px]" />
                             ))}
                           </div>
                         ) : categoriesError || !categories?.length ? (
@@ -930,7 +938,7 @@ export default function RequestPage() {
                           </div>
                         ) : (
                           <FormControl>
-                            <div role="radiogroup" aria-labelledby="request-service-label" className="grid grid-cols-2 gap-2.5 sm:grid-cols-3">
+                            <div role="radiogroup" aria-labelledby="request-service-label" className="grid auto-rows-fr grid-cols-1 gap-3 min-[360px]:grid-cols-2 sm:grid-cols-3">
                               {categories.map((cat) => (
                                 <Choice
                                   key={cat.id}
@@ -941,6 +949,7 @@ export default function RequestPage() {
                                   onBlur={field.onBlur}
                                   icon={tileIcon(cat.id)}
                                   title={tiles[cat.id]?.[lang] ?? nameOf(cat)}
+                                  stack
                                 />
                               ))}
                             </div>
@@ -957,7 +966,7 @@ export default function RequestPage() {
 
                   {/* Plumbing-specific context */}
                   {isPlumbingCategory && (
-                    <div className={`${PANEL} space-y-5 border border-hasi-line`} data-testid="section-plumbing-request-details">
+                    <div className={`${SUBFORM} -mt-2 space-y-5`} data-testid="section-plumbing-request-details">
                       <div>
                         <p className={LEGEND}>{c.plumbing}</p>
                         <p className={`${HINT} mt-1`}>{c.plumbingNote}</p>
@@ -1019,8 +1028,8 @@ export default function RequestPage() {
                         type="button"
                         aria-pressed={isUrgent}
                         onClick={() => setIsUrgent((current) => !current)}
-                        className={`flex min-h-[60px] w-full items-start gap-3 rounded-[14px_14px_14px_5px] border p-3 text-left transition-[border-color,background-color,box-shadow] duration-150 ${
-                          isUrgent ? 'border-[#B42318] bg-[#FDECEA] shadow-[inset_0_0_0_1px_#B42318]' : 'border-[#C9D3DC] bg-white hover:border-hasi-turquoise'
+                        className={`flex min-h-[60px] w-full items-start gap-3 rounded-[14px_14px_14px_5px] border-[1.5px] p-3 text-left transition-[border-color,background-color,box-shadow] duration-150 ${
+                          isUrgent ? 'border-[#B42318] bg-[#FDECEA] shadow-[inset_0_0_0_1.5px_#B42318]' : 'border-[#6F8296] bg-white hover:border-hasi-navy'
                         }`}
                         data-testid="button-toggle-urgent-request"
                       >
@@ -1031,7 +1040,7 @@ export default function RequestPage() {
                           <span className="block text-[15px] font-semibold leading-[1.25] text-hasi-navy">{c.urgent}</span>
                           <span className="mt-0.5 block text-[14px] leading-[1.4] text-[#3E546A]">{c.urgentNote}</span>
                         </span>
-                        <span aria-hidden="true" className={`mt-0.5 grid h-5 w-5 flex-none place-items-center rounded-[6px] border-2 ${isUrgent ? 'border-[#B42318] bg-[#B42318] text-white' : 'border-[#8FA1B1]'}`}>
+                        <span aria-hidden="true" className={`mt-0.5 grid h-[22px] w-[22px] flex-none place-items-center rounded-[6px] border-2 ${isUrgent ? 'border-[#B42318] bg-[#B42318] text-white' : 'border-[#6F8296] bg-white'}`}>
                           {isUrgent && <Check strokeWidth={3.5} className="h-3 w-3" />}
                         </span>
                       </button>
@@ -1040,7 +1049,7 @@ export default function RequestPage() {
 
                   {/* AC-specific fields */}
                   {isAcCategory && (
-                    <div className={`${PANEL} space-y-5 border border-hasi-line`}>
+                    <div className={`${SUBFORM} -mt-2 space-y-5`}>
                       <p className={`${LEGEND} flex items-center gap-2.5`}>
                         <Snowflake aria-hidden="true" className="h-5 w-5 flex-none text-hasi-aqua-ink" />
                         {c.ac}
@@ -1083,7 +1092,7 @@ export default function RequestPage() {
                     control={form.control}
                     name="areaId"
                     render={({ field }) => (
-                      <FormItem>
+                      <FormItem className={ASK}>
                         <FormLabel className={LEGEND}>{t('request.area')}</FormLabel>
                         <Select onValueChange={field.onChange} value={field.value} disabled={areasLoading}>
                           <FormControl>
@@ -1115,7 +1124,7 @@ export default function RequestPage() {
                     control={form.control}
                     name="description"
                     render={({ field }) => (
-                      <FormItem>
+                      <FormItem className={ASK}>
                         <FormLabel className={LEGEND}>{t('request.description')}</FormLabel>
                         <FormControl>
                           <textarea
@@ -1134,10 +1143,10 @@ export default function RequestPage() {
                   />
 
                   {/* ── Inspection preference ── */}
-                  <fieldset className="min-w-0">
-                    <legend className={`${LEGEND} p-0`}>{t('request.inspection')}</legend>
-                    <p className={`${HINT} mt-1`}>{t('request.inspection.hint')}</p>
-                    <div className="mt-3 grid gap-2.5 sm:grid-cols-2">
+                  <fieldset className={`min-w-0 ${ASK}`}>
+                    <legend className={`${LEGEND} float-left w-full p-0`}>{t('request.inspection')}</legend>
+                    <p className={`${HINT} clear-both pt-1`}>{t('request.inspection.hint')}</p>
+                    <div className="mt-3 grid gap-3 sm:grid-cols-2">
                       {([true, false] as const).map((val) => (
                         <Choice
                           key={String(val)}
@@ -1156,9 +1165,9 @@ export default function RequestPage() {
                   </fieldset>
 
                   {/* ── Timing type ── */}
-                  <fieldset className="min-w-0">
-                    <legend className={`${LEGEND} p-0`}>{c.timing}</legend>
-                    <div className="mt-3 grid gap-2.5 sm:grid-cols-2">
+                  <fieldset className={`min-w-0 ${ASK}`}>
+                    <legend className={`${LEGEND} float-left w-full p-0`}>{c.timing}</legend>
+                    <div className="clear-both grid gap-3 pt-3 sm:grid-cols-2">
                       {(['standard', 'on_call'] as const).map((type) => (
                         <Choice
                           key={type}
@@ -1176,7 +1185,7 @@ export default function RequestPage() {
 
                   {/* ── On-call fields ── */}
                   {timingType === 'on_call' && (
-                    <div className={`${PANEL} space-y-5 border border-hasi-line`}>
+                    <div className={`${SUBFORM} -mt-2 space-y-5`}>
                       <p className={`${LEGEND} flex items-center gap-2.5`}>
                         <Zap aria-hidden="true" className="h-5 w-5 flex-none text-hasi-aqua-ink" />
                         {c.onCallTitle}
@@ -1261,7 +1270,7 @@ export default function RequestPage() {
                   )}
 
                   {/* Photos (optional) */}
-                  <div className="space-y-3">
+                  <div className={`space-y-3 ${ASK}`}>
                     <p className={LEGEND}>{t('request.photos')}</p>
                     <PhotoUpload photos={photos} onChange={setPhotos} />
                   </div>
@@ -1297,7 +1306,7 @@ export default function RequestPage() {
                   <FormField
                     control={form.control}
                     name="whatsapp"
-                    render={({ field }) => (
+                    render={({ field, fieldState }) => (
                       <FormItem>
                         <FormLabel className={LABEL}>{t('request.whatsapp')}</FormLabel>
                         <FormControl>
@@ -1305,7 +1314,7 @@ export default function RequestPage() {
                             value={field.value}
                             onChange={field.onChange}
                             onBlur={field.onBlur}
-                            className={`field-group ${PHONE}`}
+                            className={`field-group ${PHONE} ${fieldState.error ? PHONE_WRONG : ''}`}
                           />
                         </FormControl>
                         <FormDescription className={HINT}>
@@ -1393,7 +1402,7 @@ export default function RequestPage() {
                     name="agreeToTerms"
                     render={({ field }) => (
                       <FormItem>
-                        <label className="flex min-h-11 cursor-pointer items-start gap-3 rounded-[14px_14px_14px_5px] border border-hasi-line bg-hasi-off-white p-4">
+                        <label className="flex min-h-11 cursor-pointer items-start gap-3 rounded-[14px_14px_14px_5px] border-[1.5px] border-[#6F8296] bg-white p-4 transition-[border-color,background-color] duration-150 hover:border-hasi-navy has-[:checked]:border-hasi-aqua-ink has-[:checked]:bg-[#DDF5F1] has-[[aria-invalid=true]]:border-[#B42318]">
                           <FormControl>
                             <input
                               type="checkbox"

@@ -6,6 +6,7 @@ import { PageHead } from '@/components/PageHead';
 import { useGetRequestStatus, useConfirmAppointment, useRequestAppointmentChange } from '@workspace/api-client-react';
 import { Header } from '@/components/header';
 import { Footer } from '@/components/footer';
+import '@/components/island/island.css';
 import { CustomerPushCard } from '@/components/customer-push-card';
 import {
   AlertCircle, ArrowRight, CalendarCheck, CalendarClock, Check, ChevronDown, Clock, Loader2, MessageCircle, UserRound,
@@ -125,7 +126,7 @@ function AppointmentCard({ token, appointment, lang, t }: { token: string; appoi
               onChange={e => setChangeMessage(e.target.value)}
               rows={2}
               placeholder={t('cs.visit.msgPlaceholder')}
-              className="w-full resize-none rounded-[14px] border-2 border-hasi-line bg-white px-4 py-3 text-base text-hasi-navy outline-none transition-[border-color] duration-150 placeholder:text-muted-foreground focus:border-hasi-turquoise"
+              className="w-full resize-none rounded-[12px] border-[1.5px] border-[#6F8296] bg-white px-3.5 py-3 text-base text-hasi-navy transition-[border-color] duration-150 placeholder:text-[#62758A] hover:border-hasi-navy focus-visible:border-hasi-aqua-ink focus-visible:outline-[3px] focus-visible:outline-offset-2 focus-visible:outline-hasi-aqua-ink"
             />
             <div className="flex flex-wrap gap-2">
               <button type="button" onClick={handleRequestChange} disabled={requestChange.isPending} className={`${BTN_PRIMARY} sm:w-auto`}>
@@ -154,9 +155,10 @@ function Shell({ children }: { children: ReactNode }) {
   return (
     <div className="flex min-h-screen flex-col bg-hasi-sand">
       <PageHead noIndex title="Request Status | Hasi Aruba" />
-      <Header />
+      {/* The header and footer take the public site's sizes (44px targets) from island.css. */}
+      <div className="island-shell contents"><Header /></div>
       {children}
-      <Footer />
+      <div className="island-shell contents"><Footer /></div>
     </div>
   );
 }
@@ -276,7 +278,7 @@ export default function StatusPage() {
     return (
       <div className="flex min-h-screen flex-col bg-background">
         <PageHead noIndex title="Request Status | Hasi Aruba" />
-        <Header />
+        <div className="island-shell contents"><Header /></div>
         <div className="flex flex-1 flex-col overflow-hidden">
           <ChatHeader conversation={conversation} showBack onBack={() => setActiveTab('details')} />
           <div className="relative flex-1 overflow-hidden">

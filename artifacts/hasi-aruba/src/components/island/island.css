@@ -98,6 +98,12 @@
 .island-shell footer li {
   margin-bottom: 0;
 }
+/* A link that wraps onto two lines keeps air above and below it, and a short one
+   ("About") starts on the same left edge as the rest of its column. */
+.island-shell footer li a:any-link {
+  justify-content: flex-start;
+  padding-block: 7px;
+}
 .island-shell footer :focus-visible {
   outline-color: var(--hasi-warm-yellow);
 }
@@ -1371,6 +1377,10 @@
   .island-home .resources a {
     overflow-wrap: anywhere;
   }
+  /* A two-line link keeps air around it, so the rows of the list stay apart. */
+  .island-home .resources nav a {
+    padding-block: 7px;
+  }
 }
 @media (max-width: 369px) {
   .island-shell header a[href='/request'] {
@@ -1462,6 +1472,8 @@
     overflow-x: auto;
     overscroll-behavior-x: contain;
     scrollbar-width: none;
+    /* The row fades out at the right edge: a chip that runs off reads as "more this way", not as cut off. */
+    mask-image: linear-gradient(to right, #000 calc(100% - 36px), transparent);
   }
   :is(.island-home, .island-page) .chips::-webkit-scrollbar {
     display: none;
@@ -1664,10 +1676,15 @@
   }
 }
 
-/* Form fields: a tighter ring that hugs the field. */
-.island-page :is(input:not([type='radio'], [type='checkbox'], [type='file']), textarea, [role='combobox']):focus-visible {
-  outline: 2px solid var(--aqua-ink);
-  outline-offset: 1px;
+/* Headings break into even lines, so no word is left alone on the last one. */
+.island-page :is(h2, h3) {
+  text-wrap: balance;
+}
+
+/* Form fields: the edge turns aqua and a ring sits just outside it. */
+.island-page :is(input:not([type='radio'], [type='checkbox'], [type='file']), textarea, select, [role='combobox']):focus-visible {
+  outline: 3px solid var(--aqua-ink);
+  outline-offset: 2px;
 }
 /* A field on the navy band keeps the band's yellow ring. */
 .island-page .band :is(input, textarea):focus-visible {

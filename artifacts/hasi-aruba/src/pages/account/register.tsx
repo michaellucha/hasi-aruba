@@ -94,7 +94,7 @@ export default function AccountRegisterPage() {
   );
 
   return (
-    <CustomerShell title={`${t('cs.reg.title')} | Hasi Aruba`}>
+    <CustomerShell signedOut title={`${t('cs.reg.title')} | Hasi Aruba`}>
       <main className="flex flex-1 items-start justify-center px-4 py-10 sm:py-14">
         <div className="w-full max-w-sm">
           <h1 className="font-display text-[28px] font-bold leading-tight text-hasi-navy sm:text-3xl">{t('cs.reg.title')}</h1>
@@ -130,8 +130,8 @@ export default function AccountRegisterPage() {
               </button>
               <p className="text-center text-sm text-[#3E546A]">
                 {t('cs.reg.agree')}{' '}
-                <Link href="/terms" className="inline-block py-2 underline underline-offset-2">{t('cs.reg.terms')}</Link> {t('cs.reg.and')}{' '}
-                <Link href="/privacy" className="inline-block py-2 underline underline-offset-2">{t('cs.reg.privacy')}</Link>.
+                <Link href="/terms" className="-mx-[3px] inline-block px-[3px] py-3 underline underline-offset-2">{t('cs.reg.terms')}</Link> {t('cs.reg.and')}{' '}
+                <Link href="/privacy" className="-mx-[3px] inline-block px-[3px] py-3 underline underline-offset-2">{t('cs.reg.privacy')}</Link>.
               </p>
             </form>
           </div>

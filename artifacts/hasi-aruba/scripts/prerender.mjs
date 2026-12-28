@@ -214,7 +214,7 @@ export const ROUTES = [
   },
   {
     path: '/vacation-rental-maintenance-aruba',
-    title: `Vacation Rental Maintenance in Aruba | Hasi Direct`,
+    title: `Vacation Rental Maintenance in Aruba | ${SITE_NAME}`,
     description:
       'Hasi Aruba helps vacation rental managers coordinate maintenance between guest stays in Aruba — AC, plumbing, appliance repair, and more.',
     canonical: `${SITE}/vacation-rental-maintenance-aruba`,

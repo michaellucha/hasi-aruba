@@ -3,7 +3,7 @@ import { useI18n } from '@/contexts/i18n-context';
 import { PageHead } from '@/components/PageHead';
 import { CARD } from '@/components/customer/coast';
 import {
-  PublicPage, PageBand, RequestClose, SectionHead, WRAP, MID, SECTION, H2, H3, LEAD, ICON_TILE,
+  PublicPage, PageBand, RequestClose, SectionHead, WRAP, SECTION, H2, H3, LEAD, ICON_TILE,
 } from '@/components/island/page';
 import { ArrowRight, BadgeCheck, MapPin, Languages, Star } from 'lucide-react';
 
@@ -36,10 +36,13 @@ export default function AboutPage() {
 
       {/* Mission and story */}
       <section className={SECTION}>
-        <div className={`${MID} grid gap-5 md:grid-cols-2`}>
-          <div className={`${CARD} p-6 sm:p-9`}>
+        <div className={`${WRAP} grid items-start gap-8 md:grid-cols-[5fr_7fr] md:gap-12`}>
+          {/* The mission is one sentence: set it as a statement, not as a half-empty card. */}
+          <div className="md:pt-9">
             <h2 className={H2}>{t('about.mission.title')}</h2>
-            <p className={`${LEAD} mt-4`}>{t('about.mission.text')}</p>
+            <p className="mt-4 font-display text-[21px] font-[650] leading-[1.32] tracking-[-0.02em] text-hasi-navy text-pretty sm:text-[24px]">
+              {t('about.mission.text')}
+            </p>
           </div>
           <div className={`${CARD} p-6 sm:p-9`}>
             <h2 className={H2}>{t('about.story.title')}</h2>

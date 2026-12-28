@@ -130,7 +130,7 @@ function Reviews() {
           <figcaption>
             {review.reviewType === 'admin_direct'
               ? t('providerProfile.verifiedManagedAssignment')
-              : review.reviewerFirstName}{' '}
+              : review.reviewerFirstName}{review.createdAt && ' · '}
             {review.createdAt &&
               new Date(review.createdAt).toLocaleDateString(lang, { month: 'short', year: 'numeric' })}
           </figcaption>

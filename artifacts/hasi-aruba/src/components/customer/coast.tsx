@@ -3,6 +3,7 @@ import { Link } from 'wouter';
 import { PageHead } from '@/components/PageHead';
 import { Header } from '@/components/header';
 import { Footer } from '@/components/footer';
+import '@/components/island/island.css';
 
 /**
  * Coastline pieces shared by the customer pages (the status link and the account area):
@@ -13,8 +14,18 @@ import { Footer } from '@/components/footer';
 export const CARD = 'rounded-[22px_22px_22px_6px] bg-white shadow-[0_1px_0_var(--hasi-line),0_6px_18px_rgba(6,43,79,0.07)]';
 export const BTN_PRIMARY = 'inline-flex min-h-[52px] w-full items-center justify-center gap-2 rounded-[14px] bg-hasi-navy px-5 font-display text-base font-semibold text-white transition-[background-color] duration-150 hover:bg-hasi-deep-blue focus-visible:outline-[3px] focus-visible:outline-offset-2 focus-visible:outline-hasi-turquoise disabled:opacity-60';
 export const BTN_QUIET = 'inline-flex min-h-11 items-center justify-center gap-2 rounded-[14px] bg-hasi-sand px-4 text-[15px] font-semibold text-hasi-navy transition-[background-color] duration-150 hover:bg-[#EDE5D6] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-hasi-turquoise disabled:opacity-60';
+// ── Form controls ───────────────────────────────────────────────────────────
+// Everything you type in or pick has the same slate edge, so each box shows at a glance:
+// 3.9:1 on the white card, 3.4:1 on a sand panel. Hover darkens the edge, focus turns it
+// aqua with a ring, a mistake turns it red and a locked field goes sand.
+/** The edge of a control: a field, a dropdown, a tile you pick. */
+export const EDGE = 'border-[1.5px] border-[#6F8296]';
 /** Text field on a white card. */
-export const FIELD = 'block h-12 w-full rounded-[12px] border border-[#C9D3DC] bg-white px-3.5 text-base text-hasi-navy placeholder:text-[#7A8B9B] transition-[border-color] duration-150 focus-visible:border-hasi-turquoise focus-visible:outline-[3px] focus-visible:outline-offset-0 focus-visible:outline-hasi-turquoise/35 disabled:bg-hasi-sand disabled:text-[#3E546A]';
+export const FIELD = `block h-12 w-full rounded-[12px] ${EDGE} bg-white px-3.5 text-base text-hasi-navy placeholder:text-[#62758A] transition-[border-color,background-color] duration-150 hover:border-hasi-navy focus-visible:border-hasi-aqua-ink focus-visible:outline-[3px] focus-visible:outline-offset-2 focus-visible:outline-hasi-aqua-ink aria-[invalid=true]:border-[#B42318] aria-[invalid=true]:bg-[#FFF7F6] disabled:cursor-not-allowed disabled:border-[#B5C0CA] disabled:bg-hasi-sand disabled:text-[#5C7084]`;
+/** The phone field (country picker + number) in the same clothes as FIELD. */
+export const PHONE = `h-12 rounded-[12px] ${EDGE} bg-white text-base text-hasi-navy shadow-none transition-[border-color] duration-150 hover:border-hasi-navy focus-within:border-hasi-aqua-ink focus-within:outline-[3px] focus-within:outline-offset-2 focus-within:outline-hasi-aqua-ink focus-within:ring-0 [&>button]:rounded-l-[10px] [&>button]:border-r-[1.5px] [&>button]:border-[#6F8296] [&>button]:bg-hasi-sand [&>button]:px-3 [&_input]:placeholder:text-[#62758A]`;
+/** A block inside a form card that belongs to the answer above it: sand, so its white fields stand out. */
+export const SUBFORM = 'rounded-[16px_16px_16px_5px] border border-[#DDD3C0] bg-hasi-sand p-4 sm:p-5';
 export const LABEL = 'block text-sm font-semibold text-hasi-navy';
 export const BODY = 'text-[15px] text-[#3E546A]';
 
@@ -31,14 +42,18 @@ export const STEP_OF: Record<string, { at: number; done?: boolean }> = {
 };
 export const STEP_KEYS = ['cs.track.sent', 'cs.track.prices', 'cs.track.work', 'cs.track.done'];
 
-/** Sand page with the public header and footer. */
-export function CustomerShell({ title, children }: { title: string; children: ReactNode }) {
+/**
+ * Sand page with the public header and footer.
+ * `signedOut` (sign in, register) gives the header and footer the public pages' look and
+ * 44px tap targets; `contents` keeps the wrapper out of the layout. Signed-in pages leave it off.
+ */
+export function CustomerShell({ title, signedOut, children }: { title: string; signedOut?: boolean; children: ReactNode }) {
   return (
     <div className="flex min-h-screen flex-col bg-hasi-sand">
       <PageHead noIndex title={title} />
-      <Header />
+      {signedOut ? <div className="island-shell contents"><Header /></div> : <Header />}
       {children}
-      <Footer />
+      {signedOut ? <div className="island-shell contents"><Footer /></div> : <Footer />}
     </div>
   );
 }

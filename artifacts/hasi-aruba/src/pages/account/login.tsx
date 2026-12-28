@@ -69,7 +69,7 @@ export default function AccountLoginPage() {
   };
 
   return (
-    <CustomerShell title={`${t('cs.login.title')} | Hasi Aruba`}>
+    <CustomerShell signedOut title={`${t('cs.login.title')} | Hasi Aruba`}>
       <main className="flex flex-1 items-start justify-center px-4 py-10 sm:py-14">
         <div className="w-full max-w-sm">
           <h1 className="font-display text-[28px] font-bold leading-tight text-hasi-navy sm:text-3xl">{t('cs.login.title')}</h1>

@@ -18,7 +18,7 @@ const SCHEMA = {
 export default function VacationRentalMaintenanceArubaPage() {
   return (
     <SeoPageLayout
-      title="Vacation Rental Maintenance in Aruba | Hasi Direct"
+      title="Vacation Rental Maintenance in Aruba | Hasi Aruba"
       description="Hasi Aruba helps vacation rental managers coordinate maintenance between guest stays in Aruba — AC, plumbing, appliance repair, and more."
       canonical="https://hasiaruba.com/vacation-rental-maintenance-aruba"
       schema={SCHEMA}

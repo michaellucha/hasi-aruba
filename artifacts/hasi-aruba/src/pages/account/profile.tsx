@@ -4,7 +4,7 @@ import { AlertCircle, CheckCircle2, Loader2, LogOut, MessageCircle } from 'lucid
 import { useAuth } from '@/contexts/auth-context';
 import { useI18n } from '@/contexts/i18n-context';
 import { PhoneInput } from '@/components/ui/phone-input';
-import { BODY, BTN_PRIMARY, BTN_QUIET, CARD, CustomerBand, CustomerShell, FIELD, LABEL } from '@/components/customer/coast';
+import { BODY, BTN_PRIMARY, BTN_QUIET, CARD, CustomerBand, CustomerShell, FIELD, LABEL, PHONE } from '@/components/customer/coast';
 
 /**
  * The customer's profile (Coastline): name, email, phone and language; the WhatsApp number
@@ -138,7 +138,7 @@ export default function AccountProfilePage() {
             </div>
             <div role="group" aria-labelledby={`${id}-phone`}>
               <p id={`${id}-phone`} className={LABEL}>{t('cs.profile.phone')} <span className="font-normal text-[#3E546A]">{t('cs.profile.optional')}</span></p>
-              <PhoneInput value={form.phone} onChange={v => setForm(f => ({ ...f, phone: v }))} className="mt-1.5 h-12" />
+              <PhoneInput value={form.phone} onChange={v => setForm(f => ({ ...f, phone: v }))} className={`mt-1.5 ${PHONE}`} />
             </div>
             <div>
               <label htmlFor={`${id}-lang`} className={LABEL}>{t('cs.profile.language')}</label>
