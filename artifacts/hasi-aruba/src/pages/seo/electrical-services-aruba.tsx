@@ -66,6 +66,53 @@ export default function ElectricalServicesArubaPage() {
         { href: '/services/plumbing', label: 'Plumbing in Aruba' },
         { href: '/property-maintenance-aruba', label: 'Property Maintenance' },
       ]}
+      es={{
+        h1: 'Servicios eléctricos en Aruba',
+        intro: 'Los problemas eléctricos deben quedar en manos de profesionales calificados. Hasi Aruba te conecta con electricistas locales en Aruba que pueden diagnosticar fallas, hacer reparaciones seguras e instalar accesorios eléctricos o cableado nuevo. Describe el trabajo o el problema, indica un rango de presupuesto y recibe respuestas de proveedores disponibles.',
+        commonTitle: 'Trabajos y servicios eléctricos comunes',
+        commonItems: [
+          'Instalación o cambio de enchufes e interruptores de luz',
+          'Problemas con breakers y tableros eléctricos',
+          'Reparación de cableado y recableado',
+          'Instalación de iluminación interior y exterior',
+          'Instalación y reparación de ventiladores de techo',
+          'Inspecciones de seguridad eléctrica',
+          'Protección contra sobretensiones y puesta a tierra',
+          'Conexión de generadores e interruptor de transferencia',
+          'Trabajo eléctrico para sistemas de paneles solares',
+          'Instalación de circuitos nuevos',
+          'Instalación de detectores de humo y de monóxido de carbono',
+          'Extensiones y cableado adicional para remodelaciones',
+        ],
+        faqs: [
+          {
+            q: '¿Cómo encuentro un electricista en Aruba con Hasi Aruba?',
+            a: 'Envía una solicitud que describa el trabajo o el problema eléctrico: qué pasa, en qué parte de la propiedad y cuándo lo necesitas. Los electricistas de Hasi Aruba revisarán tu solicitud y responderán con una cotización o una propuesta para evaluar el trabajo en persona.',
+          },
+          {
+            q: '¿Necesito un electricista con licencia para trabajos eléctricos en Aruba?',
+            a: 'Sí, los trabajos eléctricos en Aruba deben hacerlos profesionales con licencia. Los proveedores de Hasi Aruba pasan por un proceso de verificación, y puedes revisar sus credenciales y calificaciones antes de elegir.',
+          },
+          {
+            q: '¿Un electricista puede cotizar sin visitar la propiedad?',
+            a: 'Los trabajos sencillos, como instalar un enchufe o cambiar un interruptor de luz, se pueden cotizar con tu descripción. Los trabajos más grandes, como ampliar el tablero, recablear o diagnosticar una falla, normalmente requieren una visita primero.',
+          },
+          {
+            q: '¿Qué hago si no tengo corriente o un breaker se dispara?',
+            a: 'Revisa si el breaker de tu tablero se disparó (el interruptor queda en una posición intermedia). Si restablecerlo no ayuda, o si se sigue disparando, contacta a un profesional. Seguir restableciendo un breaker que se dispara sin conocer la causa puede ser peligroso.',
+          },
+          {
+            q: '¿Los electricistas de Hasi Aruba pueden ayudar con la parte eléctrica de una remodelación?',
+            a: 'Sí. Si estás remodelando o ampliando un espacio, puedes enviar una solicitud para circuitos nuevos, ubicación de enchufes o diseño de iluminación. Describe el alcance del trabajo para que los proveedores vean si tienen la capacidad adecuada.',
+          },
+        ],
+        relatedLinks: [
+          { href: '/maintenance-aruba', label: 'Todos los servicios de mantenimiento' },
+          { href: '/handyman-aruba', label: 'Reparaciones generales en Aruba' },
+          { href: '/services/plumbing', label: 'Plomería en Aruba' },
+          { href: '/property-maintenance-aruba', label: 'Mantenimiento de propiedades' },
+        ],
+      }}
     />
   );
 }

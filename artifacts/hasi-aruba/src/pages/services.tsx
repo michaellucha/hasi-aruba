@@ -3,16 +3,22 @@ import { Link } from 'wouter';
 import { useI18n } from '@/contexts/i18n-context';
 import { useListCategories } from '@workspace/api-client-react';
 import { PageHead } from '@/components/PageHead';
-import { Header } from '@/components/header';
-import { Footer } from '@/components/footer';
-import { Input } from '@/components/ui/input';
-import { Button } from '@/components/ui/button';
-import { Search, ArrowRight } from 'lucide-react';
+import { ArrowRight, CircleAlert, Search, SearchX } from 'lucide-react';
 import { categoryDescription } from '@/lib/service-categories';
+import { BTN_QUIET, CARD } from '@/components/customer/coast';
+import { H3, ICON_TILE, PageBand, PublicPage, RequestClose, SECTION, WRAP } from '@/components/island/page';
+import { tileIcon } from '@/components/island/service-tiles';
+import { homeCopy } from '@/components/island/home-copy';
+
+const COPY = {
+  en: { error: 'We could not load the services.', clear: 'Show all services', none: 'Nothing matches', closeNote: 'Not sure which one fits? Describe the job and we route it for you.' },
+  es: { error: 'No pudimos cargar los servicios.', clear: 'Ver todos los servicios', none: 'No hay coincidencias', closeNote: '¿No sabes cuál elegir? Describe el trabajo y lo dirigimos por ti.' },
+} as const;
 
 export default function ServicesPage() {
   const { t, lang } = useI18n();
-  const { data: categories, isLoading } = useListCategories();
+  const c = COPY[lang];
+  const { data: categories, isLoading, isError, refetch } = useListCategories();
   const [search, setSearch] = useState('');
 
   const filteredCategories = categories?.filter((cat) => {
@@ -22,101 +28,97 @@ export default function ServicesPage() {
   });
 
   return (
-    <div className="min-h-screen flex flex-col" style={{ background: '#FCFBF8' }}>
+    <PublicPage>
       <PageHead
         title="Browse Maintenance Services in Aruba | Hasi Aruba"
         description="Browse maintenance service categories available in Aruba. Submit a request and connect with local professionals."
         canonical="https://hasiaruba.com/services"
       />
-      <Header />
-      <main className="flex-1">
-        {/* Page header */}
-        <div style={{ background: 'linear-gradient(135deg, #F6F1E8 0%, #EAF9F7 100%)' }} className="py-14 sm:py-20">
-          <div className="container mx-auto px-4 sm:px-6 lg:px-8 max-w-6xl">
-            <h1 className="font-display text-4xl sm:text-5xl font-bold mb-3" style={{ color: '#062B4F' }}>
-              {t('nav.services')}
-            </h1>
-            <p className="text-base mb-8" style={{ color: '#60758A' }}>
-              {t('services.subtitle')}
-            </p>
-            <div className="relative max-w-md">
-              <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4" style={{ color: '#60758A' }} />
-              <Input
-                placeholder={t('services.searchPlaceholder')}
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-                className="pl-10 bg-white"
-                style={{ borderColor: 'rgba(6,43,79,0.15)' }}
-              />
-            </div>
-          </div>
+      <PageBand title={t('nav.services')} lede={t('services.subtitle')}>
+        <div className="relative mt-7 max-w-[460px]">
+          <Search aria-hidden="true" className="pointer-events-none absolute left-4 top-1/2 h-5 w-5 -translate-y-1/2 text-[#3E546A]" />
+          <input
+            type="search"
+            aria-label={t('services.searchPlaceholder')}
+            placeholder={t('services.searchPlaceholder')}
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            className="block h-[54px] w-full rounded-[16px_16px_16px_5px] border-0 bg-white pl-12 pr-4 text-[17px] text-hasi-navy placeholder:text-[#5C7084]"
+          />
         </div>
+      </PageBand>
 
-        <div className="container mx-auto px-4 sm:px-6 lg:px-8 max-w-6xl py-10 sm:py-14">
+      <section className={SECTION}>
+        <div className={WRAP}>
           {isLoading ? (
-            <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-6">
+            <div role="status" className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
+              <span className="sr-only">{homeCopy[lang].loading}</span>
               {Array.from({ length: 6 }).map((_, i) => (
-                <div
-                  key={i}
-                  className="rounded-2xl animate-pulse"
-                  style={{ background: 'rgba(6,43,79,0.06)', height: 140 }}
-                />
+                <span key={i} aria-hidden="true" className="h-[230px] animate-pulse rounded-[22px_22px_22px_6px] bg-[#E9E2D4] motion-reduce:animate-none" />
               ))}
+            </div>
+          ) : isError ? (
+            <div role="alert" className={`${CARD} flex flex-col items-center gap-4 p-10 text-center`}>
+              <CircleAlert aria-hidden="true" className="h-8 w-8 text-[#B42318]" />
+              <p className="text-[17px] font-semibold text-hasi-navy">{c.error}</p>
+              <button type="button" onClick={() => refetch()} className={`${BTN_QUIET} px-5`}>{homeCopy[lang].retry}</button>
             </div>
           ) : filteredCategories && filteredCategories.length > 0 ? (
-            <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-6">
-              {filteredCategories.map((category) => (
-                <Link
-                  key={category.id}
-                  href={category.slug === 'plumbing' ? '/services/plumbing' : `/request?category=${category.id}`}
-                  data-testid={`link-service-category-${category.slug}`}
-                >
-                  <div
-                    className="group rounded-2xl p-6 cursor-pointer transition-all hover:shadow-md hover:-translate-y-0.5 h-full flex flex-col"
-                    style={{ background: 'white', border: '1.5px solid rgba(6,43,79,0.08)' }}
-                  >
-                    <h3 className="font-display font-bold text-lg mb-1" style={{ color: '#062B4F' }}>
-                      {lang === 'es' ? category.nameEs : category.name}
-                    </h3>
-                    <p className="text-sm mb-4" style={{ color: '#60758A' }} data-testid={`text-category-description-${category.slug}`}>
-                      {categoryDescription(category.id, lang) ?? `${category.subcategories?.length || 0} ${t('services.subcategories')}`}
-                    </p>
+            <ul className="m-0 grid list-none gap-5 p-0 sm:grid-cols-2 lg:grid-cols-3">
+              {filteredCategories.map((category) => {
+                const Icon = tileIcon(category.id);
+                return (
+                  <li key={category.id} className="flex">
+                    <Link
+                      href={category.slug === 'plumbing' ? '/services/plumbing' : `/request?category=${category.id}`}
+                      data-testid={`link-service-category-${category.slug}`}
+                      className={`${CARD} group flex w-full flex-col p-6 transition-[box-shadow,transform] duration-200 hover:-translate-y-0.5 hover:shadow-[0_1px_0_var(--hasi-line),0_14px_30px_rgba(6,43,79,0.12)] motion-reduce:transform-none`}
+                    >
+                      <span className={ICON_TILE}><Icon aria-hidden="true" className="h-6 w-6" /></span>
+                      <h2 className={`${H3} mt-4`}>{lang === 'es' ? category.nameEs : category.name}</h2>
+                      <p className="mt-1.5 text-[16px] leading-[1.5] text-[#3E546A]" data-testid={`text-category-description-${category.slug}`}>
+                        {categoryDescription(category.id, lang) ?? `${category.subcategories?.length || 0} ${t('services.subcategories')}`}
+                      </p>
 
-                    {category.subcategories && category.subcategories.length > 0 && (
-                      <ul className="space-y-1.5 flex-1 mb-4">
-                        {category.subcategories.slice(0, 4).map((sub) => (
-                          <li key={sub.id} className="flex items-center gap-2 text-xs" style={{ color: '#60758A' }}>
-                            <span className="w-1 h-1 rounded-full flex-shrink-0" style={{ background: '#10A6A6' }} />
-                            {lang === 'es' ? sub.nameEs : sub.name}
-                          </li>
-                        ))}
-                        {category.subcategories.length > 4 && (
-                          <li className="text-xs italic" style={{ color: '#60758A' }}>
-                            + {category.subcategories.length - 4} {t('services.more')}
-                          </li>
-                        )}
-                      </ul>
-                    )}
+                      {category.subcategories && category.subcategories.length > 0 && (
+                        <ul className="m-0 mt-4 grid list-none gap-1.5 p-0">
+                          {category.subcategories.slice(0, 4).map((sub) => (
+                            <li key={sub.id} className="flex items-center gap-2.5 text-[15px] leading-[1.4] text-[#3E546A]">
+                              <span aria-hidden="true" className="h-1.5 w-1.5 flex-none rounded-full bg-hasi-turquoise" />
+                              {lang === 'es' ? sub.nameEs : sub.name}
+                            </li>
+                          ))}
+                          {category.subcategories.length > 4 && (
+                            <li className="pl-4 text-[15px] text-[#3E546A]">
+                              + {category.subcategories.length - 4} {t('services.more')}
+                            </li>
+                          )}
+                        </ul>
+                      )}
 
-                    <div className="flex items-center gap-1.5 mt-auto" style={{ color: '#10A6A6' }}>
-                      <span className="text-xs font-semibold">{t('services.requestThis')}</span>
-                      <ArrowRight className="h-3.5 w-3.5 transition-transform group-hover:translate-x-1" />
-                    </div>
-                  </div>
-                </Link>
-              ))}
-            </div>
+                      <span className="mt-auto flex items-center gap-2 pt-5 text-[16px] font-bold text-hasi-aqua-ink">
+                        {t('services.requestThis')}
+                        <ArrowRight aria-hidden="true" className="h-[18px] w-[18px] transition-transform duration-200 group-hover:translate-x-1 motion-reduce:transform-none" />
+                      </span>
+                    </Link>
+                  </li>
+                );
+              })}
+            </ul>
           ) : (
-            <div
-              className="rounded-2xl p-12 text-center"
-              style={{ background: 'white', border: '1.5px solid rgba(6,43,79,0.08)' }}
-            >
-              <p style={{ color: '#60758A' }}>{t('common.noResults')}</p>
+            <div className={`${CARD} flex flex-col items-center gap-3 p-10 text-center`}>
+              <span className={ICON_TILE}><SearchX aria-hidden="true" className="h-6 w-6" /></span>
+              <p className="font-display text-[21px] font-[650] tracking-[-0.02em] text-hasi-navy">{c.none}</p>
+              <p className="text-[16px] text-[#3E546A]">{t('common.noResults')}</p>
+              {search && (
+                <button type="button" onClick={() => setSearch('')} className={`${BTN_QUIET} mt-2 px-5`}>{c.clear}</button>
+              )}
             </div>
           )}
         </div>
-      </main>
-      <Footer />
-    </div>
+      </section>
+
+      <RequestClose note={c.closeNote} />
+    </PublicPage>
   );
 }

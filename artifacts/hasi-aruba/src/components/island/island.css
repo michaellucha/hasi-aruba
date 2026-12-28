@@ -1,4 +1,5 @@
-.island-home {
+.island-home,
+.island-page {
   --navy: var(--hasi-navy);
   --deep: var(--hasi-deep-blue);
   --turq: var(--hasi-turquoise);
@@ -15,7 +16,7 @@
   color: var(--navy);
   font: 16px/1.5 var(--app-font-sans);
 }
-.island-home .wrap {
+:is(.island-home, .island-page) .wrap {
   padding-inline: 24px;
 }
 .island-home svg.lucide {
@@ -34,7 +35,7 @@
   max-width: none;
   pointer-events: none;
 }
-.island-home .intro-label {
+:is(.island-home, .island-page) .intro-label {
   display: flex;
   align-items: center;
   gap: 10px;
@@ -44,7 +45,7 @@
   letter-spacing: 0.005em;
   margin-bottom: 17px;
 }
-.island-home .intro-label:before {
+:is(.island-home, .island-page) .intro-label:before {
   content: '';
   width: 25px;
   height: 3px;
@@ -104,7 +105,7 @@
   background: var(--hasi-navy);
 }
 
-.island-home .btn {
+:is(.island-home, .island-page) .btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -119,21 +120,21 @@
   cursor: pointer;
   transition: background-color 0.15s;
 }
-.island-home .btn-navy {
+:is(.island-home, .island-page) .btn-navy {
   background: var(--navy);
   color: #fff;
 }
-.island-home .btn-navy:hover {
+:is(.island-home, .island-page) .btn-navy:hover {
   background: var(--deep);
 }
-.island-home .btn-yellow {
+:is(.island-home, .island-page) .btn-yellow {
   background: var(--yellow);
   color: var(--navy);
 }
-.island-home .btn-yellow:hover {
+:is(.island-home, .island-page) .btn-yellow:hover {
   background: #ffc54a;
 }
-.island-home ::selection {
+:is(.island-home, .island-page) ::selection {
   color: var(--navy);
   background: #9df3e8;
 }
@@ -156,19 +157,19 @@
   height: 20px;
   stroke-width: 1.9;
 }
-.island-home :focus-visible {
+:is(.island-home, .island-page) :focus-visible {
   outline-color: var(--aqua-ink);
   outline-offset: 3px;
 }
 .island-home .hero :focus-visible {
   outline-color: var(--yellow);
 }
-.island-home .wrap,
+:is(.island-home, .island-page) .wrap,
 .island-home .hero-in {
   max-width: 1248px;
   margin-inline: auto;
 }
-.island-home .btn-navy:hover {
+:is(.island-home, .island-page) .btn-navy:hover {
   background: var(--deep);
 }
 .island-home .hero {
@@ -186,7 +187,7 @@
   position: relative;
   min-height: 610px;
 }
-.island-home .wave {
+:is(.island-home, .island-page) .wave {
   width: 100%;
   height: 58px;
   position: absolute;
@@ -294,7 +295,7 @@
   color: #e3f3fb;
 }
 .island-home .benefits span,
-.island-home .text-link {
+:is(.island-home, .island-page) .text-link {
   display: inline-flex;
   align-items: center;
   gap: 7px;
@@ -475,7 +476,7 @@
   background: var(--sand);
 }
 .island-home .section-head,
-.island-home .close .wrap {
+:is(.island-home, .island-page) .close .wrap {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -485,13 +486,13 @@
   font-size: clamp(34px, 3.3vw, 49px);
   font-weight: 700;
 }
-.island-home .text-link {
+:is(.island-home, .island-page) .text-link {
   min-height: 44px;
   color: var(--aqua-ink);
   font-weight: 700;
   text-underline-offset: 5px;
 }
-.island-home .text-link:hover {
+:is(.island-home, .island-page) .text-link:hover {
   text-decoration: underline;
 }
 .island-home .section-head {
@@ -654,11 +655,11 @@
   width: calc(100% + 96px);
   margin: auto -48px 0;
 }
-.island-home .close {
+:is(.island-home, .island-page) .close {
   background: var(--yellow);
   padding: 52px 0;
 }
-.island-home .close .btn {
+:is(.island-home, .island-page) .close .btn {
   gap: 18px;
 }
 @media (max-width: 1150px) {
@@ -846,7 +847,7 @@
   .island-home .section-head h2 {
     font-size: 32px;
   }
-  .island-home .text-link {
+  :is(.island-home, .island-page) .text-link {
     font-size: 15px;
   }
   .island-home #steps {
@@ -977,10 +978,10 @@
   .island-home #status {
     padding: 3px 7px;
   }
-  .island-home .wave {
+  :is(.island-home, .island-page) .wave {
     height: 31px;
   }
-  .island-home .wrap {
+  :is(.island-home, .island-page) .wrap {
     padding-inline: 20px;
   }
   .island-home .section-head {
@@ -1095,10 +1096,10 @@
     width: calc(100% + 46px);
     margin-inline: -23px;
   }
-  .island-home .close {
+  :is(.island-home, .island-page) .close {
     padding: 34px 0;
   }
-  .island-home .close .wrap {
+  :is(.island-home, .island-page) .close .wrap {
     flex-direction: column;
     align-items: flex-start;
     gap: 17px;
@@ -1127,9 +1128,9 @@
   }
 }
 @media (prefers-reduced-motion: reduce) {
-  .island-home *,
-  .island-home *:after,
-  .island-home *:before {
+  :is(.island-home, .island-page) *,
+  :is(.island-home, .island-page) *:after,
+  :is(.island-home, .island-page) *:before {
     scroll-behavior: auto !important;
     transition: none !important;
     animation: none !important;
@@ -1157,7 +1158,7 @@
   background: #67e6d9;
 }
 .island-home #next:focus-visible,
-.island-home .close a:focus-visible {
+:is(.island-home, .island-page) .close a:focus-visible {
   outline-color: var(--navy);
 }
 .island-home article + article a:focus-visible {
@@ -1169,7 +1170,7 @@
 .island-home .services span {
   flex: none;
 }
-.island-home .close a {
+:is(.island-home, .island-page) .close a {
   width: auto;
   gap: 18px;
 }
@@ -1233,7 +1234,7 @@
   color: var(--body);
   font-size: 14px;
 }
-.island-shell:lang(es) h1 {
+.island-home:lang(es) h1 {
   font-size: min(4.9vw, 69px);
 }
 @media (max-width: 1199px) {
@@ -1257,7 +1258,7 @@
   }
 }
 @media (max-width: 1020px) {
-  .island-home .intro-label {
+  :is(.island-home, .island-page) .intro-label {
     font-size: 15px;
     margin-bottom: 14px;
   }
@@ -1278,7 +1279,7 @@
   .island-home .intro h1 span {
     margin: 0;
   }
-  .island-shell:lang(es) h1 {
+  .island-home:lang(es) h1 {
     font-size: clamp(33px, 10.3vw, 62px);
   }
   .island-home .intro {
@@ -1324,12 +1325,12 @@
     display: flex;
     gap: 16px;
   }
-  .island-home .intro-label {
+  :is(.island-home, .island-page) .intro-label {
     font-size: 14px;
     gap: 7px;
     margin-bottom: 12px;
   }
-  .island-home .intro-label:before {
+  :is(.island-home, .island-page) .intro-label:before {
     width: 17px;
   }
   .island-shell:lang(es) .intro-label {
@@ -1382,20 +1383,20 @@
     gap: 8px;
     flex-wrap: wrap;
   }
-  .island-home .intro-label:before {
+  :is(.island-home, .island-page) .intro-label:before {
     display: none;
   }
 }
 
 /* Quick picks under the search box: the same request flow, with the service already chosen. */
-.island-home .chips {
+:is(.island-home, .island-page) .chips {
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
   margin-top: 14px;
   max-width: 540px;
 }
-.island-home .chips a {
+:is(.island-home, .island-page) .chips a {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -1413,7 +1414,7 @@
     border-color 0.15s,
     color 0.15s;
 }
-.island-home .chips a:hover {
+:is(.island-home, .island-page) .chips a:hover {
   background: var(--yellow);
   border-color: var(--yellow);
   color: var(--navy);
@@ -1447,13 +1448,13 @@
   color: var(--navy);
 }
 @media (max-width: 880px) {
-  .island-home .chips {
+  :is(.island-home, .island-page) .chips {
     max-width: none;
   }
 }
 @media (max-width: 700px) {
   /* One row on phones: it scrolls inside the hero, edge to edge, and never widens the page. */
-  .island-home .chips {
+  :is(.island-home, .island-page) .chips {
     gap: 6px;
     margin: 10px -20px 0;
     padding-inline: 20px;
@@ -1462,17 +1463,222 @@
     overscroll-behavior-x: contain;
     scrollbar-width: none;
   }
-  .island-home .chips::-webkit-scrollbar {
+  :is(.island-home, .island-page) .chips::-webkit-scrollbar {
     display: none;
   }
-  .island-home .chips a {
+  :is(.island-home, .island-page) .chips a {
     flex: none;
   }
-  .island-home .chips a {
+  :is(.island-home, .island-page) .chips a {
     padding: 0 12px;
     font-size: 14px;
   }
   .island-home .benefits {
     margin-top: 8px;
   }
+}
+
+/* ── Inner pages ──────────────────────────────────────────────────────────────
+   Every public page that is not the home page: the same navy band with the wave
+   edge and a corner of the coast, the same buttons, chips and focus rings.
+   The pieces live in components/island/page.tsx. */
+.island-page {
+  background: var(--sand);
+}
+.island-page .band {
+  isolation: isolate;
+  position: relative;
+  overflow: hidden;
+  background: var(--navy);
+  color: #fff;
+}
+.island-page .band-in {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: end;
+  gap: 40px;
+  padding-block: 54px 108px;
+}
+.island-page .band-slim .band-in {
+  padding-block: 34px 92px;
+}
+/* The cards under the band rise into it (OVERLAP in page.tsx). */
+.island-page .band-lift .band-in {
+  padding-bottom: 150px;
+}
+.island-page .band-copy {
+  position: relative;
+  z-index: 2;
+  min-width: 0;
+}
+.island-page .band h1 {
+  max-width: 17em;
+  color: inherit;
+  font-size: clamp(38px, 4.6vw, 62px);
+  font-weight: 780;
+  letter-spacing: -0.032em;
+  line-height: 1.02;
+  text-wrap: balance;
+  overflow-wrap: break-word;
+}
+.island-page .band-slim h1 {
+  font-size: clamp(30px, 3.4vw, 44px);
+  line-height: 1.06;
+}
+.island-page .band .mark {
+  position: relative;
+  display: inline-block;
+  color: var(--yellow);
+}
+.island-page .band .mark svg {
+  position: absolute;
+  inset: auto -1% -13%;
+  width: 102%;
+  height: 19%;
+}
+.island-page .band .intro-label {
+  margin-bottom: 14px;
+  font-size: 16px;
+}
+.island-page .band .lede {
+  max-width: 34em;
+  margin-top: 18px;
+  color: #d6e8f4;
+  font-size: clamp(17px, 1.4vw, 20px);
+  line-height: 1.5;
+  letter-spacing: -0.012em;
+  text-wrap: pretty;
+}
+.island-page .band .actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  margin-top: 28px;
+}
+.island-page .band .chips {
+  margin-top: 22px;
+  max-width: none;
+}
+.island-page .band-back {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 44px;
+  margin: -8px 0 6px -2px;
+  padding-inline: 2px;
+  border-radius: 6px;
+  color: #9fd8d8;
+  font-size: 15px;
+  font-weight: 600;
+  transition: color 0.15s;
+}
+.island-page .band-back:hover {
+  color: #fff;
+}
+.island-page .band-art {
+  position: relative;
+  z-index: 1;
+  flex: none;
+  width: clamp(300px, 33vw, 440px);
+  height: auto;
+  margin-bottom: -50px;
+  pointer-events: none;
+}
+.island-page .band-slim .band-art {
+  width: clamp(260px, 26vw, 340px);
+  margin-bottom: -44px;
+}
+.island-page .band-lift .band-art {
+  margin-bottom: -6px;
+}
+.island-page .band :focus-visible {
+  outline-color: var(--yellow);
+}
+/* The quiet second button on navy. */
+.island-page .btn-ghost {
+  border: 1.5px solid #ffffff3d;
+  background: #ffffff12;
+  color: #eef8fd;
+}
+.island-page .btn-ghost:hover {
+  background: #ffffff24;
+}
+.island-page .btn[aria-disabled='true'],
+.island-page .btn:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+/* The navy call-out card inside a page (not the band). */
+.island-page .on-navy :focus-visible {
+  outline-color: var(--yellow);
+}
+.island-page details > summary::-webkit-details-marker {
+  display: none;
+}
+@media (max-width: 880px) {
+  .island-page .band-in {
+    grid-template-columns: minmax(0, 1fr);
+    padding-block: 40px 92px;
+  }
+  .island-page .band-slim .band-in {
+    padding-block: 28px 80px;
+  }
+  .island-page .band-lift .band-in {
+    padding-bottom: 132px;
+  }
+  .island-page .band-art {
+    display: none;
+  }
+}
+@media (max-width: 700px) {
+  .island-page .band-in {
+    padding-block: 28px 62px;
+  }
+  .island-page .band-slim .band-in {
+    padding-block: 20px 54px;
+  }
+  .island-page .band-lift .band-in {
+    padding-bottom: 96px;
+  }
+  .island-page .band h1 {
+    font-size: clamp(31px, 9.2vw, 40px);
+  }
+  .island-page .band-slim h1 {
+    font-size: clamp(26px, 7.4vw, 32px);
+  }
+  .island-page .band .lede {
+    margin-top: 12px;
+    font-size: 16px;
+  }
+  .island-page .band .intro-label {
+    margin-bottom: 10px;
+    font-size: 14px;
+  }
+  .island-page .band .actions {
+    margin-top: 20px;
+  }
+  .island-page .band .actions .btn {
+    width: 100%;
+  }
+}
+
+/* Form fields: a tighter ring that hugs the field. */
+.island-page :is(input:not([type='radio'], [type='checkbox'], [type='file']), textarea, [role='combobox']):focus-visible {
+  outline: 2px solid var(--aqua-ink);
+  outline-offset: 1px;
+}
+/* A field on the navy band keeps the band's yellow ring. */
+.island-page .band :is(input, textarea):focus-visible {
+  outline: 3px solid var(--yellow);
+  outline-offset: 3px;
+}
+/* A field made of parts (the phone number): the group shows the ring, not each part. */
+.island-page .field-group :is(input, select, button):focus-visible {
+  outline: none;
+}
+/* A heading that only receives focus from the page itself (a new form step) shows no ring. */
+.island-page [tabindex='-1']:focus-visible {
+  outline: none;
 }

@@ -1,7 +1,5 @@
-import { Link } from 'wouter';
-import { SeoPageLayout } from './_layout';
-import { Button } from '@/components/ui/button';
-import { ArrowRight, CalendarCheck } from 'lucide-react';
+import { SeoPageLayout, NavyCallout } from './_layout';
+import { CalendarCheck } from 'lucide-react';
 
 const SCHEMA = {
   '@context': 'https://schema.org',
@@ -16,35 +14,6 @@ const SCHEMA = {
   areaServed: { '@type': 'Place', name: 'Aruba' },
   serviceType: 'Vacation Rental Maintenance',
 };
-
-const RentalExtra = () => (
-  <section className="py-14 sm:py-20">
-    <div className="container mx-auto px-4 sm:px-6 lg:px-8 max-w-4xl">
-      <div
-        className="rounded-2xl p-8 sm:p-10 flex flex-col sm:flex-row gap-6 items-start"
-        style={{ background: 'linear-gradient(135deg, #062B4F 0%, #084C74 100%)', color: 'white' }}
-      >
-        <div className="w-14 h-14 rounded-2xl flex items-center justify-center flex-shrink-0" style={{ background: 'rgba(255,255,255,0.12)' }}>
-          <CalendarCheck className="h-7 w-7 text-white" />
-        </div>
-        <div className="flex-1">
-          <h2 className="font-display text-2xl font-bold mb-2 text-white">Hasi Direct — organized maintenance for rental managers</h2>
-          <p className="text-sm leading-relaxed mb-5" style={{ color: '#A8C4D4' }}>
-            Hasi Direct is designed for property managers and rental companies that need a structured way to coordinate
-            maintenance. Track assignments per unit, log invoices, and manage providers through one organized platform.
-            Contact Hasi Aruba to set up your company account.
-          </p>
-          <Link href="/hasi-direct">
-            <Button size="sm" className="gap-2 font-semibold" style={{ background: '#10A6A6' }}>
-              Learn about Hasi Direct
-              <ArrowRight className="h-4 w-4" />
-            </Button>
-          </Link>
-        </div>
-      </div>
-    </div>
-  </section>
-);
 
 export default function VacationRentalMaintenanceArubaPage() {
   return (
@@ -70,7 +39,15 @@ export default function VacationRentalMaintenanceArubaPage() {
         'Lock, door, and window repairs',
         'Roof or waterproofing checks',
       ]}
-      extra={<RentalExtra />}
+      extra={
+        <NavyCallout
+          icon={CalendarCheck}
+          title="Hasi Direct — organized maintenance for rental managers"
+          text="Hasi Direct is designed for property managers and rental companies that need a structured way to coordinate maintenance. Track assignments per unit, log invoices, and manage providers through one organized platform. Contact Hasi Aruba to set up your company account."
+          href="/hasi-direct"
+          cta="Learn about Hasi Direct"
+        />
+      }
       faqs={[
         {
           q: 'Can Hasi Aruba help coordinate maintenance between guest check-out and check-in?',
@@ -99,6 +76,62 @@ export default function VacationRentalMaintenanceArubaPage() {
         { href: '/ac-repair-aruba', label: 'AC Repair' },
         { href: '/maintenance-aruba', label: 'All Maintenance Services' },
       ]}
+      es={{
+        h1: 'Mantenimiento de alquileres vacacionales en Aruba',
+        intro: 'Mantener un alquiler vacacional en buen estado entre una estadía y otra requiere un mantenimiento rápido y organizado. Hasi Aruba conecta a los administradores de alquileres con profesionales locales que pueden atender los problemas entre reservas, desde fallas del aire acondicionado hasta reparaciones de electrodomésticos. Para empresas de alquiler que manejan varias unidades, Hasi Direct ofrece una plataforma organizada para seguir las asignaciones y coordinar a los proveedores.',
+        commonTitle: 'Necesidades comunes de mantenimiento en alquileres vacacionales',
+        commonItems: [
+          'Servicio y reparación de aire acondicionado entre estadías',
+          'Plomería: fugas, desagües tapados, problemas con el calentador de agua',
+          'Reparación de electrodomésticos: nevera, lavadora, lavavajillas',
+          'Reparaciones generales y arreglos menores',
+          'Electricidad: enchufes, iluminación, ventiladores de techo',
+          'Retoques de pintura y reparación de paredes',
+          'Reparación y armado de muebles',
+          'Mantenimiento y limpieza de piscinas',
+          'Limpieza de exteriores y lavado a presión',
+          'Control de plagas entre estadías',
+          'Reparación de cerraduras, puertas y ventanas',
+          'Revisión del techo o de la impermeabilización',
+        ],
+        extra: (
+          <NavyCallout
+            icon={CalendarCheck}
+            title="Hasi Direct: mantenimiento organizado para administradores de alquileres"
+            text="Hasi Direct está pensado para administradores de propiedades y empresas de alquiler que necesitan una forma estructurada de coordinar el mantenimiento. Sigue las asignaciones por unidad, registra las facturas y gestiona a los proveedores desde una sola plataforma organizada. Contacta a Hasi Aruba para crear la cuenta de tu empresa."
+            href="/hasi-direct"
+            cta="Conoce Hasi Direct"
+          />
+        ),
+        faqs: [
+          {
+            q: '¿Hasi Aruba puede ayudar a coordinar el mantenimiento entre la salida y la llegada de huéspedes?',
+            a: 'Sí. Puedes enviar una solicitud en cuanto detectes un trabajo, antes o durante el cambio de huéspedes. La disponibilidad de los proveedores varía, así que enviarla temprano te da más opciones.',
+          },
+          {
+            q: '¿Qué es Hasi Direct y en qué se diferencia?',
+            a: 'Hasi Direct es una función de la plataforma para empresas de administración de propiedades. Te permite crear asignaciones organizadas para unidades específicas, seguir el estado de cada trabajo, gestionar las facturas de los proveedores en un solo lugar y llevar un registro de todo el trabajo realizado. Está pensado para empresas que manejan varias propiedades o un gran volumen de mantenimiento.',
+          },
+          {
+            q: '¿Puedo administrar varias unidades de alquiler con Hasi Aruba?',
+            a: 'Para solicitudes individuales, puedes enviar una por trabajo. Para una gestión continua y organizada de varias unidades, Hasi Direct es la mejor opción. Contacta a Hasi Aruba para crear una cuenta de empresa.',
+          },
+          {
+            q: '¿Qué tan rápido puede responder un proveedor a un trabajo urgente?',
+            a: 'Los tiempos de respuesta dependen de la disponibilidad de los proveedores y del tipo de trabajo. No se garantiza una respuesta el mismo día. Enviar la solicitud lo antes posible aumenta tus posibilidades de encontrar un proveedor disponible.',
+          },
+          {
+            q: '¿Qué zonas de Aruba están cubiertas para el mantenimiento de alquileres vacacionales?',
+            a: 'Los proveedores trabajan en toda la isla, incluidas Palm Beach, Eagle Beach, Noord, Oranjestad, Savaneta, Santa Cruz y las zonas cercanas donde son comunes los alquileres vacacionales.',
+          },
+        ],
+        relatedLinks: [
+          { href: '/property-maintenance-aruba', label: 'Mantenimiento de propiedades' },
+          { href: '/hasi-direct', label: 'Hasi Direct' },
+          { href: '/ac-repair-aruba', label: 'Reparación de aire acondicionado' },
+          { href: '/maintenance-aruba', label: 'Todos los servicios de mantenimiento' },
+        ],
+      }}
     />
   );
 }

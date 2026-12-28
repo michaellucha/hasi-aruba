@@ -1,12 +1,11 @@
 import { Link } from 'wouter';
 import { PageHead } from '@/components/PageHead';
-import { Header } from '@/components/header';
-import { Footer } from '@/components/footer';
-import { Button } from '@/components/ui/button';
+import { useI18n } from '@/contexts/i18n-context';
 import {
-  ArrowRight, Wrench, ClipboardList, FileText,
-  Star, Users, HelpCircle, CheckCircle2, DollarSign,
-} from 'lucide-react';
+  PublicPage, PageBand, Mark, SectionHead, Steps, Faq, Pills, CloseBand,
+  WRAP, SECTION, H2, H3, ICON_TILE,
+} from '@/components/island/page';
+import { ArrowRight, ClipboardList, FileText, Star, Users } from 'lucide-react';
 
 const SCHEMA = {
   '@context': 'https://schema.org',
@@ -17,71 +16,143 @@ const SCHEMA = {
   areaServed: { '@type': 'Place', name: 'Aruba' },
 };
 
-const HOW_IT_WORKS = [
-  {
-    icon: ClipboardList,
-    title: 'Receive relevant requests',
-    desc: 'Customers and property companies submit maintenance requests. You review open requests in your service area and categories, and decide which ones to respond to.',
-    color: '#10A6A6', bg: '#EAF9F7',
-  },
-  {
-    icon: FileText,
-    title: 'Send a quote or inspection offer',
-    desc: 'Respond with a price quote based on the description, or propose an on-site inspection if the job needs it. The customer sees your response alongside others.',
-    color: '#084C74', bg: '#EAF9F7',
-  },
-  {
-    icon: CheckCircle2,
-    title: 'Get selected and start the job',
-    desc: 'If the customer selects you, you\'re connected and can confirm the details directly. Hasi Aruba tracks the job through completion.',
-    color: '#FFB51B', bg: '#FFF8E7',
-  },
-  {
-    icon: DollarSign,
-    title: 'Invoice and payment tracking',
-    desc: 'Submit your invoice through the platform. The customer reviews and the payment is tracked. Hasi Aruba maintains a clear record for both parties.',
-    color: '#10A6A6', bg: '#EAF9F7',
-  },
-];
+// The icons of "Why join", in the order of COPY.why.
+const WHY_ICONS = [Users, ClipboardList, FileText, Star];
 
-const CATEGORIES = [
-  'Handyman and general repairs', 'Air conditioning service and repair', 'Plumbing',
-  'Electrical work', 'Carpentry and woodwork', 'Painting', 'Tiling and flooring',
-  'Roofing and waterproofing', 'Masonry and construction', 'Garden and landscaping',
-  'Pool maintenance', 'Cleaning services', 'Pest control', 'Appliance repair',
-  'Moving and hauling', 'Security systems',
-];
-
-const FAQS = [
-  {
-    q: 'How do I join Hasi Aruba as a provider?',
-    a: 'Start by completing the application on the Apply page. We\'ll review your information and contact you about the next steps, including the verification process.',
+const COPY = {
+  en: {
+    eyebrow: 'For maintenance professionals',
+    // The band title: the middle words are marked in yellow.
+    titleStart: 'Work with ',
+    titleMark: 'Hasi Aruba',
+    titleEnd: ' as a Maintenance Professional',
+    intro:
+      'Hasi Aruba connects maintenance professionals with customers and property companies across Aruba. Receive job requests in your service area, respond with quotes, and build a steady client base through the platform.',
+    cta: 'Apply to join',
+    whyTitle: 'Why join Hasi Aruba?',
+    why: [
+      { title: 'Access to customers and property companies', text: 'Receive requests from homeowners, renters, and property management companies looking for professionals in your trade.' },
+      { title: 'You choose which jobs to take', text: 'Review open requests and respond only to the ones that match your skills, location, and availability.' },
+      { title: 'Organized job and invoice tracking', text: 'Track active jobs and submitted invoices through the platform. Keep a clear record without manual follow-up.' },
+      { title: 'Build your reputation', text: 'Customers can leave reviews after a job. A strong rating helps you stand out when new requests come in.' },
+    ],
+    stepsTitle: 'How it works for providers',
+    steps: [
+      { title: 'Receive relevant requests', text: 'Customers and property companies submit maintenance requests. You review open requests in your service area and categories, and decide which ones to respond to.' },
+      { title: 'Send a quote or inspection offer', text: 'Respond with a price quote based on the description, or propose an on-site inspection if the job needs it. The customer sees your response alongside others.' },
+      { title: 'Get selected and start the job', text: 'If the customer selects you, you\'re connected and can confirm the details directly. Hasi Aruba tracks the job through completion.' },
+      { title: 'Invoice and payment tracking', text: 'Submit your invoice through the platform. The customer reviews and the payment is tracked. Hasi Aruba maintains a clear record for both parties.' },
+    ],
+    categoriesTitle: 'Service categories',
+    categoriesIntro: 'Providers on Hasi Aruba work across a wide range of trades and services, including:',
+    categories: [
+      'Handyman and general repairs', 'Air conditioning service and repair', 'Plumbing',
+      'Electrical work', 'Carpentry and woodwork', 'Painting', 'Tiling and flooring',
+      'Roofing and waterproofing', 'Masonry and construction', 'Garden and landscaping',
+      'Pool maintenance', 'Cleaning services', 'Pest control', 'Appliance repair',
+      'Moving and hauling', 'Security systems',
+    ],
+    faqTitle: 'Frequently asked questions',
+    faqs: [
+      {
+        q: 'How do I join Hasi Aruba as a provider?',
+        a: 'Start by completing the application on the Apply page. We\'ll review your information and contact you about the next steps, including the verification process.',
+      },
+      {
+        q: 'Is there a fee to join?',
+        a: 'Hasi Aruba charges a service fee on jobs completed through the platform. There is no upfront joining fee. The fee structure is explained during the onboarding process.',
+      },
+      {
+        q: 'How do I receive requests?',
+        a: 'Once you\'re active on the platform, you\'ll receive notifications for new requests in your service area and categories. You can review each request and decide whether to respond.',
+      },
+      {
+        q: 'Can I choose which jobs to respond to?',
+        a: 'Yes. You decide which requests to respond to based on the job description, location, budget, and your current availability. There is no obligation to respond to every request.',
+      },
+      {
+        q: 'What areas of Aruba can I serve?',
+        a: 'You choose your service area during setup. Providers can cover one or more areas across the island.',
+      },
+      {
+        q: 'How does invoicing work?',
+        a: 'After a job is completed, you submit your invoice through the Hasi Aruba platform. The customer is notified and the payment status is tracked. This keeps a clear record for both parties.',
+      },
+    ],
+    closeTitle: 'Ready to join the platform?',
+    closeText: 'Complete the application and our team will review your details and be in touch.',
+    closeCta: 'Apply to join Hasi Aruba',
   },
-  {
-    q: 'Is there a fee to join?',
-    a: 'Hasi Aruba charges a service fee on jobs completed through the platform. There is no upfront joining fee. The fee structure is explained during the onboarding process.',
+  es: {
+    eyebrow: 'Para profesionales de mantenimiento',
+    titleStart: 'Trabaja con ',
+    titleMark: 'Hasi Aruba',
+    titleEnd: ' como profesional de mantenimiento',
+    intro:
+      'Hasi Aruba conecta a profesionales de mantenimiento con clientes y empresas de propiedades en toda Aruba. Recibe solicitudes de trabajo en tu zona de servicio, responde con cotizaciones y construye una base estable de clientes a través de la plataforma.',
+    cta: 'Aplica para unirte',
+    whyTitle: '¿Por qué unirte a Hasi Aruba?',
+    why: [
+      { title: 'Acceso a clientes y empresas de propiedades', text: 'Recibe solicitudes de propietarios, inquilinos y empresas de administración de propiedades que buscan profesionales de tu oficio.' },
+      { title: 'Tú eliges qué trabajos tomar', text: 'Revisa las solicitudes abiertas y responde solo a las que encajan con tus habilidades, tu zona y tu disponibilidad.' },
+      { title: 'Trabajos y facturas en orden', text: 'Sigue tus trabajos activos y las facturas que enviaste desde la plataforma. Mantén un registro claro sin seguimiento manual.' },
+      { title: 'Construye tu reputación', text: 'Los clientes pueden dejar una reseña después de un trabajo. Una buena calificación te ayuda a destacar cuando llegan solicitudes nuevas.' },
+    ],
+    stepsTitle: 'Cómo funciona para los proveedores',
+    steps: [
+      { title: 'Recibe solicitudes relevantes', text: 'Los clientes y las empresas de propiedades envían solicitudes de mantenimiento. Revisas las solicitudes abiertas en tu zona de servicio y tus categorías, y decides a cuáles responder.' },
+      { title: 'Envía una cotización o una oferta de inspección', text: 'Responde con un precio según la descripción, o propón una inspección en el lugar si el trabajo lo necesita. El cliente ve tu respuesta junto a las demás.' },
+      { title: 'Te eligen y empiezas el trabajo', text: 'Si el cliente te elige, quedan conectados y puedes confirmar los detalles directamente. Hasi Aruba sigue el trabajo hasta que se completa.' },
+      { title: 'Seguimiento de facturas y pagos', text: 'Envía tu factura desde la plataforma. El cliente la revisa y el pago queda registrado. Hasi Aruba mantiene un registro claro para las dos partes.' },
+    ],
+    categoriesTitle: 'Categorías de servicio',
+    categoriesIntro: 'Los proveedores de Hasi Aruba trabajan en una amplia variedad de oficios y servicios, entre ellos:',
+    categories: [
+      'Handyman y reparaciones generales', 'Servicio y reparación de aire acondicionado', 'Plomería',
+      'Trabajos eléctricos', 'Carpintería y trabajos en madera', 'Pintura', 'Azulejos y pisos',
+      'Techos e impermeabilización', 'Albañilería y construcción', 'Jardinería y paisajismo',
+      'Mantenimiento de piscinas', 'Servicios de limpieza', 'Control de plagas', 'Reparación de electrodomésticos',
+      'Mudanzas y acarreos', 'Sistemas de seguridad',
+    ],
+    faqTitle: 'Preguntas frecuentes',
+    faqs: [
+      {
+        q: '¿Cómo me uno a Hasi Aruba como proveedor?',
+        a: 'Empieza por completar la solicitud en la página Aplicar como proveedor. Revisamos tu información y te contactamos para los siguientes pasos, incluido el proceso de verificación.',
+      },
+      {
+        q: '¿Hay que pagar para unirse?',
+        a: 'Hasi Aruba cobra una tarifa de servicio por los trabajos completados a través de la plataforma. No hay un pago inicial por unirte. La estructura de tarifas se explica durante el proceso de incorporación.',
+      },
+      {
+        q: '¿Cómo recibo las solicitudes?',
+        a: 'Cuando estés activo en la plataforma, recibirás avisos de las solicitudes nuevas en tu zona de servicio y tus categorías. Puedes revisar cada solicitud y decidir si respondes.',
+      },
+      {
+        q: '¿Puedo elegir a qué trabajos responder?',
+        a: 'Sí. Tú decides a qué solicitudes responder según la descripción del trabajo, la ubicación, el presupuesto y tu disponibilidad. No tienes la obligación de responder a todas las solicitudes.',
+      },
+      {
+        q: '¿En qué zonas de Aruba puedo trabajar?',
+        a: 'Eliges tu zona de servicio al configurar tu cuenta. Los proveedores pueden cubrir una o más zonas de la isla.',
+      },
+      {
+        q: '¿Cómo funciona la facturación?',
+        a: 'Cuando un trabajo se completa, envías tu factura desde la plataforma de Hasi Aruba. El cliente recibe un aviso y el estado del pago queda registrado. Así las dos partes tienen un registro claro.',
+      },
+    ],
+    closeTitle: '¿Listo para unirte a la plataforma?',
+    closeText: 'Completa la solicitud y nuestro equipo revisará tus datos y te contactará.',
+    closeCta: 'Aplica para unirte a Hasi Aruba',
   },
-  {
-    q: 'How do I receive requests?',
-    a: 'Once you\'re active on the platform, you\'ll receive notifications for new requests in your service area and categories. You can review each request and decide whether to respond.',
-  },
-  {
-    q: 'Can I choose which jobs to respond to?',
-    a: 'Yes. You decide which requests to respond to based on the job description, location, budget, and your current availability. There is no obligation to respond to every request.',
-  },
-  {
-    q: 'What areas of Aruba can I serve?',
-    a: 'You choose your service area during setup. Providers can cover one or more areas across the island.',
-  },
-  {
-    q: 'How does invoicing work?',
-    a: 'After a job is completed, you submit your invoice through the Hasi Aruba platform. The customer is notified and the payment status is tracked. This keeps a clear record for both parties.',
-  },
-];
+};
 
 export default function ForProvidersPage() {
+  const { lang } = useI18n();
+  const c = COPY[lang === 'es' ? 'es' : 'en'];
+
   return (
-    <div className="min-h-screen flex flex-col" style={{ background: '#FCFBF8' }}>
+    <PublicPage>
       <PageHead
         title="Join Hasi Aruba as a Provider | Maintenance Professionals in Aruba"
         description="Work with Hasi Aruba as a maintenance professional in Aruba. Receive relevant job requests, submit quotes, and build your client base."
@@ -91,151 +162,65 @@ export default function ForProvidersPage() {
         type="application/ld+json"
         dangerouslySetInnerHTML={{ __html: JSON.stringify(SCHEMA) }}
       />
-      <Header />
-      <main className="flex-1">
+      <PageBand
+        eyebrow={c.eyebrow}
+        title={<>{c.titleStart}<Mark>{c.titleMark}</Mark>{c.titleEnd}</>}
+        lede={c.intro}
+      >
+        <div className="actions">
+          <Link className="btn btn-yellow" href="/apply">
+            {c.cta}
+            <ArrowRight aria-hidden="true" className="h-5 w-5" />
+          </Link>
+        </div>
+      </PageBand>
 
-        {/* Hero */}
-        <section style={{ background: 'linear-gradient(135deg, #F6F1E8 0%, #EAF9F7 100%)' }} className="py-16 sm:py-24">
-          <div className="container mx-auto px-4 sm:px-6 lg:px-8 max-w-4xl">
-            <div
-              className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full text-xs font-semibold mb-5"
-              style={{ background: '#EAF9F7', color: '#10A6A6', border: '1px solid rgba(16,166,166,0.3)' }}
-            >
-              <Wrench className="h-3.5 w-3.5" />
-              For maintenance professionals
-            </div>
-            <h1 className="font-display text-4xl sm:text-5xl font-bold mb-5" style={{ color: '#062B4F' }}>
-              Work with Hasi Aruba as a Maintenance Professional
-            </h1>
-            <p className="text-lg max-w-2xl leading-relaxed mb-8" style={{ color: '#60758A' }}>
-              Hasi Aruba connects maintenance professionals with customers and property companies across Aruba.
-              Receive job requests in your service area, respond with quotes, and build a steady client base
-              through the platform.
-            </p>
-            <Link href="/apply">
-              <Button size="lg" className="gap-2 h-12 px-8 font-semibold shadow-md" style={{ background: '#10A6A6' }}>
-                Apply to join
-                <ArrowRight className="h-5 w-5" />
-              </Button>
-            </Link>
-          </div>
-        </section>
-
-        {/* Why join */}
-        <section className="py-14 sm:py-20">
-          <div className="container mx-auto px-4 sm:px-6 lg:px-8 max-w-4xl">
-            <h2 className="font-display text-2xl sm:text-3xl font-bold mb-6" style={{ color: '#062B4F' }}>
-              Why join Hasi Aruba?
-            </h2>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              {[
-                { icon: Users, title: 'Access to customers and property companies', desc: 'Receive requests from homeowners, renters, and property management companies looking for professionals in your trade.' },
-                { icon: ClipboardList, title: 'You choose which jobs to take', desc: 'Review open requests and respond only to the ones that match your skills, location, and availability.' },
-                { icon: FileText, title: 'Organized job and invoice tracking', desc: 'Track active jobs and submitted invoices through the platform. Keep a clear record without manual follow-up.' },
-                { icon: Star, title: 'Build your reputation', desc: 'Customers can leave reviews after a job. A strong rating helps you stand out when new requests come in.' },
-              ].map((item) => {
-                const Icon = item.icon;
-                return (
-                  <div key={item.title} className="rounded-2xl p-6 flex gap-4" style={{ background: 'white', border: '1.5px solid rgba(6,43,79,0.07)' }}>
-                    <div className="w-11 h-11 rounded-xl flex items-center justify-center flex-shrink-0" style={{ background: '#EAF9F7' }}>
-                      <Icon className="h-5 w-5" style={{ color: '#10A6A6' }} />
-                    </div>
-                    <div>
-                      <h3 className="font-semibold mb-1" style={{ color: '#062B4F' }}>{item.title}</h3>
-                      <p className="text-sm leading-relaxed" style={{ color: '#60758A' }}>{item.desc}</p>
-                    </div>
+      {/* Why join */}
+      <section className={SECTION}>
+        <div className={WRAP}>
+          <SectionHead title={c.whyTitle} />
+          <ul className="m-0 grid list-none gap-x-12 gap-y-9 p-0 md:grid-cols-2">
+            {c.why.map((item, i) => {
+              const Icon = WHY_ICONS[i];
+              return (
+                <li key={item.title} className="flex items-start gap-4">
+                  <span className={ICON_TILE}><Icon aria-hidden="true" className="h-6 w-6" /></span>
+                  <div className="min-w-0">
+                    <h3 className={H3}>{item.title}</h3>
+                    <p className="mt-1.5 max-w-[52ch] text-[16px] leading-[1.55] text-[#3E546A]">{item.text}</p>
                   </div>
-                );
-              })}
-            </div>
-          </div>
-        </section>
+                </li>
+              );
+            })}
+          </ul>
+        </div>
+      </section>
 
-        {/* How it works for providers */}
-        <section style={{ background: '#F6F1E8' }} className="py-14 sm:py-20">
-          <div className="container mx-auto px-4 sm:px-6 lg:px-8 max-w-4xl">
-            <h2 className="font-display text-2xl sm:text-3xl font-bold mb-8 text-center" style={{ color: '#062B4F' }}>
-              How it works for providers
-            </h2>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-5">
-              {HOW_IT_WORKS.map((step) => {
-                const Icon = step.icon;
-                return (
-                  <div key={step.title} className="rounded-2xl p-6" style={{ background: 'white', border: '1.5px solid rgba(6,43,79,0.07)' }}>
-                    <div className="w-11 h-11 rounded-xl flex items-center justify-center mb-4" style={{ background: step.bg }}>
-                      <Icon className="h-5 w-5" style={{ color: step.color }} />
-                    </div>
-                    <h3 className="font-semibold mb-2" style={{ color: '#062B4F' }}>{step.title}</h3>
-                    <p className="text-sm leading-relaxed" style={{ color: '#60758A' }}>{step.desc}</p>
-                  </div>
-                );
-              })}
-            </div>
-          </div>
-        </section>
+      {/* How it works for providers */}
+      <section className={`${SECTION} bg-hasi-off-white`}>
+        <div className={WRAP}>
+          <SectionHead title={c.stepsTitle} />
+          <Steps items={c.steps} />
+        </div>
+      </section>
 
-        {/* Categories */}
-        <section className="py-14 sm:py-20">
-          <div className="container mx-auto px-4 sm:px-6 lg:px-8 max-w-4xl">
-            <h2 className="font-display text-2xl sm:text-3xl font-bold mb-4" style={{ color: '#062B4F' }}>
-              Service categories
-            </h2>
-            <p className="text-sm mb-6" style={{ color: '#60758A' }}>
-              Providers on Hasi Aruba work across a wide range of trades and services, including:
-            </p>
-            <div className="flex flex-wrap gap-2">
-              {CATEGORIES.map((cat) => (
-                <span
-                  key={cat}
-                  className="px-3 py-1.5 rounded-full text-sm font-medium"
-                  style={{ background: '#EAF9F7', color: '#084C74' }}
-                >
-                  {cat}
-                </span>
-              ))}
-            </div>
-          </div>
-        </section>
+      {/* Categories */}
+      <section className={SECTION}>
+        <div className={WRAP}>
+          <SectionHead title={c.categoriesTitle} lede={c.categoriesIntro} />
+          <Pills items={c.categories} />
+        </div>
+      </section>
 
-        {/* FAQ */}
-        <section style={{ background: '#F6F1E8' }} className="py-14 sm:py-20">
-          <div className="container mx-auto px-4 sm:px-6 lg:px-8 max-w-3xl">
-            <div className="flex items-center gap-3 mb-8">
-              <HelpCircle className="h-6 w-6" style={{ color: '#10A6A6' }} />
-              <h2 className="font-display text-2xl sm:text-3xl font-bold" style={{ color: '#062B4F' }}>
-                Frequently asked questions
-              </h2>
-            </div>
-            <div className="space-y-4">
-              {FAQS.map((faq, i) => (
-                <div key={i} className="rounded-2xl p-6" style={{ background: 'white', border: '1.5px solid rgba(6,43,79,0.08)' }}>
-                  <h3 className="font-semibold mb-2" style={{ color: '#062B4F' }}>{faq.q}</h3>
-                  <p className="text-sm leading-relaxed" style={{ color: '#60758A' }}>{faq.a}</p>
-                </div>
-              ))}
-            </div>
-          </div>
-        </section>
+      {/* FAQ */}
+      <section className={`${SECTION} bg-hasi-off-white`}>
+        <div className={`${WRAP} grid gap-x-14 gap-y-7 lg:grid-cols-[minmax(0,1fr)_minmax(0,2fr)]`}>
+          <h2 className={H2}>{c.faqTitle}</h2>
+          <Faq items={c.faqs} />
+        </div>
+      </section>
 
-        {/* CTA */}
-        <section style={{ background: '#062B4F' }} className="py-14 sm:py-20">
-          <div className="container mx-auto px-4 sm:px-6 lg:px-8 max-w-3xl text-center">
-            <h2 className="font-display text-3xl sm:text-4xl font-bold mb-4 text-white">
-              Ready to join the platform?
-            </h2>
-            <p className="mb-8 text-base" style={{ color: '#A8C4D4' }}>
-              Complete the application and our team will review your details and be in touch.
-            </p>
-            <Link href="/apply">
-              <Button size="lg" className="gap-2 h-12 px-10 font-semibold text-base" style={{ background: '#10A6A6' }}>
-                Apply to join Hasi Aruba
-                <ArrowRight className="h-5 w-5" />
-              </Button>
-            </Link>
-          </div>
-        </section>
-      </main>
-      <Footer />
-    </div>
+      <CloseBand title={c.closeTitle} note={c.closeText} cta={c.closeCta} href="/apply" />
+    </PublicPage>
   );
 }

@@ -67,6 +67,51 @@ export default function AcRepairArubaPage() {
         { href: '/property-maintenance-aruba', label: 'Property Maintenance' },
         { href: '/vacation-rental-maintenance-aruba', label: 'Vacation Rental Maintenance' },
       ]}
+      es={{
+        h1: 'Reparación y servicio de aire acondicionado en Aruba',
+        intro: 'Un aire acondicionado que funcione bien es esencial en el clima de Aruba. Hasi Aruba te conecta con técnicos y proveedores locales de aire acondicionado que pueden diagnosticar fallas, hacer reparaciones y dar mantenimiento de rutina. Describe el problema, indica un rango de presupuesto y recibe respuestas de profesionales disponibles.',
+        commonTitle: 'Problemas y servicios comunes de aire acondicionado',
+        commonItems: [
+          'El aire no enfría o enfría de forma dispareja',
+          'La unidad gotea agua por dentro o por fuera',
+          'Aire acondicionado ruidoso o con vibraciones',
+          'El aire no enciende o se queda sin corriente',
+          'Servicio de rutina y limpieza de filtros',
+          'Recarga de refrigerante o revisión de fugas',
+          'Cambio o calibración del termostato',
+          'Inspección y limpieza de la unidad exterior',
+          'Instalación de un aire acondicionado nuevo',
+          'Servicio y reparación de sistemas multi-split',
+        ],
+        faqs: [
+          {
+            q: '¿Cómo encuentro un técnico de aire acondicionado en Aruba con Hasi Aruba?',
+            a: 'Envía una solicitud con el problema de tu aire acondicionado, la marca y el modelo si los conoces, y cuándo lo necesitas. Los técnicos de aire acondicionado de Hasi Aruba revisarán tu solicitud y responderán con una cotización o una propuesta de inspección.',
+          },
+          {
+            q: '¿El técnico necesita inspeccionar antes de dar un precio?',
+            a: 'Para algunas fallas, como fugas de refrigerante o daños en componentes internos, normalmente hace falta una inspección en el lugar antes de confirmar un precio. Otros trabajos, como un servicio estándar o una limpieza de filtros, se pueden cotizar directamente con tu descripción.',
+          },
+          {
+            q: '¿Cada cuánto debo dar servicio a mi aire acondicionado en Aruba?',
+            a: 'La mayoría de los fabricantes y técnicos recomiendan un servicio cada 6 a 12 meses en el clima de Aruba, según el uso. El servicio regular ayuda a mantener la eficiencia y puede alargar la vida de la unidad.',
+          },
+          {
+            q: '¿Hasi Aruba puede ayudar con aire acondicionado de casa y comercial?',
+            a: 'Sí. Los proveedores de Hasi Aruba trabajan con unidades residenciales, sistemas comerciales y sistemas split. Describe tu instalación en la solicitud para que los proveedores vean si tienen la experiencia adecuada.',
+          },
+          {
+            q: '¿Y si necesito una inspección antes de la cotización?',
+            a: 'Algunos proveedores ofrecen una inspección pagada, y otros incluyen la visita como parte de su proceso de cotización. La respuesta del proveedor explica cómo trabaja, para que decidas antes de comprometerte.',
+          },
+        ],
+        relatedLinks: [
+          { href: '/maintenance-aruba', label: 'Todos los servicios de mantenimiento' },
+          { href: '/handyman-aruba', label: 'Reparaciones generales en Aruba' },
+          { href: '/property-maintenance-aruba', label: 'Mantenimiento de propiedades' },
+          { href: '/vacation-rental-maintenance-aruba', label: 'Mantenimiento de alquileres vacacionales' },
+        ],
+      }}
     />
   );
 }

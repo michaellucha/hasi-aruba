@@ -1,12 +1,11 @@
 import { Link } from 'wouter';
 import { PageHead } from '@/components/PageHead';
-import { Header } from '@/components/header';
-import { Footer } from '@/components/footer';
-import { Button } from '@/components/ui/button';
+import { useI18n } from '@/contexts/i18n-context';
 import {
-  ArrowRight, Building2, ClipboardList, FileText,
-  Users, CheckCircle2, HelpCircle, MessageSquare,
-} from 'lucide-react';
+  PublicPage, PageBand, Mark, SectionHead, Steps, Faq, CloseBand,
+  WRAP, SECTION, H2, H3, LEAD, ICON_TILE, LINK_PILL,
+} from '@/components/island/page';
+import { ArrowRight, ArrowUpRight, Building2, ClipboardList, FileText, Users } from 'lucide-react';
 
 const SCHEMA = {
   '@context': 'https://schema.org',
@@ -21,59 +20,137 @@ const SCHEMA = {
   areaServed: { '@type': 'Place', name: 'Aruba' },
 };
 
-const BENEFITS = [
-  {
-    icon: ClipboardList,
-    title: 'Organized assignments',
-    desc: 'Create maintenance assignments per property or unit. Track status, provider, and timeline for each job in one place.',
-    color: '#10A6A6', bg: '#EAF9F7',
-  },
-  {
-    icon: FileText,
-    title: 'Invoice tracking',
-    desc: 'Invoices are logged per assignment. Review, approve, and record payments without chasing paperwork.',
-    color: '#084C74', bg: '#EAF9F7',
-  },
-  {
-    icon: Users,
-    title: 'Provider coordination',
-    desc: 'Access the Hasi Aruba provider network. Assign jobs to providers you trust and build a consistent team.',
-    color: '#FFB51B', bg: '#FFF8E7',
-  },
-  {
-    icon: Building2,
-    title: 'Multi-property support',
-    desc: 'Manage maintenance across multiple properties or units without losing track of which job is where.',
-    color: '#10A6A6', bg: '#EAF9F7',
-  },
+// The icons of "What Hasi Direct provides", in the order of COPY.benefits.
+const BENEFIT_ICONS = [ClipboardList, FileText, Users, Building2];
+
+// Related pages, in the order of COPY.related.
+const RELATED_LINKS = [
+  '/property-maintenance-aruba',
+  '/vacation-rental-maintenance-aruba',
+  '/maintenance-aruba',
 ];
 
-const FAQS = [
-  {
-    q: 'What is Hasi Direct?',
-    a: 'Hasi Direct is a feature of Hasi Aruba designed for property management companies and rental operators. It provides an organized platform to create maintenance assignments, coordinate providers, and track invoices across multiple properties — all in one place.',
+const COPY = {
+  en: {
+    eyebrow: 'For property companies',
+    // The band title: the product name is marked in yellow.
+    titleMark: 'Hasi Direct',
+    titleRest: ' Organized Maintenance for Property Companies',
+    intro:
+      'Hasi Direct is a platform within Hasi Aruba built for property management companies and rental operators who need an organized way to handle maintenance across multiple properties.',
+    cta: 'Get in touch',
+    overview: 'Property maintenance overview',
+    whatTitle: 'What is Hasi Direct?',
+    whatText:
+      'Standard maintenance requests on Hasi Aruba work well for individual jobs. Hasi Direct extends this with an organized structure for companies that manage maintenance regularly: create assignments per property, assign and track providers, log invoices, and keep a complete history of work carried out across your portfolio.',
+    benefitsTitle: 'What Hasi Direct provides',
+    benefits: [
+      { title: 'Organized assignments', text: 'Create maintenance assignments per property or unit. Track status, provider, and timeline for each job in one place.' },
+      { title: 'Invoice tracking', text: 'Invoices are logged per assignment. Review, approve, and record payments without chasing paperwork.' },
+      { title: 'Provider coordination', text: 'Access the Hasi Aruba provider network. Assign jobs to providers you trust and build a consistent team.' },
+      { title: 'Multi-property support', text: 'Manage maintenance across multiple properties or units without losing track of which job is where.' },
+    ],
+    startTitle: 'How to get started',
+    // Each step is one sentence of the original page, split into a short title and the rest.
+    start: [
+      { title: 'Contact Hasi Aruba', text: 'Reach us via WhatsApp or the contact page to discuss your property management needs.' },
+      { title: 'We set up your company account', text: 'Your account in Hasi Direct is configured for your properties and team.' },
+      { title: 'Create assignments', text: 'Coordinate providers and track work across your portfolio.' },
+      { title: 'Review invoices', text: 'Mark payments as work is completed.' },
+    ],
+    faqTitle: 'Frequently asked questions',
+    faqs: [
+      {
+        q: 'What is Hasi Direct?',
+        a: 'Hasi Direct is a feature of Hasi Aruba designed for property management companies and rental operators. It provides an organized platform to create maintenance assignments, coordinate providers, and track invoices across multiple properties — all in one place.',
+      },
+      {
+        q: 'Who is Hasi Direct for?',
+        a: 'Hasi Direct is designed for property management companies, vacation rental operators, HOAs, and any organization that handles maintenance for multiple properties on an ongoing basis.',
+      },
+      {
+        q: 'How is Hasi Direct different from a standard Hasi Aruba request?',
+        a: 'Standard requests are for individual jobs where a customer submits and providers respond with quotes. Hasi Direct gives companies an organized structure to create and track assignments, manage providers, and handle invoices across a portfolio of properties.',
+      },
+      {
+        q: 'How do I get started with Hasi Direct?',
+        a: 'Contact Hasi Aruba via the contact page or WhatsApp to discuss your needs and set up a company account. There is no self-serve sign-up for Hasi Direct at this time.',
+      },
+      {
+        q: 'What types of maintenance does Hasi Direct cover?',
+        a: 'Hasi Direct works with the full range of services available on Hasi Aruba — handyman, AC, plumbing, electrical, cleaning, pool maintenance, and more.',
+      },
+    ],
+    relatedTitle: 'Related pages',
+    related: ['Property Maintenance', 'Vacation Rental Maintenance', 'All Maintenance Services'],
+    closeTitle: 'Interested in Hasi Direct?',
+    closeText: 'Contact us to discuss your company\'s maintenance needs and how Hasi Direct can help.',
+    closeCta: 'Contact Hasi Aruba',
   },
-  {
-    q: 'Who is Hasi Direct for?',
-    a: 'Hasi Direct is designed for property management companies, vacation rental operators, HOAs, and any organization that handles maintenance for multiple properties on an ongoing basis.',
+  es: {
+    eyebrow: 'Para empresas de propiedades',
+    titleMark: 'Hasi Direct',
+    titleRest: ' Mantenimiento organizado para empresas de propiedades',
+    intro:
+      'Hasi Direct es una plataforma dentro de Hasi Aruba, hecha para empresas de administración de propiedades y operadores de alquileres que necesitan una forma organizada de manejar el mantenimiento de varias propiedades.',
+    cta: 'Contáctanos',
+    overview: 'Ver mantenimiento de propiedades',
+    whatTitle: '¿Qué es Hasi Direct?',
+    whatText:
+      'Las solicitudes normales de mantenimiento en Hasi Aruba funcionan bien para trabajos individuales. Hasi Direct le suma una estructura organizada para empresas que manejan mantenimiento con frecuencia: crea asignaciones por propiedad, asigna proveedores y dales seguimiento, registra facturas y guarda un historial completo del trabajo hecho en todo tu portafolio.',
+    benefitsTitle: 'Qué ofrece Hasi Direct',
+    benefits: [
+      { title: 'Asignaciones organizadas', text: 'Crea asignaciones de mantenimiento por propiedad o unidad. Sigue el estado, el proveedor y los tiempos de cada trabajo en un solo lugar.' },
+      { title: 'Seguimiento de facturas', text: 'Las facturas se registran por asignación. Revisa, aprueba y registra pagos sin perseguir papeles.' },
+      { title: 'Coordinación de proveedores', text: 'Accede a la red de proveedores de Hasi Aruba. Asigna trabajos a proveedores de tu confianza y forma un equipo constante.' },
+      { title: 'Varias propiedades', text: 'Maneja el mantenimiento de varias propiedades o unidades sin perder de vista dónde está cada trabajo.' },
+    ],
+    startTitle: 'Cómo empezar',
+    start: [
+      { title: 'Contacta a Hasi Aruba', text: 'Escríbenos por WhatsApp o desde la página de contacto para hablar de lo que necesita tu administración de propiedades.' },
+      { title: 'Creamos la cuenta de tu empresa', text: 'Tu cuenta en Hasi Direct queda configurada para tus propiedades y tu equipo.' },
+      { title: 'Crea asignaciones', text: 'Coordina proveedores y sigue el trabajo en todo tu portafolio.' },
+      { title: 'Revisa las facturas', text: 'Marca los pagos a medida que se completa el trabajo.' },
+    ],
+    faqTitle: 'Preguntas frecuentes',
+    faqs: [
+      {
+        q: '¿Qué es Hasi Direct?',
+        a: 'Hasi Direct es una función de Hasi Aruba pensada para empresas de administración de propiedades y operadores de alquileres. Ofrece una plataforma organizada para crear asignaciones de mantenimiento, coordinar proveedores y dar seguimiento a las facturas de varias propiedades, todo en un solo lugar.',
+      },
+      {
+        q: '¿Para quién es Hasi Direct?',
+        a: 'Hasi Direct está pensado para empresas de administración de propiedades, operadores de alquileres vacacionales, asociaciones de propietarios y cualquier organización que maneja el mantenimiento de varias propiedades de forma continua.',
+      },
+      {
+        q: '¿En qué se diferencia Hasi Direct de una solicitud normal en Hasi Aruba?',
+        a: 'Las solicitudes normales son para trabajos individuales: un cliente envía la solicitud y los proveedores responden con cotizaciones. Hasi Direct les da a las empresas una estructura organizada para crear y seguir asignaciones, gestionar proveedores y manejar las facturas de un portafolio de propiedades.',
+      },
+      {
+        q: '¿Cómo empiezo con Hasi Direct?',
+        a: 'Contacta a Hasi Aruba desde la página de contacto o por WhatsApp para hablar de lo que necesitas y crear una cuenta de empresa. Por ahora no hay registro por cuenta propia para Hasi Direct.',
+      },
+      {
+        q: '¿Qué tipos de mantenimiento cubre Hasi Direct?',
+        a: 'Hasi Direct trabaja con toda la gama de servicios disponibles en Hasi Aruba: handyman, aire acondicionado, plomería, electricidad, limpieza, mantenimiento de piscinas y más.',
+      },
+    ],
+    relatedTitle: 'Páginas relacionadas',
+    related: ['Mantenimiento de propiedades', 'Mantenimiento de alquileres vacacionales', 'Todos los servicios de mantenimiento'],
+    closeTitle: '¿Te interesa Hasi Direct?',
+    closeText: 'Contáctanos para hablar del mantenimiento que necesita tu empresa y de cómo puede ayudar Hasi Direct.',
+    closeCta: 'Contactar a Hasi Aruba',
   },
-  {
-    q: 'How is Hasi Direct different from a standard Hasi Aruba request?',
-    a: 'Standard requests are for individual jobs where a customer submits and providers respond with quotes. Hasi Direct gives companies an organized structure to create and track assignments, manage providers, and handle invoices across a portfolio of properties.',
-  },
-  {
-    q: 'How do I get started with Hasi Direct?',
-    a: 'Contact Hasi Aruba via the contact page or WhatsApp to discuss your needs and set up a company account. There is no self-serve sign-up for Hasi Direct at this time.',
-  },
-  {
-    q: 'What types of maintenance does Hasi Direct cover?',
-    a: 'Hasi Direct works with the full range of services available on Hasi Aruba — handyman, AC, plumbing, electrical, cleaning, pool maintenance, and more.',
-  },
-];
+};
+
+/** A pill link on a light background (the band has its own, `chips`). */
 
 export default function HasiDirectPublicPage() {
+  const { lang } = useI18n();
+  const c = COPY[lang === 'es' ? 'es' : 'en'];
+
   return (
-    <div className="min-h-screen flex flex-col" style={{ background: '#FCFBF8' }}>
+    <PublicPage>
       <PageHead
         title="Hasi Direct | Organized Property Maintenance in Aruba"
         description="Hasi Direct is an organized maintenance solution for property management companies in Aruba. Track assignments, manage invoices, and coordinate providers."
@@ -83,181 +160,81 @@ export default function HasiDirectPublicPage() {
         type="application/ld+json"
         dangerouslySetInnerHTML={{ __html: JSON.stringify(SCHEMA) }}
       />
-      <Header />
-      <main className="flex-1">
+      <PageBand
+        eyebrow={c.eyebrow}
+        title={<><span className="whitespace-nowrap"><Mark>{c.titleMark}</Mark>{' —'}</span>{c.titleRest}</>}
+        lede={c.intro}
+      >
+        <div className="actions">
+          <Link className="btn btn-yellow" href="/contact">
+            {c.cta}
+            <ArrowRight aria-hidden="true" className="h-5 w-5" />
+          </Link>
+          <Link className="btn btn-ghost text-center" href="/property-maintenance-aruba">{c.overview}</Link>
+        </div>
+      </PageBand>
 
-        {/* Hero */}
-        <section style={{ background: 'linear-gradient(135deg, #062B4F 0%, #084C74 100%)' }} className="py-16 sm:py-24">
-          <div className="container mx-auto px-4 sm:px-6 lg:px-8 max-w-4xl">
-            <div
-              className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full text-xs font-semibold mb-5"
-              style={{ background: 'rgba(16,166,166,0.2)', color: '#5DD8D8' }}
-            >
-              <Building2 className="h-3.5 w-3.5" />
-              For property companies
-            </div>
-            <h1 className="font-display text-4xl sm:text-5xl font-bold mb-5 text-white">
-              Hasi Direct — Organized Maintenance for Property Companies
-            </h1>
-            <p className="text-lg max-w-2xl leading-relaxed mb-8" style={{ color: '#A8C4D4' }}>
-              Hasi Direct is a platform within Hasi Aruba built for property management companies and rental operators
-              who need an organized way to handle maintenance across multiple properties.
-            </p>
-            <Link href="/contact">
-              <Button size="lg" className="gap-2 h-12 px-8 font-semibold shadow-md" style={{ background: '#10A6A6' }}>
-                Get in touch
-                <ArrowRight className="h-5 w-5" />
-              </Button>
-            </Link>
-          </div>
-        </section>
+      {/* What is Hasi Direct */}
+      <section className={SECTION}>
+        <div className={`${WRAP} grid gap-x-14 gap-y-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.6fr)]`}>
+          <h2 className={H2}>{c.whatTitle}</h2>
+          <p className={LEAD}>{c.whatText}</p>
+        </div>
+      </section>
 
-        {/* What is Hasi Direct */}
-        <section className="py-14 sm:py-20">
-          <div className="container mx-auto px-4 sm:px-6 lg:px-8 max-w-4xl">
-            <h2 className="font-display text-2xl sm:text-3xl font-bold mb-4" style={{ color: '#062B4F' }}>
-              What is Hasi Direct?
-            </h2>
-            <p className="text-base leading-relaxed max-w-2xl" style={{ color: '#60758A' }}>
-              Standard maintenance requests on Hasi Aruba work well for individual jobs. Hasi Direct extends this
-              with an organized structure for companies that manage maintenance regularly: create assignments per
-              property, assign and track providers, log invoices, and keep a complete history of work carried out
-              across your portfolio.
-            </p>
-          </div>
-        </section>
+      {/* Benefits */}
+      <section className={`${SECTION} bg-hasi-off-white`}>
+        <div className={WRAP}>
+          <SectionHead title={c.benefitsTitle} />
+          <ul className="m-0 grid list-none gap-x-10 gap-y-8 p-0 sm:grid-cols-2 lg:grid-cols-4">
+            {c.benefits.map((item, i) => {
+              const Icon = BENEFIT_ICONS[i];
+              return (
+                <li key={item.title}>
+                  <span className={ICON_TILE}><Icon aria-hidden="true" className="h-6 w-6" /></span>
+                  <h3 className={`${H3} mt-4`}>{item.title}</h3>
+                  <p className="mt-1.5 text-[16px] leading-[1.55] text-[#3E546A]">{item.text}</p>
+                </li>
+              );
+            })}
+          </ul>
+        </div>
+      </section>
 
-        {/* Benefits */}
-        <section style={{ background: '#F6F1E8' }} className="py-14 sm:py-20">
-          <div className="container mx-auto px-4 sm:px-6 lg:px-8 max-w-4xl">
-            <h2 className="font-display text-2xl sm:text-3xl font-bold mb-8 text-center" style={{ color: '#062B4F' }}>
-              What Hasi Direct provides
-            </h2>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-5">
-              {BENEFITS.map((b) => {
-                const Icon = b.icon;
-                return (
-                  <div key={b.title} className="rounded-2xl p-6" style={{ background: 'white', border: '1.5px solid rgba(6,43,79,0.07)' }}>
-                    <div className="w-11 h-11 rounded-xl flex items-center justify-center mb-4" style={{ background: b.bg }}>
-                      <Icon className="h-6 w-6" style={{ color: b.color }} />
-                    </div>
-                    <h3 className="font-semibold mb-2" style={{ color: '#062B4F' }}>{b.title}</h3>
-                    <p className="text-sm leading-relaxed" style={{ color: '#60758A' }}>{b.desc}</p>
-                  </div>
-                );
-              })}
-            </div>
-          </div>
-        </section>
+      {/* How to get started */}
+      <section className={SECTION}>
+        <div className={WRAP}>
+          <SectionHead title={c.startTitle} />
+          <Steps items={c.start} />
+        </div>
+      </section>
 
-        {/* How to get started */}
-        <section className="py-14 sm:py-20">
-          <div className="container mx-auto px-4 sm:px-6 lg:px-8 max-w-4xl">
-            <h2 className="font-display text-2xl sm:text-3xl font-bold mb-8" style={{ color: '#062B4F' }}>
-              How to get started
-            </h2>
-            <div className="space-y-4">
-              {[
-                { n: 1, icon: MessageSquare, text: 'Contact Hasi Aruba via WhatsApp or the contact page to discuss your property management needs.' },
-                { n: 2, icon: Building2, text: 'We set up your company account in Hasi Direct, configured for your properties and team.' },
-                { n: 3, icon: ClipboardList, text: 'Create assignments, coordinate providers, and track work across your portfolio.' },
-                { n: 4, icon: CheckCircle2, text: 'Review invoices and mark payments as work is completed.' },
-              ].map((step, idx, arr) => {
-                const Icon = step.icon;
-                return (
-                  <div key={step.n}>
-                    <div className="flex gap-5 items-start rounded-2xl p-6" style={{ background: 'white', border: '1.5px solid rgba(6,43,79,0.07)' }}>
-                      <div className="w-10 h-10 rounded-full flex items-center justify-center flex-shrink-0 text-sm font-bold text-white" style={{ background: '#062B4F' }}>
-                        {step.n}
-                      </div>
-                      <div className="flex items-start gap-3 flex-1 pt-1">
-                        <Icon className="h-5 w-5 flex-shrink-0 mt-0.5" style={{ color: '#10A6A6' }} />
-                        <p className="text-sm leading-relaxed" style={{ color: '#384B5F' }}>{step.text}</p>
-                      </div>
-                    </div>
-                    {idx < arr.length - 1 && (
-                      <div className="flex justify-start ml-[30px] my-1">
-                        <div className="w-px h-4" style={{ background: 'rgba(16,166,166,0.3)' }} />
-                      </div>
-                    )}
-                  </div>
-                );
-              })}
-            </div>
-          </div>
-        </section>
+      {/* FAQ */}
+      <section className={`${SECTION} bg-hasi-off-white`}>
+        <div className={`${WRAP} grid gap-x-14 gap-y-7 lg:grid-cols-[minmax(0,1fr)_minmax(0,2fr)]`}>
+          <h2 className={H2}>{c.faqTitle}</h2>
+          <Faq items={c.faqs} />
+        </div>
+      </section>
 
-        {/* FAQ */}
-        <section style={{ background: '#F6F1E8' }} className="py-14 sm:py-20">
-          <div className="container mx-auto px-4 sm:px-6 lg:px-8 max-w-3xl">
-            <div className="flex items-center gap-3 mb-8">
-              <HelpCircle className="h-6 w-6" style={{ color: '#10A6A6' }} />
-              <h2 className="font-display text-2xl sm:text-3xl font-bold" style={{ color: '#062B4F' }}>
-                Frequently asked questions
-              </h2>
-            </div>
-            <div className="space-y-4">
-              {FAQS.map((faq, i) => (
-                <div key={i} className="rounded-2xl p-6" style={{ background: 'white', border: '1.5px solid rgba(6,43,79,0.08)' }}>
-                  <h3 className="font-semibold mb-2" style={{ color: '#062B4F' }}>{faq.q}</h3>
-                  <p className="text-sm leading-relaxed" style={{ color: '#60758A' }}>{faq.a}</p>
-                </div>
-              ))}
-            </div>
-          </div>
-        </section>
-
-        {/* CTA */}
-        <section style={{ background: '#062B4F' }} className="py-14 sm:py-20">
-          <div className="container mx-auto px-4 sm:px-6 lg:px-8 max-w-3xl text-center">
-            <h2 className="font-display text-3xl sm:text-4xl font-bold mb-4 text-white">
-              Interested in Hasi Direct?
-            </h2>
-            <p className="mb-8 text-base" style={{ color: '#A8C4D4' }}>
-              Contact us to discuss your company's maintenance needs and how Hasi Direct can help.
-            </p>
-            <div className="flex flex-col sm:flex-row gap-4 justify-center">
-              <Link href="/contact">
-                <Button size="lg" className="gap-2 h-12 px-10 font-semibold text-base" style={{ background: '#10A6A6' }}>
-                  Contact Hasi Aruba
-                  <ArrowRight className="h-5 w-5" />
-                </Button>
-              </Link>
-              <Link href="/property-maintenance-aruba">
-                <Button size="lg" variant="outline" className="gap-2 h-12 px-10 font-semibold text-base border-white/30 text-white hover:bg-white/10 bg-transparent">
-                  Property maintenance overview
-                </Button>
-              </Link>
-            </div>
-          </div>
-        </section>
-
-        {/* Related */}
-        <section className="py-10 sm:py-14">
-          <div className="container mx-auto px-4 sm:px-6 lg:px-8 max-w-4xl">
-            <h2 className="font-semibold mb-4 text-sm uppercase tracking-wide" style={{ color: '#60758A' }}>
-              Related pages
-            </h2>
-            <div className="flex flex-wrap gap-3">
-              {[
-                { href: '/property-maintenance-aruba', label: 'Property Maintenance' },
-                { href: '/vacation-rental-maintenance-aruba', label: 'Vacation Rental Maintenance' },
-                { href: '/maintenance-aruba', label: 'All Maintenance Services' },
-              ].map((link) => (
-                <Link key={link.href} href={link.href}>
-                  <span
-                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full text-sm font-medium border"
-                    style={{ borderColor: 'rgba(6,43,79,0.15)', color: '#062B4F', background: 'white' }}
-                  >
-                    {link.label}
-                  </span>
+      {/* Related */}
+      <section className="py-10 md:py-14">
+        <div className={WRAP}>
+          <h2 className={H3}>{c.relatedTitle}</h2>
+          <ul className="m-0 mt-4 flex list-none flex-wrap gap-2 p-0">
+            {RELATED_LINKS.map((href, i) => (
+              <li key={href}>
+                <Link className={LINK_PILL} href={href}>
+                  {c.related[i]}
+                  <ArrowUpRight aria-hidden="true" className="h-4 w-4 flex-none text-hasi-aqua-ink" />
                 </Link>
-              ))}
-            </div>
-          </div>
-        </section>
-      </main>
-      <Footer />
-    </div>
+              </li>
+            ))}
+          </ul>
+        </div>
+      </section>
+
+      <CloseBand title={c.closeTitle} note={c.closeText} cta={c.closeCta} href="/contact" />
+    </PublicPage>
   );
 }

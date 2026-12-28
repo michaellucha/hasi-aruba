@@ -71,6 +71,55 @@ export default function MaintenanceArubaPage() {
         { href: '/electrical-services-aruba', label: 'Electrical Services' },
         { href: '/property-maintenance-aruba', label: 'Property Maintenance' },
       ]}
+      es={{
+        h1: 'Servicios de mantenimiento en Aruba',
+        intro: 'Hasi Aruba ayuda a clientes y empresas de propiedades a conectar con profesionales locales de mantenimiento en Aruba. Envía una solicitud, describe el trabajo y recibe respuestas de proveedores disponibles e interesados, sin compartir nunca tu número de teléfono: tú y tu proveedor hablan a través de Hasi.',
+        commonItems: [
+          'Reparaciones generales y trabajos varios',
+          'Servicio y reparación de aire acondicionado',
+          'Reparaciones e instalaciones de plomería',
+          'Trabajos e inspecciones eléctricas',
+          'Carpintería y trabajos en madera',
+          'Pintura interior y exterior',
+          'Techos e impermeabilización',
+          'Azulejos y pisos',
+          'Albañilería y construcción',
+          'Jardinería y paisajismo',
+          'Mantenimiento de piscinas',
+          'Servicios de limpieza',
+          'Control de plagas',
+          'Reparación de electrodomésticos',
+        ],
+        faqs: [
+          {
+            q: '¿Cómo funciona Hasi Aruba para trabajos de mantenimiento?',
+            a: 'Envías una solicitud con la descripción del trabajo y el rango de presupuesto que prefieres. Los proveedores locales de Hasi Aruba revisan la solicitud y responden con una cotización o una propuesta de inspección en el lugar. Comparas las respuestas y eliges al proveedor que se ajuste a lo que necesitas.',
+          },
+          {
+            q: '¿Tengo que compartir mi número de teléfono para recibir cotizaciones?',
+            a: 'No. Los proveedores nunca ven tu teléfono ni tu correo, tampoco después de que eliges a uno. Tú y tu proveedor hablan a través de Hasi, en la web o por WhatsApp.',
+          },
+          {
+            q: '¿Cuánto tardan en llegar las respuestas?',
+            a: 'Los tiempos de respuesta varían según el proveedor y el tipo de trabajo. Algunas solicitudes reciben respuestas en pocas horas; otras pueden tardar uno o dos días, según la disponibilidad de los proveedores y la complejidad del trabajo.',
+          },
+          {
+            q: '¿Qué zonas de Aruba están cubiertas?',
+            a: 'Los proveedores de Hasi Aruba cubren todas las zonas principales de la isla, entre ellas Noord, Palm Beach, Oranjestad, Santa Cruz, Savaneta, Paradera, San Nicolas y más.',
+          },
+          {
+            q: '¿Puedo usar Hasi Aruba para administrar propiedades?',
+            a: 'Sí. Los dueños y administradores de propiedades pueden enviar solicitudes y seguir sus trabajos con Hasi Direct, una solución organizada para empresas que manejan varias propiedades o mantenimiento programado.',
+          },
+        ],
+        relatedLinks: [
+          { href: '/handyman-aruba', label: 'Reparaciones generales en Aruba' },
+          { href: '/ac-repair-aruba', label: 'Reparación de aire acondicionado en Aruba' },
+          { href: '/services/plumbing', label: 'Plomería en Aruba' },
+          { href: '/electrical-services-aruba', label: 'Servicios eléctricos' },
+          { href: '/property-maintenance-aruba', label: 'Mantenimiento de propiedades' },
+        ],
+      }}
     />
   );
 }

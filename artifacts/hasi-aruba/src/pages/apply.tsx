@@ -1,18 +1,22 @@
 import { Link } from 'wouter';
 import { PageHead } from '@/components/PageHead';
-import { Header } from '@/components/header';
-import { Footer } from '@/components/footer';
-import { Button } from '@/components/ui/button';
 import { useI18n } from '@/contexts/i18n-context';
 import { LanguageChoice } from '@/components/language-choice';
-import { ArrowRight, Check, Home, MapPin, Wrench } from 'lucide-react';
+import { CARD } from '@/components/customer/coast';
+import {
+  PublicPage, PageBand, Mark, SectionHead, Steps, CheckList, Pills, CloseBand,
+  WRAP, SECTION, OVERLAP, H2, H3, LEAD, EYEBROW, ICON_TILE,
+} from '@/components/island/page';
+import { ArrowRight, Home, MapPin, Wrench } from 'lucide-react';
 
 type Lang = 'en' | 'es';
 
 const COPY = {
   en: {
     eyebrow: 'Find jobs through Hasi Aruba',
-    title: 'Get paid for every job you finish.',
+    // The band title: the first words are marked in yellow.
+    titleMark: 'Get paid',
+    titleRest: ' for every job you finish.',
     intro:
       'Hasi is where Aruba gets its repairs and maintenance done. There are more jobs on Hasi than people to do them, so there is room for you.',
     cta: 'Apply now',
@@ -61,7 +65,8 @@ const COPY = {
   },
   es: {
     eyebrow: 'Encuentra trabajos con Hasi Aruba',
-    title: 'Cobra por cada trabajo que terminas.',
+    titleMark: 'Cobra',
+    titleRest: ' por cada trabajo que terminas.',
     intro:
       'Hasi es donde Aruba resuelve sus reparaciones y mantenimiento. Hay más trabajos en Hasi que personas para hacerlos, así que hay lugar para ti.',
     cta: 'Aplicar ahora',
@@ -110,171 +115,131 @@ const COPY = {
   },
 } satisfies Record<Lang, unknown>;
 
+// Small pieces only this page uses.
+const STORY_TITLE = 'mt-5 font-display text-[22px] font-[650] leading-[1.2] tracking-[-0.02em]';
+const STORY_TAG = 'inline-flex min-h-8 items-center rounded-[10px_10px_10px_4px] px-3 py-1 text-[14px] font-semibold';
+
 export default function ApplyPage() {
   const { lang } = useI18n();
   const c = COPY[lang === 'es' ? 'es' : 'en'];
 
   return (
-    <div className="min-h-screen flex flex-col bg-background">
+    <PublicPage>
       <PageHead
         title="Join as a Provider | Hasi Aruba"
         description="Apply to join the Hasi Aruba professional network and connect with customers looking for maintenance services in Aruba."
         canonical="https://hasiaruba.com/apply"
       />
-      <Header />
-      <main className="flex-1">
-        {/* Pitch + what is needed */}
-        <section className="bg-primary text-primary-foreground">
-          <div className="container mx-auto px-4 sm:px-6 lg:px-8 max-w-6xl py-12 sm:py-16 lg:py-20 grid gap-10 lg:grid-cols-[1.15fr_1fr] lg:items-center">
-            <div>
-              <LanguageChoice tone="dark" className="mb-6" />
-              <p className="text-sm font-semibold uppercase tracking-wider text-secondary mb-4">{c.eyebrow}</p>
-              <h1 className="font-display text-4xl sm:text-5xl lg:text-6xl font-bold leading-[1.05] text-balance mb-5">
-                {c.title}
-              </h1>
-              <p className="text-base sm:text-lg text-primary-foreground/80 max-w-xl mb-8">{c.intro}</p>
-              <div className="flex flex-col sm:flex-row sm:items-center gap-3 sm:gap-5">
-                <Link href="/provider/register">
-                  <Button size="lg" variant="secondary" className="h-12 px-7 text-base gap-2 w-full sm:w-auto">
-                    {c.cta}
-                    <ArrowRight className="h-4 w-4" aria-hidden="true" />
-                  </Button>
-                </Link>
-                <p className="text-sm text-primary-foreground/70">{c.ctaNote}</p>
-              </div>
-              <p className="text-sm text-primary-foreground/70 mt-5">
-                {c.signIn}{' '}
-                <Link
-                  href="/provider/login"
-                  className="inline-flex items-center min-h-11 font-medium text-primary-foreground underline underline-offset-4 hover:text-secondary"
-                >
-                  {c.signInLink}
-                </Link>
-              </p>
-            </div>
+      {/* Pitch */}
+      <PageBand
+        lift
+        eyebrow={c.eyebrow}
+        title={<><Mark>{c.titleMark}</Mark>{c.titleRest}</>}
+        lede={c.intro}
+      >
+        <div className="actions">
+          <Link className="btn btn-yellow" href="/provider/register">
+            {c.cta}
+            <ArrowRight aria-hidden="true" className="h-5 w-5" />
+          </Link>
+          <Link className="btn btn-ghost" href="/provider/login">
+            {c.signIn} {c.signInLink}
+          </Link>
+        </div>
+        <p className="mt-4 text-[15px] leading-[1.5] text-[#d6e8f4]">{c.ctaNote}</p>
+        <LanguageChoice tone="dark" className="mb-4 mt-5" />
+      </PageBand>
 
-            <div className="rounded-2xl bg-background text-foreground p-6 sm:p-7 shadow-xl">
-              <h2 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground mb-4">
-                {c.neededTitle}
-              </h2>
-              <div className="flex items-start gap-4 rounded-xl border-2 border-secondary/40 bg-secondary/5 p-4 mb-5">
-                <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-secondary text-secondary-foreground">
-                  <Wrench className="h-5 w-5" aria-hidden="true" />
-                </div>
-                <div>
-                  <p className="font-display text-lg font-bold leading-snug">{c.topTitle}</p>
-                  <p className="text-sm text-muted-foreground mt-1">{c.topText}</p>
+      <section className="pb-12 md:pb-[72px]">
+        {/* What is needed: rises into the band */}
+        <div className={`${WRAP} ${OVERLAP}`}>
+          <div className={`${CARD} grid gap-x-12 gap-y-7 p-6 sm:p-9 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.15fr)]`}>
+            <div>
+              <h2 className={EYEBROW}>{c.neededTitle}</h2>
+              <div className="mt-5 flex items-start gap-4">
+                <span className={ICON_TILE}><Wrench aria-hidden="true" className="h-6 w-6" /></span>
+                <div className="min-w-0">
+                  <h3 className={H2}>{c.topTitle}</h3>
+                  <p className={`${LEAD} mt-2.5`}>{c.topText}</p>
                 </div>
               </div>
-              <p className="text-sm font-semibold mb-3">{c.alsoTitle}</p>
-              <ul className="flex flex-wrap gap-2">
-                {c.trades.map(trade => (
-                  <li key={trade} className="rounded-full border border-border px-3 py-1.5 text-sm">
-                    {trade}
-                  </li>
-                ))}
-              </ul>
-              <p className="text-xs text-muted-foreground mt-4">{c.tradesNote}</p>
+            </div>
+            <div className="border-t border-hasi-line pt-6 lg:border-l lg:border-t-0 lg:pl-12 lg:pt-0">
+              <h3 className={H3}>{c.alsoTitle}</h3>
+              <Pills items={c.trades} className="mt-4" />
+              <p className="mt-4 text-[15px] leading-[1.5] text-[#3E546A]">{c.tradesNote}</p>
             </div>
           </div>
-        </section>
+        </div>
 
         {/* The story: the two places jobs come from */}
-        <section className="py-12 sm:py-16">
-          <div className="container mx-auto px-4 sm:px-6 lg:px-8 max-w-6xl">
-            <div className="max-w-2xl mb-8">
-              <h2 className="font-display text-2xl sm:text-3xl font-bold mb-2">{c.storyTitle}</h2>
-              <p className="text-muted-foreground">{c.storyIntro}</p>
-            </div>
-            <div className="grid gap-5 lg:grid-cols-2">
-              <article className="rounded-2xl border border-border bg-card p-6 sm:p-8">
-                <div className="flex items-center gap-3 mb-5">
-                  <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-secondary/10 text-secondary">
-                    <Home className="h-5 w-5" aria-hidden="true" />
-                  </span>
-                  <span className="rounded-full bg-muted px-3 py-1 text-xs font-semibold uppercase tracking-wide">
-                    {c.homes.tag}
-                  </span>
-                </div>
-                <h3 className="font-display text-xl sm:text-2xl font-bold leading-snug mb-3">{c.homes.title}</h3>
-                <p className="text-muted-foreground leading-relaxed">{c.homes.text}</p>
-              </article>
+        <div className={`${WRAP} pt-12 md:pt-[72px]`}>
+          <SectionHead title={c.storyTitle} lede={c.storyIntro} />
+          <div className="grid gap-5 lg:grid-cols-2">
+            <article className={`${CARD} p-6 sm:p-9`}>
+              <div className="flex flex-wrap items-center gap-3">
+                <span className={ICON_TILE}><Home aria-hidden="true" className="h-6 w-6" /></span>
+                <span className={`${STORY_TAG} bg-hasi-sand text-hasi-navy`}>{c.homes.tag}</span>
+              </div>
+              <h3 className={`${STORY_TITLE} text-hasi-navy`}>{c.homes.title}</h3>
+              <p className="mt-2.5 text-[16px] leading-[1.6] text-[#3E546A]">{c.homes.text}</p>
+            </article>
 
-              <article className="rounded-2xl bg-primary text-primary-foreground p-6 sm:p-8">
-                <div className="flex items-center gap-3 mb-5">
-                  <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-secondary text-secondary-foreground">
-                    <MapPin className="h-5 w-5" aria-hidden="true" />
-                  </span>
-                  <span className="rounded-full bg-white/10 px-3 py-1 text-xs font-semibold uppercase tracking-wide">
-                    {c.dispatch.tag}
-                  </span>
-                </div>
-                <h3 className="font-display text-xl sm:text-2xl font-bold leading-snug mb-3">{c.dispatch.title}</h3>
-                <p className="text-primary-foreground/80 leading-relaxed">{c.dispatch.text}</p>
-              </article>
-            </div>
-            <p className="font-display text-lg sm:text-xl font-bold mt-8">{c.storyOutro}</p>
-            <p className="text-sm text-muted-foreground mt-2 max-w-2xl">{c.independent}</p>
+            <article className="on-navy rounded-[22px_22px_22px_6px] bg-hasi-navy p-6 text-white sm:p-9">
+              <div className="flex flex-wrap items-center gap-3">
+                <span className="grid h-12 w-12 flex-none place-items-center rounded-[16px_16px_16px_5px] bg-hasi-warm-yellow text-hasi-navy">
+                  <MapPin aria-hidden="true" className="h-6 w-6" />
+                </span>
+                <span className={`${STORY_TAG} bg-white/12 text-white`}>{c.dispatch.tag}</span>
+              </div>
+              <h3 className={`${STORY_TITLE} text-white`}>{c.dispatch.title}</h3>
+              <p className="mt-2.5 text-[16px] leading-[1.6] text-[#d6e8f4]">{c.dispatch.text}</p>
+            </article>
           </div>
-        </section>
+          <p className="mt-8 font-display text-[22px] font-[650] leading-[1.25] tracking-[-0.02em] text-hasi-navy text-balance">{c.storyOutro}</p>
+          <p className="mt-2 max-w-[46rem] text-[16px] leading-[1.55] text-[#3E546A]">{c.independent}</p>
+        </div>
+      </section>
 
-        {/* Getting started */}
-        <section className="border-t border-border/60 py-12 sm:py-16">
-          <div className="container mx-auto px-4 sm:px-6 lg:px-8 max-w-6xl">
-            <h2 className="font-display text-2xl sm:text-3xl font-bold mb-8">{c.stepsTitle}</h2>
-            <ol className="grid gap-x-8 gap-y-8 sm:grid-cols-3">
-              {c.steps.map((step, i) => (
-                <li key={step.title} className="border-t-2 border-primary pt-4">
-                  <span className="font-display text-3xl font-bold text-secondary tabular-nums">{i + 1}</span>
-                  <h3 className="font-display text-lg font-bold mt-2 mb-1.5">{step.title}</h3>
-                  <p className="text-sm text-muted-foreground leading-relaxed">{step.text}</p>
-                </li>
-              ))}
-            </ol>
-          </div>
-        </section>
+      {/* Getting started */}
+      <section className={`${SECTION} bg-hasi-off-white`}>
+        <div className={WRAP}>
+          <SectionHead title={c.stepsTitle} />
+          <Steps items={c.steps} />
+        </div>
+      </section>
 
-        {/* Who we are looking for */}
-        <section className="bg-muted/40 border-y border-border/60 py-12 sm:py-16">
-          <div className="container mx-auto px-4 sm:px-6 lg:px-8 max-w-6xl grid gap-8 lg:grid-cols-[1fr_1.6fr] lg:gap-14">
-            <div>
-              <h2 className="font-display text-2xl sm:text-3xl font-bold mb-3">{c.lookTitle}</h2>
-              <p className="text-muted-foreground">{c.lookIntro}</p>
-            </div>
-            <ul className="grid gap-5 sm:grid-cols-2">
-              {c.look.map(item => (
-                <li key={item.title} className="flex items-start gap-3">
-                  <span className="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-secondary text-secondary-foreground">
-                    <Check className="h-3.5 w-3.5" aria-hidden="true" />
-                  </span>
-                  <div>
-                    <p className="font-semibold">{item.title}</p>
-                    <p className="text-sm text-muted-foreground mt-0.5">{item.text}</p>
-                  </div>
-                </li>
-              ))}
-            </ul>
+      {/* Who we are looking for */}
+      <section className={SECTION}>
+        <div className={`${WRAP} grid gap-x-14 gap-y-8 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.7fr)]`}>
+          <div>
+            <h2 className={H2}>{c.lookTitle}</h2>
+            <p className={`${LEAD} mt-3`}>{c.lookIntro}</p>
           </div>
-        </section>
+          <CheckList
+            className="gap-x-10 gap-y-6 sm:grid-cols-2"
+            items={c.look.map((item) => (
+              <>
+                <strong className="block font-display text-[18px] font-[650] leading-[1.25] tracking-[-0.015em] text-hasi-navy">{item.title}</strong>
+                <span className="mt-1 block">{item.text}</span>
+              </>
+            ))}
+          />
+        </div>
+      </section>
 
-        {/* Closing call to action */}
-        <section className="py-12 sm:py-16">
-          <div className="container mx-auto px-4 sm:px-6 lg:px-8 max-w-6xl flex flex-col gap-6 lg:flex-row lg:items-center lg:justify-between">
-            <div className="max-w-xl">
-              <h2 className="font-display text-2xl sm:text-3xl font-bold mb-2">{c.finalTitle}</h2>
-              <p className="text-muted-foreground">{c.finalText}</p>
-              <p className="text-sm text-muted-foreground mt-3">{c.feeNote}</p>
-            </div>
-            <Link href="/provider/register">
-              <Button size="lg" className="h-12 px-7 text-base gap-2 w-full sm:w-auto">
-                {c.cta}
-                <ArrowRight className="h-4 w-4" aria-hidden="true" />
-              </Button>
-            </Link>
-          </div>
-        </section>
-      </main>
-      <Footer />
-    </div>
+      {/* Closing call to action */}
+      <CloseBand
+        title={c.finalTitle}
+        note={
+          <>
+            {c.finalText}
+            <span className="mt-2 block text-[15px]">{c.feeNote}</span>
+          </>
+        }
+        cta={c.cta}
+        href="/provider/register"
+      />
+    </PublicPage>
   );
 }

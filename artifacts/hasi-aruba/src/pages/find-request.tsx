@@ -1,16 +1,19 @@
 import { useState } from 'react';
+import { Link } from 'wouter';
 import { useI18n } from '@/contexts/i18n-context';
 import { PageHead } from '@/components/PageHead';
-import { Header } from '@/components/header';
-import { Footer } from '@/components/footer';
-import { Button } from '@/components/ui/button';
-import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
-import { Input } from '@/components/ui/input';
-import { Label } from '@/components/ui/label';
-import { CheckCircle2, Loader2, Search } from 'lucide-react';
+import { ArrowRight, Check, Loader2, MailCheck } from 'lucide-react';
+import { BTN_PRIMARY, CARD, FIELD, LABEL } from '@/components/customer/coast';
+import { OVERLAP, PageBand, PublicPage } from '@/components/island/page';
+
+const COPY = {
+  en: { private: 'For your privacy we only send the link to the email used on the request.', sent: 'Check your email', mine: 'Requests on this device' },
+  es: { private: 'Por tu privacidad, solo enviamos el enlace al correo usado en la solicitud.', sent: 'Revisa tu correo', mine: 'Solicitudes en este dispositivo' },
+} as const;
 
 export default function FindRequestPage() {
-  const { t } = useI18n();
+  const { t, lang } = useI18n();
+  const c = COPY[lang];
   const [email, setEmail] = useState('');
   const [requestNumber, setRequestNumber] = useState('');
   const [submitting, setSubmitting] = useState(false);
@@ -37,78 +40,72 @@ export default function FindRequestPage() {
   };
 
   return (
-    <div className="min-h-screen flex flex-col bg-background">
+    <PublicPage>
       <PageHead noIndex title="Find Request | Hasi Aruba" />
-      <Header />
-      <main className="flex-1 py-10 sm:py-16">
-        <div className="container mx-auto px-4 sm:px-6 lg:px-8 max-w-md">
-          <Card>
-            <CardHeader className="pb-4">
-              <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-primary/10 text-primary mb-3">
-                <Search className="h-6 w-6" />
+      <PageBand slim lift title={t('findRequest.title')} lede={t('findRequest.subtitle')} />
+
+      <div className={`mx-auto w-full max-w-[560px] px-5 min-[701px]:px-6 ${OVERLAP} pb-14 md:pb-20`}>
+        <div className={`${CARD} p-5 sm:p-8`}>
+          {done ? (
+            <div role="status" className="py-4 text-center">
+              <span aria-hidden="true" className="mx-auto grid h-14 w-14 place-items-center rounded-full bg-hasi-warm-yellow text-hasi-navy">
+                <Check strokeWidth={3} className="h-7 w-7" />
+              </span>
+              <h2 className="mt-5 font-display text-[23px] font-bold leading-[1.15] tracking-[-0.025em] text-hasi-navy">{c.sent}</h2>
+              <p className="mx-auto mt-2 max-w-[40ch] text-[16px] leading-[1.55] text-[#3E546A]">{t('findRequest.success')}</p>
+              <p className="mt-4">
+                <Link href="/my-requests" className="text-link">
+                  {c.mine}
+                  <ArrowRight aria-hidden="true" className="h-4 w-4" />
+                </Link>
+              </p>
+            </div>
+          ) : (
+            <form onSubmit={handleSubmit} className="space-y-6">
+              <div className="space-y-2">
+                <label htmlFor="find-email" className={LABEL}>{t('findRequest.email')}</label>
+                <input
+                  id="find-email"
+                  type="email"
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  placeholder="email@example.com"
+                  autoComplete="email"
+                  inputMode="email"
+                  className={FIELD}
+                  required
+                />
               </div>
-              <CardTitle>{t('findRequest.title')}</CardTitle>
-              <CardDescription>{t('findRequest.subtitle')}</CardDescription>
-            </CardHeader>
-            <CardContent>
-              {done ? (
-                <div className="text-center py-6">
-                  <div className="flex h-14 w-14 items-center justify-center rounded-full bg-secondary/10 mx-auto mb-4">
-                    <CheckCircle2 className="h-7 w-7 text-secondary" />
-                  </div>
-                  <p className="text-sm text-muted-foreground leading-relaxed">
-                    {t('findRequest.success')}
-                  </p>
-                </div>
-              ) : (
-                <form onSubmit={handleSubmit} className="space-y-5">
-                  <div className="space-y-2">
-                    <Label htmlFor="find-email">{t('findRequest.email')}</Label>
-                    <Input
-                      id="find-email"
-                      type="email"
-                      value={email}
-                      onChange={(e) => setEmail(e.target.value)}
-                      placeholder="email@example.com"
-                      autoComplete="email"
-                      inputMode="email"
-                      className="h-12 text-base"
-                      required
-                    />
-                  </div>
-                  <div className="space-y-2">
-                    <Label htmlFor="find-number">{t('findRequest.requestNumber')}</Label>
-                    <Input
-                      id="find-number"
-                      type="text"
-                      value={requestNumber}
-                      onChange={(e) => setRequestNumber(e.target.value)}
-                      placeholder={t('findRequest.requestNumber.placeholder')}
-                      autoCapitalize="characters"
-                      className="h-12 text-base font-mono"
-                    />
-                  </div>
-                  <Button
-                    type="submit"
-                    className="w-full h-12"
-                    disabled={submitting || !email.trim()}
-                  >
-                    {submitting ? (
-                      <>
-                        <Loader2 className="h-4 w-4 animate-spin mr-2" />
-                        {t('findRequest.sending')}
-                      </>
-                    ) : (
-                      t('findRequest.submit')
-                    )}
-                  </Button>
-                </form>
-              )}
-            </CardContent>
-          </Card>
+              <div className="space-y-2">
+                <label htmlFor="find-number" className={LABEL}>{t('findRequest.requestNumber')}</label>
+                <input
+                  id="find-number"
+                  type="text"
+                  value={requestNumber}
+                  onChange={(e) => setRequestNumber(e.target.value)}
+                  placeholder={t('findRequest.requestNumber.placeholder')}
+                  autoCapitalize="characters"
+                  className={FIELD}
+                />
+              </div>
+              <button type="submit" className={`${BTN_PRIMARY} disabled:cursor-not-allowed`} disabled={submitting || !email.trim()}>
+                {submitting ? (
+                  <>
+                    <Loader2 aria-hidden="true" className="h-5 w-5 animate-spin motion-reduce:animate-none" />
+                    {t('findRequest.sending')}
+                  </>
+                ) : (
+                  <>
+                    <MailCheck aria-hidden="true" className="h-5 w-5" />
+                    {t('findRequest.submit')}
+                  </>
+                )}
+              </button>
+              <p className="text-[14px] leading-[1.5] text-[#3E546A]">{c.private}</p>
+            </form>
+          )}
         </div>
-      </main>
-      <Footer />
-    </div>
+      </div>
+    </PublicPage>
   );
 }

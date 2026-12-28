@@ -1,7 +1,5 @@
-import { Link } from 'wouter';
-import { SeoPageLayout } from './_layout';
-import { Button } from '@/components/ui/button';
-import { ArrowRight, Building2 } from 'lucide-react';
+import { SeoPageLayout, NavyCallout } from './_layout';
+import { Building2 } from 'lucide-react';
 
 const SCHEMA = {
   '@context': 'https://schema.org',
@@ -16,35 +14,6 @@ const SCHEMA = {
   areaServed: { '@type': 'Place', name: 'Aruba' },
   serviceType: 'Property Maintenance Services',
 };
-
-const HasiDirectExtra = () => (
-  <section className="py-14 sm:py-20">
-    <div className="container mx-auto px-4 sm:px-6 lg:px-8 max-w-4xl">
-      <div
-        className="rounded-2xl p-8 sm:p-10 flex flex-col sm:flex-row gap-6 items-start"
-        style={{ background: 'linear-gradient(135deg, #062B4F 0%, #084C74 100%)', color: 'white' }}
-      >
-        <div className="w-14 h-14 rounded-2xl flex items-center justify-center flex-shrink-0" style={{ background: 'rgba(255,255,255,0.12)' }}>
-          <Building2 className="h-7 w-7 text-white" />
-        </div>
-        <div className="flex-1">
-          <h2 className="font-display text-2xl font-bold mb-2 text-white">Hasi Direct — for property companies</h2>
-          <p className="text-sm leading-relaxed mb-5" style={{ color: '#A8C4D4' }}>
-            If you manage multiple properties or run a regular maintenance schedule, Hasi Direct offers an organized
-            solution. Assignments are tracked centrally, invoices are logged per job, and providers are coordinated
-            through a single platform. Contact Hasi Aruba to learn how Hasi Direct can work for your company.
-          </p>
-          <Link href="/hasi-direct">
-            <Button size="sm" className="gap-2 font-semibold" style={{ background: '#10A6A6' }}>
-              Learn about Hasi Direct
-              <ArrowRight className="h-4 w-4" />
-            </Button>
-          </Link>
-        </div>
-      </div>
-    </div>
-  </section>
-);
 
 export default function PropertyMaintenanceArubaPage() {
   return (
@@ -72,7 +41,15 @@ export default function PropertyMaintenanceArubaPage() {
         'Appliance repair',
         'Pressure washing and exterior cleaning',
       ]}
-      extra={<HasiDirectExtra />}
+      extra={
+        <NavyCallout
+          icon={Building2}
+          title="Hasi Direct — for property companies"
+          text="If you manage multiple properties or run a regular maintenance schedule, Hasi Direct offers an organized solution. Assignments are tracked centrally, invoices are logged per job, and providers are coordinated through a single platform. Contact Hasi Aruba to learn how Hasi Direct can work for your company."
+          href="/hasi-direct"
+          cta="Learn about Hasi Direct"
+        />
+      }
       faqs={[
         {
           q: 'Can property managers use Hasi Aruba for multiple properties?',
@@ -102,6 +79,65 @@ export default function PropertyMaintenanceArubaPage() {
         { href: '/ac-repair-aruba', label: 'AC Repair' },
         { href: '/services/plumbing', label: 'Plumbing Services' },
       ]}
+      es={{
+        h1: 'Mantenimiento de propiedades en Aruba',
+        intro: 'Administrar una propiedad en Aruba, ya sea una casa, una unidad de alquiler o un local comercial, requiere mantenimiento constante. Hasi Aruba conecta a dueños y administradores de propiedades con profesionales locales para una gran variedad de trabajos de mantenimiento. Envía una solicitud, compara las respuestas y elige al proveedor adecuado para cada trabajo.',
+        commonTitle: 'Servicios de mantenimiento de propiedades que cubrimos',
+        commonItems: [
+          'Mantenimiento y reparaciones generales',
+          'Servicio y reparación de aire acondicionado',
+          'Reparaciones e instalaciones de plomería',
+          'Trabajos eléctricos y revisiones de seguridad',
+          'Pintura interior y exterior',
+          'Carpintería, puertas y ventanas',
+          'Techos e impermeabilización',
+          'Azulejos y reparación de pisos',
+          'Mantenimiento y limpieza de piscinas',
+          'Jardinería y paisajismo',
+          'Servicios de limpieza',
+          'Control de plagas',
+          'Reparación de electrodomésticos',
+          'Lavado a presión y limpieza de exteriores',
+        ],
+        extra: (
+          <NavyCallout
+            icon={Building2}
+            title="Hasi Direct: para empresas de propiedades"
+            text="Si administras varias propiedades o tienes un mantenimiento programado, Hasi Direct ofrece una solución organizada. Las asignaciones se siguen de forma centralizada, las facturas se registran por trabajo y los proveedores se coordinan desde una sola plataforma. Contacta a Hasi Aruba para saber cómo Hasi Direct puede funcionar para tu empresa."
+            href="/hasi-direct"
+            cta="Conoce Hasi Direct"
+          />
+        ),
+        faqs: [
+          {
+            q: '¿Los administradores pueden usar Hasi Aruba para varias propiedades?',
+            a: 'Sí. Puedes enviar solicitudes para distintas propiedades desde la misma cuenta. Para empresas que administran muchas propiedades o necesitan un seguimiento organizado, Hasi Direct ofrece una solución más estructurada, con gestión centralizada de asignaciones y facturas.',
+          },
+          {
+            q: '¿Cómo maneja Hasi Aruba el mantenimiento continuo?',
+            a: 'Puedes enviar una solicitud nueva cada vez que surja un trabajo de mantenimiento. Para mantenimiento programado o varios trabajos por propiedad, Hasi Direct ofrece una alternativa organizada, con asignaciones estructuradas y coordinación de proveedores.',
+          },
+          {
+            q: '¿Los proveedores de Hasi Aruba trabajan con propiedades comerciales?',
+            a: 'Muchos proveedores de la plataforma trabajan con propiedades residenciales y comerciales. Al enviar una solicitud, describe el tipo de propiedad y el alcance del trabajo para que los proveedores vean si son los indicados.',
+          },
+          {
+            q: '¿Cómo se manejan las facturas y los pagos?',
+            a: 'El pago se acuerda entre tú y el proveedor que elijas. Hasi Aruba registra la facturación y los pagos en la plataforma para que tengas un historial claro. Para los clientes de Hasi Direct, el seguimiento de facturas está centralizado por asignación.',
+          },
+          {
+            q: '¿Qué zonas de Aruba están cubiertas?',
+            a: 'Los proveedores cubren todas las zonas principales de la isla, entre ellas Palm Beach, Noord, Oranjestad, Santa Cruz, Savaneta, Paradera, San Nicolas y sus alrededores.',
+          },
+        ],
+        relatedLinks: [
+          { href: '/maintenance-aruba', label: 'Todos los servicios de mantenimiento' },
+          { href: '/vacation-rental-maintenance-aruba', label: 'Mantenimiento de alquileres vacacionales' },
+          { href: '/hasi-direct', label: 'Hasi Direct' },
+          { href: '/ac-repair-aruba', label: 'Reparación de aire acondicionado' },
+          { href: '/services/plumbing', label: 'Servicios de plomería' },
+        ],
+      }}
     />
   );
 }

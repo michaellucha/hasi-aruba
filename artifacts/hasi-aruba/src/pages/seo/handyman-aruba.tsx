@@ -63,6 +63,47 @@ export default function HandymanArubaPage() {
         { href: '/electrical-services-aruba', label: 'Electrical Services' },
         { href: '/property-maintenance-aruba', label: 'Property Maintenance' },
       ]}
+      es={{
+        h1: 'Encuentra un técnico de reparaciones en Aruba',
+        intro: '¿Necesitas a alguien en Aruba para una reparación, una instalación pequeña o un trabajo suelto en casa? Hasi Aruba te conecta con profesionales locales que pueden ayudarte. Envía una solicitud, describe lo que hay que hacer y recibe respuestas de técnicos disponibles, sin compartir tus datos personales por adelantado.',
+        commonTitle: 'Trabajos comunes de reparaciones generales',
+        commonItems: [
+          'Armado e instalación de muebles',
+          'Reparaciones interiores menores (drywall, yeso, sellado)',
+          'Ajuste o reparación de puertas y ventanas',
+          'Instalación de accesorios (repisas, barras de cortina, soportes de TV)',
+          'Sellado de juntas y protección contra la intemperie',
+          'Plomería básica: cambio de empaques de grifo y asientos de inodoro',
+          'Limpieza de canaletas y revisión básica del techo',
+          'Retoques de pintura',
+          'Cambio de cerraduras y manijas de puertas',
+          'Trabajos varios y arreglos pequeños',
+        ],
+        faqs: [
+          {
+            q: '¿Qué tipo de trabajos puede hacer un técnico de reparaciones en Hasi Aruba?',
+            a: 'Los técnicos de reparaciones generales en Hasi Aruba cubren una gran variedad de trabajos pequeños: armado de muebles, reparaciones menores, instalación de accesorios, tareas básicas de plomería o carpintería y trabajos varios. Para trabajos más grandes o especializados, puedes recibir respuestas de contratistas o técnicos con la licencia adecuada.',
+          },
+          {
+            q: '¿Cómo sé si un técnico está calificado?',
+            a: 'Los proveedores de Hasi Aruba pasan por un proceso de verificación antes de poder recibir solicitudes. También puedes revisar su perfil, sus calificaciones y las fotos de sus trabajos antes de decidir.',
+          },
+          {
+            q: '¿Cuánto cuesta un técnico de reparaciones en Aruba?',
+            a: 'Las tarifas varían según el trabajo, los materiales y el proveedor. Al enviar una solicitud puedes indicar tu rango de presupuesto. Los proveedores responden según ese rango, así que ves opciones que se ajustan a lo que esperas.',
+          },
+          {
+            q: '¿Puedo pedir un técnico para el mismo día?',
+            a: 'Algunos proveedores pueden estar disponibles con poco aviso, pero la disponibilidad depende del proveedor y de su carga de trabajo. Puedes indicar cuándo lo necesitas en tu solicitud.',
+          },
+        ],
+        relatedLinks: [
+          { href: '/maintenance-aruba', label: 'Todos los servicios de mantenimiento' },
+          { href: '/services/plumbing', label: 'Plomería en Aruba' },
+          { href: '/electrical-services-aruba', label: 'Servicios eléctricos' },
+          { href: '/property-maintenance-aruba', label: 'Mantenimiento de propiedades' },
+        ],
+      }}
     />
   );
 }
