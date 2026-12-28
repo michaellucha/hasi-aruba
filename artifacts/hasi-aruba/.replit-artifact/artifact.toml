@@ -15,12 +15,13 @@ run = "pnpm --filter @workspace/hasi-aruba run dev"
 
 [services.production]
 build = [ "pnpm", "--filter", "@workspace/hasi-aruba", "run", "build" ]
-serve = "static"
-publicDir = "artifacts/hasi-aruba/dist/public"
 
-[[services.production.rewrites]]
-from = "/*"
-to = "/index.html"
+[services.production.run]
+# Each URL gets its own prerendered HTML; a static "/*" rewrite sent the home page's.
+args = [ "node", "artifacts/hasi-aruba/scripts/serve.mjs" ]
+
+[services.production.run.env]
+PORT = "19856"
 
 [services.env]
 PORT = "19856"

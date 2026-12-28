@@ -1,7 +1,5 @@
-// PageHead uses React 19's native document metadata hoisting.
-// <title>, <meta>, and <link> elements placed anywhere in the component tree are
-// automatically moved to <document.head> by React 19 and deduplicated by attribute
-// (name, property, rel) — no library required, no duplicate tags.
+import { useI18n } from '@/contexts/i18n-context';
+import spanish from '@/lib/seo-es.json';
 
 const SITE_NAME = 'Hasi Aruba';
 
@@ -42,6 +40,16 @@ export function PageHead({
   ogImage,
   ogType = 'website',
 }: PageHeadProps) {
+  const { lang } = useI18n();
+  const english = canonical;
+  const key = english && new URL(english).pathname;
+  const copy = key && Object.hasOwn(spanish, key) ? spanish[key as keyof typeof spanish] : undefined;
+  const es = copy && english ? english + '?lang=es' : undefined;
+  if (lang === 'es' && copy) {
+    title = copy.title;
+    description = copy.description;
+    canonical = es;
+  }
   const fullTitle = title.includes(SITE_NAME) ? title : `${title} | ${SITE_NAME}`;
   const robots = noIndex ? 'noindex, nofollow' : 'index, follow';
 
@@ -51,13 +59,15 @@ export function PageHead({
       <meta name="robots" content={robots} />
       {description && <meta name="description" content={description} />}
       {canonical && <link rel="canonical" href={canonical} />}
+      {es && <link rel="alternate" hrefLang="en" href={english} />}
+      {es && <link rel="alternate" hrefLang="es" href={es} />}
 
       {/* Open Graph */}
       <meta property="og:site_name" content={SITE_NAME} />
       <meta property="og:title" content={fullTitle} />
       <meta property="og:type" content={ogType} />
-      <meta property="og:locale" content="en_AW" />
-      <meta property="og:locale:alternate" content="es_AW" />
+      <meta property="og:locale" content={lang === 'es' && copy ? 'es_AW' : 'en_AW'} />
+      <meta property="og:locale:alternate" content={lang === 'es' && copy ? 'en_AW' : 'es_AW'} />
       {description && <meta property="og:description" content={description} />}
       {canonical && <meta property="og:url" content={canonical} />}
       {ogImage && <meta property="og:image" content={ogImage} />}

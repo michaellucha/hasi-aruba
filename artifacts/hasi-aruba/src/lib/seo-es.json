@@ -1,0 +1,74 @@
+{
+  "/": {
+    "title": "Servicios y reparaciones del hogar en Aruba | Hasi Aruba",
+    "description": "Pide precios de profesionales locales para reparaciones, plomería, aire acondicionado, electricidad y mantenimiento de propiedades en Aruba."
+  },
+  "/how-it-works": {
+    "title": "Cómo funciona Hasi Aruba",
+    "description": "Describe el trabajo, compara las propuestas de profesionales locales y elige con quién quieres trabajar."
+  },
+  "/services": {
+    "title": "Servicios de mantenimiento en Aruba | Hasi Aruba",
+    "description": "Explora los servicios disponibles en Aruba y pide precios para el trabajo que necesitas en casa o en tu propiedad."
+  },
+  "/providers": {
+    "title": "Profesionales de mantenimiento en Aruba | Hasi Aruba",
+    "description": "Encuentra profesionales locales de plomería, electricidad, aire acondicionado, limpieza y reparaciones en Aruba."
+  },
+  "/about": {
+    "title": "Sobre Hasi Aruba",
+    "description": "Conoce cómo Hasi Aruba conecta a propietarios y administradores de propiedades con profesionales locales de mantenimiento."
+  },
+  "/contact": {
+    "title": "Contacta a Hasi Aruba",
+    "description": "Encuentra ayuda para hacer una solicitud, seguir un trabajo o prestar servicios en Aruba."
+  },
+  "/apply": {
+    "title": "Solicita ser proveedor en Aruba | Hasi Aruba",
+    "description": "Envía tu solicitud para unirte a la red de profesionales de Hasi Aruba y recibir solicitudes de clientes locales."
+  },
+  "/terms": {
+    "title": "Términos del servicio | Hasi Aruba",
+    "description": "Consulta las condiciones de uso de la plataforma Hasi Aruba para clientes y profesionales."
+  },
+  "/privacy": {
+    "title": "Política de privacidad | Hasi Aruba",
+    "description": "Consulta cómo Hasi Aruba recopila, utiliza y protege tu información personal."
+  },
+  "/maintenance-aruba": {
+    "title": "Mantenimiento del hogar en Aruba | Hasi Aruba",
+    "description": "Solicita reparaciones generales, plomería, electricidad o servicio de aire acondicionado y compara precios de profesionales locales."
+  },
+  "/handyman-aruba": {
+    "title": "Reparaciones generales en Aruba | Hasi Aruba",
+    "description": "Encuentra ayuda para pintar, instalar estantes, armar muebles o hacer pequeños arreglos en tu hogar en Aruba."
+  },
+  "/ac-repair-aruba": {
+    "title": "Reparación de aire acondicionado en Aruba | Hasi Aruba",
+    "description": "Pide precios para la limpieza, instalación, reparación o mantenimiento de tus equipos de aire acondicionado en Aruba."
+  },
+  "/services/plumbing": {
+    "title": "Servicios de plomería en Aruba | Hasi Aruba",
+    "description": "Busca ayuda con fugas, desagües tapados, grifos, inodoros, tuberías o calentadores de agua en Aruba."
+  },
+  "/electrical-services-aruba": {
+    "title": "Electricistas en Aruba | Hasi Aruba",
+    "description": "Solicita ayuda con el cableado, la iluminación, los enchufes o los interruptores eléctricos de tu propiedad en Aruba."
+  },
+  "/property-maintenance-aruba": {
+    "title": "Mantenimiento de propiedades en Aruba | Hasi Aruba",
+    "description": "Coordina reparaciones, limpieza y mantenimiento para tu casa, apartamento o propiedad de alquiler en Aruba."
+  },
+  "/vacation-rental-maintenance-aruba": {
+    "title": "Mantenimiento de alquileres vacacionales en Aruba | Hasi Aruba",
+    "description": "Coordina reparaciones de plomería, aire acondicionado y electrodomésticos entre las estancias de tus huéspedes en Aruba."
+  },
+  "/hasi-direct": {
+    "title": "Hasi Direct para administradores de propiedades | Hasi Aruba",
+    "description": "Organiza las solicitudes de mantenimiento, sigue los trabajos y consulta las facturas por propiedad en Aruba."
+  },
+  "/for-providers": {
+    "title": "Trabaja como profesional con Hasi Aruba",
+    "description": "Conoce cómo recibir solicitudes, enviar precios y gestionar tus trabajos como proveedor de servicios en Aruba."
+  }
+}

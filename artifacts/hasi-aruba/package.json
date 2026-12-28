@@ -6,8 +6,8 @@
   "scripts": {
     "dev": "vite --config vite.config.ts --host 0.0.0.0",
     "build": "vite build --config vite.config.ts && node scripts/prerender.mjs",
-    "test:seo": "pnpm run build && node scripts/validate-seo.mjs",
-    "serve": "vite preview --config vite.config.ts --host 0.0.0.0",
+    "test:seo": "pnpm run build && node scripts/validate-seo.mjs && node --test scripts/check-routes.mjs",
+    "serve": "node scripts/serve.mjs",
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
   "devDependencies": {

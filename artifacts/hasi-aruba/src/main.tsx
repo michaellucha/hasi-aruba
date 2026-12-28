@@ -16,4 +16,9 @@ if ('serviceWorker' in navigator) {
   });
 }
 
+// createRoot replaces the body summary, but leaves the initial head in place.
+// Give PageHead sole ownership when language or client-side route changes.
+document.head.querySelectorAll(
+  'title,meta[name="robots"],meta[name="description"],meta[property^="og:"],meta[name^="twitter:"],link[rel="canonical"],link[hreflang],script[type="application/ld+json"]',
+).forEach(tag => tag.remove());
 createRoot(document.getElementById('root')!).render(<App />);

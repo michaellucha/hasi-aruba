@@ -1,11 +1,7 @@
 /**
  * prerender.mjs — Pure-Node.js postbuild prerender script
  *
- * Usage (after `pnpm build`):
- *   node scripts/prerender.mjs
- *
- * Or use the combined npm script:
- *   pnpm build:prerender
+ * Called once after Vite by pnpm build. Use pnpm test:seo to also test HTTP.
  *
  * Because chrome-headless requires system glib libraries not available in the
  * Replit NixOS environment, we use a dependency-free HTML injection approach:
@@ -13,7 +9,7 @@
  *  1. Read the built dist/public/index.html (the SPA shell).
  *  2. For each public route, inject the known static head tags
  *     (title, description, canonical, robots, og:*, twitter:*).
- *  3. Write the modified HTML to dist/public/<route>/index.html.
+ *  3. Write English and Spanish HTML and the route list used by serve.mjs.
  *
  * The initial root also receives a small semantic summary from
  * crawler-content.mjs. The React app uses createRoot and replaces this summary
@@ -22,6 +18,7 @@
 
 import path    from 'path';
 import fs      from 'fs/promises';
+import spanish from '../src/lib/seo-es.json' with { type: 'json' };
 import { CRAWLER_CONTENT, CRAWLER_DISCOVERY_LINKS } from './crawler-content.mjs';
 
 const ARTIFACT_DIR = path.resolve(import.meta.dirname, '..');
@@ -293,7 +290,10 @@ function renderCrawlerBody(route) {
  * The prerender script adds them as static HTML for crawlers, including
  * JSON-LD structured data so bots receive it without executing JavaScript.
  */
-function injectHead(shell, { title, description, canonical, robots, schema, ogImage }) {
+function injectHead(shell, { title, description, canonical, robots, schema, ogImage }, lang = 'en') {
+  const english = canonical;
+  const es = english + '?lang=es';
+  if (lang === 'es') canonical = es;
   const tags = [
     `    <title>${escapeHtml(title)}</title>`,
     `    <meta name="robots" content="${escapeHtml(robots)}" />`,
@@ -303,12 +303,14 @@ function injectHead(shell, { title, description, canonical, robots, schema, ogIm
     canonical
       ? `    <link rel="canonical" href="${escapeHtml(canonical)}" />`
       : '',
+    `    <link rel="alternate" hreflang="en" href="${english}" />`,
+    `    <link rel="alternate" hreflang="es" href="${es}" />`,
     // Open Graph
     `    <meta property="og:site_name" content="${SITE_NAME}" />`,
     `    <meta property="og:title" content="${escapeHtml(title)}" />`,
     `    <meta property="og:type" content="website" />`,
-    `    <meta property="og:locale" content="en_AW" />`,
-    `    <meta property="og:locale:alternate" content="es_AW" />`,
+    `    <meta property="og:locale" content="${lang}_AW" />`,
+    `    <meta property="og:locale:alternate" content="${lang === 'es' ? 'en' : 'es'}_AW" />`,
     description
       ? `    <meta property="og:description" content="${escapeHtml(description)}" />`
       : '',
@@ -339,7 +341,8 @@ function injectHead(shell, { title, description, canonical, robots, schema, ogIm
     .join('\n');
 
   // Insert before </head>
-  return shell.replace('</head>', `${tags}\n  </head>`);
+  return shell.replace('<html lang="en">', `<html lang="${lang}">`)
+    .replace('</head>', `${tags}\n  </head>`);
 }
 
 function injectBody(shell, route) {
@@ -384,6 +387,21 @@ async function main() {
 
   const results = [];
 
+  // Only real client routes should receive a successful SPA response.
+  const app = await fs.readFile(path.join(ARTIFACT_DIR, 'src/App.tsx'), 'utf8');
+  const paths = Array.from(app.matchAll(/<Route\s+path="([^"]+)"/g), match => match[1]);
+  const clientRoutes = paths.filter(p => !ROUTES.some(r => r.path === p));
+  const pages = ROUTES.map(r => r.path);
+  if (!clientRoutes.includes('/request') || !pages.every(p => paths.includes(p))) {
+    throw new Error('Web route manifest does not match App.tsx');
+  }
+  await fs.writeFile(path.join(OUT_DIR, '../routes.json'), JSON.stringify({ pages, clientRoutes }));
+  const privateShell = shell.replace('</head>', '<meta name="robots" content="noindex, nofollow" /></head>');
+  await fs.writeFile(path.join(OUT_DIR, '../app.html'), privateShell);
+  await fs.writeFile(path.join(OUT_DIR, '../404.html'), privateShell
+    .replace('</head>', '<title>Page Not Found | Hasi Aruba</title></head>')
+    .replace('<div id="root"></div>', '<div id="root"><main><h1>Page not found</h1><a href="/">Hasi Aruba</a></main></div>'));
+
   for (const route of ROUTES) {
     const ogImage = await resolveOgImage(route.ogImageKey);
     const routeWithAssets = { ...route, ogImage };
@@ -399,6 +417,16 @@ async function main() {
 
     await fs.mkdir(path.dirname(outPath), { recursive: true });
     await fs.writeFile(outPath, html, 'utf-8');
+
+    const copy = spanish[new URL(route.canonical).pathname];
+    if (!copy) throw new Error(`Missing Spanish metadata for ${route.path}`);
+    const esHead = injectHead(shell, { ...routeWithAssets, ...copy, schema: undefined }, 'es');
+    const esBody = `<main><h1>${escapeHtml(copy.title.split(' | ')[0])}</h1><p>${escapeHtml(copy.description)}</p>
+      <nav><a href="/?lang=es">Hasi Aruba</a> <a href="/services?lang=es">Servicios</a> <a href="/contact?lang=es">Contacto</a></nav></main>`;
+    const esPath = path.join(OUT_DIR, '../es', route.path, 'index.html');
+    await fs.mkdir(path.dirname(esPath), { recursive: true });
+    await fs.writeFile(esPath, esHead.replace('<div id="root"></div>',
+      `<div id="root" data-prerendered-content="true">${esBody}</div>`));
 
     // Verify injected tags are present in the written file
     const hasTitle       = html.includes(`<title>${escapeHtml(route.title)}</title>`);

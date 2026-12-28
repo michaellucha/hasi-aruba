@@ -7,7 +7,7 @@
          are omitted here. They are injected by:
            • scripts/prerender.mjs  at build time  (for crawlers)
            • PageHead component     at runtime      (React 19 native metadata hoisting)
-         React 19 deduplicates by attribute so there are no conflicting tags. -->
+         main.tsx clears the static metadata before React mounts. -->
     <!-- PWA -->
     <meta name="theme-color" content="#062647" />
     <meta name="mobile-web-app-capable" content="yes" />
