@@ -194,9 +194,12 @@ export default function AdminStatementsPage() {
         ));
         setPayTarget(null);
       } else {
-        const err = await res.json();
-        setPayError(err.error ?? 'Failed to mark paid');
+        // A server crash answers with HTML, not JSON: still show a message.
+        const err = await res.json().catch(() => ({}));
+        setPayError(err.error ?? 'Could not mark this statement as paid. Please try again.');
       }
+    } catch {
+      setPayError('Could not reach the server. Please check your connection and try again.');
     } finally {
       setPayLoading(false);
     }

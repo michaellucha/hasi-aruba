@@ -1037,7 +1037,8 @@ router.get("/statements/:id/pdf", async (req, res) => {
 
 // PATCH /api/admin/statements/:id/paid
 router.patch("/statements/:id/paid", async (req, res) => {
-  const { paidDate, paymentReference, paidNote } = req.body as { paidDate?: string; paymentReference?: string; paidNote?: string };
+  // The admin Mark Paid button sends no body; Express 5 leaves req.body undefined then.
+  const { paidDate, paymentReference, paidNote } = (req.body ?? {}) as { paidDate?: string; paymentReference?: string; paidNote?: string };
   const detail = await statementDetails(req.params.id);
   if (!detail) { res.status(404).json({ error: "Not found" }); return; }
   if (!["pending_payment", "issued", "payment_submitted", "overdue"].includes(detail.statement.status)) { res.status(409).json({ error: "Only an issued statement can be marked paid" }); return; }
